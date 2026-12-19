@@ -1,0 +1,1474 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ArtifactRecord": {
+      "additionalProperties": true,
+      "properties": {
+        "execution": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "repository": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "run": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "session": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Changes": {
+      "additionalProperties": false,
+      "properties": {
+        "baseRevision": {
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capabilities": {
+          "$ref": "#/definitions/ReadCapabilities"
+        },
+        "changes": {
+          "$ref": "#/definitions/WorkspaceChanges"
+        },
+        "coverage": {
+          "$ref": "#/definitions/ReadCoverage"
+        },
+        "position": {
+          "$ref": "#/definitions/ViewPosition"
+        }
+      },
+      "required": [
+        "position",
+        "baseRevision",
+        "coverage",
+        "capabilities",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "Checkpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "$ref": "#/definitions/ReadCapabilities"
+        },
+        "coverage": {
+          "$ref": "#/definitions/ReadCoverage"
+        },
+        "position": {
+          "$ref": "#/definitions/ViewPosition"
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkspaceState"
+            }
+          ],
+          "description": "Complete authorized inventory, including empty collections. No implicit retention."
+        }
+      },
+      "required": [
+        "position",
+        "coverage",
+        "capabilities",
+        "state"
+      ],
+      "type": "object"
+    },
+    "Coverage": {
+      "enum": [
+        "complete",
+        "partial",
+        "unavailable",
+        "unsupported",
+        "redacted"
+      ],
+      "type": "string"
+    },
+    "DetailResource": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/EntityId"
+            },
+            "kind": {
+              "const": "repository",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/EntityId"
+            },
+            "kind": {
+              "const": "execution_history",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Edits": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "items": {
+            "$ref": "#/definitions/RepositoryRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upsert",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "Edits2": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "items": {
+            "$ref": "#/definitions/FactoryRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upsert",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "Edits3": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "items": {
+            "$ref": "#/definitions/GraphVersion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upsert",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "Edits4": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "items": {
+            "$ref": "#/definitions/RunRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upsert",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "Edits5": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "items": {
+            "$ref": "#/definitions/ExecutionRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upsert",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "Edits6": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "items": {
+            "$ref": "#/definitions/SessionRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upsert",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "Edits7": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "items": {
+            "$ref": "#/definitions/ArtifactRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upsert",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "Edits8": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "items": {
+            "$ref": "#/definitions/ManagedWork"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upsert",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "EntityId": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "source": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "id"
+      ],
+      "type": "object"
+    },
+    "EntityKind": {
+      "enum": [
+        "repository",
+        "factory",
+        "graph",
+        "run",
+        "execution",
+        "session",
+        "artifact",
+        "work"
+      ],
+      "type": "string"
+    },
+    "ExecutionHistory": {
+      "additionalProperties": false,
+      "properties": {
+        "coverage": {
+          "$ref": "#/definitions/Coverage"
+        },
+        "executions": {
+          "items": {
+            "$ref": "#/definitions/ExecutionRecord"
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReadCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "$ref": "#/definitions/ViewPosition"
+        },
+        "run": {
+          "$ref": "#/definitions/EntityId"
+        }
+      },
+      "required": [
+        "position",
+        "run",
+        "coverage",
+        "executions"
+      ],
+      "type": "object"
+    },
+    "ExecutionRecord": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "node": {
+          "default": "",
+          "type": "string"
+        },
+        "parent": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "run": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "run",
+        "node"
+      ],
+      "type": "object"
+    },
+    "FactoryRecord": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "FactoryRepositoryLink": {
+      "additionalProperties": true,
+      "properties": {
+        "factory": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "repository": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        }
+      },
+      "required": [
+        "factory",
+        "repository"
+      ],
+      "type": "object"
+    },
+    "FlowNode": {
+      "oneOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "kind": {
+              "const": "node",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "seq",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "branches": {
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "par",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "branches"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "body": {
+              "$ref": "#/definitions/FlowNode"
+            },
+            "kind": {
+              "const": "loop",
+              "type": "string"
+            },
+            "max": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "alts": {
+              "items": {
+                "$ref": "#/definitions/FlowNode"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            },
+            "main": {
+              "$ref": "#/definitions/FlowNode"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GraphEdge": {
+      "additionalProperties": true,
+      "properties": {
+        "from": {
+          "default": "",
+          "type": "string"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "to": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "GraphVersion": {
+      "additionalProperties": true,
+      "properties": {
+        "edges": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/GraphEdge"
+          },
+          "type": "array"
+        },
+        "factory": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "flow": {
+          "$ref": "#/definitions/FlowNode"
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "nodes": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RunDetailsNodesItem"
+          },
+          "type": "array"
+        },
+        "version": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "nodes",
+        "edges"
+      ],
+      "type": "object"
+    },
+    "ManagedWork": {
+      "additionalProperties": true,
+      "properties": {
+        "factory": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "repository": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          },
+          "type": "array"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ReadCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "description": "Informational only; actions use independently authorized host APIs.",
+          "type": "boolean"
+        },
+        "executionHistory": {
+          "type": "boolean"
+        },
+        "repositoryDetail": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repositoryDetail",
+        "executionHistory",
+        "actions"
+      ],
+      "type": "object"
+    },
+    "ReadCoverage": {
+      "additionalProperties": false,
+      "properties": {
+        "git": {
+          "$ref": "#/definitions/Coverage"
+        },
+        "history": {
+          "$ref": "#/definitions/Coverage"
+        },
+        "sessions": {
+          "$ref": "#/definitions/Coverage"
+        }
+      },
+      "required": [
+        "git",
+        "history",
+        "sessions"
+      ],
+      "type": "object"
+    },
+    "ReadCursor": {
+      "additionalProperties": false,
+      "description": "The server must additionally bind and authenticate `token` to these fields. Not authority.",
+      "properties": {
+        "position": {
+          "$ref": "#/definitions/ViewPosition"
+        },
+        "resource": {
+          "$ref": "#/definitions/DetailResource"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "position",
+        "resource",
+        "token"
+      ],
+      "type": "object"
+    },
+    "RepositoryDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "coverage": {
+          "$ref": "#/definitions/Coverage"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/definitions/RepositoryFile"
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReadCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "$ref": "#/definitions/ViewPosition"
+        },
+        "repository": {
+          "$ref": "#/definitions/EntityId"
+        }
+      },
+      "required": [
+        "position",
+        "repository",
+        "coverage",
+        "files"
+      ],
+      "type": "object"
+    },
+    "RepositoryFile": {
+      "additionalProperties": false,
+      "properties": {
+        "lines": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Repository-relative, authorized display path. Never a machine path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "RepositoryLink": {
+      "additionalProperties": true,
+      "properties": {
+        "from": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "kind": {
+          "default": "",
+          "type": "string"
+        },
+        "to": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "RepositoryRecord": {
+      "additionalProperties": true,
+      "properties": {
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "webUrl": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "RunDetailsNodesItem": {
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "default": "",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "stage": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "RunRecord": {
+      "additionalProperties": true,
+      "properties": {
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended": {
+          "type": "string"
+        },
+        "factory": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "graph": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "parent": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "repository": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "started": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "SessionObservation": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "atMs": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "atMs"
+      ],
+      "type": "object"
+    },
+    "SessionRecord": {
+      "additionalProperties": true,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "ended": {
+          "type": "string"
+        },
+        "execution": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "lastActive": {
+          "type": "string"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "managed": {
+          "type": "boolean"
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/definitions/SessionObservation"
+          },
+          "type": "array"
+        },
+        "parent": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "repository": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "run": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "spans": {
+          "items": {
+            "items": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "int64",
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "started": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "VerifiedAlias": {
+      "additionalProperties": true,
+      "properties": {
+        "alias": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "canonical": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            }
+          ],
+          "default": {
+            "id": "",
+            "source": ""
+          }
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EntityKind"
+            }
+          ],
+          "default": "repository"
+        }
+      },
+      "required": [
+        "kind",
+        "alias",
+        "canonical"
+      ],
+      "type": "object"
+    },
+    "ViewIdentity": {
+      "additionalProperties": false,
+      "description": "Opaque host-issued identity; rotate on viewer, organization, grants or source-set changes.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/definitions/WorkspaceScope"
+        }
+      },
+      "required": [
+        "id",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ViewPosition": {
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "description": "Safe integer, monotonic only within this view; never a run-history cursor.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "view": {
+          "$ref": "#/definitions/ViewIdentity"
+        }
+      },
+      "required": [
+        "view",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "WorkspaceChanges": {
+      "additionalProperties": false,
+      "description": "Upserts replace whole rows, including omitted optional fields. Removals are explicit.\nRelation arrays and extension maps, when supplied, replace the whole collection.",
+      "properties": {
+        "aliases": {
+          "items": {
+            "$ref": "#/definitions/VerifiedAlias"
+          },
+          "type": "array"
+        },
+        "artifacts": {
+          "$ref": "#/definitions/Edits7"
+        },
+        "eligibility": {
+          "items": {
+            "$ref": "#/definitions/FactoryRepositoryLink"
+          },
+          "type": "array"
+        },
+        "executions": {
+          "$ref": "#/definitions/Edits5"
+        },
+        "extensionObservations": {
+          "items": {
+            "$ref": "#/definitions/WorkspaceExtensions"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "extensions": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "factories": {
+          "$ref": "#/definitions/Edits2"
+        },
+        "graphs": {
+          "$ref": "#/definitions/Edits3"
+        },
+        "repositories": {
+          "$ref": "#/definitions/Edits"
+        },
+        "repositoryRelations": {
+          "items": {
+            "$ref": "#/definitions/RepositoryLink"
+          },
+          "type": "array"
+        },
+        "runs": {
+          "$ref": "#/definitions/Edits4"
+        },
+        "sessions": {
+          "$ref": "#/definitions/Edits6"
+        },
+        "work": {
+          "$ref": "#/definitions/Edits8"
+        }
+      },
+      "required": [
+        "repositories",
+        "factories",
+        "graphs",
+        "runs",
+        "executions",
+        "sessions",
+        "artifacts",
+        "work"
+      ],
+      "type": "object"
+    },
+    "WorkspaceExtensions": {
+      "additionalProperties": true,
+      "properties": {
+        "scope": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        },
+        "workspace": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "workspace",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "WorkspaceScope": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "default": "",
+          "type": "string"
+        },
+        "sources": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "sources"
+      ],
+      "type": "object"
+    },
+    "WorkspaceState": {
+      "additionalProperties": true,
+      "properties": {
+        "aliases": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/VerifiedAlias"
+          },
+          "type": "array"
+        },
+        "artifacts": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ArtifactRecord"
+          },
+          "type": "array"
+        },
+        "eligibility": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/FactoryRepositoryLink"
+          },
+          "type": "array"
+        },
+        "executions": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ExecutionRecord"
+          },
+          "type": "array"
+        },
+        "extensionObservations": {
+          "items": {
+            "$ref": "#/definitions/WorkspaceExtensions"
+          },
+          "type": "array"
+        },
+        "factories": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/FactoryRecord"
+          },
+          "type": "array"
+        },
+        "graphs": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/GraphVersion"
+          },
+          "type": "array"
+        },
+        "repositories": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RepositoryRecord"
+          },
+          "type": "array"
+        },
+        "repositoryRelations": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RepositoryLink"
+          },
+          "type": "array"
+        },
+        "runs": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/RunRecord"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkspaceScope"
+            }
+          ],
+          "default": {
+            "id": "",
+            "sources": []
+          }
+        },
+        "sessions": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/SessionRecord"
+          },
+          "type": "array"
+        },
+        "work": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ManagedWork"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "scope",
+        "repositories",
+        "factories",
+        "eligibility",
+        "graphs",
+        "runs",
+        "executions",
+        "sessions",
+        "artifacts",
+        "work",
+        "repositoryRelations",
+        "aliases"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Every route returns exactly one explicitly versioned read envelope.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/Checkpoint"
+        },
+        "kind": {
+          "const": "world.checkpoint/v1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/Changes"
+        },
+        "kind": {
+          "const": "world.changes/v1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/RepositoryDetail"
+        },
+        "kind": {
+          "const": "world.repository/v1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/ExecutionHistory"
+        },
+        "kind": {
+          "const": "world.execution-history/v1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "WorldRead"
+}

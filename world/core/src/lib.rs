@@ -9,3 +9,6 @@ pub mod server;
 pub mod target_store;
 pub mod traces;
 pub mod world;
+
+/// Portable DTOs and scoped incremental reads, without collectors or player dependencies.
+pub use zeroshot_world_contract as read;

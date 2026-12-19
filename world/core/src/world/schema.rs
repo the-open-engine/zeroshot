@@ -63,7 +63,7 @@ mod pipeline;
 mod public;
 mod snapshot;
 mod support;
-mod workspace;
+pub use zeroshot_world_contract::model::*;
 pub use activity::*;
 pub use agents::*;
 pub use details::*;
@@ -71,7 +71,6 @@ pub use factory::*;
 pub use pipeline::*;
 pub use snapshot::*;
 pub use support::*;
-pub use workspace::*;
 
 pub type WorldSnapshot = SnapshotData;
 pub type FactoryEntry = Factory;
@@ -115,46 +114,6 @@ pub(crate) fn value(record: impl Serialize) -> Value {
     serde_json::to_value(record).unwrap_or_default()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum FlowNode {
-    Node {
-        name: String,
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
-    Seq {
-        items: Vec<FlowNode>,
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
-    Par {
-        branches: Vec<FlowNode>,
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
-    Loop {
-        body: Box<FlowNode>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(transform = non_null)]
-        name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(transform = non_null)]
-        max: Option<i64>,
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
-    Branch {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(transform = non_null)]
-        main: Option<Box<FlowNode>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(transform = non_null)]
-        alts: Option<Vec<FlowNode>>,
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
-}
 pub type StepSpan = (String, Option<i64>, Option<i64>);
 
 // Option::None is omitted by serde on these fields, so null is not an output value.

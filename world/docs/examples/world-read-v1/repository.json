@@ -1,0 +1,23 @@
+{
+  "kind": "world.repository/v1",
+  "data": {
+    "position": {
+      "view": {
+        "id": "opaque-view-a",
+        "scope": {
+          "id": "authorized",
+          "sources": [
+            "demo"
+          ]
+        }
+      },
+      "revision": 12
+    },
+    "repository": {
+      "source": "demo",
+      "id": "repo"
+    },
+    "coverage": "unsupported",
+    "files": []
+  }
+}

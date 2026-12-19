@@ -343,3 +343,65 @@ fn artifact_compares_the_sessions_execution_ancestry_when_session_run_is_absent(
             .any(|l| matches!(l.kind, "artifactExecution" | "artifactSession"))
     );
 }
+
+#[test]
+fn versioned_reads_project_through_fresh_factory_feed_and_snapshot_readers() {
+    use zeroshot_world_core::read::{ViewCache, example};
+    let (before, deltas, fresh) = example::sequence();
+    let mut cache = ViewCache::new(before.position.view.clone());
+    cache.checkpoint(before).unwrap();
+    for delta in deltas {
+        cache.apply(delta).unwrap();
+    }
+    // Each snapshot() constructs a fresh config and calls snapshot_once. This verifies the
+    // one-shot compatibility projection, not live WorldStore refresh/history retention.
+    let from_changes = snapshot(&[cache.get().unwrap().state.clone()]);
+    let from_full = snapshot(&[fresh.state.clone()]);
+    // Sampling time is transport metadata, not state. Native records and their compatibility
+    // projection must both agree through the existing real feed reader.
+    for field in [
+        "workspaces",
+        "factories",
+        "expeditions",
+        "expeditionTimeline",
+        "externalAgents",
+        "relations",
+    ] {
+        assert_eq!(from_changes[field], from_full[field], "{field}");
+    }
+    let typed = WorldSnapshot::from_value(from_changes.clone()).unwrap();
+    assert_eq!(WorldSnapshot::from_value(typed.to_value()).unwrap(), typed);
+    let public = typed.into_public().to_value();
+    assert!(public.get("workspaces").is_none());
+    assert_eq!(public["expeditionTimeline"], json!([]));
+    assert_eq!(public["externalAgents"], json!([]));
+
+    // Even a same-scope viewer change needs a fresh downstream projection, with no old store.
+    let mut next_view = fresh;
+    next_view.position.view.id = "viewer-b".into();
+    next_view.position.revision = 0;
+    next_view.state = WorkspaceState {
+        scope: next_view.state.scope,
+        runs: vec![RunRecord {
+            id: id("demo", "viewer-b-run"),
+            title: Some("Viewer B only".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    cache.change_view(next_view.position.view.clone());
+    assert!(cache.get().is_none());
+    cache.checkpoint(next_view.clone()).unwrap();
+    let new_projection = snapshot(&[cache.get().unwrap().state.clone()]);
+    assert_eq!(
+        new_projection["workspaces"][0]["scope"],
+        from_full["workspaces"][0]["scope"]
+    );
+    assert_eq!(
+        new_projection["workspaces"][0]["runs"],
+        json!(next_view.state.runs)
+    );
+    for field in ["executions", "sessions", "artifacts", "work"] {
+        assert_eq!(new_projection["workspaces"][0][field], json!([]), "{field}");
+    }
+}

@@ -1,0 +1,177 @@
+{
+  "kind": "world.checkpoint/v1",
+  "data": {
+    "position": {
+      "view": {
+        "id": "opaque-view-a",
+        "scope": {
+          "id": "authorized",
+          "sources": [
+            "demo"
+          ]
+        }
+      },
+      "revision": 10
+    },
+    "coverage": {
+      "git": "unsupported",
+      "history": "complete",
+      "sessions": "redacted"
+    },
+    "capabilities": {
+      "repositoryDetail": false,
+      "executionHistory": true,
+      "actions": false
+    },
+    "state": {
+      "scope": {
+        "id": "authorized",
+        "sources": [
+          "demo"
+        ]
+      },
+      "repositories": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "repo"
+          },
+          "label": "Demo"
+        },
+        {
+          "id": {
+            "source": "demo",
+            "id": "retired-repo"
+          },
+          "label": "Retired"
+        }
+      ],
+      "factories": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "factory"
+          },
+          "label": "Build"
+        }
+      ],
+      "eligibility": [
+        {
+          "factory": {
+            "source": "demo",
+            "id": "factory"
+          },
+          "repository": {
+            "source": "demo",
+            "id": "repo"
+          }
+        }
+      ],
+      "graphs": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "graph-1"
+          },
+          "version": "1",
+          "nodes": [
+            {
+              "name": "build",
+              "kind": "worker",
+              "stage": 0
+            }
+          ],
+          "edges": [],
+          "factory": {
+            "source": "demo",
+            "id": "factory"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "run-1"
+          },
+          "state": "running",
+          "repository": {
+            "source": "demo",
+            "id": "repo"
+          },
+          "graph": {
+            "source": "demo",
+            "id": "graph-1"
+          }
+        }
+      ],
+      "executions": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "execution-1"
+          },
+          "run": {
+            "source": "demo",
+            "id": "run-1"
+          },
+          "node": "build"
+        }
+      ],
+      "sessions": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "session-1"
+          },
+          "execution": {
+            "source": "demo",
+            "id": "execution-1"
+          }
+        }
+      ],
+      "artifacts": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "artifact-1"
+          },
+          "name": "Report",
+          "run": {
+            "source": "demo",
+            "id": "run-1"
+          }
+        }
+      ],
+      "work": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "work-1"
+          },
+          "title": "Build demo",
+          "runs": [
+            {
+              "source": "demo",
+              "id": "run-1"
+            }
+          ]
+        }
+      ],
+      "repositoryRelations": [
+        {
+          "from": {
+            "source": "demo",
+            "id": "repo"
+          },
+          "to": {
+            "source": "demo",
+            "id": "retired-repo"
+          },
+          "kind": "reference"
+        }
+      ],
+      "aliases": []
+    }
+  }
+}

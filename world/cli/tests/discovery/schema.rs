@@ -527,3 +527,55 @@ fn complete_and_loading_snapshots_require_version_one() {
         assert!(zeroshot_world_core::world::WorldSnapshot::from_value(data).is_ok());
     }
 }
+
+#[test]
+fn generated_world_read_schema_accepts_typed_sequence_and_rejects_drift() {
+    use zeroshot_world_core::read::{WorldRead, example};
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../docs/world-read-v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for (_, artifact) in example::artifacts().unwrap() {
+        let value: Value = serde_json::from_str(&artifact).unwrap();
+        assert!(
+            validator.is_valid(&value),
+            "{:#?}",
+            validator.iter_errors(&value).collect::<Vec<_>>()
+        );
+        serde_json::from_value::<WorldRead>(value.clone()).unwrap();
+        let mut bad = value.clone();
+        bad["kind"] = json!("world.checkpoint/v2");
+        assert!(!validator.is_valid(&bad));
+        assert!(serde_json::from_value::<WorldRead>(bad).is_err());
+        let mut bad = value;
+        bad["data"]["position"]["revision"] = json!("history-cursor");
+        assert!(!validator.is_valid(&bad));
+    }
+    let (checkpoint, changes, _) = example::sequence();
+    let checkpoint = serde_json::to_value(WorldRead::Checkpoint(checkpoint)).unwrap();
+    let change = serde_json::to_value(WorldRead::Changes(changes[0].clone())).unwrap();
+    for field in ["eligibility", "repositoryRelations", "aliases"] {
+        let mut missing = checkpoint.clone();
+        missing["data"]["state"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(!validator.is_valid(&missing), "missing {field}");
+        assert!(serde_json::from_value::<WorldRead>(missing).is_err());
+        for invalid in [Value::Null, json!({}), json!("not-an-array")] {
+            let mut bad = checkpoint.clone();
+            bad["data"]["state"][field] = invalid.clone();
+            assert!(!validator.is_valid(&bad), "checkpoint {field}: {invalid}");
+            assert!(serde_json::from_value::<WorldRead>(bad).is_err());
+            let mut bad = change.clone();
+            bad["data"]["changes"][field] = invalid.clone();
+            assert!(!validator.is_valid(&bad), "change {field}: {invalid}");
+            assert!(serde_json::from_value::<WorldRead>(bad).is_err());
+        }
+    }
+    for invalid in [Value::Null, json!([]), json!("not-a-map")] {
+        let mut bad = change.clone();
+        bad["data"]["changes"]["extensions"] = invalid.clone();
+        assert!(!validator.is_valid(&bad), "change extensions: {invalid}");
+        assert!(serde_json::from_value::<WorldRead>(bad).is_err());
+    }
+}

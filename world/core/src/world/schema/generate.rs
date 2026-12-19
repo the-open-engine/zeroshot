@@ -233,6 +233,11 @@ pub fn artifacts() -> io::Result<BTreeMap<String, String>> {
     let mut files = typescript(&schema);
     files.extend(super::village::artifacts()?);
     files.extend(super::imports::artifacts()?);
+    files.extend(http_artifacts::<zeroshot_world_contract::WorldRead>(
+        "WorldRead",
+        "world-read-v1",
+    )?);
+    files.extend(zeroshot_world_contract::example::artifacts()?);
     let workspace: super::WorkspaceState =
         serde_json::from_str(include_str!("../../../tests/fixtures/workspace-state.json"))?;
     let mut snapshot = super::SnapshotData {

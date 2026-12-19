@@ -129,3 +129,7 @@ link assigns its activity. Sessions can supply `started`, `ended`, `live`, `stat
 (epoch milliseconds) and timestamped `observations` for live display and replay. Refreshes retain
 that activity evidence and additive identity metadata without replacing admitted endpoints.
 An explicit session end stops replay even when the source supplies no final activity observation.
+
+The [authorized read contract](docs/world-read-v1.md) defines portable versioned checkpoints,
+atomic changes and optional scoped detail reads, with generated schemas and synthetic examples.
+Hosts opt into its separate discovery extension only when they implement those routes.

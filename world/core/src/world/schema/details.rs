@@ -57,20 +57,6 @@ string_enum! { HostedRunAction {
     Resume => "resume",
 }}
 
-record! { RunDetailsNodesItem {
-   required {
-       name: String,
-       kind: String,
-       stage: i64,
-   }
-   optional {
-       model: String,
-   }
-   nullable {
-
-   }
-}}
-
 record! { RunDetailsActiveItem {
    required {
        node: String,
@@ -195,17 +181,6 @@ record! { GraphProfile {
         topology_id: String,
         factory_id: String,
         can_start: bool,
-    }
-    nullable {}
-}}
-
-record! { GraphEdge {
-    required {
-        from: String,
-        to: String,
-    }
-    optional {
-        r#loop: bool,
     }
     nullable {}
 }}
