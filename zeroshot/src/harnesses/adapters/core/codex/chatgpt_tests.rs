@@ -7,7 +7,11 @@ use crate::native_v2_candidate::test_support::TestDirectory;
 use crate::native_v2_runner::test_support::control_with_capacity;
 
 fn account(directory: &TestDirectory) -> Arc<DirectChatGpt> {
-    let home = directory.child("account");
+    let home = directory
+        .path()
+        .canonicalize()
+        .assert_value()
+        .join("account");
     ensure_private_directory(&home).assert_value();
     let executable = directory.write_executable(
         "codex",
