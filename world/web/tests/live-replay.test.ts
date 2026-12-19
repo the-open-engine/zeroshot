@@ -118,3 +118,37 @@ test('a replayed agent works in the building its transcript put it in that half 
   assert.deepEqual(workAt({ fileTrail }, from + 5000, new Set(['web'])), { folder: 'web', workPath: 'web/src' });
   assert.equal(workAt({ fileTrail }, from + 5000).folder, 'target', 'without the town it counts what it saw');
 });
+
+test('state-only start observations retain historical folder routing and explicit folders take precedence', () => {
+  const from = Math.ceil(Date.parse('2026-12-08T10:00:00Z') / FOLDER_PERIOD_MS) * FOLDER_PERIOD_MS;
+  const state = testState();
+  state.factories = [{ factory: 'repo', kind: 'repo', lanes: [],
+    folders: [{ name: 'docs', files: 1, loc: 1 }, { name: 'src', files: 1, loc: 1 }] }];
+  const fileTrail: [number, string][] = [
+    [from + 1000, 'target/debug/a.d'], [from + 2000, 'target/debug/b.d'],
+    [from + 3000, 'docs/guide/readme.md'], [from + FOLDER_PERIOD_MS + 1000, 'src/lib/main.rs'],
+  ];
+  for (const trail of [
+    { fileTrail },
+    { fileTrail, workTrail: [[from + 1000, 'docs/guide'], [from + FOLDER_PERIOD_MS + 1000, 'src/lib']] as [number, string][] },
+    {},
+  ]) {
+    state.externalAgentTimeline = [{ id: 'feed', title: 'Feed session', attachedTo: 'repo',
+      startedMs: from, live: true, state: 'working', folder: 'current', workPath: 'current/path', ...trail,
+      observations: [{ atMs: from, state: 'needs_input' }] }];
+    indexTemporalData(state);
+    for (const [at, folder, path] of [
+      [from + 5000, 'docs', 'docs/guide'],
+      [from + FOLDER_PERIOD_MS + 5000, 'src', 'src/lib'],
+    ] as const) {
+      const agent = externalAgentsAt(state, at)[0];
+      assert.equal(agent.state, 'needs_input', 'the synthesized start state is retained');
+      assert.equal(agent.folder, 'fileTrail' in trail ? folder : 'current');
+      assert.equal(agent.workPath, 'fileTrail' in trail ? path : 'current/path');
+    }
+    state.externalAgentTimeline[0].observations = [{ atMs: from, state: 'needs_input', folder: 'recorded' }];
+    assert.equal(externalAgentsAt(state, from + 5000)[0].folder, 'recorded', 'explicit observations keep their location');
+    state.externalAgentTimeline[0].observations.push({ atMs: from + 6000, state: 'stopped' });
+    assert.deepEqual(externalAgentsAt(state, from + 7000), [], 'location inference cannot reopen a stopped observation');
+  }
+});

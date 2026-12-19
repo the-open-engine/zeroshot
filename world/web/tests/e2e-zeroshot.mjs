@@ -8,7 +8,7 @@ import { join, resolve, toNamespacedPath } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Run discovery and adapter regressions before both full replay and platform smoke paths.
-execFileSync(process.execPath, ['--import', 'tsx', '--test', 'tests/run-details.test.ts'], {
+execFileSync(process.execPath, ['--import', 'tsx', '--test', 'tests/run-details.test.ts', 'tests/live-replay.test.ts'], {
   cwd: resolve(import.meta.dirname, '..'),
   stdio: 'inherit',
 });

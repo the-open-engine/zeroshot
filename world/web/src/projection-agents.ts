@@ -50,8 +50,8 @@ export function externalAgentsAt(state: AppState, epochMs: number | null) {
     // Resolve recorded appearance once per projection, before any frame draws it.
     const style = a.harnessStyleTrail?.findLast(([at]) => at <= epochMs)?.[1];
     if (style) a = { ...a, harnessStyle: style };
-    const observed = observedAt(a, epochMs);
     const known = a.attachedTo ? folders.get(a.attachedTo) : undefined;
+    const observed = observedAt(a, epochMs, known);
     const projected = observed === undefined ? inferredAt(a, epochMs, exposureMs, known) : observed && withSpans(observed, a, epochMs, exposureMs);
     return projected ? [projected] : [];
   });
@@ -107,13 +107,14 @@ function inferredAt(a: ExternalAgent, epochMs: number, exposureMs: number, known
   return { ...a, ...workAt(a, epochMs, known), recent, health: [], steering: { canSend: false, canStop: false }, state: hit.state, lastActive: new Date(hit.lastActiveMs).toISOString() };
 }
 
-function observedAt(agent: ExternalAgent, epochMs: number): ExternalAgent | null | undefined {
+function observedAt(agent: ExternalAgent, epochMs: number, known?: Set<string>): ExternalAgent | null | undefined {
   const changes = agent.observations || [];
   for (let i = changes.length - 1; i >= 0; i--) {
     const change = changes[i];
     if (change.atMs > epochMs) continue;
     if (change.state === 'stopped') return null;
-    return { ...agent, ...change, fileTrail: [],
+    const location = change.folder === undefined ? workAt(agent, epochMs, known) : {};
+    return { ...agent, ...location, ...change, fileTrail: [],
       health: change.health || [],
       steering: { ...change.steering, canSend: false, canStop: false },
       lastActive: change.lastActive || new Date(change.atMs).toISOString() };
