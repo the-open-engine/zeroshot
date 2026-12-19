@@ -3360,7 +3360,8 @@ push or when the target does not report delivery. The <a href="../observe-and-co
 refer to the observed head, which can differ from the current workspace.</p>
 <p>A <code>RunWaitTimeout</code> carries the still-active run handle, and cancelling the Python task detaches in
 the same way. The run continues in both cases.</p>
-<p><code>status.active_executions</code> entries expose optional <code>started_at</code> ledger recording times. Statuses
+<p>Each entry in <code>status.active_executions</code> can expose <code>started_at</code> and, while a provider
+retry is scheduled, <code>provider_retry_at</code>. Both use Unix milliseconds. Statuses
 yielded by <code>run.watch()</code> also expose optional <code>recorded_at</code> for the event producing that notification.
 Both use Unix milliseconds, remain <code>None</code> when unknown, and are not precise provider measurements.
 Imported history reports its import time rather than its original execution time. Use <code>cursor</code> for

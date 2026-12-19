@@ -2571,6 +2571,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#provider-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Provider recovery
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#profile-imports" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3139,6 +3150,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#provider-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Provider recovery
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#profile-imports" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3353,8 +3375,8 @@ production-verifier responsibilities, not parser claims. Omitting <code>timeoutM
 completion or cancellation. On a request verifier (<code>builtin.request.ask@1</code>), <code>timeoutMs</code> is the
 request deadline from creation: omission means 7 days, with a maximum of 30 days. Other explicit
 node deadlines accept the <code>PositiveInteger</code> wire range.
-Built-in graphs omit deadlines for every node; provider processes have no separate execution
-deadline. Custom graphs may still declare a node deadline.</p>
+Built-in graphs omit node deadlines. The <a href="#provider-recovery">provider retry budget</a> still
+bounds a stalled connection or agent. An explicit node deadline includes time spent waiting.</p>
 <p>After a step or verifier uses its crash retry attempts, a final worker error ends its path as a
 <code>fail</code> with reason <code>unhandled</code> unless a guard anywhere in the graph reads that node's <code>error</code>
 selector. The failure context names the node and error code. Error reads in a choice condition,
@@ -3453,31 +3475,71 @@ restored checkpoint prerequisites.</p>
 response stream remains <code>crash</code>/<code>declared_failure</code> and retains the harness's existing continuation
 policy and the node's crash attempts. A malformed <strong>worker response contract</strong> instead remains
 <code>malformed</code>/<code>malformed_result</code> after its allowed corrections.</p>
-<p>Claude account/session quota exhaustion uses <code>refusal</code> with the existing <code>declared_failure</code> reason
-when a native <code>rate_limit_event</code> has <code>rate_limit_info.status: rejected</code> and the native turn ends
-with an explicitly failed native result. Confirmed quota exhaustion bypasses adapter continuation
-and automatic crash attempts. Missing, wrongly typed or unrecognized result subtypes cannot
-confirm quota exhaustion; their existing failure handling stays in place. The ordinary
-failure context identifies the affected node and retains available reset information plus manual
-resume guidance. Whole-second numeric reset timestamps are displayed in UTC; other numeric hints
-and ambiguous text such as <code>5:08 PM</code> retain their values without an inferred date or timezone.
-Missing or malformed reset data does not hide a
-confirmed quota failure. Allowed events, warnings (including <code>overageStatus: rejected</code> with an
-allowed status), and rejected limits followed by a successful result do not fail a node. Ordinary
-transient throttling without that confirmed rejection keeps its existing retry behavior.</p>
-<p>Antigravity's <code>AGY_ERROR</code> status <code>RESOURCE_EXHAUSTED</code> on a failed result is confirmed quota
-exhaustion too.</p>
-<p>Codex app-server terminal <code>codexErrorInfo: usageLimitExceeded</code> confirms quota exhaustion and
-uses the same refusal and manual-resume guidance without adapter continuation or crash retries.
-Retry notifications, transient <code>rateLimitExceeded</code>, unknown kinds and message-only errors keep
-their existing semantics. Zeroshot never classifies model/tool text or error wording. Native
-reset hints stay redacted and unchanged; no date or timezone is inferred. Live account exhaustion
-has not been verified; quota coverage uses a terminal native protocol stub.</p>
-<p>Built-in graphs take their existing failure route for a confirmed quota refusal. Custom guards
-and loops retain control of recovery; there is no global abort, cooldown, waiting until reset, or
-automatic resumption. After usage becomes available,
-<a href="../../../guides/observe-and-control/#restart-or-resume-a-failed-run">resume the failed run</a> using its
-retained workspace or an available checkpoint.</p>
+<h2 id="provider-recovery">Provider recovery<a class="headerlink" href="#provider-recovery" title="Permanent link">&para;</a></h2>
+<p>Each agent waits independently in its existing execution. Other nodes can keep working.
+A retry keeps the node attempt and session. A harness may repeat the original prompt only
+when it can do so safely. A restored conversation or an unfinished tool blocks replay.
+A successful turn wins over earlier rate-limit warnings.</p>
+<p>For a recognized throttle or temporary failure, Zeroshot adds up to five retries with jitter
+around 5, 10, 20, 40 and 60 seconds, capped at 60 seconds. A trustworthy provider delay takes
+precedence and can exceed 60 seconds. A delay outside the remaining budget stops recovery.
+Native retries within a turn count toward elapsed time. Some harnesses allow one continuation
+when a native turn fails without an exact cause. Arbitrary tool output and model text never
+authorize a retry.</p>
+<p>The default time budget is five minutes. Connection lookup has its own bounded retry window.
+A stalled agent gets the same time limit since its last progress. Known running tools can
+take longer, but an explicit provider outage still starts the clock. A harness that reports only
+completed tools, such as OpenCode, cannot distinguish a long silent tool from a stalled connection.
+Use a longer <a href="../../../guides/runtime-environments/#provider-timeouts">controller timeout</a>
+for those jobs.</p>
+<table>
+<thead>
+<tr>
+<th>Harness</th>
+<th>Recovery evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Codex</td>
+<td>Terminal app-server errors identify throttling and temporary transport failures. A local or direct-target ChatGPT login can wait on a confirmed blocked Codex window and recheck the same account before continuing.</td>
+</tr>
+<tr>
+<td>Claude</td>
+<td>A failed result can confirm an API throttle, overload or a rejected subscription window. Only supported first-party windows with explicit reset seconds qualify. Spend controls and overage do not qualify.</td>
+</tr>
+<tr>
+<td>Copilot</td>
+<td>Session and correlated RPC errors identify throttles. A subscription wait requires one exhausted, non-overage chat or premium bucket with an exact reset from the same session.</td>
+</tr>
+<tr>
+<td>Pi</td>
+<td>Native retry evidence can permit a single continuation. Its error text alone cannot establish a reset.</td>
+</tr>
+<tr>
+<td>Antigravity</td>
+<td>A retryable native error can identify resource exhaustion or temporary unavailability. An unqualified exhausted quota has no safe reset.</td>
+</tr>
+<tr>
+<td>OpenCode</td>
+<td>Structured provider errors can supply a status, a normalized retry delay or a hard account limit.</td>
+</tr>
+<tr>
+<td>Hermes</td>
+<td>Native failure reasons separate retryable throttles, overload and timeouts from billing, policy and configuration errors.</td>
+</tr>
+</tbody>
+</table>
+<p>A confirmed subscription reset can extend the wait beyond the ordinary retry budget on local
+and direct Docker or Helm targets with supported credentials. The default maximum is 24 hours.
+The execution retains its workspace and slot. It can continue once at the reset. Cancellation
+interrupts the wait. Stopping the controller loses the timer. Managed targets and auxiliary
+Active Memory turns skip these long waits.</p>
+<p>A permanent rejection, an exhausted retry budget or a quota without a usable reset returns
+<code>refusal</code> through the graph's existing failure route. Crash attempts cannot multiply those
+retries. An authored guard or loop can still handle the refusal. For an unrecovered quota,
+<a href="../../../guides/observe-and-control/#restart-or-resume-a-failed-run">resume the failed run</a>
+once usage is available.</p>
 <h2 id="profile-imports">Profile imports<a class="headerlink" href="#profile-imports" title="Permanent link">&para;</a></h2>
 <p>Place a node such as <code>{"kind":"profile","name":"review","profile":"code-review"}</code> in a local
 profile or inline graph submitted with <code>zeroshot run</code>. You can also add the reference in the
@@ -3882,7 +3944,7 @@ potential contributors until actual outcomes settle the join.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-17">17 December 2026</time>
+    Last updated <time datetime="2026-12-19">19 December 2026</time>
   </span>
 
     

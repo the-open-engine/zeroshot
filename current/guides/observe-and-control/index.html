@@ -3759,12 +3759,11 @@ resolved freshly. Native conversation restoration continues an existing conversa
 including after a model change, with the existing fresh-session fallback when restoration fails.</p>
 <p><code>--restart</code> begins at the original graph entry, including after an answer, resume or rewind.
 It removes the superseded graph history and appends the new work under the same run ID.</p>
-<p>Confirmed native quota exhaustion (including Claude account/session limits and Codex
-<code>usageLimitExceeded</code>) fails promptly as <code>refusal</code>, with the affected
-node, available reset information and manual-resume guidance in <code>status</code> and terminal failure
-context. Resume after provider usage becomes available; Zeroshot does not wait or resume
-automatically. A clock hint without a date or timezone stays as supplied. Unclassified errors retain their existing crash retries; see the
-<a href="../../reference/cluster/graph/#graph-contract">native failure signals</a>.</p>
+<p>A provider can temporarily throttle an agent or exhaust a subscription. During an automatic
+wait, the node stays active. The next attempt appears as <code>providerRetryAt</code> in Unix milliseconds
+on that execution in <code>status</code>, <code>list</code> and <code>watch</code>. The run logs explain the wait. No resume command
+is needed while the node is waiting. If the run fails with a quota refusal, check the reset
+hint and resume when usage is available. See <a href="../../reference/cluster/graph/#provider-recovery">provider recovery</a>.</p>
 <p>Recovery keeps the current workspace by default, including edits made after failure. Direct
 targets keep their exact retained remote workspace. Graph selection does not restore files.</p>
 <p>To select a specific entry instead of the newest one, list the available input checkpoints:</p>

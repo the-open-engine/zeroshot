@@ -1503,6 +1503,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#provider-timeouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Provider timeouts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-only-context-repositories" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3065,6 +3076,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#provider-timeouts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Provider timeouts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-only-context-repositories" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3169,6 +3191,19 @@ in-place folder or the prepared managed workspace. On targets, setup runs in the
 workspace inputs are materialized; startup runs in the workspace after the inputs are ready. An
 empty environment is supported; workspace mode refuses <code>contextRepositories</code>. Recovery keeps the current folder or managed workspace by default. Explicit file restoration requires checkpoint support and discard consent. See
 <a href="../../concepts/execution/#file-workspaces">File workspaces</a> for placement and cleanup behavior.</p>
+<h2 id="provider-timeouts">Provider timeouts<a class="headerlink" href="#provider-timeouts" title="Permanent link">&para;</a></h2>
+<p>Set these variables on the controller process when launching or resuming locally, or on the
+direct target service for Docker and Helm. The Helm chart exposes <code>providerRetryTimeout</code> and
+<code>subscriptionWaitTimeout</code>. A graph's environment variables cannot override them.</p>
+<ul>
+<li><code>ZEROSHOT_PROVIDER_RETRY_TIMEOUT</code> defaults to <code>5m</code> for a temporary provider outage, a stalled
+  agent or a connection lookup. An invalid or zero value keeps that default.</li>
+<li><code>ZEROSHOT_SUBSCRIPTION_WAIT_TIMEOUT</code> defaults to <code>24h</code> on eligible targets. Set it to <code>0</code> to
+  disable automatic waits for a subscription reset. Invalid nonempty values also disable them.</li>
+</ul>
+<p>Use whole seconds or append <code>s</code>, <code>m</code> or <code>h</code>. The maximum is <code>720h</code>. See
+<a href="../../reference/cluster/graph/#provider-recovery">provider recovery</a> for harness coverage
+and the effects of explicit node deadlines.</p>
 <h2 id="read-only-context-repositories">Read-only context repositories<a class="headerlink" href="#read-only-context-repositories" title="Permanent link">&para;</a></h2>
 <p><code>contextRepositories</code> lists up to 16 extra repositories that agents can inspect and build against.
 Each entry has a <code>repository</code> (GitHub <code>owner/name</code> or a credential-free HTTPS/SSH Git URL) and an
@@ -3337,7 +3372,7 @@ lifetime independently of workspace placement and published outputs.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-12">12 December 2026</time>
+    Last updated <time datetime="2026-12-19">19 December 2026</time>
   </span>
 
     

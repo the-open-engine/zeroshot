@@ -2956,6 +2956,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#provider-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Provider recovery
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#native-configuration-ownership" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3064,6 +3075,17 @@
     <span class="md-ellipsis">
       
         Contribute an adapter
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#provider-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Provider recovery
       
     </span>
   </a>
@@ -3445,6 +3467,14 @@ active, run the native suite and check the core-only library from the repository
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>discover<span class="w"> </span>-s<span class="w"> </span>zeroshot/src/harnesses/adapters/contributed/hermes/tests<span class="w"> </span>-p<span class="w"> </span><span class="s1">'native_*_test.py'</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>cargo<span class="w"> </span>check<span class="w"> </span>--locked<span class="w"> </span>--package<span class="w"> </span>zeroshot<span class="w"> </span>--lib<span class="w"> </span>--no-default-features
 </code></pre></div>
+<h2 id="provider-recovery">Provider recovery<a class="headerlink" href="#provider-recovery" title="Permanent link">&para;</a></h2>
+<p>Keep native error parsing, credential eligibility, account checks and session continuation in
+the adapter. Pass a single semantic <code>RetryHint</code> to the runner only after a failed turn. Use
+<code>Unclassified</code> only when one safe continuation is supported. Leave the hint absent for ordinary
+process failures. Report native retries and tool lifecycles through <code>DriverControl</code>. The runner
+owns elapsed time, jitter, cancellation and wait reporting. A reset requires evidence from the
+active account, a blocking limit and an exact timestamp. Exercise ambiguous evidence, success
+after warnings and unsafe replay with native protocol fixtures.</p>
 <h2 id="native-configuration-ownership">Native configuration ownership<a class="headerlink" href="#native-configuration-ownership" title="Permanent link">&para;</a></h2>
 <p>All registered adapters implement <a href="../../reference/runtime-plan/#per-node-native-harness-configuration">per-node native configuration</a>.
 Keep carrier parsing shared and reserved controls adapter-local. Bind configuration at the invocation

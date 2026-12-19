@@ -3813,7 +3813,7 @@
 
 
 <h2 id="zeroshot.ActiveExecution" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">ActiveExecution</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">execution</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">node</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">map_indices</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">started_at</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span></code>
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">ActiveExecution</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">execution</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">node</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">map_indices</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">started_at</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">provider_retry_at</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span></code>
 
   <span class="doc doc-labels">
       <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
@@ -3866,6 +3866,16 @@
           <div class="doc-md-description">
             <p>Ledger recording time of NodeStarted in Unix milliseconds, or None when
 unknown. This is not a precise provider start measurement.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>provider_retry_at</code></b>
+              (<code><span title="int">int</span> | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Scheduled end of an in-place provider wait in Unix milliseconds.</p>
           </div>
         </li>
     </ul>
@@ -4581,7 +4591,7 @@ nodes. Messages pass through unchanged; this record also carries runtime failure
         </li>
         <li class="doc-section-item field-body">
             <b><code>execution</code></b>
-              (<code><a class="autorefs autorefs-internal" title="              ActiveExecution(*, execution: str, node: str, map_indices: tuple[int, ...] = (), started_at: int | None = None)
+              (<code><a class="autorefs autorefs-internal" title="              ActiveExecution(*, execution: str, node: str, map_indices: tuple[int, ...] = (), started_at: int | None = None, provider_retry_at: int | None = None)
 
   
       dataclass
@@ -5242,7 +5252,7 @@ references. Retained managed addresses belong to the original public run.</p>
         </li>
         <li class="doc-section-item field-body">
             <b><code>active_executions</code></b>
-              (<code><span title="tuple">tuple</span>[<a class="autorefs autorefs-internal" title="              ActiveExecution(*, execution: str, node: str, map_indices: tuple[int, ...] = (), started_at: int | None = None)
+              (<code><span title="tuple">tuple</span>[<a class="autorefs autorefs-internal" title="              ActiveExecution(*, execution: str, node: str, map_indices: tuple[int, ...] = (), started_at: int | None = None, provider_retry_at: int | None = None)
 
   
       dataclass
