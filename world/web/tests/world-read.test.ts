@@ -12,6 +12,47 @@ const first = fixture('change-1').data as Changes;
 const second = fixture('change-2').data as Changes;
 const after = fixture('fresh').data as Checkpoint;
 
+for (const field of ['repositories', 'factories', 'graphs', 'runs', 'executions', 'sessions', 'artifacts', 'work'] as const) {
+  test(`checkpoint entity collection ${field} requires an array`, () => {
+    const cache = new WorldViewCache(before.position.view);
+    for (const invalid of [undefined, null, {}, '', 'not-an-array']) {
+      cache.replace(before);
+      const incomplete = structuredClone(before);
+      const state = incomplete.state as unknown as Record<string, unknown>;
+      if (invalid === undefined) delete state[field];
+      else state[field] = invalid;
+      assert.throws(() => cache.replace(incomplete));
+      assert.equal(cache.checkpoint, undefined);
+      assert.throws(() => cache.apply(first), /checkpoint required/);
+    }
+    const empty = structuredClone(before);
+    empty.state[field] = [];
+    cache.replace(empty);
+    assert.deepEqual(cache.checkpoint!.state[field], []);
+  });
+
+  test(`delta edit collection ${field} requires upsert and removal arrays`, () => {
+    const cache = new WorldViewCache(before.position.view);
+    for (const operation of ['upsert', 'remove'] as const) {
+      for (const invalid of [undefined, null, {}, '', 'not-an-array']) {
+        cache.replace(before);
+        const change = structuredClone(first);
+        const edits = change.changes[field] as unknown as Record<string, unknown>;
+        if (invalid === undefined) delete edits[operation];
+        else edits[operation] = invalid;
+        assert.throws(() => cache.apply(change));
+        assert.equal(cache.checkpoint, undefined);
+        assert.throws(() => cache.apply(first), /checkpoint required/);
+      }
+    }
+    cache.replace(before);
+    const empty = structuredClone(first);
+    empty.changes[field] = { upsert: [], remove: [] };
+    cache.apply(empty);
+    assert.deepEqual(cache.checkpoint!.state[field], before.state[field]);
+  });
+}
+
 for (const field of ['eligibility', 'repositoryRelations', 'aliases'] as const) {
   test(`complete reads require ${field} arrays before retaining a checkpoint or delta`, () => {
     const cache = new WorldViewCache(before.position.view);

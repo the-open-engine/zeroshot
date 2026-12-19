@@ -43,6 +43,7 @@ function validate(checkpoint: Checkpoint) {
     if (!Array.isArray(checkpoint.state[name])) throw new Error('Invalid World relation collection');
   }
   for (const name of collections) {
+    if (!Array.isArray(checkpoint.state[name])) throw new Error('Invalid World entity collection');
     const seen = new Set<string>();
     for (const row of checkpoint.state[name]) {
       if (!row.id.source || !row.id.id || !view.scope.sources.includes(row.id.source) || seen.has(key(row.id))) throw new Error('Invalid World identity');
@@ -75,6 +76,10 @@ export class WorldViewCache {
         || change.position.revision <= change.baseRevision) throw new Error('World checkpoint required');
       checkRevision(change.baseRevision);
       checkRevision(change.position.revision);
+      for (const name of collections) {
+        const edits = change.changes[name];
+        if (!Array.isArray(edits?.upsert) || !Array.isArray(edits?.remove)) throw new Error('Invalid World edits');
+      }
       const next = structuredClone(base);
       for (const graph of change.changes.graphs.upsert) {
         const previous = next.state.graphs.find(row => key(row.id) === key(graph.id));

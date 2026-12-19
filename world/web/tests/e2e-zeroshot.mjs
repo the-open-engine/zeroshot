@@ -33,6 +33,7 @@ execFileSync(
     '--',
     'replacement_changes_reject_null_and_preserve_omission',
     'detail_pages_match_entity_keys_independently_of_additive_metadata',
+    'projection_preserves_authorized_session_activity_timestamps',
     'common::seeded_threads_are_readable_with_bundled_sqlite',
     'common::transcript_fixture_preserves_rows_and_recorded_modified_time',
     'agents::feed::tests',

@@ -117,6 +117,7 @@ pub fn project_authorized(
                 managed: row.managed,
                 started: row.started.clone(),
                 ended: row.ended.clone(),
+                last_active: row.last_active.clone(),
                 state: row.state.clone(),
                 live: row.live,
                 spans: row.spans.clone(),

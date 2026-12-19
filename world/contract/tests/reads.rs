@@ -116,6 +116,25 @@ fn pages_bind_view_revision_resource_and_run() {
 }
 
 #[test]
+fn projection_preserves_authorized_session_activity_timestamps() {
+    let (checkpoint, _, _) = example::sequence();
+    let mut state = checkpoint.state;
+    let session = &mut state.sessions[0];
+    session.started = Some("2025-01-01T12:00:00Z".into());
+    session.last_active = Some("2025-01-01T12:04:00Z".into());
+    session.ended = Some("2025-01-01T12:05:00Z".into());
+    let projected = project_authorized(&state, state.scope.clone(), |_, _| true);
+    assert_eq!(projected.sessions[0].started, state.sessions[0].started);
+    assert_eq!(
+        projected.sessions[0].last_active,
+        state.sessions[0].last_active
+    );
+    assert_eq!(projected.sessions[0].ended, state.sessions[0].ended);
+    let wire = serde_json::to_value(projected).unwrap();
+    assert_eq!(wire["sessions"][0]["lastActive"], "2025-01-01T12:04:00Z");
+}
+
+#[test]
 fn projection_removes_private_data_and_unauthorized_rows_before_serialization() {
     let (checkpoint, _, _) = example::sequence();
     let mut state = checkpoint.state;
