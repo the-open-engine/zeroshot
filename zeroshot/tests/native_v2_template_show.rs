@@ -23,6 +23,8 @@ const CASES: &[(&str, &[&str])] = &[
     ("issue-review", &["--delivery", "comment"]),
     ("pr-review", &[]),
     ("pr-review", &["--delivery", "comment"]),
+    ("code-review-focused", &[]),
+    ("code-review-focused", &["--delivery", "comment"]),
     ("code-review", &[]),
     ("code-review", &["--delivery", "comment"]),
 ];
@@ -118,7 +120,7 @@ fn terminal_defaults_to_tree_and_explicit_json_overrides_it_for_every_delivery_v
                 assert!(tree.contains("map  over state."));
                 assert!(tree.contains("deliver *"));
             }
-            "code-review" => {
+            "code-review" | "code-review-focused" => {
                 assert!(tree.contains("discover  par  wait for all"));
                 assert!(tree.contains("map  over state.units; max 8 items"));
                 assert!(tree.contains("unit_design *  verifier  2 attempts"));

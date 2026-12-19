@@ -550,6 +550,7 @@ fn template_validation_input(template: BuiltinGraphTemplate) -> serde_json::Valu
         BuiltinGraphTemplate::IssueReview
             | BuiltinGraphTemplate::PrReview
             | BuiltinGraphTemplate::CodeReview
+            | BuiltinGraphTemplate::CodeReviewFocused
     ) {
         return serde_json::json!({"task":"Validate without a source or credential"});
     }
@@ -559,7 +560,9 @@ fn template_validation_input(template: BuiltinGraphTemplate) -> serde_json::Valu
     });
     if matches!(
         template,
-        BuiltinGraphTemplate::PrReview | BuiltinGraphTemplate::CodeReview
+        BuiltinGraphTemplate::PrReview
+            | BuiltinGraphTemplate::CodeReview
+            | BuiltinGraphTemplate::CodeReviewFocused
     ) {
         input["url"] = serde_json::json!("https://ghe.example.test/team/project/pull/17");
         input["context"]["reviewScope"] = serde_json::json!({

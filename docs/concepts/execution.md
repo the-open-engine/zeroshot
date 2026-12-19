@@ -141,6 +141,7 @@ to export the complete `GraphSpec`.
 | `single-worker`   | Run one agent without a review loop                       |
 | `pr-review`       | Review a PR and post a concise comment                    |
 | `code-review`     | Review a PR in depth and post verified findings           |
+| `code-review-focused` | Review a PR for bugs, regressions and costly inefficiencies |
 | `issue-review`    | Review an issue proposal                                  |
 | `auto-research`   | Run experiments and retain results accepted by a reviewer |
 

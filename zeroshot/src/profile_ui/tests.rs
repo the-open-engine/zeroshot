@@ -622,7 +622,7 @@ async fn static_assets_and_bootstrap_are_native_and_self_contained() {
         .json()
         .await
         .assert_value();
-    assert_eq!(bootstrap["templates"].as_array().assert_value().len(), 11);
+    assert_eq!(bootstrap["templates"].as_array().assert_value().len(), 12);
     assert_eq!(bootstrap["workers"].as_array().assert_value().len(), 8);
     assert!(
         bootstrap["workers"]

@@ -13,9 +13,11 @@ pub(super) fn for_template(
     workspace_checkpoint_opt_out: bool,
 ) -> Result<RuntimePlan, WorkspaceError> {
     let mut runtime = match template {
-        BuiltinGraphTemplate::CodeReview => serde_json::from_str(include_str!(
-            "../../../docs/assets/code-review/runtime.json"
-        )),
+        BuiltinGraphTemplate::CodeReview | BuiltinGraphTemplate::CodeReviewFocused => {
+            serde_json::from_str(include_str!(
+                "../../../docs/assets/code-review/runtime.json"
+            ))
+        }
         BuiltinGraphTemplate::PrReview => {
             serde_json::from_str(include_str!("../../../docs/assets/pr-review/runtime.json"))
         }
@@ -74,6 +76,9 @@ pub(super) fn description(template: BuiltinGraphTemplate) -> &'static str {
         }
         BuiltinGraphTemplate::IssueReview => "Find gaps and clarify what an issue needs.",
         BuiltinGraphTemplate::PrReview => "Reproduce changed behavior and check a pull request.",
+        BuiltinGraphTemplate::CodeReviewFocused => {
+            "Find bugs, regressions and severe inefficiencies in a pull request."
+        }
         BuiltinGraphTemplate::CodeReview => {
             "Get a detailed code review from independent specialists."
         }

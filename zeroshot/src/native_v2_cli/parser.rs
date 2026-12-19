@@ -675,11 +675,14 @@ enum TemplateName {
 
     /// Review a PR with parallel specialist reviewers, verify their findings, and post one report.
     CodeReview,
+
+    /// Review a PR for concrete bugs, regressions and severe inefficiencies and post one report.
+    CodeReviewFocused,
 }
 
 #[derive(Debug, Args)]
 struct DeliveryArgs {
-    /// Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none.
+    /// Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none.
     #[arg(long, value_name = "MODE", conflicts_with_all = ["push", "pr", "ship"])]
     delivery: Option<String>,
 

@@ -841,7 +841,9 @@ async fn all_supported_builtin_graphs_keep_success_independent_of_receipt_projec
                 crate::native_v2_candidate::test_support::codex_runtime(run_size("medium"), nodes);
             let is_pr = matches!(
                 template,
-                BuiltinGraphTemplate::PrReview | BuiltinGraphTemplate::CodeReview
+                BuiltinGraphTemplate::PrReview
+                    | BuiltinGraphTemplate::CodeReview
+                    | BuiltinGraphTemplate::CodeReviewFocused
             );
             let url = if is_pr {
                 "https://github.com/acme/project/pull/42"
@@ -853,6 +855,7 @@ async fn all_supported_builtin_graphs_keep_success_independent_of_receipt_projec
                 BuiltinGraphTemplate::IssueReview
                     | BuiltinGraphTemplate::PrReview
                     | BuiltinGraphTemplate::CodeReview
+                    | BuiltinGraphTemplate::CodeReviewFocused
             ) {
                 let scope = if is_pr {
                     json!({"baseRepository":"acme/project","baseBranch":"main","baseRevision":"b".repeat(40),"headRepository":"acme/project","headBranch":"fix","headRevision":"a".repeat(40)})
@@ -955,7 +958,7 @@ async fn all_supported_builtin_graphs_keep_success_independent_of_receipt_projec
             checked_pairs += 1;
         }
     }
-    assert_eq!(checked_pairs, 11);
+    assert_eq!(checked_pairs, 12);
 }
 
 #[tokio::test]
