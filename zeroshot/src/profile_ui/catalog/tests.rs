@@ -57,7 +57,7 @@ fn delivery_choices_use_native_contracts_and_preserve_legacy_identities() {
 #[tokio::test]
 async fn template_variants_keep_exact_factory_graphs_and_admit_with_factory_bindings() {
     let templates = templates(false).assert_value();
-    assert_eq!(templates.len(), 11);
+    assert_eq!(templates.len(), 12);
     for template in templates {
         let kind =
             BuiltinGraphTemplate::parse(template["name"].as_str().assert_value()).assert_value();
@@ -106,6 +106,7 @@ fn first_template_choices_use_their_default_delivery_bindings() {
         (BuiltinGraphTemplate::IssueReview, "comment_delivery"),
         (BuiltinGraphTemplate::PrReview, "comment_delivery"),
         (BuiltinGraphTemplate::CodeReview, "comment_delivery"),
+        (BuiltinGraphTemplate::CodeReviewFocused, "comment_delivery"),
         (BuiltinGraphTemplate::SoftwareChange, "git_delivery"),
     ] {
         let choice = choices
@@ -245,7 +246,11 @@ async fn checkpoint_opt_out_catalog_preserves_and_materializes_code_review_polic
                 serde_json::from_value(template["runtime"].clone()).assert_value();
             assert_eq!(
                 runtime.workspace_checkpoints,
-                !(enabled && template["name"] == "code-review")
+                !(enabled
+                    && matches!(
+                        template["name"].as_str(),
+                        Some("code-review" | "code-review-focused")
+                    ))
             );
             let setup = super::super::profile_setup(json!({"runtime":runtime})).assert_value();
             let materialized: RuntimePlan =

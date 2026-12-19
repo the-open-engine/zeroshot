@@ -63,6 +63,7 @@ Run them as they are, or export one as the start of your own.
 | `pr-review`       | Reviews a pull request.                                                                                                   |
 | `issue-review`    | Reviews an issue proposal and posts the report as a comment by default.                                                   |
 | `code-review`     | Reviews a pull request in depth.                                                                                          |
+| `code-review-focused` | Reports concrete bugs, regressions and severe inefficiencies in a pull request. |
 | `auto-research`   | Runs ten rounds of experiments by default. A new result replaces the current one only when the progress judge accepts it. |
 
 ## Where it runs

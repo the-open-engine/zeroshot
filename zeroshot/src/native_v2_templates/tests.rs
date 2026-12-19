@@ -78,6 +78,7 @@ fn catalog_and_template_inputs_are_closed() {
             BuiltinGraphTemplate::IssueReview,
             BuiltinGraphTemplate::PrReview,
             BuiltinGraphTemplate::CodeReview,
+            BuiltinGraphTemplate::CodeReviewFocused,
         ]
     );
     assert_eq!(
