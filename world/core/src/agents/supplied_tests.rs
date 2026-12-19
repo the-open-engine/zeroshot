@@ -180,6 +180,54 @@ fn agent_scoped_run_links_distinguish_run_feed_origins_without_checkouts() {
 }
 
 #[test]
+fn agent_original_run_aliases_require_an_unambiguous_repository_owner() {
+    let mut data = data();
+    data["expeditionTimeline"] = json!([
+        {"run":"opaque-one","origin":{"source":"one","id":"shared"},"attachedTo":"remote","repoId":"verified-repo"},
+        {"run":"opaque-two","origin":{"source":"two","id":"shared"},"attachedTo":"other","repoId":"other"},
+        {"run":"opaque-unique","origin":{"source":"two","id":"unique"},"attachedTo":"other","repoId":"other"},
+        {"run":"opaque-mismatch","origin":{"source":"one","id":"mismatch"},"attachedTo":"remote","repoId":"other"}
+    ]);
+    for _ in 0..2 {
+        for (link, expected) in [
+            (json!({"attachedTo":"unique"}), Some("other")),
+            (json!({"attachedTo":"opaque-one"}), Some("verified-repo")),
+            (json!({"attachedTo":"shared"}), None),
+            (
+                json!({"attachedTo":"shared","repoId":"verified-repo"}),
+                Some("verified-repo"),
+            ),
+            (
+                json!({"attachedTo":"shared","repoId":"other"}),
+                Some("other"),
+            ),
+            (
+                json!({"attachedTo":"unique","repoId":"verified-repo"}),
+                None,
+            ),
+            (json!({"attachedTo":"mismatch"}), None),
+            (
+                json!({"run":{"source":"one","id":"shared"}}),
+                Some("verified-repo"),
+            ),
+            (
+                json!({"run":{"source":"missing","id":"shared"},"attachedTo":"unique"}),
+                None,
+            ),
+        ] {
+            let row = serde_json::from_value(link.clone()).unwrap();
+            assert_eq!(
+                resolve(&row, &data, &[]).and_then(|e| e["repoId"].as_str().map(str::to_owned)),
+                expected.map(str::to_owned),
+                "{link}"
+            );
+        }
+        data["factories"].as_array_mut().unwrap().reverse();
+        data["expeditionTimeline"].as_array_mut().unwrap().reverse();
+    }
+}
+
+#[test]
 fn agent_span_only_history_has_replay_bounds_and_live_evidence_reopens_the_session() {
     let feed = provider(
         "one",

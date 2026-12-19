@@ -157,7 +157,7 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
             assert.equal(targets.canBrowse, false);
           }
           verifySettlements(snapshot.factories);
-          if (process.platform === 'win32') {
+          if (process.platform === 'win32' && snapshot.factories[0].checkoutRoot) {
             const id = encodeURIComponent(snapshot.factories[0].repoId);
             const imports = await (await fetch(url + '/api/imports?repoId=' + id)).json();
             assert.match(imports.unavailable, /folders/i);
@@ -283,6 +283,49 @@ async function verify() {
   await launch(first, [], ['alpha'], 1, { ZEROSHOT_WORLD_AGENT_FEED: ambientAgentFeed });
   await launch(first, ['--include-agents', '--agent-feed', agentFeed], ['alpha'], 2);
   await launch(first, [], ['alpha']);
+  const runFeed = join(root, 'remote-runs.json');
+  const runAgentFeed = join(root, 'run-agents.json');
+  writeFileSync(
+    runFeed,
+    JSON.stringify({
+      version: 1,
+      factories: [
+        {
+          name: 'remote',
+          repoId: 'remote-repo',
+          runTimeline: [{ id: 'remote-run', title: 'Remote run', state: 'running' }],
+        },
+      ],
+      runs: [
+        {
+          runId: 'remote-run',
+          attachedTo: 'remote',
+          repoId: 'remote-repo',
+          title: 'Remote run',
+          status: { phase: 'running' },
+        },
+      ],
+    })
+  );
+  const session = { id: 'agent', title: 'Remote session', attachedTo: 'remote-run' };
+  writeFileSync(
+    runAgentFeed,
+    JSON.stringify({ version: 1, agents: [session], timeline: [session] })
+  );
+  const remote = await launch(
+    workspace,
+    ['--factory-feed', runFeed, '--agent-feed', runAgentFeed],
+    ['remote'],
+    1
+  );
+  assert.equal(remote.expeditionTimeline[0].origin.id, 'remote-run');
+  assert.notEqual(remote.expeditionTimeline[0].run, 'remote-run');
+  for (const field of ['externalAgents', 'externalAgentTimeline']) {
+    assert.equal(remote[field].length, 1);
+    assert.equal(remote[field][0].attachedTo, 'remote');
+    assert.equal(remote[field][0].repoId, 'remote-repo');
+    assert.equal(remote[field][0].checkoutRoot, null);
+  }
   if (process.argv[3] === '--smoke') {
     await launch(join(first, 'src'), [], ['alpha']);
     return;

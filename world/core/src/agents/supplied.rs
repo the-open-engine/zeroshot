@@ -430,7 +430,7 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
         let direct = entries.iter().filter(|e| e["factory"] == *alias).cloned();
         let run = items(&data["expeditionTimeline"])
             .iter()
-            .filter(|r| r["run"] == *alias)
+            .filter(|r| r["run"] == *alias || r["origin"]["id"] == *alias)
             .flat_map(|r| {
                 entries.iter().filter(move |e| {
                     e["factory"] == r["attachedTo"]

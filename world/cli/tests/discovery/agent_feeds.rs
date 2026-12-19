@@ -108,6 +108,46 @@ fn agent_feed_errors_are_isolated_and_remote_paths_are_never_probed() {
 }
 
 #[test]
+fn agent_original_run_aliases_attach_live_and_historical_sessions_without_a_checkout() {
+    let f = Fixture::new();
+    let factory = feed(
+        &f,
+        "factory",
+        json!({"version":1,"factories":[{"name":"remote","repoId":"remote-repo",
+            "runTimeline":[{"id":"remote-run","title":"Remote run","state":"running"}]}],
+            "runs":[{"runId":"remote-run","attachedTo":"remote","repoId":"remote-repo",
+                "title":"Remote run","status":{"phase":"running"}}]}),
+    );
+    let session = json!({"id":"agent","title":"Remote session","attachedTo":"remote-run"});
+    let agents = feed(
+        &f,
+        "agents",
+        json!({"version":1,"agents":[session],"timeline":[session]}),
+    );
+    let result = command(
+        &f,
+        &[
+            "--json",
+            "--factory-feed",
+            factory.to_str().unwrap(),
+            "--agent-feed",
+            agents.to_str().unwrap(),
+        ],
+    );
+    assert!(result.ok(), "{}", result.text());
+    let data: Value = serde_json::from_str(&result.out).unwrap();
+    schema::validate(&data);
+    assert_eq!(data["expeditionTimeline"][0]["origin"]["id"], "remote-run");
+    assert_ne!(data["expeditionTimeline"][0]["run"], "remote-run");
+    for field in ["externalAgents", "externalAgentTimeline"] {
+        assert_eq!(data[field].as_array().unwrap().len(), 1);
+        assert_eq!(data[field][0]["attachedTo"], "remote");
+        assert_eq!(data[field][0]["repoId"], "remote-repo");
+        assert!(data[field][0]["checkoutRoot"].is_null());
+    }
+}
+
+#[test]
 fn public_export_rejects_explicit_agent_feeds_and_skips_environment_adapters_and_local_transcripts()
 {
     let mut f = Fixture::new();
