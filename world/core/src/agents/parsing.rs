@@ -15,7 +15,8 @@ pub(super) use edits::copy_edit_fields;
 #[allow(clippy::expect_used)] // Literal pattern: compiling it cannot fail at runtime.
 static PATHS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"(?P<abs>(?:~/|/(?:Users|home|private|Volumes|opt|srv|tmp|workspace|workspaces|var))[^\s"'\x60<>|;),}\]\\]+)"#,
+        r#"(?P<win>(?:\\\\\?\\)?[A-Za-z]:[/\\][^\s"'\x60<>|;),}\]]+)"#,
+        r#"|(?P<abs>(?:~/|/(?:Users|home|private|Volumes|opt|srv|tmp|workspace|workspaces|var))[^\s"'\x60<>|;),}\]\\]+)"#,
         r#"|(?:^|[\s"'=(\[:,])(?P<rel>(?:\./)?[A-Za-z0-9_@][A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+\.[A-Za-z0-9]+)"#,
     ))
     .expect("literal regex")
@@ -157,7 +158,7 @@ pub(crate) fn named_files(args: &Value) -> Vec<String> {
     let s = path_arg_text(args);
     PATHS
         .captures_iter(&s)
-        .filter_map(|c| match c.name("abs") {
+        .filter_map(|c| match c.name("abs").or_else(|| c.name("win")) {
             Some(m) => is_path_prefix_boundary(&s[..m.start()]).then_some(m),
             None => c.name("rel"),
         })

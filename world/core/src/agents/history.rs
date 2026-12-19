@@ -21,7 +21,7 @@ use std::time::UNIX_EPOCH;
 pub(super) const TIMELINE_SESSIONS: usize = 1200;
 
 /// What the parsers keep from a transcript. A cached parse from an older version is read again.
-const PARSED: u32 = 4;
+const PARSED: u32 = 5;
 
 pub(super) struct SessionCache {
     path: PathBuf,

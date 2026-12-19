@@ -28,6 +28,7 @@ execFileSync(
     'common::seeded_threads_are_readable_with_bundled_sqlite',
     'agents::feed::tests',
     'agents::supplied::tests',
+    'agents::routing::tests::parsing_windows_tool_paths_retains_drive_and_verbatim_paths',
     'external_agents_tests',
     'feeds::run_feed::tests',
     'feeds::run_details::tests',

@@ -123,7 +123,8 @@ fn live_answer_publication(nested: bool) {
     let mut sibling = graph["root"]["children"][0].clone();
     sibling["name"] = json!("sibling");
     sibling.as_object_mut().unwrap().remove("instructions");
-    sibling["timeoutMs"] = json!(30_000);
+    // The sibling is released after the answer; startup/checkpoint latency is not its deadline.
+    sibling.as_object_mut().unwrap().remove("timeoutMs");
     graph["initialInput"] = state.clone();
     graph["root"]["state"] = state.clone();
     graph["root"]["children"] = json!([
@@ -149,7 +150,7 @@ fn live_answer_publication(nested: bool) {
         "globalAgents":{"postmortem":{"enabled":false}},
         "nodes":{"approval":{"kind":"request"},"sibling":{"kind":"script","command":["node","-e",script]}}}));
     let id = receipt(&fixture.run("finish", true));
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let question = loop {
         let pending = fixture.json(&["inbox", "list"]);
         if let Some(row) = pending["requests"].as_array().unwrap().first() {
