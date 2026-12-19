@@ -1,10 +1,12 @@
 """Offline contracts for Hermes framing, usage completeness, and startup custody."""
+from contextlib import closing
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -186,22 +188,81 @@ class FailureDiagnosticTests(unittest.TestCase):
 
 
 class SessionStoreTests(unittest.TestCase):
-    def test_legacy_checkpoint_keeps_the_database_and_its_sidecars_together(self):
-        with tempfile.TemporaryDirectory() as private:
-            root = Path(private)
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.legacy = self.root / "hermes.sqlite"
+        self.current = self.root / "state.db"
+        store = ModuleType("persistence_assembly")
+        store.profile_scope = lambda home: home
+        store.open_persistence = self.open_persistence
+        self.opens = []
+        modules = patch.dict(sys.modules, {"persistence_assembly": store})
+        modules.start()
+        self.addCleanup(modules.stop)
+
+    def open_persistence(self, scope, eager):
+        self.opens.append((scope, eager))
+        with closing(sqlite3.connect(scope / "state.db")) as db:
+            return db.execute("SELECT text FROM messages").fetchall()
+
+    def test_interrupted_legacy_restore_recovers_wal_only_messages_on_retry(self):
+        with closing(sqlite3.connect(self.root / "source")) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+            db.execute("CREATE TABLE messages (text TEXT)")
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            db.execute("INSERT INTO messages VALUES ('remember me')")
+            db.commit()
             for suffix in ("", "-wal", "-shm"):
-                (root / ("hermes.sqlite" + suffix)).write_bytes(b"proof" + suffix.encode())
-            store = ModuleType("persistence_assembly")
-            store.profile_scope = lambda home: home
-            store.open_persistence = lambda scope, eager: (scope, eager)
-            with patch.dict(sys.modules, {"persistence_assembly": store}):
-                self.assertEqual(runtime.open_store(root / "state.db"), (root, True))
-                for suffix in ("", "-wal", "-shm"):
-                    self.assertEqual((root / ("state.db" + suffix)).read_bytes(), b"proof" + suffix.encode())
-                (root / "hermes.sqlite").write_bytes(b"other")
+                shutil.copyfile(self.root / ("source" + suffix), self.root / ("hermes.sqlite" + suffix))
+
+        with patch.object(Path, "rename", side_effect=OSError("interrupted")):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                runtime.open_store(self.current)
+        self.assertEqual(self.opens, [])
+        self.assertTrue(self.legacy.exists())
+        self.assertFalse(self.current.exists())
+
+        rename = Path.rename
+
+        def interrupt_after_rename(source, target):
+            rename(source, target)
+            raise OSError("interrupted after rename")
+
+        with patch.object(Path, "rename", interrupt_after_rename):
+            with self.assertRaisesRegex(OSError, "interrupted after rename"):
+                runtime.open_store(self.current)
+        self.assertEqual(self.opens, [])
+        self.assertTrue(self.current.exists())
+        for _ in range(2):
+            self.assertEqual(runtime.open_store(self.current), [("remember me",)])
+        self.assertEqual(self.opens, [(self.root, True)] * 2)
+        self.assertFalse(list(self.root.glob("hermes.sqlite*")))
+
+    def test_mixed_or_orphaned_files_never_open_the_new_database(self):
+        self.current.write_bytes(b"current")
+        for suffix in ("", "-wal", "-shm"):
+            with self.subTest(suffix=suffix):
+                old = self.root / ("hermes.sqlite" + suffix)
+                old.write_bytes(b"legacy")
                 with self.assertRaises(runtime.BridgeError):
-                    runtime.open_store(root / "state.db")
-                self.assertEqual((root / "state.db").read_bytes(), b"proof")
+                    runtime.open_store(self.current)
+                self.assertEqual(old.read_bytes(), b"legacy")
+                old.unlink()
+        self.assertEqual(self.current.read_bytes(), b"current")
+        self.assertEqual(self.opens, [])
+
+    def test_busy_legacy_database_is_never_published(self):
+        with closing(sqlite3.connect(self.legacy)) as writer:
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("CREATE TABLE messages (text TEXT)")
+            writer.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(runtime.BridgeError):
+                runtime.open_store(self.current)
+            self.assertTrue(self.legacy.exists())
+            self.assertFalse(self.current.exists())
+            self.assertEqual(self.opens, [])
 
 
 class CleanupDiagnosticTests(unittest.TestCase):

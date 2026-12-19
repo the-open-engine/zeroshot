@@ -311,21 +311,32 @@ def merge_options(config, options):
             config[key] = value
 
 
+def migrate_store(path):
+    from contextlib import closing
+    import sqlite3
+
+    legacy = path.with_name("hermes.sqlite")
+    sidecars = [legacy.with_name(legacy.name + suffix) for suffix in ("-wal", "-shm")]
+    if not legacy.exists():
+        if any(file.exists() for file in sidecars):
+            raise BridgeError("Hermes private session contains orphaned legacy database files.")
+        return
+    if any(path.with_name(path.name + suffix).exists() for suffix in ("", "-wal", "-shm")):
+        raise BridgeError("Hermes private session contains conflicting databases.")
+
+    # Let SQLite recover committed WAL frames under their original name. Until the
+    # single rename succeeds, the complete database can be reopened at the old path.
+    with closing(sqlite3.connect(legacy, timeout=0)) as db:
+        busy, _, _ = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    if busy or any(file.exists() for file in sidecars):
+        raise BridgeError("Hermes private session could not checkpoint the legacy database.")
+    legacy.rename(path)
+
+
 def open_store(path):
     from persistence_assembly import open_persistence, profile_scope
-    # Older checkpoints stored this node's SQLite database under hermes.sqlite.
-    # Hermes now opens only state.db within the explicitly selected profile.
-    home = path.parent
-    legacy = home / "hermes.sqlite"
-    if legacy.exists():
-        names = ("", "-wal", "-shm")
-        if any((home / ("state.db" + suffix)).exists() for suffix in names):
-            raise BridgeError("Hermes private session contains conflicting databases.")
-        for suffix in names:
-            source = home / ("hermes.sqlite" + suffix)
-            if source.exists():
-                source.rename(home / ("state.db" + suffix))
-    return open_persistence(profile_scope(home=home), eager=True)
+    migrate_store(path)
+    return open_persistence(profile_scope(home=path.parent), eager=True)
 
 
 class Runtime:

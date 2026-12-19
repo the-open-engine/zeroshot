@@ -141,8 +141,9 @@ unreported child usage makes totals incomplete.
 Hermes 1.0.7 provides GitHub authentication through its `github-copilot` plugin. For
 `hermes/github`, run `hermes plugins install github-copilot` and enable the plugin in-process
 in the selected Hermes profile. Other connections do not require it. When restoring an older
-checkpoint, Zeroshot moves the private `hermes.sqlite` database and its sidecars to the
-`state.db` names expected by Hermes. The user's profile database stays separate.
+checkpoint, Zeroshot uses SQLite to commit the private write-ahead log to `hermes.sqlite`
+before renaming that database to `state.db`. Conflicting databases or leftover legacy
+sidecars stop the restore. The user's profile database stays separate.
 
 Antigravity's `google` lane runs `agy` as its user set it up when no connection is declared: the
 saved Google sign-in, or the user's own Gemini API key setting. A declared `GEMINI_API_KEY` selects
