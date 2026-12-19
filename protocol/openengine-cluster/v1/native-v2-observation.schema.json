@@ -25,6 +25,15 @@
           "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
           "type": "string"
         },
+        "providerRetryAt": {
+          "description": "Scheduled end of an in-place provider wait in Unix milliseconds. Omitted outside a wait.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "startedAt": {
           "description": "Ledger recording time of this execution's `NodeStarted`, in Unix milliseconds.\nOmitted when unknown; not a precise provider start measurement.",
           "maximum": 9007199254740991,
@@ -834,6 +843,10 @@
           "description": "Request the latest confirmed delivery status on this result or watch subscription.",
           "type": "boolean"
         },
+        "includeProviderRetries": {
+          "description": "Include a scheduled retry time on waiting executions for this request or watch.",
+          "type": "boolean"
+        },
         "jsonrpc": {
           "type": "string"
         },
@@ -860,6 +873,10 @@
         },
         "includeDeliveryStatus": {
           "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
+        },
+        "includeProviderRetries": {
+          "description": "Include a scheduled retry time on waiting executions for this request or watch.",
           "type": "boolean"
         },
         "jsonrpc": {
@@ -1026,6 +1043,10 @@
         },
         "includeDeliveryStatus": {
           "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
+        },
+        "includeProviderRetries": {
+          "description": "Include a scheduled retry time on waiting executions for this request or watch.",
           "type": "boolean"
         },
         "jsonrpc": {

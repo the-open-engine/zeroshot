@@ -74,6 +74,7 @@ impl Case {
         let node = NodeSnapshot {
             started_recorded_at: None,
             delivery_state: None,
+            provider_retry_at: None,
             delivery_progress: None,
             reference: ExecutionRef {
                 origin_run_id: None,

@@ -12,7 +12,7 @@ use openengine_cluster_protocol::{
 };
 use serde_json::{json, Value};
 
-use crate::connection::DecodedRequest;
+use crate::connection::{DecodedRequest, ObservationOptions};
 use crate::method_registry::{method_descriptor, MethodDescriptor, MethodKind};
 use crate::{
     serialize_backend_error, serialize_error, serialize_success, BackendError, ClusterBackend,
@@ -62,7 +62,7 @@ where
             id,
             method: method.to_owned(),
             params,
-            include_delivery_status: false,
+            observations: Default::default(),
         })
         .await
     }
@@ -95,9 +95,9 @@ where
                 dispatch_observation(
                     request,
                     |params| self.run_list(params),
-                    |list| {
+                    |list, options| {
                         for run in &mut list.runs {
-                            run.delivery_status = None;
+                            options.apply(&mut run.status, &mut run.delivery_status);
                         }
                     },
                 )
@@ -107,7 +107,7 @@ where
                 dispatch_observation(
                     request,
                     |params| self.run_status(params),
-                    |run| run.delivery_status = None,
+                    |run, options| options.apply(&mut run.status, &mut run.delivery_status),
                 )
                 .await
             }
@@ -115,7 +115,7 @@ where
                 dispatch_observation(
                     request,
                     |params| self.run_force(params),
-                    |run| run.delivery_status = None,
+                    |run, options| options.apply(&mut run.status, &mut run.delivery_status),
                 )
                 .await
             }
@@ -123,7 +123,7 @@ where
                 dispatch_observation(
                     request,
                     |params| self.run_suspend(params),
-                    |run| run.delivery_status = None,
+                    |run, options| options.apply(&mut run.status, &mut run.delivery_status),
                 )
                 .await
             }
@@ -520,12 +520,12 @@ where
     }
 }
 
-// Only these methods return a delivery observation. Apply the opt-in to a typed
+// Apply request-scoped observation flags to a typed
 // result so nested user output and the backend's stored state are never altered.
 async fn dispatch_observation<P, T, F>(
     request: DecodedRequest,
     call: impl FnOnce(P) -> F,
-    omit_delivery: impl FnOnce(&mut T),
+    project: impl FnOnce(&mut T, ObservationOptions),
 ) -> String
 where
     P: serde::de::DeserializeOwned,
@@ -537,9 +537,7 @@ where
     };
     match call(params).await {
         Ok(mut result) => {
-            if !request.include_delivery_status {
-                omit_delivery(&mut result);
-            }
+            project(&mut result, request.observations);
             serialize_success(request.id, result)
         }
         Err(error) => serialize_backend_error(request.id, error),

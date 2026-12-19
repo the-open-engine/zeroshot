@@ -393,7 +393,7 @@ pub(super) async fn bridge_durable_events(
                 DurableNodeEvent::Output { output, timestamp } => RunEvent::SafeLog {
                     execution: Some(execution),
                     timestamp,
-                    stream: safe_log_stream(output.stream),
+                    stream: output.stream.into(),
                     line: SafeLogLine::new(output.text)?,
                     diagnostic: output.diagnostic,
                 },
@@ -446,11 +446,14 @@ pub(super) async fn bridge_durable_events(
     Ok(())
 }
 
-pub(super) const fn safe_log_stream(stream: LiveOutputStream) -> SafeLogStream {
-    match stream {
-        LiveOutputStream::Output => SafeLogStream::Output,
-        LiveOutputStream::Error => SafeLogStream::Error,
-        LiveOutputStream::System => SafeLogStream::System,
+impl From<LiveOutputStream> for SafeLogStream {
+    fn from(stream: LiveOutputStream) -> Self {
+        match stream {
+            LiveOutputStream::Output => SafeLogStream::Output,
+            LiveOutputStream::Error => SafeLogStream::Error,
+            LiveOutputStream::System => SafeLogStream::System,
+            LiveOutputStream::ProviderRetry(at) => SafeLogStream::ProviderRetry(at),
+        }
     }
 }
 

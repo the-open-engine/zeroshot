@@ -339,6 +339,8 @@ pub struct PrimaryGraphCompletion {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NodeSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_retry_at: Option<UnixTimestampMillis>,
     /// Recording time of the event at `started_at`, independent of its ordering cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_recorded_at: Option<UnixTimestampMillis>,
@@ -485,6 +487,7 @@ pub enum RunEvent {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SafeLogStream {
+    ProviderRetry(Option<openengine_cluster_protocol::UnixTimestampMillis>),
     Output,
     Error,
     System,

@@ -96,6 +96,8 @@ pub struct NodeRunRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LiveOutputStream {
+    /// Trusted recovery state. None clears the wait for this execution.
+    ProviderRetry(Option<openengine_cluster_protocol::UnixTimestampMillis>),
     Output,
     Error,
     System,

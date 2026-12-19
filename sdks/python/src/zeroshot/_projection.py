@@ -82,6 +82,7 @@ def _status(value: object, *, watch: bool = False) -> RunStatus:
             node=_string(item, "node", "active execution"),
             map_indices=_map_indices(item),
             started_at=_optional_timestamp(item, "startedAt", "active execution"),
+            provider_retry_at=_optional_timestamp(item, "providerRetryAt", "active execution"),
         )
         for item in _mapping_list(
             native_status.get("activeExecutions", []),

@@ -152,6 +152,9 @@ pub struct RunMetadata {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ActiveExecution {
+    /// Scheduled end of an in-place provider wait in Unix milliseconds. Omitted outside a wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_retry_at: Option<UnixTimestampMillis>,
     /// Ledger recording time of this execution's `NodeStarted`, in Unix milliseconds.
     /// Omitted when unknown; not a precise provider start measurement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,6 +215,23 @@ pub enum RunStatus {
         #[serde(default)]
         metadata: RunMetadata,
     },
+}
+
+impl RunStatus {
+    /// Preserve the response shape for strict readers that did not request retry times.
+    pub fn omit_provider_retries(&mut self) {
+        if let Self::Running {
+            active_executions, ..
+        }
+        | Self::Stopping {
+            active_executions, ..
+        } = self
+        {
+            for execution in active_executions {
+                execution.provider_retry_at = None;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]

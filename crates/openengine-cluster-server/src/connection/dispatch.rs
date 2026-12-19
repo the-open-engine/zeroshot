@@ -118,7 +118,7 @@ async fn dispatch_subscription<B>(
     let DecodedRequest {
         id,
         params,
-        include_delivery_status,
+        observations,
         ..
     } = request;
     match kind {
@@ -134,12 +134,7 @@ async fn dispatch_subscription<B>(
         }
         SubscriptionKind::RunWatch => {
             spawn_subscription_task(ctx, id, params, move |dispatcher, id, params, state| {
-                native_v2::run_run_watch_subscription(
-                    dispatcher,
-                    (id, params),
-                    state,
-                    include_delivery_status,
-                )
+                native_v2::run_run_watch_subscription(dispatcher, (id, params), state, observations)
             })
             .await;
         }

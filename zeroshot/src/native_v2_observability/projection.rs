@@ -29,6 +29,7 @@ pub(super) fn status_from_snapshot(
             .active_executions()
             .map(|node| {
                 Ok(ActiveExecution {
+                    provider_retry_at: node.provider_retry_at,
                     started_at: node.started_recorded_at,
                     execution: opaque_execution(&node.reference)?,
                     node: node.reference.node.clone(),
@@ -102,6 +103,9 @@ pub(super) fn run_metadata(snapshot: &RunSnapshot) -> RunMetadata {
 }
 
 pub(super) fn changes_public_status(event: &RunEvent) -> bool {
+    if let RunEvent::SafeLog { stream, .. } = event {
+        return matches!(stream, SafeLogStream::ProviderRetry(_));
+    }
     !matches!(
         event,
         RunEvent::FinalArtifactsPublished { .. }
@@ -109,7 +113,6 @@ pub(super) fn changes_public_status(event: &RunEvent) -> bool {
             | RunEvent::RequestPrepared { .. }
             | RunEvent::Vector { .. }
             | RunEvent::DeliveryState { .. }
-            | RunEvent::SafeLog { .. }
             | RunEvent::TokenUsageObserved { .. }
             | RunEvent::RunTokenUsageObserved { .. }
     )
@@ -161,7 +164,7 @@ fn log_record(stream: SafeLogStream, line: &str) -> Result<LogRecord, NativeV2Ob
     let level = match stream {
         SafeLogStream::Output => LogLevel::Info,
         SafeLogStream::Error => LogLevel::Error,
-        SafeLogStream::System => LogLevel::Debug,
+        SafeLogStream::System | SafeLogStream::ProviderRetry(_) => LogLevel::Debug,
     };
     Ok(LogRecord {
         level,

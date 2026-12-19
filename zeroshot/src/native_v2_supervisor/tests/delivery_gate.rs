@@ -243,6 +243,7 @@ fn snapshot(
             NodeSnapshot {
                 started_recorded_at: None,
                 delivery_state: None,
+                provider_retry_at: None,
                 delivery_progress: None,
                 failure_diagnostic: false,
                 reference: reference.clone(),
