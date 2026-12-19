@@ -27,7 +27,12 @@ for line in sys.stdin:
         emit({'id': request['id'], 'result': {'requirements': None}})
     elif method == 'account/login/start':
         assert 'cli_auth_credentials_store="ephemeral"' in sys.argv
-        emit({'id':request['id'],'result':{'type':'apiKey'}})
+        if scenario == 'chatgpt-refresh':
+            assert request['params']['type'] == 'chatgptAuthTokens'
+            initial = request['params']['accessToken']
+            emit({'id': request['id'], 'result': {'type': 'chatgptAuthTokens'}})
+        else:
+            emit({'id':request['id'],'result':{'type':'apiKey'}})
     elif method in ('thread/start', 'thread/resume'):
         thread = {} if scenario == 'missing-thread' else {'id': 'foreign-thread' if scenario == 'changed-thread' and method == 'thread/resume' else 'native-thread'}
         emit({'id': request['id'], 'result': {'thread': thread}})
@@ -49,6 +54,17 @@ for line in sys.stdin:
             capture.write(str(len(request['params']['input'][0]['text'].encode())) if scenario == 'large-prompt' else json.dumps(request) + '\n')
         emit({'id': request['id'], 'result': {'turn': {'id': 'native-turn'}}})
         notice('turn/started', turn={'id': 'native-turn', 'status': 'inProgress'})
+        if scenario == 'chatgpt-refresh':
+            emit({'id': 'rotate', 'method': 'account/chatgptAuthTokens/refresh',
+                  'params': {'reason': 'unauthorized', 'previousAccountId': 'one'}})
+            reply = json.loads(sys.stdin.readline())
+            assert reply['id'] == 'rotate'
+            tokens = initial + ' ' + reply['result']['accessToken']
+            notice('item/completed', item={'type': 'agentMessage', 'id': 'echo', 'text': 'live ' + tokens})
+            print('diagnostic ' + tokens, file=sys.stderr, flush=True)
+            notice('turn/completed', turn={'id': 'native-turn', 'status': 'failed',
+                                          'error': {'message': 'failed ' + tokens, 'codexErrorInfo': 'unauthorized'}})
+            sys.exit(1)
         if scenario == 'malformed':
             print('not-json', flush=True)
             time.sleep(60)

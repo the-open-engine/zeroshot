@@ -311,7 +311,7 @@ pub(super) async fn exchange_turn(
         input,
         delivery_error: None,
     };
-    let (mut collected, input_error) = {
+    let (collected, input_error) = {
         let writer = async {
             let result = write_protocol(process, messages).await;
             let _ = input_done.send(result.as_ref().err().map(ToString::to_string));
@@ -338,7 +338,6 @@ pub(super) async fn exchange_turn(
         Ok(result) => result,
         Err(_) => process.release().await,
     };
-    collected.output.redact_failure(redactions);
     let usage = collected.usage;
     let output = retain_delivery_evidence(collected.output, collected.delivery_error);
     if let Some(detail) =
@@ -346,12 +345,16 @@ pub(super) async fn exchange_turn(
     {
         report_cleanup_failure(context.control, detail).await;
     }
-    let resolved = match input_error {
+    let mut resolved = match input_error {
         Some(error) => {
             resolve_input_failure(output, error, completion, context.control.is_cancelled())
         }
         None => resolve_process_completion(output, completion, context.control.is_cancelled()),
     };
+    // Completion can append stderr to the protocol error, including credentials rotated mid-turn.
+    if let Ok(output) = &mut resolved {
+        output.redact_failure(redactions);
+    }
     let normalized = context.session.usage_delta(usage, context.resumed).await;
     let recorded = context.control.record_token_usage(normalized).await;
     if matches!(

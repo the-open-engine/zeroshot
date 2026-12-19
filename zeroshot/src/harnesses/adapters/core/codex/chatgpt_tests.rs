@@ -119,3 +119,93 @@ async fn cancelled_or_mismatched_requests_do_not_start_a_refresh() {
     assert!(login.refresh(&request, &control).await.is_err());
     assert!(!owner.home.join("rotated").exists());
 }
+
+#[tokio::test]
+async fn refreshed_login_redacts_both_tokens_from_live_output_and_failure_diagnostics() {
+    use super::super::{
+        CodexSession, ProcessOpen, ProcessSessionCommand, ProcessTurnContext,
+        ProviderExecutionFiles, WorkspaceCapability, exchange_turn, open_process,
+    };
+    use crate::execution::{WorkspaceAccessMode, process::HostedProcessScope};
+    use crate::native_v2_runner::{DurableNodeEvent, test_support};
+
+    let directory = TestDirectory::new("chatgpt-refresh-output");
+    let owner = account(&directory);
+    save(&owner, "chatgpt", "one");
+    let login = owner.login().assert_value();
+    let mut redactions = vec![login.token().to_owned()];
+    let (_cancel, control, mut events) = control_with_capacity(16);
+    let files =
+        ProviderExecutionFiles::for_test(directory.path(), HostedProcessScope::WriterExecution(1))
+            .assert_value();
+    let executable = directory.write_executable(
+        "app-server",
+        &python3_script(include_str!("tests/app_server.py")),
+    );
+    let command = ProcessSessionCommand {
+        program: executable.display().to_string(),
+        argv: vec![
+            "--config".into(),
+            "cli_auth_credentials_store=\"ephemeral\"".into(),
+        ],
+        environment: [
+            ("SCENARIO".into(), "chatgpt-refresh".into()),
+            (
+                "CAPTURE_PATH".into(),
+                directory.child("requests").display().to_string(),
+            ),
+        ]
+        .into(),
+        workspace: WorkspaceCapability {
+            current_dir: directory.path().to_owned(),
+            mode: WorkspaceAccessMode::ReadWrite,
+        },
+        deadline: None,
+    };
+    let ProcessOpen::Ready(mut process) = open_process(Arc::new(files), command, &control)
+        .await
+        .assert_value()
+    else {
+        panic!("fixture did not start")
+    };
+    process.login = Some(login);
+    let session = Arc::new(CodexSession::new());
+    let invocation = test_support::null_worker_invocation(
+        test_support::request("refresh", "worker", (1, 1)),
+        session.clone(),
+    );
+    let context = ProcessTurnContext {
+        control: &control,
+        session: &session,
+        resumed: false,
+        resume: None,
+        invocation: &invocation,
+    };
+    let output = tokio::time::timeout(
+        Duration::from_secs(20),
+        exchange_turn(&mut process, "prompt", &context, &mut redactions),
+    )
+    .await
+    .assert_value()
+    .assert_value();
+    drop(control);
+    let mut logs = String::new();
+    while let Ok(event) = events.recv().await {
+        if let DurableNodeEvent::Output { output, .. } = event {
+            logs.push_str(&output.text);
+        }
+    }
+    let Some(NodeRunnerError::AuthenticationRequired(detail)) = output.rejection() else {
+        panic!("expected a rejected turn")
+    };
+    assert_eq!(redactions, ["first-access", "next-access"]);
+    assert!(logs.contains("live [REDACTED] [REDACTED]"), "{logs}");
+    assert!(detail.contains("failed [REDACTED] [REDACTED]"), "{detail}");
+    assert!(
+        detail.contains("diagnostic [REDACTED] [REDACTED]"),
+        "{detail}"
+    );
+    for token in redactions {
+        assert!(!logs.contains(&token) && !detail.contains(&token));
+    }
+}
