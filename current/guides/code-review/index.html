@@ -3105,6 +3105,10 @@ their findings, and posts them as one Markdown comment. It takes the same input 
 the changed behavior through the full local stack and posts a short verdict. <code>code-review</code> reads
 the change and reports every verified finding with its location, severity and suggested fix.
 It does not install dependencies or start applications, services or browsers.</p>
+<p>Use <code>--template code-review-focused</code> with the same runtime to limit the report to concrete bugs,
+regressions and severe inefficiencies. It covers uncommon failure paths and omits standalone
+suggestions about style, maintainability or test coverage. Both templates check whether common
+user modes can bypass a claimed performance improvement.</p>
 <h2 id="what-the-graph-does">What the graph does<a class="headerlink" href="#what-the-graph-does" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>triage                 summary and instructions to form at most six review units
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>discover (parallel)
@@ -3126,9 +3130,13 @@ acceptance criterion in the linked issues, unless the PR or the caller declares 
 implementation.</p>
 <p>For every unit, a finalizer merges duplicate findings for the unit's files, tries to disprove each
 one against the real callers, guards and configuration, and rewrites the survivors with exact line
-ranges. Another finalizer does the same for findings outside every unit. The report agent orders
-the final findings by severity and writes the comment. The native publisher posts it after every
-agent has settled. The native header records the captured revisions once.</p>
+ranges. Another finalizer does the same for findings outside every unit.</p>
+<p>The report opens with the total finding count. Standard reviews group findings under High,
+Medium and Low. Focused reviews use Critical, High and Medium.
+Each section shows its count. Each finding names the defect, links to the reviewed lines when
+possible, and explains the impact and suggested fix. The report omits empty sections.
+When there are no findings, it still posts a short confirmation. The publisher adds the PR URL
+and the reviewed revisions.</p>
 <p>The graph instructs agents to inspect the checkout and the diff of the admitted head against its
 merge base with the captured base revision, without changing tracked files. A change with N units
 runs 4N + 5 agent executions before retries. A crashed agent is retried once. Any other agent failure
@@ -3195,7 +3203,7 @@ PR base branch, for example <code>origin/main</code>. <code>--task-from</code> s
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-17">17 December 2026</time>
+    Last updated <time datetime="2026-12-19">19 December 2026</time>
   </span>
 
     
