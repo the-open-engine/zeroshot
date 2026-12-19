@@ -87,6 +87,50 @@ for (const field of ['eligibility', 'repositoryRelations', 'aliases'] as const) 
   });
 }
 
+test('checkpoint extension observations require an array when present', () => {
+  const cache = new WorldViewCache(before.position.view);
+  for (const invalid of [null, {}, '', 'not-an-array', false, 0]) {
+    cache.replace(before);
+    const checkpoint = structuredClone(before);
+    (checkpoint.state as unknown as Record<string, unknown>).extensionObservations = invalid;
+    assert.throws(() => cache.replace(checkpoint), /Invalid World extension observations/);
+    assert.equal(cache.checkpoint, undefined);
+    assert.throws(() => cache.apply(first), /checkpoint required/);
+  }
+});
+
+test('delta extension observations reject non-array replacements and clear the cache', () => {
+  const cache = new WorldViewCache(before.position.view);
+  for (const invalid of [{}, '', 'not-an-array', false, 0]) {
+    cache.replace(before);
+    const change = structuredClone(first);
+    (change.changes as unknown as Record<string, unknown>).extensionObservations = invalid;
+    assert.throws(() => cache.apply(change), /Invalid World extension observations/);
+    assert.equal(cache.checkpoint, undefined);
+    assert.throws(() => cache.apply(first), /checkpoint required/);
+  }
+});
+
+test('extension observation arrays can be omitted, replaced, emptied or explicitly removed', () => {
+  const cache = new WorldViewCache(before.position.view);
+  const checkpoint = structuredClone(before);
+  const observations = [{ workspace: { observed: true }, scope: {} }];
+  checkpoint.state.extensionObservations = observations;
+  for (const replacement of [undefined, [{ workspace: { replacement: true }, scope: {} }], [], null]) {
+    cache.replace(checkpoint);
+    const change = structuredClone(first);
+    change.changes.extensionObservations = replacement;
+    cache.apply(change);
+    assert.deepEqual(cache.checkpoint!.state.extensionObservations, replacement === null ? undefined : replacement ?? observations);
+    assert.equal(cache.checkpoint!.position.revision, change.position.revision);
+  }
+  for (const value of [undefined, [], observations]) {
+    checkpoint.state.extensionObservations = value;
+    cache.replace(checkpoint);
+    assert.deepEqual(cache.checkpoint!.state.extensionObservations, value);
+  }
+});
+
 test('generated complete view and changes converge on independent fresh read', () => {
   const cache = new WorldViewCache(before.position.view);
   cache.replace(before);

@@ -39,6 +39,8 @@ function validate(checkpoint: Checkpoint) {
   const view = checkpoint.position.view;
   if (!view.id || !view.scope.id || checkpoint.state.scope.id !== view.scope.id
     || !sameView(view, { ...view, scope: checkpoint.state.scope })) throw new Error('Invalid World scope');
+  const observations = checkpoint.state.extensionObservations;
+  if (observations !== undefined && !Array.isArray(observations)) throw new Error('Invalid World extension observations');
   for (const name of relationCollections) {
     if (!Array.isArray(checkpoint.state[name])) throw new Error('Invalid World relation collection');
   }
