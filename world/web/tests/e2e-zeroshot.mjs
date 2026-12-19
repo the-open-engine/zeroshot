@@ -4,14 +4,18 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, toNamespacedPath } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Run discovery and adapter regressions before both full replay and platform smoke paths.
-execFileSync(process.execPath, ['--import', 'tsx', '--test', 'tests/run-details.test.ts', 'tests/live-replay.test.ts'], {
-  cwd: resolve(import.meta.dirname, '..'),
-  stdio: 'inherit',
-});
+execFileSync(
+  process.execPath,
+  ['--import', 'tsx', '--test', 'tests/run-details.test.ts', 'tests/live-replay.test.ts'],
+  {
+    cwd: resolve(import.meta.dirname, '..'),
+    stdio: 'inherit',
+  }
+);
 
 execFileSync(
   'cargo',
@@ -159,10 +163,17 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
             assert.match(imports.unavailable, /folders/i);
           }
           assert.equal(snapshot.externalAgentTimeline?.length ?? 0, sessions);
+          if (args.includes('--include-agents')) {
+            const local = snapshot.externalAgentTimeline.find(
+              (s) => s.title === 'Change the fixture'
+            );
+            assert.ok(local, 'The opted-in local transcript must appear alongside supplied feeds');
+            assert.equal(local.checkoutRoot, snapshot.factories[0].checkoutRoot);
+          }
           assert.equal((await fetch(url + '/api/chat/capabilities')).status, 404);
           assert.match(await (await fetch(url)).text(), /<canvas/);
           console.log('Replay OK', expected, sessions, 'external sessions');
-          return;
+          return snapshot;
         }
       }
       await delay(50);
@@ -247,7 +258,9 @@ async function verify() {
     ambientAgentFeed,
     JSON.stringify({ version: 1, timeline: [{ id: 'ambient', title: 'Environment provider' }] })
   );
-  const transcriptRoot = toNamespacedPath(first);
+  // Use Rust's canonical spelling, including Windows short-name expansion and namespace prefix.
+  const baseline = await launch(first, [], ['alpha']);
+  const transcriptRoot = baseline.factories[0].repoRoot;
   const privateArchive = join(
     home,
     '.claude',
