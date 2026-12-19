@@ -189,6 +189,8 @@ RUN install -d /opt/zeroshot/bin /opt/zeroshot/harness/lib/node_modules \
         "@openai/codex@${CODEX_VERSION}" \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+    && ln -s /opt/zeroshot/harness/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-*/vendor/*-unknown-linux-musl/bin/codex /opt/zeroshot/bin/codex \
+    && test -x /opt/zeroshot/bin/codex \
     && npm cache clean --force \
     && for tool in codex claude copilot pi; do \
         ln -s /usr/local/libexec/zeroshot-harness "/usr/local/bin/$tool"; \

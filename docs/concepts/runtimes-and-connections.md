@@ -85,6 +85,9 @@ receive these canonical requirements:
 | `google`                  | `google`       | `GEMINI_API_KEY`                                  |
 | `opencode`, `opencode-go` | `opencode`     | `OPENCODE_API_KEY`                                |
 
+On Docker and Helm targets, Codex/OpenAI nodes that explicitly select the
+[shared ChatGPT login](targets.md#direct-chatgpt) skip the default OpenAI key requirement.
+
 Pi, Copilot, OpenCode and Hermes gateway runs additionally require `GATEWAY_API`, which names the wire protocol
 (`openai-responses`, `openai-completions`, or `anthropic-messages`). The Codex and Claude gateway
 lanes do not use it.

@@ -961,7 +961,11 @@ impl ClusterBackend for TargetOecpBackend {
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
         }
-        prepare_resume_runtime(&mut params.runtime, self.workspace_checkpoint_opt_out)?;
+        prepare_resume_runtime(
+            &mut params.runtime,
+            self.workspace_checkpoint_opt_out,
+            &self.controller.harnesses,
+        )?;
         if self.private_tasks {
             return self.controller.resume_requirements_private(params).await;
         }
@@ -996,7 +1000,11 @@ impl ClusterBackend for TargetOecpBackend {
             return Err(workspace_recovery_invalid_run_id());
         }
         if let Some(runtime) = &mut params.runtime {
-            prepare_resume_runtime(runtime, self.workspace_checkpoint_opt_out)?;
+            prepare_resume_runtime(
+                runtime,
+                self.workspace_checkpoint_opt_out,
+                &self.controller.harnesses,
+            )?;
         }
         if self.private_tasks {
             let task = params.run_id.clone();
@@ -1047,10 +1055,12 @@ fn workspace_checkpoints_unavailable() -> BackendError {
 fn prepare_resume_runtime(
     runtime: &mut openengine_cluster_protocol::RunResumeRuntime,
     workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), BackendError> {
     crate::native_v2_hosting::prepare_contained_resume_runtime(
         runtime,
         workspace_checkpoint_opt_out,
+        registry,
     )
     .map_err(|error| BackendError::invalid_params(SCHEMA_VIOLATION, error.to_string(), None))
 }

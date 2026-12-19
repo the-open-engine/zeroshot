@@ -87,6 +87,9 @@ impl CodexOutputDecoder {
         self.output.native_error_kind = error["data"]["codexErrorInfo"].as_str().map(str::to_owned);
         Ok(())
     }
+    pub(super) fn authentication_failed(&mut self) {
+        self.output.native_error_kind = Some("unauthorized".to_owned());
+    }
     pub(super) fn protocol_failure(&mut self, detail: String) {
         self.output.merge_failure_detail(detail);
     }

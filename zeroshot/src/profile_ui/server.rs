@@ -101,6 +101,32 @@ impl UiService {
         observations: crate::native_v2_observability::NativeV2Observability,
         run_sizes: openengine_cluster_protocol::TargetRunSizesDiscovery,
     ) -> Result<Self, NativeV2CliError> {
+        Self::target_state(storage, public_origin, observations, run_sizes)
+            .map(|state| Self::new(state, true))
+    }
+
+    /// Mount the standalone editor with the running target's admission policy.
+    pub fn for_direct_target(
+        storage: PathBuf,
+        public_origin: &str,
+        controller: &crate::native_v2_platform::NativeV2PlatformController,
+    ) -> Result<Self, NativeV2CliError> {
+        let mut state = Self::target_state(
+            storage,
+            public_origin,
+            controller.observations(),
+            crate::native_v2_hosting::host_run_sizes(),
+        )?;
+        state.chatgpt = controller.harnesses.chatgpt;
+        Ok(Self::new(state, true))
+    }
+
+    fn target_state(
+        storage: PathBuf,
+        public_origin: &str,
+        observations: crate::native_v2_observability::NativeV2Observability,
+        run_sizes: openengine_cluster_protocol::TargetRunSizesDiscovery,
+    ) -> Result<UiState, NativeV2CliError> {
         if !storage.is_absolute() {
             return Err(NativeV2CliError::Local(
                 "target UI storage must be absolute".into(),
@@ -116,7 +142,7 @@ impl UiService {
             "target",
         )?;
         state.run_sizes = run_sizes;
-        Ok(Self::new(state, true))
+        Ok(state)
     }
 
     pub(crate) fn run_history_discovery(&self) -> Option<TargetRunHistoryDiscovery> {

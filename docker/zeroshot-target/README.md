@@ -42,6 +42,10 @@ docker run --detach --restart unless-stopped --name zeroshot-target \
   --storage /var/lib/zeroshot/native-v2
 ```
 
+To use one shared ChatGPT account, follow the
+[direct target sign-in and runtime instructions](../../docs/concepts/targets.md#direct-chatgpt).
+Sign in only on a target with trusted users and workloads. Setup scripts run as root and can read the login.
+
 ## Run on Kubernetes
 
 Use the [Zeroshot target Helm chart](../../charts/zeroshot-target/README.md).
