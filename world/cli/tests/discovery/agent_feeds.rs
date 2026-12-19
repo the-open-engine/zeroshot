@@ -1,0 +1,218 @@
+use super::*;
+
+fn feed(f: &Fixture, name: &str, value: Value) -> PathBuf {
+    let path = f.root.join(format!("{name}.json"));
+    write(&path, value);
+    path
+}
+fn command(f: &Fixture, args: &[&str]) -> host::CmdResult {
+    let mut cmd = vec![env!("CARGO_BIN_EXE_zeroshot-world").into()];
+    cmd.extend(args.iter().map(|s| s.to_string()));
+    host::run_subprocess_env(&cmd, Some(&f.cwd), Some(&f.env), 30, None)
+}
+
+#[test]
+fn agent_feed_sources_are_repeatable_and_environment_is_overridden_without_local_discovery() {
+    let mut f = Fixture::new();
+    f.recent("private-local", 0);
+    let a = feed(
+        &f,
+        "a",
+        json!({"version":1,"agents":[{"id":"same","title":"One"}],"timeline":[{"id":"same","title":"Old"}]}),
+    );
+    let b = feed(
+        &f,
+        "b",
+        json!({"version":1,"timeline":[{"id":"same","title":"Two"}]}),
+    );
+    let env = feed(
+        &f,
+        "environment",
+        json!({"version":1,"agents":[{"id":"ambient","title":"Environment"}]}),
+    );
+    f.env.insert(
+        "ZEROSHOT_WORLD_AGENT_FEED".into(),
+        env.to_str().unwrap().into(),
+    );
+    let result = command(
+        &f,
+        &[
+            "--json",
+            "--agent-feed",
+            a.to_str().unwrap(),
+            "--agent-feed",
+            b.to_str().unwrap(),
+        ],
+    );
+    assert!(result.ok(), "{}", result.text());
+    let data: Value = serde_json::from_str(&result.out).unwrap();
+    schema::validate(&data);
+    assert_eq!(data["externalAgentTimeline"].as_array().unwrap().len(), 2);
+    assert_eq!(data["externalAgents"].as_array().unwrap().len(), 1);
+    assert!(data["factories"].as_array().unwrap().is_empty());
+    assert!(!result.out.contains("private-local"));
+    assert!(!result.out.contains("Environment"));
+    let result = command(&f, &["--json"]);
+    assert!(result.ok(), "{}", result.text());
+    let data: Value = serde_json::from_str(&result.out).unwrap();
+    assert_eq!(data["externalAgentTimeline"].as_array().unwrap().len(), 1);
+    assert_eq!(data["externalAgents"][0]["title"], "Environment");
+}
+
+#[test]
+fn agent_feed_errors_are_isolated_and_remote_paths_are_never_probed() {
+    let mut f = Fixture::new();
+    let path = f.home.join("bin/git");
+    fs::write(&path, "#!/bin/sh\ncase \"$*\" in *never-probe*) echo probed >> \"$HOME/probes\"; exit 99;; esac\nexec /usr/bin/git \"$@\"\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let good = feed(
+        &f,
+        "good",
+        json!({"version":1,"agents":[
+        {"id":"ok","title":"Remote","cwd":"/never-probe/checkout","repoRoot":"/never-probe/root","attachedTo":"remote"},
+        {"id":"bad","title":42}]}),
+    );
+    let factory = feed(
+        &f,
+        "factories",
+        json!({"version":1,"factories":[{"name":"remote","webUrl":"https://forge.example/acme/repo"}]}),
+    );
+    let adapter = f.home.join("bin/agent-adapter");
+    fs::write(&adapter, "#!/bin/sh\necho adapter-failed >&2\nexit 7\n").unwrap();
+    fs::set_permissions(&adapter, fs::Permissions::from_mode(0o755)).unwrap();
+    let invalid = feed(&f, "invalid", json!({"version":2}));
+    f.env
+        .insert("ZEROSHOT_WORLD_AGENT_FEED".into(), String::new());
+    let result = command(
+        &f,
+        &[
+            "--json",
+            "--factory-feed",
+            factory.to_str().unwrap(),
+            "--agent-feed",
+            good.to_str().unwrap(),
+            "--agent-feed",
+            invalid.to_str().unwrap(),
+            "--agent-feed",
+            adapter.to_str().unwrap(),
+        ],
+    );
+    assert!(!result.ok());
+    let data: Value = serde_json::from_str(&result.out).unwrap();
+    schema::validate(&data);
+    assert_eq!(data["externalAgents"].as_array().unwrap().len(), 1);
+    assert_eq!(data["externalAgents"][0]["attachedTo"], "remote");
+    assert!(result.out.contains("adapter-failed"));
+    assert!(result.out.contains("unsupported agent-feed schema version"));
+    assert!(!f.home.join("probes").exists());
+}
+
+#[test]
+fn public_export_rejects_explicit_agent_feeds_and_skips_environment_adapters_and_local_transcripts()
+{
+    let mut f = Fixture::new();
+    f.recent("private-local", 0);
+    let adapter = f.home.join("bin/private-adapter");
+    fs::write(&adapter, "#!/bin/sh\ntouch \"$HOME/adapter-invoked\"\necho '{\"version\":1,\"agents\":[{\"id\":\"secret\",\"title\":\"private-session\"}]}'\n").unwrap();
+    fs::set_permissions(&adapter, fs::Permissions::from_mode(0o755)).unwrap();
+    f.env.insert(
+        "ZEROSHOT_WORLD_AGENT_FEED".into(),
+        adapter.to_str().unwrap().into(),
+    );
+    let explicit = command(
+        &f,
+        &[
+            "--json",
+            "--public",
+            "--agent-feed",
+            adapter.to_str().unwrap(),
+        ],
+    );
+    assert!(!explicit.ok());
+    let result = command(
+        &f,
+        &[
+            "--json",
+            "--public",
+            "--include-agents",
+            f.cwd.to_str().unwrap(),
+        ],
+    );
+    assert!(result.ok(), "{}", result.text());
+    assert!(!f.home.join("adapter-invoked").exists());
+    assert!(!result.out.contains("private-session"));
+    assert!(!result.out.contains("private-local"));
+    let normal = command(&f, &["--json", "--agent-feed", adapter.to_str().unwrap()]);
+    assert!(normal.ok(), "{}", normal.text());
+    assert!(f.home.join("adapter-invoked").exists());
+    assert!(normal.out.contains("private-session"));
+}
+
+#[test]
+fn generated_agent_schema_accepts_v1_and_rejects_invalid_versions_and_records() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../docs/agent-feed-v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let positive: Value = serde_json::from_str(include_str!(
+        "../../../core/tests/fixtures/agent-feed-v1.json"
+    ))
+    .unwrap();
+    assert!(validator.is_valid(&positive));
+    for collection in ["agents", "timeline"] {
+        assert!(validator.is_valid(&json!({
+            "version": 1,
+            collection: [{"id": "minimal", "title": "Minimal session"}]
+        })));
+    }
+    let invalid: Value = serde_json::from_str(include_str!(
+        "../../../core/tests/fixtures/agent-feed-invalid-version.json"
+    ))
+    .unwrap();
+    assert!(!validator.is_valid(&invalid));
+    assert!(!validator.is_valid(&json!({"version":1,"agents":[{"id":42,"title":"wrong"}]})));
+}
+
+#[test]
+fn local_transcripts_and_supplied_duplicate_evidence_keep_independent_session_identity() {
+    let f = Fixture::new();
+    let local = f.recent("local", 0);
+    // Scoped scans use the archive's encoded checkout key, as a real local archive does.
+    fs::rename(
+        f.home.join(".claude/projects/local"),
+        f.home
+            .join(".claude/projects")
+            .join(zeroshot_world_core::agents::project_dir(
+                local.to_str().unwrap(),
+            )),
+    )
+    .unwrap();
+    let initial = f.snapshot(&[local.to_str().unwrap()]);
+    let id = initial["externalAgentTimeline"][0]["id"].as_str().unwrap();
+    let a = feed(
+        &f,
+        "a",
+        json!({"version":1,"agents":[{"id":id,"title":"Provider live"}],
+        "timeline":[{"id":id,"title":"Provider history"},{"id":id,"title":"Duplicate"},
+        {"id":"standalone","title":"Standalone"}]}),
+    );
+    let b = feed(
+        &f,
+        "b",
+        json!({"version":1,"timeline":[{"id":id,"title":"Another provider"}]}),
+    );
+    for _ in 0..2 {
+        let data = f.snapshot(&[
+            local.to_str().unwrap(),
+            "--agent-feed",
+            a.to_str().unwrap(),
+            "--agent-feed",
+            b.to_str().unwrap(),
+        ]);
+        let rows = data["externalAgentTimeline"].as_array().unwrap();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert_eq!(rows.iter().filter(|r| r["id"] == id).count(), 1);
+        let ids: std::collections::BTreeSet<_> =
+            rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), 4);
+    }
+}

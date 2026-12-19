@@ -40,6 +40,7 @@ impl WorldStore {
                 focus: self.focus,
                 runs: None,
                 factory_feeds: self.factory_feeds.clone(),
+                agent_feeds: self.agent_feeds.clone(),
                 repositories: self.repositories.clone(),
                 run_feeds: self.run_feeds.clone(),
                 previous_workspaces: admitted_workspaces.clone(),

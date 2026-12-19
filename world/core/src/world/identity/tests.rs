@@ -395,6 +395,7 @@ fn snapshot_refresh_keeps_admission_when_the_feed_replaces_its_graph() {
                 repositories: std::sync::Arc::new(crate::world::GitRepositories),
                 run_feeds: feeds::RunFeedSet::default(),
                 factory_feeds: feed.clone(),
+                agent_feeds: crate::agents::AgentFeedSet::none(),
                 previous_workspaces,
             },
             None,

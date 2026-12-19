@@ -51,6 +51,7 @@ impl Fixture {
         let env = BTreeMap::from([
             ("HOME".into(), home.to_str().unwrap().into()),
             ("PI_CODING_AGENT_SESSION_DIR".into(), String::new()),
+            ("ZEROSHOT_WORLD_AGENT_FEED".into(), String::new()),
             ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
             (
                 "ZEROSHOT_BIN".into(),
@@ -410,3 +411,6 @@ mod schema;
 
 #[path = "discovery/startup_contract.rs"]
 mod startup_contract;
+
+#[path = "discovery/agent_feeds.rs"]
+mod agent_feeds;

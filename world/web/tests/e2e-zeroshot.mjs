@@ -4,15 +4,14 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, toNamespacedPath } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Run discovery and adapter regressions before both full replay and platform smoke paths.
-execFileSync(
-  process.execPath,
-  ['--import', 'tsx', '--test', 'tests/run-details.test.ts'],
-  { cwd: resolve(import.meta.dirname, '..'), stdio: 'inherit' }
-);
+execFileSync(process.execPath, ['--import', 'tsx', '--test', 'tests/run-details.test.ts'], {
+  cwd: resolve(import.meta.dirname, '..'),
+  stdio: 'inherit',
+});
 
 execFileSync(
   'cargo',
@@ -27,6 +26,9 @@ execFileSync(
     'zeroshot-world-core',
     '--',
     'common::seeded_threads_are_readable_with_bundled_sqlite',
+    'agents::feed::tests',
+    'agents::supplied::tests',
+    'external_agents_tests',
     'feeds::run_feed::tests',
     'feeds::run_details::tests',
     'render::remote::forge::tests',
@@ -69,6 +71,7 @@ const env = {
   XDG_CACHE_HOME: join(home, '.cache'),
   ZEROSHOT_HOME: join(home, '.zeroshot'),
   ZEROSHOT_BIN: join(home, 'missing'),
+  ZEROSHOT_WORLD_AGENT_FEED: '',
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
 };
@@ -217,22 +220,59 @@ function verifyRender(first, second, feedPath) {
 
 async function verify() {
   const first = checkout('alpha');
+  const agentFeed = join(root, 'agents.json');
+  const secondAgentFeed = join(root, 'other-agents.json');
+  const ambientAgentFeed = join(root, 'ambient-agents.json');
+  writeFileSync(
+    agentFeed,
+    JSON.stringify({
+      version: 1,
+      agents: [{ id: 'shared', title: 'Provider live', attachedTo: 'alpha' }],
+      timeline: [{ id: 'shared', title: 'Provider history', attachedTo: 'alpha' }],
+    })
+  );
+  writeFileSync(
+    secondAgentFeed,
+    JSON.stringify({
+      version: 1,
+      timeline: [
+        { id: 'shared', title: 'Another provider', attachedTo: 'alpha' },
+        { id: 'standalone', title: 'Standalone' },
+      ],
+    })
+  );
+  writeFileSync(
+    ambientAgentFeed,
+    JSON.stringify({ version: 1, timeline: [{ id: 'ambient', title: 'Environment provider' }] })
+  );
+  const transcriptRoot = toNamespacedPath(first);
+  const privateArchive = join(
+    home,
+    '.claude',
+    'projects',
+    transcriptRoot.replace(/[^a-z0-9]/gi, '-')
+  );
+  mkdirSync(privateArchive, { recursive: true });
+  writeFileSync(
+    join(privateArchive, 'recording.jsonl'),
+    JSON.stringify({
+      type: 'user',
+      cwd: transcriptRoot,
+      timestamp: new Date().toISOString(),
+      message: { content: 'Change the fixture' },
+    }) + '\n'
+  );
+  await launch(first, ['--agent-feed', agentFeed, '--agent-feed', secondAgentFeed], ['alpha'], 3, {
+    ZEROSHOT_WORLD_AGENT_FEED: ambientAgentFeed,
+  });
+  await launch(first, [], ['alpha'], 1, { ZEROSHOT_WORLD_AGENT_FEED: ambientAgentFeed });
+  await launch(first, ['--include-agents', '--agent-feed', agentFeed], ['alpha'], 2);
+  await launch(first, [], ['alpha']);
   if (process.argv[3] === '--smoke') {
     await launch(join(first, 'src'), [], ['alpha']);
     return;
   }
   const second = checkout('beta');
-  const archive = join(home, '.claude', 'projects', first.replace(/[^a-z0-9]/gi, '-'));
-  mkdirSync(archive, { recursive: true });
-  writeFileSync(
-    join(archive, 'recording.jsonl'),
-    JSON.stringify({
-      type: 'user',
-      cwd: first,
-      timestamp: new Date().toISOString(),
-      message: { content: 'Change the fixture' },
-    }) + '\n'
-  );
   await launch(join(first, 'src'), [], ['alpha']);
   await launch(first, [second], ['beta']);
   await launch(workspace, ['--all'], ['alpha', 'beta']);

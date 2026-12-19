@@ -45,6 +45,25 @@ pub fn factory_feeds_from_cli(raw: &[String]) -> Result<FactoryFeedSet> {
         .map(FactoryFeedSet::from_sources)
 }
 
+/// Explicit flags override the single environment agent source; neither enables local scanning.
+pub fn agent_feeds_from_cli(raw: &[String]) -> Result<zeroshot_world_core::agents::AgentFeedSet> {
+    use zeroshot_world_core::agents::{AGENT_FEED_ENV, AgentFeedSource, AgentFeedSet};
+    let sources = if raw.is_empty() {
+        std::env::var(AGENT_FEED_ENV)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .into_iter()
+            .collect()
+    } else {
+        raw.to_vec()
+    };
+    sources
+        .iter()
+        .map(|s| AgentFeedSource::parse(s))
+        .collect::<Result<Vec<_>>>()
+        .map(AgentFeedSet::from_sources)
+}
+
 pub enum Output {
     Standalone,
     ReadyJson,
@@ -124,6 +143,7 @@ pub async fn replay_with_feeds(
         no_open,
         port,
         feeds,
+        agent_feeds: zeroshot_world_core::agents::AgentFeedSet::none(),
         run_feeds: zeroshot_world_core::feeds::RunFeedSet::new(vec![Arc::new(
             zeroshot_world_core::feeds::CliRunFeed::default(),
         )]),
@@ -138,6 +158,7 @@ pub struct ReplayConfig {
     pub no_open: bool,
     pub port: Option<u16>,
     pub feeds: FactoryFeedSet,
+    pub agent_feeds: zeroshot_world_core::agents::AgentFeedSet,
     pub run_feeds: zeroshot_world_core::feeds::RunFeedSet,
 }
 
@@ -149,9 +170,10 @@ pub async fn replay_with_readers(config: ReplayConfig) -> Result<()> {
         no_open,
         port,
         feeds,
+        agent_feeds,
         run_feeds,
     } = config;
-    let has_feeds = !feeds.is_empty();
+    let has_feeds = !feeds.is_empty() || !agent_feeds.is_empty();
     let sources: Paths = if all {
         Arc::new(discover_paths)
     } else if let Some(path) = path {
@@ -169,7 +191,7 @@ pub async fn replay_with_readers(config: ReplayConfig) -> Result<()> {
         Arc::new(Vec::new)
     } else {
         return Err(WorldError::InvalidInput(
-            "Pass a Git checkout, --all, --target, or --factory-feed.".into(),
+            "Pass a Git checkout, --all, --target, --factory-feed, or --agent-feed.".into(),
         ));
     };
     let store = WorldStore::new(
@@ -179,6 +201,7 @@ pub async fn replay_with_readers(config: ReplayConfig) -> Result<()> {
             .include_agents(include_agents)
             .focus((!all && !has_feeds).then_some(0))
             .factory_feeds(feeds)
+            .agent_feeds(agent_feeds)
             .run_feeds(run_feeds),
     );
     let started = server::start_loopback(Arc::clone(&store), port).await;

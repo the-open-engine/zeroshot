@@ -1,0 +1,589 @@
+#![allow(clippy::unwrap_used)] // Shared synthetic provider fixtures.
+use super::*;
+use crate::{
+    agents::{AgentFeed, AgentFeedPayload},
+    error::Result,
+    world::{WorldConfig, schema::WorkspaceState, snapshot_once, snapshot_public_once},
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+struct Provider {
+    name: &'static str,
+    payload: AgentFeedPayload,
+    calls: AtomicUsize,
+}
+impl AgentFeed for Provider {
+    fn snapshot(&self) -> Result<AgentFeedPayload> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.payload.clone())
+    }
+    fn label(&self) -> String {
+        self.name.into()
+    }
+}
+fn provider(name: &'static str, payload: Value) -> Arc<Provider> {
+    Arc::new(Provider {
+        name,
+        payload: serde_json::from_value(payload).unwrap(),
+        calls: AtomicUsize::new(0),
+    })
+}
+fn data() -> Value {
+    json!({"factories":[
+        {"factory":"remote", "repoId":"verified-repo", "webUrl":"https://forge.example/acme/repo"},
+        {"factory":"other", "repoId":"other", "webUrl":"https://elsewhere.example/acme/repo"}
+    ], "expeditionTimeline":[{"run":"run-1", "attachedTo":"remote"}],
+    "externalAgents":[], "externalAgentTimeline":[], "harnesses":[]})
+}
+
+#[test]
+fn agent_feeds_isolate_records_and_sources_and_merge_live_history_once() {
+    let a = provider(
+        "one",
+        json!({"version":1,
+            "harnesses":[{"id":"custom","name":"Custom Agent","label":"CA","style":{"color":"#123456","cloak":"#234567","glow":"#345678"}}],
+            "agents":[{"id":"same","title":"Live","harness":"custom","attachedTo":"remote", "cwd":"/remote/never-probe", "spans":[[20,30]]}],
+            "timeline":[{"id":"same","title":"Historical","spans":[[10,20]]},
+                {"id":"same","title":"Historical","spans":[[10,20]]},
+                {"id":"standalone","title":"Standalone"}, {"id":"","title":"bad"}, {"id":"bad","title":42}]
+        }),
+    );
+    let b = provider(
+        "two",
+        json!({"version":1,"timeline":[{"id":"same","title":"Other provider", "webUrl":"git@forge.example:acme/repo.git"}]}),
+    );
+    let bad = provider(
+        "invalid-version",
+        json!({"version":2,"agents":[{"id":"private","title":"hidden"}]}),
+    );
+    let feeds = AgentFeedSet::from_feeds(vec![a.clone(), a.clone(), bad, b]);
+    let contributions = AgentContributions::load(&feeds);
+    assert_eq!(a.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(contributions.diagnostics.len(), 3);
+    let mut data = data();
+    contributions.append(&mut data, &[]);
+    assert_eq!(items(&data["externalAgents"]).len(), 1);
+    assert_eq!(items(&data["externalAgentTimeline"]).len(), 3);
+    let live = &data["externalAgents"][0];
+    assert_eq!(live["attachedTo"], "remote");
+    assert_eq!(live["spans"], json!([[10, 30]]));
+    assert_eq!(live["harness"], data["harnesses"][0]["id"]);
+    assert_eq!(live["harnessStyle"]["name"], "CA");
+    let standalone = items(&data["externalAgentTimeline"])
+        .iter()
+        .find(|r| r["sessionId"] == "standalone")
+        .unwrap();
+    assert!(standalone.get("attachedTo").is_none());
+    assert_ne!(
+        data["externalAgentTimeline"][0]["id"],
+        data["externalAgentTimeline"][2]["id"]
+    );
+}
+
+#[test]
+fn agent_aliases_are_unique_and_explicit_links_do_not_fall_back() {
+    let mut data = data();
+    let resolve_row =
+        |row: Value, data: &Value| resolve(&serde_json::from_value(row).unwrap(), data, &[]);
+    for link in [
+        json!({"attachedTo":"remote"}),
+        json!({"attachedTo":"run-1"}),
+        json!({"repoId":"verified-repo"}),
+        json!({"webUrl":"ssh://git@forge.example/acme/repo.git"}),
+    ] {
+        assert_eq!(resolve_row(link, &data).unwrap()["factory"], "remote");
+    }
+    data["factories"].as_array_mut().unwrap().push(json!({"factory":"duplicate", "repoId":"verified-repo", "webUrl":"https://forge.example/acme/repo"}));
+    assert!(resolve_row(json!({"repoId":"verified-repo"}), &data).is_none());
+    assert!(resolve_row(json!({"webUrl":"https://forge.example/acme/repo"}), &data).is_none());
+    assert!(
+        resolve_row(
+            json!({"repository":{"source":"missing","id":"repo"},"attachedTo":"remote"}),
+            &data
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn agent_scoped_repository_and_run_links_reuse_authorized_identity_resolution() {
+    let view: WorkspaceState = serde_json::from_value(json!({
+        "scope":{"id":"authorized","sources":["provider","alias"]},
+        "repositories":[{"id":{"source":"provider","id":"repo"},"label":"Remote"}],
+        "runs":[{"id":{"source":"provider","id":"run"},"repository":{"source":"provider","id":"repo"}}],
+        "aliases":[{"kind":"repository","alias":{"source":"alias","id":"repo"},"canonical":{"source":"provider","id":"repo"}}]
+    })).unwrap();
+    let mut data = data();
+    crate::world::compatibility::append(&mut data, std::slice::from_ref(&view));
+    let expected = data["factories"][2]["factory"].clone();
+    for link in [
+        json!({"repository":{"source":"alias","id":"repo"}}),
+        json!({"run":{"source":"provider","id":"run"}}),
+    ] {
+        let mut row: AgentFeedSession = serde_json::from_value(link).unwrap();
+        row.scope = Some("authorized".into());
+        assert_eq!(
+            resolve(&row, &data, std::slice::from_ref(&view)).unwrap()["factory"],
+            expected
+        );
+        row.scope = Some("other".into());
+        assert!(resolve(&row, &data, std::slice::from_ref(&view)).is_none());
+    }
+}
+
+#[test]
+fn agent_public_export_never_invokes_injected_feeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let feed = provider(
+        "private",
+        json!({"version":1,"agents":[{"id":"private","title":"secret"}]}),
+    );
+    let config =
+        WorldConfig::new(dir.path()).agent_feeds(AgentFeedSet::none().with_feed(feed.clone()));
+    let public = snapshot_public_once(&config);
+    assert!(items(&public["externalAgents"]).is_empty());
+    assert_eq!(feed.calls.load(Ordering::SeqCst), 0);
+    let snapshot = snapshot_once(&config, Some(vec![]));
+    assert_eq!(items(&snapshot["externalAgents"]).len(), 1);
+    assert_eq!(feed.calls.load(Ordering::SeqCst), 1);
+    crate::world::WorldSnapshot::from_value(snapshot).unwrap();
+}
+
+#[test]
+fn agent_live_explicit_identity_overrides_historical_compatibility_attachment() {
+    let feed = provider(
+        "one",
+        json!({"version":1,
+            "timeline":[{"id":"same","title":"Historical","attachedTo":"remote"}],
+            "agents":[{"id":"same","title":"Live","repository":{"source":"missing","id":"repo"}}]
+        }),
+    );
+    let mut data = data();
+    AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+    assert!(data["externalAgents"][0].get("attachedTo").is_none());
+    assert!(data["externalAgentTimeline"][0].get("attachedTo").is_none());
+}
+
+#[test]
+fn agent_scoped_run_links_distinguish_run_feed_origins_without_checkouts() {
+    let mut data = data();
+    data["expeditionTimeline"] = json!([
+        {"run":"opaque-one","origin":{"source":"one","id":"shared"},"attachedTo":"remote","repoId":"verified-repo"},
+        {"run":"opaque-two","origin":{"source":"two","id":"shared"},"attachedTo":"other","repoId":"other"}
+    ]);
+    let row: AgentFeedSession =
+        serde_json::from_value(json!({"run":{"source":"two","id":"shared"}})).unwrap();
+    assert_eq!(resolve(&row, &data, &[]).unwrap()["factory"], "other");
+}
+
+#[test]
+fn agent_span_only_history_has_replay_bounds_and_live_evidence_reopens_the_session() {
+    let feed = provider(
+        "one",
+        json!({"version":1,
+            "timeline":[
+                {"id":"ended","title":"History","spans":[[20,40],[10,30],[20,40]]},
+                {"id":"live","title":"Old history","endedAt":"2026-01-01T00:00:00Z","spans":[[10,20]]}
+            ],
+            "agents":[{"id":"live","title":"Resumed","spans":[[30,40]]}]
+        }),
+    );
+    let mut data = data();
+    AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+    let history = items(&data["externalAgentTimeline"])
+        .iter()
+        .find(|r| r["sessionId"] == "ended")
+        .unwrap();
+    assert_eq!(history["spans"], json!([[10, 40]]));
+    assert_eq!(history["startedMs"], 10);
+    assert_eq!(history["endedMs"], 40);
+    let live = &data["externalAgents"][0];
+    assert_eq!(live["startedMs"], 10);
+    assert_eq!(live["spans"], json!([[10, 20], [30, 40]]));
+    assert!(live.get("endedAt").is_none());
+    assert!(live.get("endedMs").is_none());
+}
+
+#[test]
+fn agent_aliases_resolve_repository_owners_independently_of_factory_order() {
+    let factories = vec![
+        json!({"factory":"app","repoId":"repo-one","webUrl":"https://forge.example/one/app"}),
+        json!({"factory":"app","repoId":"repo-two","webUrl":"https://forge.example/two/app"}),
+    ];
+    for rows in [factories.clone(), factories.into_iter().rev().collect()] {
+        let data = json!({"factories":rows,"expeditionTimeline":[
+            {"run":"run-two","attachedTo":"app","repoId":"repo-two"}
+        ]});
+        for (link, expected) in [
+            (json!({"attachedTo":"app"}), None),
+            (
+                json!({"attachedTo":"app","repoId":"repo-two"}),
+                Some("repo-two"),
+            ),
+            (json!({"attachedTo":"app","repoId":"missing"}), None),
+            (json!({"attachedTo":"run-two"}), Some("repo-two")),
+            (json!({"attachedTo":"run-two","repoId":"repo-one"}), None),
+            (
+                json!({"webUrl":"https://forge.example/two/app"}),
+                Some("repo-two"),
+            ),
+        ] {
+            let row = serde_json::from_value(link.clone()).unwrap();
+            assert_eq!(
+                resolve(&row, &data, &[]).and_then(|e| e["repoId"].as_str().map(str::to_owned)),
+                expected.map(str::to_owned),
+                "{link} with factories {:?}",
+                data["factories"]
+            );
+        }
+    }
+}
+
+#[test]
+fn agent_explicit_ends_bound_observations_in_every_supported_time_field() {
+    let mut timeline = vec![];
+    for field in ["endedAt", "ended", "endedMs"] {
+        let mut row = json!({"id":field,"title":"Ended session","spans":[[10,20]],
+            "observations":[{"atMs":30,"state":"working"},{"atMs":10,"state":"working"},
+                {"atMs":20,"state":"working"}]});
+        row[field] = if field == "endedMs" {
+            json!(20)
+        } else {
+            json!("1970-01-01T00:00:00.020Z")
+        };
+        timeline.push(row);
+    }
+    let feed = provider("one", json!({"version":1,"timeline":timeline}));
+    let mut data = data();
+    AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+    for row in items(&data["externalAgentTimeline"]) {
+        assert_eq!(row["endedMs"], 20);
+        assert_eq!(
+            row["observations"],
+            json!([
+                {"atMs":10,"state":"working"},{"atMs":20,"state":"stopped"}
+            ])
+        );
+    }
+}
+
+#[test]
+fn agent_live_spans_reopen_stopped_observations_and_preserve_history() {
+    let feed = provider(
+        "one",
+        json!({"version":1,
+            "timeline":[
+                {"id":"resumed","title":"Historical","spans":[[10,20]],"endedMs":20,
+                    "observations":[{"atMs":10,"state":"working","file":"old.rs"}]},
+                {"id":"overlap","title":"Historical","spans":[[10,20]],
+                    "observations":[{"atMs":10,"state":"working"},{"atMs":20,"state":"stopped"}]}
+            ],
+            "agents":[
+                {"id":"resumed","title":"Live","spans":[[30,40]],
+                    "observations":[{"atMs":35,"state":"idle","file":"new.rs"}]},
+                {"id":"overlap","title":"Live","spans":[[15,30]]}
+            ]
+        }),
+    );
+    let mut data = data();
+    AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+    let resumed = items(&data["externalAgentTimeline"])
+        .iter()
+        .find(|row| row["sessionId"] == "resumed")
+        .unwrap();
+    assert_eq!(
+        resumed["observations"],
+        json!([
+            {"atMs":10,"state":"working","file":"old.rs"},
+            {"atMs":20,"state":"stopped"},
+            {"atMs":30,"state":"working"},
+            {"atMs":35,"state":"idle","file":"new.rs"}
+        ])
+    );
+    assert!(resumed.get("endedMs").is_none());
+    let overlap = items(&data["externalAgentTimeline"])
+        .iter()
+        .find(|row| row["sessionId"] == "overlap")
+        .unwrap();
+    assert_eq!(
+        overlap["observations"],
+        json!([{"atMs":10,"state":"working"}])
+    );
+}
+
+#[test]
+fn agent_grouped_history_reconciles_stops_and_preserves_the_final_explicit_end() {
+    for span_end in [40, 50] {
+        let timeline = vec![
+            json!({"id":"same","title":"Earlier","startedMs":10,
+                "endedAt":"1970-01-01T00:00:00.020Z","spans":[[10,20]]}),
+            json!({"id":"same","title":"Later","startedMs":10,
+                "endedMs":40,"spans":[[10,span_end]]}),
+        ];
+        for rows in [timeline.clone(), timeline.into_iter().rev().collect()] {
+            let feed = provider("one", json!({"version":1,"timeline":rows}));
+            let mut data = data();
+            AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+            let rows = items(&data["externalAgentTimeline"]);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["endedMs"], 40);
+            assert_eq!(rows[0]["spans"], json!([[10, span_end]]));
+            assert_eq!(
+                rows[0]["observations"],
+                json!([{"atMs":40,"state":"stopped"}])
+            );
+            assert!(rows[0].get("endedAt").is_none());
+        }
+    }
+    let feed = provider(
+        "one",
+        json!({"version":1,"timeline":[
+            {"id":"same","title":"Earlier","spans":[[10,20]],"endedMs":20},
+            {"id":"same","title":"Later","spans":[[30,40]],"endedMs":40}
+        ]}),
+    );
+    let mut data = data();
+    AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+    assert_eq!(
+        data["externalAgentTimeline"][0]["observations"],
+        json!([
+            {"atMs":20,"state":"stopped"},{"atMs":30,"state":"working"},
+            {"atMs":40,"state":"stopped"}
+        ])
+    );
+}
+
+#[test]
+fn agent_single_live_record_reconciles_stops_and_resumed_spans() {
+    let feed = provider(
+        "one",
+        json!({"version":1,"agents":[
+            {"id":"gap","title":"Resumed","startedMs":10,"state":"working",
+                "spans":[[10,20],[30,40]],
+                "observations":[{"atMs":10,"state":"working"},{"atMs":20,"state":"stopped"}]},
+            {"id":"overlap","title":"Continuing","startedMs":10,"state":"working",
+                "spans":[[10,40]],
+                "observations":[{"atMs":10,"state":"working"},{"atMs":20,"state":"stopped"}]}
+        ]}),
+    );
+    let mut data = data();
+    AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+    let rows = items(&data["externalAgentTimeline"]);
+    assert_eq!(rows.len(), 2);
+    let gap = rows.iter().find(|row| row["sessionId"] == "gap").unwrap();
+    assert_eq!(
+        gap["observations"],
+        json!([
+            {"atMs":10,"state":"working"},{"atMs":20,"state":"stopped"},
+            {"atMs":30,"state":"working"}
+        ])
+    );
+    assert!(gap.get("endedMs").is_none());
+    let overlap = rows
+        .iter()
+        .find(|row| row["sessionId"] == "overlap")
+        .unwrap();
+    assert_eq!(
+        overlap["observations"],
+        json!([{"atMs":10,"state":"working"}])
+    );
+}
+
+#[test]
+fn agent_inferred_historical_ends_bound_observations_without_ending_live_sessions() {
+    let row = json!({"id":"same","title":"Working","spans":[[10,20]],
+        "observations":[{"atMs":10,"state":"working"},{"atMs":30,"state":"working"}]});
+    for live in [false, true] {
+        let mut payload = json!({"version":1});
+        payload[if live { "agents" } else { "timeline" }] = json!([row]);
+        let mut data = data();
+        AgentContributions::load(&AgentFeedSet::none().with_feed(provider("one", payload)))
+            .append(&mut data, &[]);
+        let session = &data["externalAgentTimeline"][0];
+        assert_eq!(session["startedMs"], 10);
+        if live {
+            assert!(session.get("endedMs").is_none());
+            assert_eq!(session["observations"], row["observations"]);
+        } else {
+            assert_eq!(session["endedMs"], 20);
+            assert_eq!(
+                session["observations"],
+                json!([
+                    {"atMs":10,"state":"working"},{"atMs":20,"state":"stopped"}
+                ])
+            );
+        }
+    }
+}
+
+#[test]
+fn agent_grouped_starts_preserve_earlier_spans_across_time_fields_and_live_history() {
+    use crate::traces::timestamps::parse_ms;
+    for first_field in ["startedAt", "started", "startedMs"] {
+        for later_field in ["startedAt", "started", "startedMs"] {
+            let mut first = json!({"id":"same","title":"Earlier","spans":[[10,20]],"endedMs":20});
+            let mut later = json!({"id":"same","title":"Later","spans":[[30,40]],"endedMs":40});
+            first[first_field] = if first_field == "startedMs" {
+                json!(10)
+            } else {
+                json!("1970-01-01T00:00:00.010Z")
+            };
+            later[later_field] = if later_field == "startedMs" {
+                json!(30)
+            } else {
+                json!("1970-01-01T00:00:00.030Z")
+            };
+            for (timeline, agents) in [
+                (vec![first.clone(), later.clone()], vec![]),
+                (vec![later.clone(), first.clone()], vec![]),
+                (vec![first.clone()], vec![later.clone()]),
+                (vec![later.clone()], vec![first.clone()]),
+            ] {
+                let live = !agents.is_empty();
+                let feed = provider(
+                    "one",
+                    json!({"version":1,"timeline":timeline,"agents":agents}),
+                );
+                let mut data = data();
+                AgentContributions::load(&AgentFeedSet::none().with_feed(feed))
+                    .append(&mut data, &[]);
+                let rows = items(&data["externalAgentTimeline"]);
+                assert_eq!(rows.len(), 1);
+                let session = &rows[0];
+                assert_eq!(
+                    session["startedMs"], 10,
+                    "{first_field}, {later_field}, live={live}"
+                );
+                for field in ["startedAt", "started"] {
+                    if let Some(value) = session.get(field) {
+                        assert_eq!(parse_ms(value), Some(10), "{field}: {session}");
+                    }
+                }
+                assert_eq!(session["spans"], json!([[10, 20], [30, 40]]));
+                assert_eq!(session["live"], live);
+            }
+        }
+    }
+}
+
+#[test]
+fn agent_supplied_paths_cannot_authorize_village_worktree_reads() {
+    let feed = provider(
+        "one",
+        json!({"version":1,"agents":[{
+            "id":"remote","title":"Provider worktree","state":"working","attachedTo":"remote",
+            "worktree":true,"checkoutRoot":"/provider/never-probe","repoRoot":"/provider/never-probe",
+            "file":"provider.rs","observations":[{"atMs":10,"state":"working",
+                "worktree":true,"checkoutRoot":"/provider/observation-never-probe"}]
+        }]}),
+    );
+    let mut data = data();
+    data["factories"][0]["repoRoot"] = json!("/selected/local");
+    AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+    let village = crate::world::village_source_in(&data, Some("verified-repo"), None).unwrap();
+    assert_eq!(village.checkout, "/selected/local");
+    assert!(
+        village.files.is_empty(),
+        "provider paths must not become local ActiveFiles"
+    );
+    for field in ["externalAgents", "externalAgentTimeline"] {
+        assert_eq!(data[field][0]["attachedTo"], "remote");
+        assert!(data[field][0]["checkoutRoot"].is_null());
+        assert!(data[field][0]["observations"][0]["checkoutRoot"].is_null());
+    }
+}
+
+#[test]
+fn agent_observations_keep_the_resolved_session_binding() {
+    let view: WorkspaceState = serde_json::from_value(json!({
+        "scope":{"id":"authorized","sources":["provider"]},
+        "repositories":[
+            {"id":{"source":"provider","id":"one"},"label":"One"},
+            {"id":{"source":"provider","id":"two"},"label":"Two"}
+        ],
+        "runs":[{"id":{"source":"provider","id":"run"},"repository":{"source":"provider","id":"one"}}]
+    })).unwrap();
+    for live in [false, true] {
+        for (link, resolved) in [
+            (json!({"repository":{"source":"provider","id":"one"}}), true),
+            (json!({"run":{"source":"provider","id":"run"}}), true),
+            (json!({"repository":{"source":"missing","id":"one"}}), false),
+            (
+                json!({"repository":{"source":"provider","id":"two"},"run":{"source":"provider","id":"run"}}),
+                false,
+            ),
+        ] {
+            let mut data = data();
+            crate::world::compatibility::append(&mut data, std::slice::from_ref(&view));
+            let expected = data["factories"][2].clone();
+            let other = &data["factories"][3];
+            let mut row = json!({"id":"same","title":"Scoped session","scope":"authorized",
+            "startedMs":10,"endedMs":40,"spans":[[10,40]],"observations":[
+                {"atMs":10,"state":"working","attachedTo":other["factory"],"repoId":other["repoId"]},
+                {"atMs":20,"state":"idle","attachedTo":"one","repoId":"one"},
+                {"atMs":30,"state":"working"}
+            ]});
+            row.as_object_mut()
+                .unwrap()
+                .extend(link.as_object().unwrap().clone());
+            let mut payload = json!({"version":1});
+            payload[if live { "agents" } else { "timeline" }] = json!([row]);
+            AgentContributions::load(&AgentFeedSet::none().with_feed(provider("one", payload)))
+                .append(&mut data, std::slice::from_ref(&view));
+            let session = &data["externalAgentTimeline"][0];
+            for sample in std::iter::once(session).chain(items(&session["observations"])) {
+                if resolved {
+                    assert_eq!(sample["attachedTo"], expected["factory"]);
+                    assert_eq!(sample["repoId"], expected["repoId"]);
+                } else {
+                    assert!(sample.get("attachedTo").is_none());
+                    assert!(sample.get("repoId").is_none());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn agent_live_starts_reopen_history_without_spans_or_observations() {
+    for field in ["startedAt", "started", "startedMs"] {
+        for state in [Some("working"), Some("idle"), Some("awaiting_input"), None] {
+            let mut live = json!({"id":"same","title":"Resumed"});
+            live[field] = if field == "startedMs" {
+                json!(30)
+            } else {
+                json!("1970-01-01T00:00:00.030Z")
+            };
+            if let Some(state) = state {
+                live["state"] = json!(state);
+            }
+            let feed = provider(
+                "one",
+                json!({"version":1,
+                    "timeline":[{"id":"same","title":"Historical","startedMs":10,
+                        "endedMs":20,"spans":[[10,20]],"observations":[{"atMs":10,"state":"working"}]}],
+                    "agents":[live]
+                }),
+            );
+            let mut data = data();
+            AgentContributions::load(&AgentFeedSet::none().with_feed(feed)).append(&mut data, &[]);
+            let session = &data["externalAgentTimeline"][0];
+            assert_eq!(items(&data["externalAgents"]).len(), 1);
+            assert_eq!(session["startedMs"], 10);
+            assert!(session.get("endedMs").is_none());
+            assert_eq!(session["spans"], json!([[10, 20]]));
+            assert_eq!(
+                session["observations"],
+                json!([
+                    {"atMs":10,"state":"working"},
+                    {"atMs":20,"state":"stopped"},
+                    {"atMs":30,"state":state.unwrap_or("idle")}
+                ]),
+                "{field}, {state:?}"
+            );
+        }
+    }
+}

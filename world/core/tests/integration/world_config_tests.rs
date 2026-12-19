@@ -28,6 +28,10 @@ fn explicit_configuration_ignores_environment_defaults() {
             .env("HOME", dir.path())
             .env("USERPROFILE", dir.path())
             .env(
+                "ZEROSHOT_WORLD_AGENT_FEED",
+                dir.path().join("ambient-agents.json"),
+            )
+            .env(
                 "ZEROSHOT_WORLD_FACTORY_FEED",
                 dir.path().join("ambient.json"),
             )
@@ -81,12 +85,21 @@ fn explicit_configuration_ignores_environment_defaults() {
     for name in ["ambient", "chosen"] {
         fs::write(root.join(format!("{name}.json")), json!({"version":1,"factories":[{"name":name,"repoId":name,"webUrl":"https://codeberg.org/team/chosen"}]}).to_string()).unwrap();
     }
+    fs::write(
+        root.join("ambient-agents.json"),
+        json!({"version":1,"agents":[{"id":"ambient-agent","title":"Private ambient session"}]})
+            .to_string(),
+    )
+    .unwrap();
     let config = WorldConfig::new(&explicit).unlisted(true);
     assert!(!config.include_agents);
     assert!((config.paths)().is_empty());
     assert!(config.factory_feeds.is_empty());
+    assert!(config.agent_feeds.is_empty());
     let data = snapshot_once(&config, Some(vec![]));
     assert_harness(&data, "explicit");
+    assert_eq!(data["externalAgents"], json!([]));
+    assert_eq!(data["externalAgentTimeline"], json!([]));
     assert_harness(&snapshot_public_once(&config), "explicit");
     assert_eq!(
         data["factories"],

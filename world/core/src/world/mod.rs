@@ -1,6 +1,6 @@
 //! World snapshot assembly and configuration shared by the browser and desktop launchers.
 pub mod collisions;
-mod compatibility;
+pub(crate) mod compatibility;
 mod config;
 mod repositories;
 pub use repositories::{GitRepositories, RepositoryHead, RepositoryReader};

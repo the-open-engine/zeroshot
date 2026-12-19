@@ -41,6 +41,7 @@ fn publishes_local_then_recent_then_older_history_and_keeps_json_complete() {
             repositories: std::sync::Arc::new(super::super::GitRepositories),
             run_feeds: crate::feeds::RunFeedSet::default(),
             factory_feeds: crate::feeds::FactoryFeedSet::none(),
+            agent_feeds: crate::agents::AgentFeedSet::none(),
             previous_workspaces: vec![],
         },
         Some(&|value, _| stages.borrow_mut().push(value)),
@@ -209,6 +210,7 @@ fn publishes_repository_while_run_listing_is_blocked() {
                     repositories: Arc::new(super::super::GitRepositories),
                     run_feeds: RunFeedSet::new(vec![reader.clone()]),
                     factory_feeds: crate::feeds::FactoryFeedSet::none(),
+                    agent_feeds: crate::agents::AgentFeedSet::none(),
                     previous_workspaces: vec![],
                 },
                 Some(&|snapshot, _| {
@@ -312,6 +314,7 @@ fn custom_hosted_feed_preserves_run_timeline_and_active_run_details() {
             repositories: std::sync::Arc::new(super::super::GitRepositories),
             run_feeds: crate::feeds::RunFeedSet::default(),
             factory_feeds: feeds,
+            agent_feeds: crate::agents::AgentFeedSet::none(),
             previous_workspaces: vec![],
         },
         None,

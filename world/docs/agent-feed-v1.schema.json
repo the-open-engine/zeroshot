@@ -1,0 +1,785 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AgentFeedPayload",
+  "description": "A provider's sessions. Invalid individual records are diagnosed without hiding valid peers.",
+  "type": "object",
+  "properties": {
+    "agents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AgentFeedSession"
+      }
+    },
+    "at": {
+      "type": "string"
+    },
+    "harnesses": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/HarnessDescriptor"
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AgentFeedSession"
+      }
+    },
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 1
+    }
+  },
+  "additionalProperties": true,
+  "required": [
+    "version"
+  ],
+  "definitions": {
+    "Activity": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "default": ""
+        },
+        "editPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folder": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "default": ""
+        },
+        "step": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "at",
+        "kind",
+        "text"
+      ]
+    },
+    "AgentFeedSession": {
+      "description": "Explicit links take precedence over compatibility aliases and never authorize filesystem access.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "ahead": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "attachedTo": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "editTrail": {
+          "description": "Recent file edits, oldest first: `[atMs, linesAdded, linesRemoved, fileName]`, the name empty when unknown.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 4,
+            "minItems": 4
+          }
+        },
+        "ended": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string"
+        },
+        "endedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "file": {
+          "type": "string"
+        },
+        "fileTrail": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "folder": {
+          "type": "string"
+        },
+        "harness": {
+          "type": "string"
+        },
+        "harnessStyle": {
+          "$ref": "#/definitions/HarnessStyle"
+        },
+        "harnessStyleTrail": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "$ref": "#/definitions/HarnessStyle"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "health": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          }
+        },
+        "id": {
+          "type": "string",
+          "default": "",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "lastActive": {
+          "type": "string"
+        },
+        "linesAdded": {
+          "description": "Lines the session's counted edits added, from tool arguments alone.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "linesRemoved": {
+          "description": "Lines the session's counted edits removed, from tool arguments alone.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "managed": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExternalAgentModelsItem"
+          }
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExternalAgentObservationsItem"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentOutcome"
+          }
+        },
+        "parentId": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "posture": {
+          "type": "string"
+        },
+        "prStatus": {
+          "type": "string"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "pullRequests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PullRequest"
+          }
+        },
+        "queuedCount": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Activity"
+          }
+        },
+        "repoId": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "repository": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "review": {
+          "$ref": "#/definitions/ExternalAgentReview"
+        },
+        "routedFrom": {
+          "type": "string"
+        },
+        "run": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "spans": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        },
+        "started": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "startedMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "steering": {
+          "$ref": "#/definitions/Steering"
+        },
+        "subagents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExternalAgentSubagentsItem"
+          }
+        },
+        "title": {
+          "type": "string",
+          "default": "",
+          "minLength": 1
+        },
+        "unpushed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "upstreamKnown": {
+          "type": "boolean"
+        },
+        "webUrl": {
+          "type": "string"
+        },
+        "workPath": {
+          "type": "string"
+        },
+        "workTrail": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "title"
+      ]
+    },
+    "AgentOutcome": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "default": ""
+        },
+        "id": {
+          "type": "string",
+          "default": ""
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentOutcomeKind"
+            }
+          ],
+          "default": "finished"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "kind",
+        "at"
+      ]
+    },
+    "AgentOutcomeKind": {
+      "type": "string",
+      "enum": [
+        "finished",
+        "failed"
+      ]
+    },
+    "EntityId": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "default": ""
+        },
+        "source": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "source",
+        "id"
+      ]
+    },
+    "ExternalAgentModelsItem": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "modelId": {
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "modelId"
+      ]
+    },
+    "ExternalAgentObservationsItem": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "atMs": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "attachedTo": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "checkoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "harnessStyle": {
+          "$ref": "#/definitions/HarnessStyle"
+        },
+        "health": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HealthSignal"
+          }
+        },
+        "lastActive": {
+          "type": "string"
+        },
+        "managed": {
+          "type": "boolean"
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Activity"
+          }
+        },
+        "repoId": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "steering": {
+          "$ref": "#/definitions/Steering"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "atMs"
+      ]
+    },
+    "ExternalAgentReview": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "base": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "files": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "head": {
+          "type": "string"
+        },
+        "mergedHead": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "ExternalAgentSubagentsItem": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "default": ""
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "id"
+      ]
+    },
+    "HarnessDescriptor": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "default": ""
+        },
+        "label": {
+          "type": "string",
+          "default": ""
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        },
+        "style": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/HarnessDescriptorStyle"
+            }
+          ],
+          "default": {
+            "cloak": "",
+            "color": "",
+            "glow": ""
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "name",
+        "label",
+        "style"
+      ]
+    },
+    "HarnessDescriptorStyle": {
+      "type": "object",
+      "properties": {
+        "cloak": {
+          "type": "string",
+          "default": ""
+        },
+        "color": {
+          "type": "string",
+          "default": ""
+        },
+        "glow": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "color",
+        "cloak",
+        "glow"
+      ]
+    },
+    "HarnessStyle": {
+      "type": "object",
+      "properties": {
+        "cloak": {
+          "type": "string",
+          "default": ""
+        },
+        "color": {
+          "type": "string",
+          "default": ""
+        },
+        "glow": {
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "color",
+        "cloak",
+        "glow"
+      ]
+    },
+    "HealthKind": {
+      "type": "string",
+      "enum": [
+        "rate-limited",
+        "retry-looping",
+        "context-pressure",
+        "quiet-stall"
+      ]
+    },
+    "HealthSignal": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/HealthKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "kind",
+        "severity",
+        "label",
+        "detail"
+      ]
+    },
+    "PullRequest": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "default": ""
+        },
+        "ci": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PullRequestCi"
+            }
+          ],
+          "default": "running"
+        },
+        "head": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "revision": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "number",
+        "url",
+        "branch",
+        "ci"
+      ]
+    },
+    "PullRequestCi": {
+      "type": "string",
+      "enum": [
+        "running",
+        "passing",
+        "failing",
+        "unknown"
+      ]
+    },
+    "Steering": {
+      "type": "object",
+      "properties": {
+        "canSend": {
+          "type": "boolean"
+        },
+        "canStop": {
+          "type": "boolean"
+        },
+        "permissionMode": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}
