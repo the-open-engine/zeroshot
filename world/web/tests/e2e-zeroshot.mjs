@@ -290,7 +290,7 @@ function scopedWorkspaces(template, scenario) {
   return views;
 }
 
-async function verify() {
+async function verifyIndependentAgentHistory() {
   mkdirSync(workspace, { recursive: true });
   const historyFeed = join(root, 'history-agents.json');
   const from = Date.parse('2026-12-08T10:00:00Z');
@@ -323,6 +323,10 @@ async function verify() {
     assert.deepEqual(merged[field][0].fileTrail, [...earlier.fileTrail, ...current.fileTrail]);
     assert.deepEqual(merged[field][0].workTrail, [...earlier.workTrail, ...current.workTrail]);
   }
+}
+
+async function verify() {
+  await verifyIndependentAgentHistory();
   const first = checkout('alpha');
   const agentFeed = join(root, 'agents.json');
   const secondAgentFeed = join(root, 'other-agents.json');
