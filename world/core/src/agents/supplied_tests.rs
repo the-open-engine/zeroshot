@@ -243,6 +243,62 @@ fn agent_explicit_links_keep_unresolved_claims_across_scopes() {
 }
 
 #[test]
+fn agent_explicit_repository_claims_follow_aliases_before_checking_availability() {
+    for (hops, state) in
+        (0..=2).flat_map(|hops| ["available", "missing", "conflicting"].map(|state| (hops, state)))
+    {
+        let mut views: Vec<WorkspaceState> = ["one", "two"].into_iter().map(|scope| {
+            serde_json::from_value(json!({
+                "scope":{"id":scope,"sources":["provider","alias"]},
+                "repositories":[{"id":{"source":"provider","id":"repo"},"label":scope}],
+                "runs":[{"id":{"source":"provider","id":"run"},"repository":{"source":"provider","id":"repo"}}]
+            })).unwrap()
+        }).collect();
+        if hops > 0 {
+            views[1].runs[0].repository =
+                Some(serde_json::from_value(json!({"source":"alias","id":"old"})).unwrap());
+            views[1].aliases = serde_json::from_value(json!([
+                {"kind":"repository","alias":{"source":"alias","id":"old"},"canonical":{"source":"provider","id":"repo"}}
+            ])).unwrap();
+        }
+        if hops == 2 {
+            views[1].aliases[0].canonical =
+                serde_json::from_value(json!({"source":"alias","id":"middle"})).unwrap();
+            views[1].aliases.push(serde_json::from_value(json!({
+                "kind":"repository","alias":{"source":"alias","id":"middle"},"canonical":{"source":"provider","id":"repo"}
+            })).unwrap());
+        }
+        if state == "missing" {
+            views[1].repositories.clear();
+        } else if state == "conflicting" {
+            let mut conflict = views[1].repositories[0].clone();
+            conflict.label = "Conflicting owner".into();
+            views[1].repositories.push(conflict);
+        }
+        for _ in 0..2 {
+            let mut data = data();
+            crate::world::compatibility::append(&mut data, &views);
+            for scope in [None, Some("one"), Some("two")] {
+                let row: AgentFeedSession = serde_json::from_value(json!({
+                    "scope":scope,"repository":{"source":"provider","id":"repo"}
+                }))
+                .unwrap();
+                let expected = scope
+                    .filter(|s| *s == "one" || state == "available")
+                    .map(|s| {
+                        let view = views.iter().find(|v| v.scope.id == s).unwrap();
+                        token(view, "repository", &view.repositories[0].id)
+                    });
+                let actual =
+                    resolve(&row, &data, &views).map(|r| r["factory"].as_str().unwrap().to_owned());
+                assert_eq!(actual, expected, "{hops} hops, {state}, scope: {scope:?}");
+            }
+            views.reverse();
+        }
+    }
+}
+
+#[test]
 fn agent_native_run_aliases_reuse_authorized_links_and_require_a_unique_owner() {
     let mut view: WorkspaceState = serde_json::from_value(json!({
         "scope":{"id":"authorized","sources":["provider","other","alias"]},

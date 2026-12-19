@@ -235,6 +235,45 @@ function verifyRender(first, second, feedPath) {
   console.log('Rendered single and multi-repository MP4s');
 }
 
+function scopedWorkspaces(template, scenario) {
+  const views = ['one', 'two'].map((scope) => ({
+    ...structuredClone(template),
+    scope: { id: scope, sources: ['provider', 'alias'] },
+    repositories: [{ id: { source: 'provider', id: 'repo' }, label: scope }],
+    runs: [
+      {
+        id: { source: 'provider', id: 'shared' },
+        repository: { source: 'provider', id: 'repo' },
+      },
+    ],
+  }));
+  if (scenario === 'missing-owner' || scenario.endsWith('repository')) views[1].repositories = [];
+  if (scenario === 'aliased-repository' || scenario === 'chained-repository') {
+    views[1].runs[0].repository = { source: 'alias', id: 'old' };
+    views[1].aliases = [
+      {
+        kind: 'repository',
+        alias: { source: 'alias', id: 'old' },
+        canonical: { source: 'provider', id: 'repo' },
+      },
+    ];
+  }
+  if (scenario === 'chained-repository') {
+    views[1].aliases[0].canonical = { source: 'alias', id: 'middle' };
+    views[1].aliases.push({
+      kind: 'repository',
+      alias: { source: 'alias', id: 'middle' },
+      canonical: { source: 'provider', id: 'repo' },
+    });
+  }
+  if (scenario === 'conflicting-run')
+    views[1].runs.push({
+      id: { source: 'provider', id: 'shared' },
+      repository: { source: 'provider', id: 'missing' },
+    });
+  return views;
+}
+
 async function verify() {
   const first = checkout('alpha');
   const agentFeed = join(root, 'agents.json');
@@ -433,28 +472,27 @@ async function verify() {
     { id: 'one', title: 'Selected scope', scope: 'one', run: { source: 'provider', id: 'shared' } },
     { id: 'two', title: 'Other scope', scope: 'two', run: { source: 'provider', id: 'shared' } },
   ];
-  writeFileSync(
-    nativeAgentFeed,
-    JSON.stringify({ version: 1, agents: scopedSessions, timeline: scopedSessions })
-  );
-  for (const scenario of ['available', 'missing-owner', 'conflicting-run']) {
-    const views = ['one', 'two'].map((scope) => ({
-      ...structuredClone(native.workspaces[0]),
-      scope: { id: scope, sources: ['provider'] },
-      repositories: [{ id: { source: 'provider', id: 'repo' }, label: scope }],
-      runs: [
-        {
-          id: { source: 'provider', id: 'shared' },
-          repository: { source: 'provider', id: 'repo' },
-        },
-      ],
-    }));
-    if (scenario === 'missing-owner') views[1].repositories = [];
-    if (scenario === 'conflicting-run')
-      views[1].runs.push({
-        id: { source: 'provider', id: 'shared' },
-        repository: { source: 'provider', id: 'missing' },
-      });
+  for (const scenario of [
+    'available',
+    'missing-owner',
+    'conflicting-run',
+    'missing-repository',
+    'aliased-repository',
+    'chained-repository',
+  ]) {
+    const repositoryLink = scenario.endsWith('repository');
+    const sessions = structuredClone(scopedSessions);
+    if (repositoryLink) {
+      for (const row of sessions) {
+        delete row.run;
+        row.repository = { source: 'provider', id: 'repo' };
+      }
+    }
+    writeFileSync(
+      nativeAgentFeed,
+      JSON.stringify({ version: 1, agents: sessions, timeline: sessions })
+    );
+    const views = scopedWorkspaces(native.workspaces[0], scenario);
     for (let order = 0; order < 2; order++) {
       writeFileSync(nativeFeed, JSON.stringify({ version: 1, factories: [], workspaces: views }));
       const snapshot = await launch(

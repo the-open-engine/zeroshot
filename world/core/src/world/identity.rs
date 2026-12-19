@@ -43,7 +43,11 @@ impl WorkspaceState {
 
     /// Follow only verified aliases in the authorized scope. A missing record
     /// still has a key: its explicit relationship claims must not disappear.
-    fn canonical<'a>(&'a self, kind: &EntityKind, id: &'a EntityId) -> Option<&'a EntityId> {
+    pub(crate) fn canonical<'a>(
+        &'a self,
+        kind: &EntityKind,
+        id: &'a EntityId,
+    ) -> Option<&'a EntityId> {
         let mut key = id;
         let mut visited = BTreeSet::new();
         loop {

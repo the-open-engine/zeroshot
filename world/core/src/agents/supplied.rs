@@ -373,25 +373,38 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
         for view in views.iter().filter(|v| {
             !v.scope.id.is_empty() && row.scope.as_ref().is_none_or(|s| s == &v.scope.id)
         }) {
+            // Normalize claims without requiring their endpoint records to be available.
+            let matches = |kind: EntityKind, claim: &EntityId, id: &EntityId| {
+                same(
+                    view.canonical(&kind, claim).unwrap_or(claim),
+                    view.canonical(&kind, id).unwrap_or(id),
+                )
+            };
             let repository_claim = row.repository.as_ref().is_some_and(|id| {
                 view.scope.sources.contains(&id.source)
-                    && (view.repositories.iter().any(|r| same(&r.id, id))
-                        || view
-                            .runs
-                            .iter()
-                            .any(|r| r.repository.as_ref().is_some_and(|repo| same(repo, id)))
-                        || view
-                            .aliases
-                            .iter()
-                            .any(|a| a.kind == EntityKind::Repository && same(&a.alias, id)))
+                    && (view
+                        .repositories
+                        .iter()
+                        .any(|r| matches(EntityKind::Repository, &r.id, id))
+                        || view.runs.iter().any(|r| {
+                            r.repository
+                                .as_ref()
+                                .is_some_and(|repo| matches(EntityKind::Repository, repo, id))
+                        })
+                        || view.aliases.iter().any(|a| {
+                            a.kind == EntityKind::Repository
+                                && matches(EntityKind::Repository, &a.alias, id)
+                        }))
             });
             let run_claim = row.run.as_ref().is_some_and(|id| {
                 view.scope.sources.contains(&id.source)
-                    && (view.runs.iter().any(|r| same(&r.id, id))
-                        || view
-                            .aliases
-                            .iter()
-                            .any(|a| a.kind == EntityKind::Run && same(&a.alias, id)))
+                    && (view
+                        .runs
+                        .iter()
+                        .any(|r| matches(EntityKind::Run, &r.id, id))
+                        || view.aliases.iter().any(|a| {
+                            a.kind == EntityKind::Run && matches(EntityKind::Run, &a.alias, id)
+                        }))
             });
             if !repository_claim && !run_claim {
                 continue;

@@ -241,21 +241,48 @@ fn agent_explicit_run_links_retain_unresolved_owners_across_scopes() {
         {"id":"one","title":"Selected scope","scope":"one","run":{"source":"provider","id":"shared"}},
         {"id":"two","title":"Other scope","scope":"two","run":{"source":"provider","id":"shared"}}
     ]);
-    let agents = feed(
-        &f,
-        "scoped-agents",
-        json!({"version":1,"agents":sessions,"timeline":sessions}),
-    );
-    for scenario in ["available", "missing-owner", "conflicting-run"] {
+    for scenario in [
+        "available",
+        "missing-owner",
+        "conflicting-run",
+        "missing-repository",
+        "aliased-repository",
+        "chained-repository",
+    ] {
+        let repository_link = scenario.ends_with("repository");
+        let mut rows = sessions.clone();
+        if repository_link {
+            for row in rows.as_array_mut().unwrap() {
+                row.as_object_mut().unwrap().remove("run");
+                row["repository"] = json!({"source":"provider","id":"repo"});
+            }
+        }
+        let agents = feed(
+            &f,
+            "scoped-agents",
+            json!({"version":1,"agents":rows,"timeline":rows}),
+        );
         let mut views: Vec<Value> = ["one", "two"].into_iter().map(|scope| json!({
-            "scope":{"id":scope,"sources":["provider"]},
+            "scope":{"id":scope,"sources":["provider","alias"]},
             "factories":[],"eligibility":[],"graphs":[],"executions":[],"sessions":[],
             "artifacts":[],"work":[],"repositoryRelations":[],"aliases":[],
             "repositories":[{"id":{"source":"provider","id":"repo"},"label":scope}],
             "runs":[{"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"repo"}}]
         })).collect();
-        if scenario == "missing-owner" {
+        if scenario == "missing-owner" || repository_link {
             views[1]["repositories"] = json!([]);
+        }
+        if matches!(scenario, "aliased-repository" | "chained-repository") {
+            views[1]["runs"][0]["repository"] = json!({"source":"alias","id":"old"});
+            views[1]["aliases"] = json!([
+                {"kind":"repository","alias":{"source":"alias","id":"old"},"canonical":{"source":"provider","id":"repo"}}
+            ]);
+        }
+        if scenario == "chained-repository" {
+            views[1]["aliases"][0]["canonical"] = json!({"source":"alias","id":"middle"});
+            views[1]["aliases"].as_array_mut().unwrap().push(json!({
+                "kind":"repository","alias":{"source":"alias","id":"middle"},"canonical":{"source":"provider","id":"repo"}
+            }));
         }
         if scenario == "conflicting-run" {
             views[1]["runs"].as_array_mut().unwrap().push(json!({"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"missing"}}));
