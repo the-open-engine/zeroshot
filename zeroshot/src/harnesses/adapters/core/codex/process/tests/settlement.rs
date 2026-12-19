@@ -275,19 +275,15 @@ async fn open_fixture(
         },
         deadline: None,
     };
-    match open_process(files, command, control).await.assert_value() {
-        ProcessOpen::Ready(mut process) => {
-            // libtest emits its header before entering the private protocol fixture. The
-            // fixture waits for initialize, so consuming this test-only header cannot eat RPC.
-            let mut header = String::new();
-            while !header.contains("running 1 test\n") {
-                let chunk = process.recv_stdout().await.assert_value();
-                header.push_str(&String::from_utf8_lossy(chunk.as_slice()));
-            }
-            process
-        }
-        ProcessOpen::ProviderFailure(detail) => panic!("fixture launch failed: {detail}"),
+    let mut process = open_process(files, command, control).await.assert_value();
+    // libtest emits its header before entering the private protocol fixture. The
+    // fixture waits for initialize, so consuming this test-only header cannot eat RPC.
+    let mut header = String::new();
+    while !header.contains("running 1 test\n") {
+        let chunk = process.recv_stdout().await.assert_value();
+        header.push_str(&String::from_utf8_lossy(chunk.as_slice()));
     }
+    process
 }
 
 #[tokio::test]

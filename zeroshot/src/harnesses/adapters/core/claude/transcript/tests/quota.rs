@@ -99,7 +99,7 @@ fn warnings_allowed_limits_and_message_text_leave_transient_failures_retryable()
         ));
         assert!(
             matches!(transcript(events).finish(None), Ok(ClaudeAttempt::Failed(failure))
-            if failure.retryable)
+            if failure.hint == Some(RetryHint::Unclassified))
         );
     }
 }
@@ -199,4 +199,69 @@ fn quota_diagnostic_survives_unconfirmed_cleanup_and_is_redacted() {
     assert!(diagnostic.contains("cleanup failed"));
     assert!(!diagnostic.contains("sentinel-secret"));
     assert!(!diagnostic.contains('\u{1b}'));
+}
+
+#[test]
+fn only_known_subscription_windows_with_native_epoch_seconds_can_schedule_a_wait() {
+    for (key, value) in [
+        ("resetsAt", json!(1893456000000_i64)),
+        ("resetsAt", json!("2030-01-01")),
+        ("rateLimitType", json!("unknown")),
+        ("errorCode", json!("organization_disabled")),
+        ("isUsingOverage", json!(true)),
+        ("overageInUse", json!(true)),
+        ("limitScope", json!("group_pool")),
+    ] {
+        let mut event = limit("rejected", json!(1893456000));
+        event["rate_limit_info"][key] = value;
+        let mut transcript = transcript(vec![event, failure("limited", "session-1")]);
+        transcript.subscription = true;
+        assert!(matches!(
+            transcript.finish(None),
+            Err(NodeRunnerError::QuotaExhausted(_))
+        ));
+    }
+    let mut transcript = transcript(vec![
+        limit("rejected", json!(1893456000)),
+        failure("limited", "session-1"),
+    ]);
+    transcript.subscription = true;
+    let failure = failed_attempt(transcript.finish(None).assert_value());
+    assert_eq!(failure.hint, Some(RetryHint::ResetAt(1893456000)));
+}
+
+#[test]
+fn terminal_errors_override_retry_progress_and_hard_limits_override_throttling() {
+    for (status, code, expected) in [
+        (429, None, RetryHint::Throttled),
+        (529, None, RetryHint::Transient),
+        (403, None, RetryHint::Permanent),
+        (
+            429,
+            Some("enforced_spend_limit_reached"),
+            RetryHint::Permanent,
+        ),
+    ] {
+        let mut result = failure("limited", "session-1");
+        result["api_error_status"] = json!(status);
+        result["api_error_code"] = json!(code);
+        let transcript = transcript(vec![
+            json!({"type":"system","subtype":"api_retry","error":"overloaded"}),
+            result,
+        ]);
+        assert_eq!(
+            failed_attempt(transcript.finish(None).assert_value()).hint,
+            Some(expected)
+        );
+    }
+    let mut result = failure("limited", "session-1");
+    result["api_error_status"] = json!(429);
+    let transcript = transcript(vec![
+        json!({"type":"assistant","error":"billing_error","message":{"content":[]}}),
+        result,
+    ]);
+    assert_eq!(
+        failed_attempt(transcript.finish(None).assert_value()).hint,
+        Some(RetryHint::Permanent)
+    );
 }

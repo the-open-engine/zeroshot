@@ -19,7 +19,7 @@ use serde_json::Value;
 use openengine_cluster_protocol::TokenCount;
 
 use crate::native_v2_contract::TokenUsageDelta;
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
+use crate::native_v2_runner::{DriverControl, LiveOutputStream, NodeRunnerError, RetryHint};
 
 pub(super) use crate::native_v2_capsule::provider_process::{
     ProviderResult as PiResult, ProviderTurnFailure as PiFailure, ProviderAttempt as PiAttempt,
@@ -28,7 +28,10 @@ pub(super) use crate::native_v2_capsule::provider_process::{
 
 enum Terminal {
     Complete(String),
-    Failed(String),
+    Failed {
+        detail: String,
+        hint: Option<RetryHint>,
+    },
 }
 
 pub(crate) struct PiTranscript {
@@ -46,6 +49,8 @@ pub(crate) struct PiTranscript {
     usage_invalid: bool,
     output: ProviderText,
     tools: ToolActivity,
+    control: Option<DriverControl>,
+    retrying: bool,
     /// Receives the text of each user message Pi puts into the conversation: the prompt, and
     /// any message an extension sent while the turn ran.
     user_messages: Option<tokio::sync::mpsc::UnboundedSender<String>>,
@@ -62,8 +67,15 @@ impl PiTranscript {
             usage_invalid: false,
             output: ProviderText::new(&redactions),
             tools: ToolActivity::default(),
+            control: None,
+            retrying: false,
             user_messages: None,
         }
+    }
+
+    pub(super) fn with_control(mut self, control: &DriverControl) -> Self {
+        self.control = Some(control.clone());
+        self
     }
 
     pub(super) fn reporting_user_messages(
@@ -109,7 +121,7 @@ impl ProviderTranscript for PiTranscript {
 
     fn failure_diagnostic(&self, process_detail: Option<&str>) -> Option<String> {
         let detail = match &self.terminal {
-            Some(Terminal::Failed(detail)) => Some(detail.as_str()),
+            Some(Terminal::Failed { detail, .. }) => Some(detail.as_str()),
             _ => None,
         };
         self.output
@@ -134,7 +146,10 @@ impl ProviderTranscript for PiTranscript {
         match terminal {
             // Stderr alone may be startup noise, but failed input or completion must remain visible
             // alongside the native error. Incomplete input cannot be continued in the session.
-            Some(Terminal::Failed(mut detail)) => {
+            Some(Terminal::Failed {
+                mut detail,
+                mut hint,
+            }) => {
                 if let Some(failure) = process_failure
                     .filter(|failure| failure.kind != ProviderProcessFailureKind::Stderr)
                 {
@@ -143,11 +158,14 @@ impl ProviderTranscript for PiTranscript {
                     }
                     detail.push_str(failure.detail.trim());
                 }
+                if process_failure.is_some_and(|failure| {
+                    failure.kind == ProviderProcessFailureKind::IncompleteInput
+                }) {
+                    hint = None;
+                }
                 Ok(PiAttempt::Failed(PiFailure {
                     session_id,
-                    retryable: !process_failure.is_some_and(|failure| {
-                        failure.kind == ProviderProcessFailureKind::IncompleteInput
-                    }),
+                    hint,
                     diagnostic: self.safe(&detail),
                 }))
             }
@@ -156,7 +174,7 @@ impl ProviderTranscript for PiTranscript {
                 if let Some(detail) = process_failure {
                     return Ok(PiAttempt::Failed(PiFailure {
                         session_id,
-                        retryable: false,
+                        hint: None,
                         diagnostic: self.safe(&detail.detail),
                     }));
                 }
@@ -167,7 +185,7 @@ impl ProviderTranscript for PiTranscript {
             }
             None => Ok(PiAttempt::Failed(PiFailure {
                 session_id,
-                retryable: false,
+                hint: None,
                 diagnostic: self.safe(
                     process_failure.map_or("Pi ended without a settled answer", |failure| {
                         failure.detail.as_str()
@@ -256,7 +274,10 @@ impl PiTranscript {
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                 };
-                if let Some(identity) = self.tools.record(identity, completed) {
+                if let Some(identity) =
+                    self.tools
+                        .observe(identity, completed, self.control.as_ref())
+                {
                     let entry = if completed {
                         ToolEntry::completed(
                             "Pi",
@@ -282,14 +303,24 @@ impl PiTranscript {
                 );
             }
             "auto_retry_start" => {
-                let attempt = value.get("attempt").and_then(Value::as_i64).unwrap_or(0);
+                let attempt = value.get("attempt").and_then(Value::as_u64).unwrap_or(0);
+                if attempt > 0 {
+                    self.retrying = true;
+                    if let Some(control) = &self.control {
+                        control.provider_retrying();
+                    }
+                }
                 let mut message = format!("Pi is retrying the model turn (attempt {attempt})");
+                if let Some(delay) = value.get("delayMs").and_then(Value::as_u64) {
+                    message.push_str(&format!(" in {delay} ms"));
+                }
                 if let Some(error) = value.get("errorMessage").and_then(Value::as_str) {
                     message.push_str(": ");
                     message.push_str(error);
                 }
                 self.output.emit_progress(emissions, &message);
             }
+            "auto_retry_end" if value["success"] == true => self.retrying = false,
             // Unknown future event types are ignored before any provider-owned field is validated.
             _ => {}
         }
@@ -307,7 +338,14 @@ impl PiTranscript {
         // any streaming value with it before committing the message to the turn total.
         self.record_usage(message.get("usage"));
         self.commit_usage();
-        match message.get("stopReason").and_then(Value::as_str) {
+        let stop = message.get("stopReason").and_then(Value::as_str);
+        // Pi has already applied its own provider retry policy. Only a retry sequence
+        // ending in a failed assistant message warrants one bounded continuation.
+        let hint = (self.retrying && stop == Some("error")).then_some(RetryHint::Unclassified);
+        if stop != Some("error") {
+            self.retrying = false;
+        }
+        match stop {
             // An error or aborted stop reason means the turn produced no usable answer, even
             // though Pi exits successfully and reports it only in the event stream.
             Some("error") | Some("aborted") => {
@@ -315,7 +353,10 @@ impl PiTranscript {
                     .get("errorMessage")
                     .and_then(Value::as_str)
                     .unwrap_or("Pi reported a failed model response");
-                self.terminal = Some(Terminal::Failed(detail.to_owned()));
+                self.terminal = Some(Terminal::Failed {
+                    detail: detail.to_owned(),
+                    hint,
+                });
             }
             // A tool-use step is narration, never the node's answer: Pi emits one assistant
             // message per tool call, so the answer is whatever follows the last tool result.

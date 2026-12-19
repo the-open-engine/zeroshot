@@ -3,8 +3,8 @@ use openengine_cluster_protocol::WorkerOutcome;
 use tokio::sync::Mutex;
 
 use crate::native_v2_capsule::provider_process::{
-    ProviderExecution, ProviderFailure, ProviderFailureRetry, ProviderFilesystemConfig,
-    ProviderSessionCore, impl_provider_node_session, invocation_session, reuses_session,
+    ProviderExecution, ProviderFailureRetry, ProviderFilesystemConfig, ProviderSessionCore,
+    impl_provider_node_session, invocation_session, reuses_session,
 };
 use crate::native_v2_runner::{
     AgentResponseState, DriverControl, DriverInvocation, NodeDriver, NodeRunnerError,
@@ -47,8 +47,8 @@ impl AntigravityRunState {
     pub(super) fn observe(&mut self, reported: Option<&str>) -> Result<(), NodeRunnerError> {
         match (&self.conversation, reported) {
             (Some(known), Some(reported)) if known != reported => {
-                Err(NodeRunnerError::DriverDetail(
-                    "Antigravity output changed conversation across turns".to_owned(),
+                Err(NodeRunnerError::provider_stopped(
+                    "Antigravity output changed conversation across turns",
                 ))
             }
             (None, Some(reported)) => {
@@ -57,27 +57,6 @@ impl AntigravityRunState {
             }
             _ => Ok(()),
         }
-    }
-
-    async fn retry_provider_failure(
-        &mut self,
-        control: &DriverControl,
-        retryable: bool,
-        detail: &str,
-    ) -> Result<(), NodeRunnerError> {
-        let prompt = self
-            .retry
-            .after_failure(
-                control,
-                ProviderFailure {
-                    detail: Some(detail),
-                    retryable,
-                    has_session: self.conversation.is_some(),
-                },
-            )
-            .await?;
-        self.response.replace_prompt(prompt);
-        Ok(())
     }
 }
 
@@ -170,13 +149,12 @@ impl AntigravityAdapter {
                     .accept("Antigravity", turn.control, response)
                     .await
             }
-            AntigravityTurnAdvance::ProviderFailure {
-                retryable,
-                diagnostic,
-            } => {
-                state
-                    .retry_provider_failure(turn.control, retryable, &diagnostic)
+            AntigravityTurnAdvance::ProviderFailure(failure) => {
+                let prompt = state
+                    .retry
+                    .after_turn_failure(turn.control, failure)
                     .await?;
+                state.response.replace_prompt(prompt);
                 Ok(None)
             }
         }

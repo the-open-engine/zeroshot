@@ -131,7 +131,7 @@ fn a_further_turn_without_a_result_never_answers_with_the_earlier_turns() {
     assert!(!transcript.is_success());
     let failure = failed(transcript);
     assert_eq!(failure.diagnostic, "Antigravity ended without a result");
-    assert!(!failure.retryable);
+    assert!(failure.hint.is_none());
 }
 
 #[test]
@@ -172,6 +172,7 @@ fn a_turn_whose_input_was_not_fully_written_is_not_retried() {
     transcript.push(&result(
         json!({"status":"ERROR","error":"agent executor error"}),
     ));
+    transcript.observe_stderr(b"AGY_ERROR: {\"status\":\"UNAVAILABLE\",\"retryable\":true}\n");
     let attempt = transcript
         .finish(Some(ProviderProcessFailure {
             kind: ProviderProcessFailureKind::IncompleteInput,
@@ -181,7 +182,7 @@ fn a_turn_whose_input_was_not_fully_written_is_not_retried() {
     let ProviderAttempt::Failed(failure) = attempt else {
         panic!("a failed result is no answer");
     };
-    assert!(!failure.retryable);
+    assert!(failure.hint.is_none());
 }
 
 #[test]
@@ -194,7 +195,7 @@ fn a_failed_result_never_returns_an_earlier_turns_text() {
     assert!(!transcript.is_success());
     let failure = failed(transcript);
     assert_eq!(failure.diagnostic, "agent executor error near [REDACTED]");
-    assert!(failure.retryable);
+    assert!(failure.hint.is_none(), "no structured retry advice");
     assert_eq!(failure.session_id.as_deref(), Some("c-1"));
 }
 
@@ -218,7 +219,7 @@ fn a_turn_without_a_result_or_with_a_failed_process_is_no_answer() {
     let ProviderAttempt::Failed(failure) = attempt else {
         panic!("a process that failed after its answer has no usable answer");
     };
-    assert!(!failure.retryable);
+    assert!(failure.hint.is_none());
 }
 
 #[test]
@@ -258,30 +259,43 @@ fn provider_rejections_are_classified_from_antigravitys_own_markers() {
             "authentication",
         ),
         ("NOT_FOUND", "Error 404", "model"),
-        ("RESOURCE_EXHAUSTED", "Error 429", "quota"),
     ] {
         let outcome = rejected(true, error, Some(json!({"status":status,"retryable":true})));
         let kind = match outcome {
             Err(NodeRunnerError::AuthenticationRequired(_)) => "authentication",
             Err(NodeRunnerError::ModelUnavailable(_)) => "model",
-            Err(NodeRunnerError::QuotaExhausted(_)) => "quota",
             other => panic!("{status} was not classified: {:?}", other.map(|_| ())),
         };
         assert_eq!(kind, expected, "{status}");
     }
-    // Anything else stays an ordinary provider failure, retried as Antigravity advises.
-    for (native, retryable) in [
-        (json!({"status":"UNAVAILABLE","retryable":true}), true),
-        (
-            json!({"status":"INVALID_ARGUMENT","retryable":false}),
-            false,
-        ),
-    ] {
+    use crate::native_v2_runner::RetryHint;
+    for status in ["UNAVAILABLE", "RESOURCE_EXHAUSTED"] {
+        let native = json!({"status":status,"retryable":true});
         let Ok(ProviderAttempt::Failed(failure)) = rejected(true, "Error", Some(native)) else {
-            panic!("an unclassified error is a provider failure");
+            panic!("expected a retryable {status} failure");
         };
-        assert_eq!(failure.retryable, retryable);
+        assert_eq!(failure.session_id.as_deref(), Some("c-1"));
+        assert_eq!(
+            failure.hint,
+            Some(if status == "UNAVAILABLE" {
+                RetryHint::Transient
+            } else {
+                RetryHint::Throttled
+            })
+        );
     }
+    for status in ["INVALID_ARGUMENT", "UNAVAILABLE"] {
+        let native = json!({"status":status,"retryable":false});
+        assert!(matches!(
+            rejected(true, "Error", Some(native)),
+            Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+        ));
+    }
+    let native = json!({"status":"RESOURCE_EXHAUSTED"});
+    assert!(matches!(
+        rejected(true, "Error", Some(native)),
+        Err(NodeRunnerError::QuotaExhausted(_))
+    ));
     // A conversation Antigravity was asked to continue and no longer has.
     let mut lost = transcript();
     lost.push(&result(json!({"conversation_id":"c-9","status":"ERROR",
@@ -381,7 +395,7 @@ fn a_denied_call_is_no_success_and_the_turn_it_ends_is_no_answer() {
         failure.diagnostic
     );
     // The same settings would deny the same call again.
-    assert!(!failure.retryable);
+    assert!(failure.hint.is_none());
 
     // A turn that went on to answer after a denied call has its answer.
     let mut answered = self::transcript();
@@ -454,4 +468,22 @@ fn malformed_usage_makes_the_total_unknown() {
     transcript.push(&step(json!({"step_type":"agent_response","state":"DONE",
                                  "usage":{"input_tokens":"many"}})));
     assert!(transcript.token_usage().is_none());
+}
+
+#[test]
+fn conflicting_native_conversation_ids_block_recovery() {
+    let mut transcript = transcript();
+    transcript.push(&init());
+    transcript.push(&result(
+        json!({"status":"ERROR","conversation_id":"another"}),
+    ));
+    transcript
+        .observe_stderr(b"AGY_ERROR: {\"status\":\"RESOURCE_EXHAUSTED\",\"retryable\":true}\n");
+    assert!(matches!(
+        transcript.finish(None),
+        Err(NodeRunnerError::ProviderFailure(
+            crate::native_v2_runner::RetryHint::Permanent,
+            _
+        ))
+    ));
 }

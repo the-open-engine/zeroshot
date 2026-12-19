@@ -33,6 +33,9 @@ mod handle;
 mod output;
 mod remote;
 mod response;
+mod retry;
+pub use retry::RetryHint;
+pub(crate) use retry::RetrySettings;
 
 pub use handle::NodeHandle;
 pub use output::{AttachReceiveError, DurableOutput, LiveOutputSource, ReadOnlyAttach};
@@ -166,6 +169,9 @@ pub enum NodeRunnerError {
     /// Confirmed native usage exhaustion, without a new public outcome code or reason.
     #[error("provider quota exhausted: {0}")]
     QuotaExhausted(String),
+    /// A classified provider failure leaving the adapter is terminal for this visit.
+    #[error("provider request failed: {1}")]
+    ProviderFailure(RetryHint, String),
     #[error("the remote node runtime connection was lost")]
     ConnectionLost,
     #[error("provider process cleanup could not be confirmed")]
@@ -325,6 +331,7 @@ struct DeliveryPublication {
 
 #[derive(Clone)]
 pub struct DriverControl {
+    recovery: retry::Recovery,
     /// Explicitly admitted forge for a review node, including third-party registry bindings.
     pub(crate) delivery_forge: Option<Arc<openengine_cluster_protocol::SourceForgeIdentity>>,
     token_usage_observation: Arc<std::sync::Mutex<Option<TokenUsageDelta>>>,
@@ -464,6 +471,9 @@ impl DriverControl {
     }
 
     pub async fn emit(&self, output: LiveOutput) -> Result<(), NodeRunnerError> {
+        if output.stream == LiveOutputStream::Output {
+            self.recovery.progress();
+        }
         self.send_durable(durable_output_event(output.clone()))
             .await?;
         let _ = self.live_output.send(output);
@@ -613,6 +623,7 @@ impl AuxiliaryRunnerFactory for NativeAuxiliaryRunnerFactory {
             sessions: self.sessions.isolated(),
             capacity: self.capacity.clone(),
             auxiliary: true,
+            subscription_wait: false,
             auxiliary_stop: watch::channel(false).0,
             roles: NodeRolePlan::from_admitted(admitted)?,
             activity: ActivityRegistry::default(),
@@ -652,11 +663,17 @@ pub struct NativeNodeRunner {
     roles: NodeRolePlan,
     capacity: Arc<tokio::sync::Semaphore>,
     auxiliary: bool,
+    subscription_wait: bool,
     auxiliary_stop: watch::Sender<bool>,
     activity: ActivityRegistry,
 }
 
 impl NativeNodeRunner {
+    pub(crate) fn with_subscription_wait(mut self, enabled: bool) -> Self {
+        self.subscription_wait = enabled;
+        self
+    }
+
     #[must_use]
     pub fn with_file_inputs(mut self, roots: Vec<std::path::PathBuf>) -> Self {
         self.file_roots = watch::Sender::new(roots);
@@ -716,6 +733,7 @@ impl NativeNodeRunner {
                 admitted.runtime.effective_max_concurrency() as usize,
             )),
             auxiliary: false,
+            subscription_wait: true,
             auxiliary_stop: watch::channel(false).0,
             activity: ActivityRegistry::default(),
         })
@@ -834,6 +852,7 @@ impl NodeRunner for NativeNodeRunner {
         };
         let task_output = output_sender.clone();
         let auxiliary = self.auxiliary;
+        let subscription_wait = self.subscription_wait;
 
         let capacity = self.capacity.clone();
         tokio::spawn(async move {
@@ -843,6 +862,7 @@ impl NodeRunner for NativeNodeRunner {
                 response: plan.response,
                 owner_slot: plan.provider_session_slot,
                 auxiliary,
+                subscription_wait,
                 cancellation: cancel_receiver,
                 output: task_output,
                 durable_output: durable_output_sender,
@@ -899,6 +919,7 @@ struct RunnerTask<'a> {
     response: NodeResponseContract,
     owner_slot: u64,
     auxiliary: bool,
+    subscription_wait: bool,
     cancellation: watch::Receiver<bool>,
     output: broadcast::Sender<LiveOutput>,
     durable_output: DurableEventSender,
@@ -954,6 +975,7 @@ async fn execute(
         auxiliary: task.auxiliary,
     };
     let control = DriverControl {
+        recovery: retry::Recovery::new(RetrySettings::from_env(task.subscription_wait)),
         delivery_forge: runtime.delivery_forge,
         token_usage_observation: Default::default(),
         conversation_checkpoints: runtime.sessions.prepares_conversations(),
@@ -994,7 +1016,14 @@ async fn execute(
             return Err(error);
         }
     }
-    let driver_result = runtime.driver.run(driver_invocation, control).await;
+    let driver_result = if matches!(
+        driver_invocation.node.binding,
+        NodeRuntimeBinding::Agent { .. }
+    ) {
+        retry::run_agent(runtime.driver.as_ref(), driver_invocation, control).await
+    } else {
+        runtime.driver.run(driver_invocation, control).await
+    };
     match driver_result {
         Ok(outcome) => {
             if response.validate_outcome(&outcome).is_err() {

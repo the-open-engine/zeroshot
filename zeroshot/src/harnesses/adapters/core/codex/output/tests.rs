@@ -23,7 +23,7 @@ fn only_failed_terminal_native_kinds_confirm_rejections() {
         ("usageLimitExceeded", "quota"),
         ("unauthorized", "auth"),
         ("modelNotFound", "model"),
-        ("rateLimitExceeded", "unknown"),
+        ("rateLimitExceeded", "throttle"),
         ("other", "unknown"),
     ] {
         for retry in [true, false] {
@@ -37,6 +37,10 @@ fn only_failed_terminal_native_kinds_confirm_rejections() {
             Some(NodeRunnerError::QuotaExhausted(_)) => "quota",
             Some(NodeRunnerError::AuthenticationRequired(_)) => "auth",
             Some(NodeRunnerError::ModelUnavailable(_)) => "model",
+            Some(NodeRunnerError::ProviderFailure(
+                crate::native_v2_runner::RetryHint::Throttled,
+                _,
+            )) => "throttle",
             None => "unknown",
             result => panic!("unexpected rejection {result:?}"),
         };
@@ -163,4 +167,61 @@ pub(super) fn parse_transcript(bytes: &[u8]) -> CodexOutput {
             .assert_value();
     }
     decoder.finish()
+}
+
+#[test]
+fn terminal_http_variants_use_typed_status_only() {
+    use crate::native_v2_runner::RetryHint;
+    for (kind, hint) in [
+        (
+            json!({"responseTooManyFailedAttempts":{"httpStatusCode":429}}),
+            RetryHint::Throttled,
+        ),
+        (
+            json!({"responseStreamDisconnected":{"httpStatusCode":null}}),
+            RetryHint::Transient,
+        ),
+        (
+            json!({"responseStreamDisconnected":{"httpStatusCode":200}}),
+            RetryHint::Transient,
+        ),
+        (
+            json!({"activeTurnNotSteerable":{"turnKind":"review"}}),
+            RetryHint::Permanent,
+        ),
+        (
+            json!({"httpConnectionFailed":{"httpStatusCode":503}}),
+            RetryHint::Transient,
+        ),
+        (
+            json!({"responseStreamConnectionFailed":{"httpStatusCode":400}}),
+            RetryHint::Permanent,
+        ),
+        (
+            json!("organizationSpendLimitExceeded"),
+            RetryHint::Permanent,
+        ),
+        (json!("serverOverloaded"), RetryHint::Transient),
+        (json!("contextWindowExceeded"), RetryHint::Permanent),
+    ] {
+        let mut d = decoder();
+        d.accept(&event("turn/completed", json!({"turn":{"id":"turn","status":"failed","error":{"message":"fixture","codexErrorInfo":kind}}}))).assert_value();
+        assert_eq!(
+            d.finish().rejection(),
+            Some(NodeRunnerError::ProviderFailure(hint, "fixture".into()))
+        );
+    }
+    for invalid in [
+        json!({"other":{"httpStatusCode":429}}),
+        json!({"httpConnectionFailed":{"httpStatusCode":"429"}}),
+        json!({"responseTooManyFailedAttempts":{"httpStatusCode":429},"unknown":{}}),
+    ] {
+        assert!(Failure::parse(&invalid).is_none());
+    }
+    let mut d = decoder();
+    d.reject_request(&json!({"code":-1,"message":"auth","data":{"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":401}}}})).assert_value();
+    assert!(matches!(
+        d.finish().rejection(),
+        Some(NodeRunnerError::AuthenticationRequired(_))
+    ));
 }

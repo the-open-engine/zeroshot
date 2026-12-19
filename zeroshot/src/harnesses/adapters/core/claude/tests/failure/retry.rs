@@ -129,14 +129,24 @@ async fn claude_without_a_session_retries_the_original_prompt_once() {
 async fn retryable_claude_failure_is_retried_only_once() {
     let workspace = TestDirectory::new("claude-provider-retry-limit");
     let (runner, binding) = retry_runner(&workspace).await;
-    let mut handle = runner
+    let handle = runner
         .start(request(binding, 1, &retry_values(true, false, false)))
         .await
         .assert_value();
 
+    let (captured, result) = complete_with_durable(handle).await;
+    assert!(matches!(
+        result,
+        Err(NodeRunnerError::ProviderFailure(
+            crate::native_v2_runner::RetryHint::Permanent,
+            _
+        ))
+    ));
     assert!(
-        matches!(handle.completion().await, Err(NodeRunnerError::DriverDetail(ref detail))
-        if detail.contains("provider still unavailable"))
+        captured
+            .logs
+            .join("\n")
+            .contains("provider still unavailable")
     );
     assert!(workspace.child("attempt-2.prompt").exists());
     assert!(!workspace.child("attempt-3.prompt").exists());

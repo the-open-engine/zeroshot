@@ -7,6 +7,7 @@ use openengine_cluster_testkit::assertions::AssertValue;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::native_v2_runner::RetryHint;
 #[cfg(unix)]
 use crate::execution::process::ProcessSessionCommand;
 use crate::execution::SessionScope;
@@ -485,8 +486,7 @@ fn native_authentication_and_model_errors_preserve_machine_classification() {
 #[test]
 fn unclassified_native_errors_and_cut_streams_remain_crashes() {
     for error in [
-        json!({"type":"provider.invalid-request","message":"model not found","status":404}),
-        json!({"type":"provider.no-route","message":"Variant unavailable for example/model: nonsense"}),
+        json!({"type":"some-future-error","message":"remote unavailable"}),
         json!({"type":"provider.unknown","message":"connection reset"}),
     ] {
         let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
@@ -529,4 +529,141 @@ fn user_arguments_cannot_choose_the_server() {
         let config = HarnessConfiguration::new(json!({"args": args})).assert_value();
         assert!(native_config::validate(&config).is_err(), "{args:?}");
     }
+}
+
+fn provider_error(status: u16, delay: Value, body: Value) -> Value {
+    json!({"type":"error","sessionID":"ses_fixture","error":{
+        "type":"provider.unknown","status":status,
+        "retryAfterMs":delay,"response":{"body":json!({"error":body}).to_string()}
+    }})
+}
+
+fn retry_evidence(event: &Value) -> RetryHint {
+    let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
+    push(&mut transcript, event);
+    match transcript.finish(None) {
+        Ok(ProviderAttempt::Failed(failure)) => {
+            assert_eq!(failure.session_id.as_deref(), Some("ses_fixture"));
+            failure.hint.assert_value()
+        }
+        Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _)) => RetryHint::Permanent,
+        _ => panic!("expected native provider evidence"),
+    }
+}
+
+#[test]
+fn structured_provider_errors_honor_native_retry_advice_and_hard_limits() {
+    for (kind, expected) in [
+        ("rate-limit", RetryHint::Throttled),
+        ("transport", RetryHint::Transient),
+        ("timeout", RetryHint::Transient),
+        ("internal", RetryHint::Transient),
+        ("no-route", RetryHint::Permanent),
+        ("go-limit", RetryHint::Permanent),
+        ("chatgpt-limit", RetryHint::Permanent),
+        ("quota", RetryHint::Permanent),
+    ] {
+        let event = json!({"type":"error","sessionID":"ses_fixture","error":{
+            "type":format!("provider.{kind}"),"retryAfterMs":-1}});
+        assert_eq!(retry_evidence(&event), expected, "{kind}");
+    }
+    let mut event = provider_error(429, json!(1250), Value::Null);
+    assert_eq!(
+        retry_evidence(&event),
+        RetryHint::After(std::time::Duration::from_millis(1250))
+    );
+    event["error"]["type"] = json!("provider.quota");
+    assert_eq!(retry_evidence(&event), RetryHint::Permanent);
+    for body in [
+        json!({"code":"insufficient_quota"}),
+        json!({"type":"billing_error"}),
+    ] {
+        assert_eq!(
+            retry_evidence(&provider_error(429, json!(10), body)),
+            RetryHint::Permanent
+        );
+    }
+}
+
+#[test]
+fn only_explicit_in_flight_budget_errors_can_retry_a_payment_rejection() {
+    let in_flight = json!({"metadata":{"limit_source":"openrouter_in_flight_budget",
+        "reason":"in_flight_budget_exhausted"}});
+    assert_eq!(
+        retry_evidence(&provider_error(402, Value::Null, in_flight.clone())),
+        RetryHint::Throttled
+    );
+    assert_eq!(
+        retry_evidence(&provider_error(402, json!(10000), in_flight)),
+        RetryHint::After(std::time::Duration::from_secs(10))
+    );
+    for status in [400, 402, 403, 404] {
+        assert_eq!(
+            retry_evidence(&provider_error(status, json!(1000), Value::Null)),
+            RetryHint::Permanent
+        );
+    }
+}
+
+#[test]
+fn incomplete_input_and_ambiguous_streams_never_authorize_recovery() {
+    let error = provider_error(429, Value::Null, Value::Null);
+    let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
+    push(&mut transcript, &error);
+    let incomplete = ProviderProcessFailure {
+        kind: ProviderProcessFailureKind::IncompleteInput,
+        detail: "short write".into(),
+    };
+    assert!(matches!(
+        transcript.finish(Some(incomplete)),
+        Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+    ));
+    for late in [error.clone(), text_event("t", "m", "late")] {
+        let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
+        push(&mut transcript, &error);
+        push(&mut transcript, &late);
+        assert!(matches!(
+            transcript.finish(None),
+            Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+        ));
+    }
+    let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
+    let mut tool = tool_event("u", "m");
+    tool["part"]["state"]["error"] = error;
+    push(&mut transcript, &tool);
+    assert!(
+        matches!(transcript.finish(None),Ok(ProviderAttempt::Failed(failure)) if failure.hint.is_none())
+    );
+}
+
+#[test]
+fn native_retry_notices_do_not_end_the_turn_or_authorize_an_external_retry() {
+    let mut transcript = transcript::OpenCodeTranscript::new(None, vec![]);
+    push(
+        &mut transcript,
+        &json!({"type":"retry","sessionID":"ses_fixture","attempt":1,
+        "error":{"type":"provider.unknown","status":429}}),
+    );
+    push(&mut transcript, &text_event("t", "m", "ok"));
+    push(&mut transcript, &finish_event("f", "m", "stop"));
+    assert!(
+        matches!(transcript.finish(None), Ok(ProviderAttempt::Complete(result)) if result.message == "ok")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_throttle_resumes_the_reported_session_with_only_a_continuation() {
+    use crate::native_v2_candidate::test_support::TestDirectory;
+    let directory = TestDirectory::new("opencode-scripted-throttle");
+    let source = process::script(r#"{"response":null}"#).replace("cat >/dev/null", r#"cat > prompt
+if [ ! -f attempted ]; then
+    touch attempted
+    printf '%s\n' '{"type":"error","sessionID":"ses_fixture","error":{"type":"provider.rate-limit","status":429,"retryAfterMs":1000}}'
+    exit 1
+fi
+test "$(cat prompt)" = Continue || exit 2
+case "$*" in *"--session ses_fixture"*) ;; *) exit 3 ;; esac"#);
+    let adapter = process::adapter(&directory, &source);
+    process::run(&adapter, invocation(&[])).await.assert_value();
 }

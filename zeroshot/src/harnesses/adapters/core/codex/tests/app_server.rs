@@ -68,7 +68,7 @@ async fn native_terminal_rejections_skip_continuation_and_keep_redacted_reset_hi
 
 #[tokio::test]
 async fn retrying_and_unknown_errors_keep_existing_recovery_semantics() {
-    for scenario in ["retry", "unknown-recovery", "other", "rateLimitExceeded"] {
+    for scenario in ["retry", "unknown-recovery", "other"] {
         let (directory, logs, result) = run_scenario(scenario).await;
         if matches!(scenario, "retry" | "unknown-recovery") {
             assert!(matches!(
@@ -78,7 +78,10 @@ async fn retrying_and_unknown_errors_keep_existing_recovery_semantics() {
             assert_eq!(directory.read("requests").lines().count(), 1);
             assert!(!logs.contains("usage quota exhausted"));
         } else {
-            assert!(matches!(result, Err(NodeRunnerError::DriverDetail(_))));
+            assert!(matches!(
+                result,
+                Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+            ));
             assert_eq!(directory.read("requests").lines().count(), 2);
             assert!(logs.contains("continuing once"));
         }
@@ -86,10 +89,61 @@ async fn retrying_and_unknown_errors_keep_existing_recovery_semantics() {
 }
 
 #[tokio::test]
+async fn native_subscription_wait_rechecks_usage_before_resuming_the_failed_turn() {
+    let directory = TestDirectory::new("codex-native-subscription-retry");
+    let mut config = native_adapter(&directory).config.clone();
+    let codex_home = directory.child("codex-home");
+    fs::create_dir(&codex_home).assert_value();
+    config.local_user = Some(NativeV2CodexUser {
+        home: directory.path().to_owned(),
+        codex_home,
+    });
+    let adapter = Arc::new(NativeV2CodexAdapter::new_for_test(config));
+    let capture_path = directory.child("requests").display().to_string();
+    let values = [
+        ("SCENARIO", "subscription".to_owned()),
+        ("CAPTURE_PATH", capture_path),
+    ];
+    let worker = binding(SessionScope::Execution, &["CAPTURE_PATH", "SCENARIO"]);
+    let admitted = admitted(worker, CodexProvider::OpenAi).await;
+    let runtime = runner(&admitted, adapter);
+    let (logs, result) = tokio::time::timeout(
+        Duration::from_secs(20),
+        complete_with_logs(start(&runtime, &admitted, 1, &values).await),
+    )
+    .await
+    .assert_value();
+    assert!(matches!(
+        result.assert_value_with(&logs),
+        WorkerOutcome::Verified { .. }
+    ));
+    assert_eq!(directory.read("requests").lines().count(), 2);
+    assert!(logs.contains("subscription exhausted"), "{logs}");
+    assert!(!logs.contains("private-account"));
+}
+
+#[tokio::test]
+async fn typed_throttle_continues_the_failed_turn_in_the_original_thread() {
+    let (directory, logs, result) = run_scenario("rateLimitExceeded").await;
+    assert!(matches!(
+        result.assert_value_with(&logs),
+        WorkerOutcome::Verified { .. }
+    ));
+    let requests = directory.read("requests");
+    assert_eq!(requests.lines().count(), 2);
+    assert!(requests.lines().last().assert_value().contains("Continue"));
+    assert!(logs.contains("Retrying in"), "{logs}");
+    assert!(!logs.contains("credential-value"));
+}
+
+#[tokio::test]
 async fn malformed_foreign_and_exited_servers_settle_without_hanging() {
     for scenario in ["malformed", "foreign", "exit", "missing-thread"] {
         let (_, _, result) = run_scenario(scenario).await;
-        assert!(matches!(result, Err(NodeRunnerError::DriverDetail(_))));
+        assert!(matches!(
+            result,
+            Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+        ));
     }
 }
 
@@ -277,7 +331,7 @@ async fn native_app_server_smoke() {
 async fn resumed_thread_response_cannot_switch_native_identity() {
     let (directory, _, result) = run_scenario("changed-thread").await;
     assert!(
-        matches!(result, Err(NodeRunnerError::DriverDetail(ref detail)) if detail.contains("did not match the resumed session")),
+        matches!(result, Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, ref detail)) if detail.contains("did not match the resumed session")),
         "{result:?}"
     );
     assert_eq!(directory.read("requests").lines().count(), 1);

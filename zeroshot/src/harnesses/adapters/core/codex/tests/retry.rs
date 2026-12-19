@@ -296,7 +296,7 @@ async fn terminal_error_is_retried_only_once() {
     let mut handle = start(&runtime, &admitted, 1, &retry_values(&state, true, false)).await;
 
     assert!(
-        matches!(handle.completion().await, Err(NodeRunnerError::DriverDetail(ref detail))
+        matches!(handle.completion().await, Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, ref detail))
         if detail.contains("provider still unavailable"))
     );
     assert!(state.with_extension("prompt.2").exists());
@@ -304,7 +304,7 @@ async fn terminal_error_is_retried_only_once() {
 }
 
 #[tokio::test]
-async fn message_only_usage_limit_keeps_native_continuation_and_crash_semantics() {
+async fn message_only_usage_limit_is_limited_to_one_unclassified_continuation() {
     // Native errors without a stable kind remain unclassified.
     // A usage-looking message cannot authorize machine-readable classification.
     let directory = TestDirectory::new("codex-message-only-quota");
@@ -349,7 +349,7 @@ async fn message_only_usage_limit_keeps_native_continuation_and_crash_semantics(
     };
     let (logs, result) = tokio::join!(collect, handle.completion());
     assert!(
-        matches!(result, Err(NodeRunnerError::DriverDetail(detail)) if detail.contains("5:08 PM"))
+        matches!(result, Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, detail)) if detail.contains("5:08 PM"))
     );
     assert!(logs.contains("continuing once"));
     assert_eq!(
@@ -392,7 +392,7 @@ async fn exhausted_provider_failure_reopens_a_node_instance_session_for_retry() 
         codex_retry_runtime(&directory, SessionScope::NodeInstance).await;
     let mut failed = start(&runtime, &admitted, 1, &retry_values(&state, true, false)).await;
     assert!(
-        matches!(failed.completion().await, Err(NodeRunnerError::DriverDetail(ref detail))
+        matches!(failed.completion().await, Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, ref detail))
         if detail.contains("provider still unavailable"))
     );
     assert!(

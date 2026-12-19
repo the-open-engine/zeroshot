@@ -717,7 +717,8 @@ pub(super) fn runner_failure(error: &NodeRunnerError) -> WorkerOutcome {
             return WorkerOutcome::authentication_refusal();
         }
         NodeRunnerError::ModelUnavailable(_) => return WorkerOutcome::model_refusal(),
-        NodeRunnerError::QuotaExhausted(_)
+        NodeRunnerError::ProviderFailure(..)
+        | NodeRunnerError::QuotaExhausted(_)
         | NodeRunnerError::Cancelled
         | NodeRunnerError::RunClosed => WorkerErrorCode::Refusal,
         NodeRunnerError::InvalidRole

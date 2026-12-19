@@ -86,7 +86,7 @@ async fn failed_with_openai_key(adapter: Arc<NativeV2CodexAdapter>) -> (NodeRunn
 
 fn assert_actionable_retry(error: &NodeRunnerError, logs: &str) {
     assert!(
-        matches!(error, NodeRunnerError::DriverDetail(detail) if detail.contains("Codex provider failure:"))
+        matches!(error, NodeRunnerError::ProviderFailure(RetryHint::Permanent, detail) if detail.contains("Codex provider failure:"))
     );
     assert_eq!(
         logs.matches("Codex provider failed; continuing once")
@@ -97,15 +97,18 @@ fn assert_actionable_retry(error: &NodeRunnerError, logs: &str) {
 }
 
 #[tokio::test]
-async fn nonexistent_executable_reports_launch_detail_and_retries_once() {
+async fn nonexistent_executable_reports_launch_detail_without_retry() {
     let directory = TestDirectory::new("codex-missing-executable");
     let runtime_home = directory.child("runtime-home");
     fs::create_dir_all(&runtime_home).assert_value();
     let adapter = adapter_with_paths(&directory, directory.child("missing-codex"), runtime_home);
     let (error, logs) = failed_with_openai_key(adapter).await;
 
-    assert_actionable_retry(&error, &logs);
-    assert!(logs.contains("provider process could not start: process launch failed before start"));
+    assert!(
+        matches!(error, NodeRunnerError::ProviderFailure(RetryHint::Permanent, detail)
+        if detail.contains("provider process could not start: process launch failed before start"))
+    );
+    assert!(!logs.contains("continuing once"));
 }
 
 #[tokio::test]
@@ -175,14 +178,17 @@ printf '%s%s\n' \
 }
 
 #[tokio::test]
-async fn private_home_setup_failure_is_actionable_and_retried_once() {
+async fn private_home_setup_failure_is_actionable_without_retry() {
     let directory = TestDirectory::new("codex-private-home-failure");
     let runtime_home = directory.write("runtime-home", "not a directory");
     let executable = directory.write_executable("unused-codex", "#!/bin/sh\nexit 0\n");
     let adapter = adapter_with_paths(&directory, executable, runtime_home);
     let (error, logs) = failed_with_openai_key(adapter).await;
 
-    assert_actionable_retry(&error, &logs);
-    assert!(logs.contains("provider process setup failed: process launch failed before start"));
-    assert!(logs.contains("provider private home create failed"));
+    assert!(
+        matches!(error, NodeRunnerError::ProviderFailure(RetryHint::Permanent, detail)
+        if detail.contains("provider process setup failed: process launch failed before start")
+        && detail.contains("provider private home create failed"))
+    );
+    assert!(!logs.contains("continuing once"));
 }

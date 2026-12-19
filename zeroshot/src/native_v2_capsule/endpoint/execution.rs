@@ -155,6 +155,7 @@ impl TerminalMetadata {
             error @ (NodeRunnerError::DriverDetail(_)
             | NodeRunnerError::AuthenticationRequired(_)
             | NodeRunnerError::ModelUnavailable(_)
+            | NodeRunnerError::ProviderFailure(..)
             | NodeRunnerError::QuotaExhausted(_)),
         ) = &completion
         {

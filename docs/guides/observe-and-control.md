@@ -375,12 +375,11 @@ including after a model change, with the existing fresh-session fallback when re
 `--restart` begins at the original graph entry, including after an answer, resume or rewind.
 It removes the superseded graph history and appends the new work under the same run ID.
 
-Confirmed native quota exhaustion (including Claude account/session limits and Codex
-`usageLimitExceeded`) fails promptly as `refusal`, with the affected
-node, available reset information and manual-resume guidance in `status` and terminal failure
-context. Resume after provider usage becomes available; Zeroshot does not wait or resume
-automatically. A clock hint without a date or timezone stays as supplied. Unclassified errors retain their existing crash retries; see the
-[native failure signals](../reference/cluster/graph.md#graph-contract).
+A provider can temporarily throttle an agent or exhaust a subscription. During an automatic
+wait, the node stays active. The next attempt appears as `providerRetryAt` in Unix milliseconds
+on that execution in `status`, `list` and `watch`. The run logs explain the wait. No resume command
+is needed while the node is waiting. If the run fails with a quota refusal, check the reset
+hint and resume when usage is available. See [provider recovery](../reference/cluster/graph.md#provider-recovery).
 
 Recovery keeps the current workspace by default, including edits made after failure. Direct
 targets keep their exact retained remote workspace. Graph selection does not restore files.

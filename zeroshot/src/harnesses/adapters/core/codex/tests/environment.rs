@@ -165,7 +165,7 @@ fn non_utf8_path(directory: &TestDirectory, byte: u8) -> PathBuf {
 }
 
 #[tokio::test]
-async fn coverage_contract_command_path_failures_preserve_driver_detail_across_one_continuation() {
+async fn invalid_command_paths_fail_immediately_with_driver_detail() {
     async fn rejected(
         directory: &TestDirectory,
         mut configuration: NativeV2CodexConfig,
@@ -181,11 +181,10 @@ async fn coverage_contract_command_path_failures_preserve_driver_detail_across_o
         let (logs, completion) = complete_with_logs(start(&runtime, &admitted, 1, &[]).await).await;
 
         assert!(
-            matches!(completion, Err(NodeRunnerError::DriverDetail(ref detail)) if detail.contains(expected)),
+            matches!(completion, Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, ref detail)) if detail.contains(expected)),
             "{completion:?}; {logs}"
         );
-        assert!(logs.contains(expected), "missing {expected:?} in {logs:?}");
-        assert!(logs.contains("Codex provider failed; continuing once"));
+        assert!(!logs.contains("continuing once"));
     }
 
     let directory = TestDirectory::new("codex-command-path-errors");
@@ -471,6 +470,8 @@ async fn foundry_script_configures_an_azure_responses_provider_with_the_api_key_
                 .to_owned(),
             "arg=model_providers.foundry.wire_api=\"responses\"".to_owned(),
             "arg=model_providers.foundry.requires_openai_auth=false".to_owned(),
+            "arg=model_providers.foundry.request_max_retries=0".to_owned(),
+            "arg=model_providers.foundry.stream_max_retries=0".to_owned(),
             "arg=model=\"provider-owned-deployment\"".to_owned(),
             "foundry_key=fake-foundry-key".to_owned(),
             "openai_key=unset".to_owned(),

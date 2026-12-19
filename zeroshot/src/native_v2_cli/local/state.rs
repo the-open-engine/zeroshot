@@ -67,6 +67,8 @@ fn copy_minimal_environment(
 ) -> Result<(), NativeV2CliError> {
     for name in [
         "PATH",
+        "ZEROSHOT_PROVIDER_RETRY_TIMEOUT",
+        "ZEROSHOT_SUBSCRIPTION_WAIT_TIMEOUT",
         "LANG",
         "LC_ALL",
         "TERM",

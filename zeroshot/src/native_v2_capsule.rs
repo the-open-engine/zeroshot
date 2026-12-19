@@ -107,6 +107,7 @@ pub enum CapsuleNodeFailure {
     AuthenticationRequired,
     ModelUnavailable,
     QuotaExhausted,
+    ProviderRejected,
 }
 
 impl CapsuleNodeFailure {
@@ -114,6 +115,7 @@ impl CapsuleNodeFailure {
         match error {
             NodeRunnerError::AuthenticationRequired(_) => Self::AuthenticationRequired,
             NodeRunnerError::ModelUnavailable(_) => Self::ModelUnavailable,
+            NodeRunnerError::ProviderFailure(..) => Self::ProviderRejected,
             NodeRunnerError::QuotaExhausted(_) => Self::QuotaExhausted,
             NodeRunnerError::CleanupUnconfirmed => Self::CleanupUnconfirmed,
             NodeRunnerError::Cancelled => Self::Cancelled,
@@ -139,6 +141,7 @@ impl CapsuleNodeFailure {
             Self::ModelUnavailable => NodeRunnerError::ModelUnavailable(
                 "remote provider rejected the model; see node diagnostics".to_owned(),
             ),
+            Self::ProviderRejected => NodeRunnerError::provider_stopped("remote provider retry stopped. See node diagnostics for the cause"),
             Self::QuotaExhausted => NodeRunnerError::QuotaExhausted(
                 "remote provider usage exhausted; see node diagnostics for reset and resume guidance"
                     .to_owned(),

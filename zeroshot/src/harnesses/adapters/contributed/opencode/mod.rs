@@ -31,7 +31,7 @@ use crate::execution::process::HostedProcessPool;
 use crate::native_v2_capsule::provider_process::{
     ClosedSessionFailure, LocalHarnessEnvironment, ProviderAttempt, ProviderExecution,
     ProviderExecutionFiles, ProviderFailureRetry, ProviderFilesystemConfig, ProviderProcessRunners,
-    ProviderResult, ProviderSessionCore, impl_provider_node_session, provider_redactions,
+    ProviderSessionCore, ProviderTurnFailure, impl_provider_node_session, provider_redactions,
     redact_provider_error,
 };
 use crate::native_v2_capsule::provider_process::turn::{self, ProviderProcessStart};
@@ -174,8 +174,21 @@ impl OpenCodeAdapter {
                 }
                 None => response.prompt().to_owned(),
             };
-            let (result, redactions) = self.execute_turn(&turn, &prompt).await?;
+            let (attempt, redactions) = self.execute_turn(&turn, &prompt).await?;
             feedback.extend_redactions(&redactions);
+            let result = match attempt {
+                ProviderAttempt::Complete(result) => result,
+                ProviderAttempt::Failed(failure) => {
+                    if let Some(hooks) = &self.active_memory {
+                        hooks
+                            .finish_steers(invocation.node.reference.execution.get(), false)
+                            .await;
+                    }
+                    let prompt = feedback.after_turn_failure(turn.control, failure).await?;
+                    response.replace_prompt(prompt);
+                    continue;
+                }
+            };
             let answer = resolve_agent_response_with_schema(
                 &invocation.response,
                 &result.message,
@@ -196,7 +209,7 @@ impl OpenCodeAdapter {
         &self,
         turn: &OpenCodeTurn<'_>,
         prompt: &str,
-    ) -> Result<(ProviderResult, Vec<String>), NodeRunnerError> {
+    ) -> Result<(ProviderAttempt, Vec<String>), NodeRunnerError> {
         turn.session
             .core
             .ensure_live(ClosedSessionFailure::SessionLost)?;
@@ -234,7 +247,8 @@ impl OpenCodeAdapter {
         redactions.extend(login.iter().cloned());
         self.apply_permission_default(&mut command);
         redactions.extend(command::configuration_secrets(&command.environment));
-        let transcript = transcript::OpenCodeTranscript::new(expected.clone(), redactions.clone());
+        let transcript = transcript::OpenCodeTranscript::new(expected.clone(), redactions.clone())
+            .with_control(turn.control);
         let attempt = match turn::open(turn.files.clone(), command, turn.control).await? {
             ProviderProcessStart::Ready(mut process) => {
                 let result =
@@ -253,6 +267,10 @@ impl OpenCodeAdapter {
                     if matches!(
                         result,
                         Ok(ProviderAttempt::Complete(_))
+                            | Ok(ProviderAttempt::Failed(ProviderTurnFailure {
+                                hint: Some(_),
+                                ..
+                            }))
                             | Err(NodeRunnerError::ModelUnavailable(_))
                     ) {
                         return Err(NodeRunnerError::DriverDetail(format!(
@@ -271,12 +289,18 @@ impl OpenCodeAdapter {
             }
             ProviderProcessStart::Failed(attempt) => attempt,
         };
-        let result = completed_attempt(attempt)?;
-        let reported = result.session_id.as_ref().ok_or_else(|| {
+        let reported = match &attempt {
+            ProviderAttempt::Complete(result) => &result.session_id,
+            ProviderAttempt::Failed(failure) if failure.hint.is_some() => &failure.session_id,
+            ProviderAttempt::Failed(failure) => {
+                return Err(NodeRunnerError::DriverDetail(failure.diagnostic.clone()));
+            }
+        };
+        let id = reported.as_ref().ok_or_else(|| {
             NodeRunnerError::DriverDetail("OpenCode did not report its session identity".to_owned())
         })?;
-        *turn.session.id.lock().await = Some(reported.clone());
-        Ok((result, redactions))
+        *turn.session.id.lock().await = Some(id.clone());
+        Ok((attempt, redactions))
     }
 
     fn redactions(&self, environment: &ResolvedEnvironment) -> Vec<String> {
@@ -290,13 +314,6 @@ impl OpenCodeAdapter {
                 .cloned(),
         );
         values
-    }
-}
-
-fn completed_attempt(attempt: ProviderAttempt) -> Result<ProviderResult, NodeRunnerError> {
-    match attempt {
-        ProviderAttempt::Failed(failure) => Err(NodeRunnerError::DriverDetail(failure.diagnostic)),
-        ProviderAttempt::Complete(result) => Ok(result),
     }
 }
 

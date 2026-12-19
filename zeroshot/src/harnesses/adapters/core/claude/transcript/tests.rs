@@ -165,7 +165,10 @@ fn retry_progress_names_http_and_incomplete_response_causes() {
                 format!("Claude API retry 3/10: {expected}").as_str()
             )]
         );
-        assert!(failed_attempt(transcript.finish(None).assert_value()).retryable);
+        assert_eq!(
+            failed_attempt(transcript.finish(None).assert_value()).hint,
+            Some(RetryHint::Unclassified)
+        );
     }
 }
 
@@ -193,7 +196,7 @@ fn retry_progress_redacts_before_bounding_without_shortening_final_failure() {
         assert!(!line.contains("private"));
         assert!(line.ends_with("(HTTP 529)"));
         let failure = failed_attempt(transcript.finish(None).assert_value());
-        assert!(failure.retryable);
+        assert_eq!(failure.hint, Some(RetryHint::Unclassified));
         assert_eq!(failure.diagnostic, message);
     }
 }
@@ -531,7 +534,7 @@ fn streaming_events_are_semantic_bounded_and_do_not_duplicate_assistant_text() {
     assert!(!transcript.is_success());
     assert!(transcript.push(b"ignored after terminal").is_empty());
     let failure = failed_attempt(transcript.finish(None).assert_value());
-    assert!(failure.retryable);
+    assert_eq!(failure.hint, Some(RetryHint::Unclassified));
     assert_eq!(failure.diagnostic, "Claude result failed");
 }
 
@@ -630,7 +633,7 @@ fn missing_terminal_result_reports_discarded_record_counts() {
     assert!(emissions.is_empty());
 
     let failure = failed_attempt(transcript.finish(None).assert_value());
-    assert!(!failure.retryable);
+    assert_eq!(failure.hint, None);
     assert_eq!(
         failure.diagnostic,
         concat!(
@@ -776,7 +779,7 @@ fn subagents_claude_code_stopped_fail_the_result_they_were_missing_from() {
     append_event(&mut bytes, held);
 
     let failure = failed_attempt(decode(&bytes, 13, None).attempt);
-    assert!(!failure.retryable);
+    assert_eq!(failure.hint, None);
     assert_eq!(
         failure.diagnostic,
         concat!(
@@ -819,7 +822,7 @@ fn preterminal_session_change_waits_for_result_and_preserves_terminal_usage() {
         "Claude output changed session identifier during one turn",
         [18, 7],
     );
-    assert!(!failure.retryable);
+    assert_eq!(failure.hint, None);
     assert_eq!(failure.session_id.as_deref(), Some("session-1"));
 }
 
@@ -828,7 +831,9 @@ fn session_change_on_the_result_still_records_its_usage() {
     let mut bytes = Vec::new();
     append_event(
         &mut bytes,
-        json!({"type":"system","subtype":"init","session_id":"session-1"}),
+        json!({
+            "session_id":"session-1", "type":"system", "subtype":"api_retry", "error":"rate_limit"
+        }),
     );
     append_event(&mut bytes, success(json!("ignored"), "session-2"));
 
@@ -839,6 +844,7 @@ fn session_change_on_the_result_still_records_its_usage() {
         [11, 4],
     );
     assert_eq!(failure.session_id.as_deref(), Some("session-1"));
+    assert_eq!(failure.hint, None);
 }
 
 #[test]
@@ -885,7 +891,7 @@ fn session_identifiers_preserve_opaque_whitespace_and_reject_nul() {
 #[test]
 fn only_an_api_retry_signal_makes_a_missing_result_retryable() {
     let ordinary = failed_attempt(decode(b"not-json\n", 64, None).attempt);
-    assert!(!ordinary.retryable);
+    assert_eq!(ordinary.hint, None);
 
     let mut retry = Vec::new();
     append_event(
@@ -899,7 +905,7 @@ fn only_an_api_retry_signal_makes_a_missing_result_retryable() {
         }),
     );
     let retry = failed_attempt(decode(&retry, 64, None).attempt);
-    assert!(retry.retryable);
+    assert_eq!(retry.hint, Some(RetryHint::Unclassified));
     assert!(retry.diagnostic.contains("retryable API error"));
 }
 
@@ -910,7 +916,7 @@ fn process_failures_are_merged_into_terminal_attempts() {
     append_event(&mut complete, success(json!("ignored"), "session-1"));
     let complete = failed_attempt(decode(&complete, 64 * 1024, Some(process)).attempt);
     assert_eq!(complete.diagnostic, process);
-    assert!(!complete.retryable);
+    assert_eq!(complete.hint, None);
 
     let mut failed = Vec::new();
     append_event(
@@ -925,7 +931,7 @@ fn process_failures_are_merged_into_terminal_attempts() {
 }
 
 #[test]
-fn native_api_retry_metadata_survives_completion_and_incomplete_input() {
+fn native_api_retry_metadata_cannot_authorize_retry_after_incomplete_input() {
     for (kind, detail) in [
         (
             ProviderProcessFailureKind::Completion,
@@ -953,7 +959,11 @@ fn native_api_retry_metadata_survives_completion_and_incomplete_input() {
                     }))
                     .assert_value(),
             );
-            assert_eq!(failure.retryable, retryable);
+            assert_eq!(
+                failure.hint,
+                (retryable && kind != ProviderProcessFailureKind::IncompleteInput)
+                    .then_some(RetryHint::Unclassified)
+            );
             assert_eq!(failure.session_id.as_deref(), Some("session-1"));
             assert!(failure.diagnostic.contains("native API failure"));
             assert!(failure.diagnostic.contains(detail));

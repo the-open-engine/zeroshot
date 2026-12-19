@@ -10,7 +10,7 @@ use openengine_cluster_protocol::WorkerOutcome;
 
 use crate::execution::SessionScope;
 use crate::native_v2_capsule::provider_process::{
-    ProviderExecution, ProviderFilesystemConfig, ProviderFailure, ProviderFailureRetry,
+    ProviderExecution, ProviderFilesystemConfig, ProviderTurnFailure, ProviderFailureRetry,
     ProviderSessionCore, impl_provider_node_session,
 };
 use crate::native_v2_contract::{NodeRuntimeBinding, PiProvider};
@@ -57,7 +57,7 @@ pub(super) struct PiRunState {
 
 pub(super) enum PiTurnAdvance {
     Response(AgentResponse),
-    ProviderFailure { retryable: bool, diagnostic: String },
+    ProviderFailure(ProviderTurnFailure),
 }
 
 crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
@@ -135,18 +135,14 @@ impl PiAdapter {
                 state.retry.report_response(control, &response).await?;
                 state.response.accept("Pi", control, response).await
             }
-            PiTurnAdvance::ProviderFailure {
-                retryable,
-                diagnostic,
-            } => {
+            PiTurnAdvance::ProviderFailure(failure) => {
                 if let Some(hooks) = &self.active_memory {
                     hooks
                         .finish_steers(turn.invocation.node.reference.execution.get(), false)
                         .await;
                 }
-                state
-                    .retry_provider_failure(turn, retryable, &diagnostic)
-                    .await?;
+                let prompt = state.retry.after_turn_failure(control, failure).await?;
+                state.response.replace_prompt(prompt);
                 Ok(None)
             }
         }
@@ -170,29 +166,6 @@ impl PiRunState {
             response: AgentResponseState::new(prompt.clone()),
             retry: ProviderFailureRetry::new("Pi", prompt, redactions),
         })
-    }
-
-    /// Sends the provider's documented continuation and correction prompts in the same session.
-    async fn retry_provider_failure(
-        &mut self,
-        turn: &PiTurn<'_>,
-        retryable: bool,
-        detail: &str,
-    ) -> Result<(), NodeRunnerError> {
-        let prompt = self
-            .retry
-            .after_failure(
-                turn.control,
-                ProviderFailure {
-                    detail: Some(detail),
-                    retryable,
-                    // Zeroshot derives the session ID, so a session always exists.
-                    has_session: true,
-                },
-            )
-            .await?;
-        self.response.replace_prompt(prompt);
-        Ok(())
     }
 }
 
