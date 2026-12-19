@@ -92,7 +92,10 @@ fn unquote(s: &str) -> String {
 pub(crate) fn paths(args: &Value) -> Vec<String> {
     named_files(args)
         .into_iter()
-        .filter(|p| Path::new(p).is_absolute())
+        .filter(|p| {
+            let path = Path::new(p);
+            path.is_absolute() || path.has_root()
+        })
         .collect()
 }
 

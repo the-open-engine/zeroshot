@@ -16,7 +16,9 @@ pub fn write(path: &Path, rows: &[Value], sec: i64) {
             + "\n",
     )
     .unwrap();
-    fs::File::open(path)
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
         .unwrap()
         .set_modified(UNIX_EPOCH + Duration::from_secs(sec as u64))
         .unwrap();

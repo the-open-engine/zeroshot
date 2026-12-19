@@ -35,7 +35,8 @@ impl Session {
         self.edits.push(at, string(name), args);
         for p in parsing::named_files(args) {
             self.trail.push(at, &p, cwd);
-            if Path::new(&p).is_absolute() {
+            let path = Path::new(&p);
+            if path.is_absolute() || path.has_root() {
                 self.paths.push(p)
             }
         }

@@ -50,7 +50,11 @@ fn entry_kind(path: &Path) -> Option<&'static str> {
 }
 
 fn is_path_query(query: &str) -> bool {
-    query.starts_with('/') || query.starts_with('~') || query.starts_with('.')
+    query.starts_with('/')
+        || query.starts_with('\\')
+        || query.starts_with('~')
+        || query.starts_with('.')
+        || Path::new(query).is_absolute()
 }
 
 fn to_suggestion(

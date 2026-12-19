@@ -167,6 +167,9 @@ jobs:
         run: |
           npm --prefix world/web ci --ignore-scripts --no-audit --no-fund
           npm --prefix world/web run build
+      - name: Test the World Rust workspace
+        if: needs.classify.outputs.world_rust == 'true'
+        run: cargo test --locked --manifest-path world/Cargo.toml --target-dir target --no-fail-fast
       - name: Check native cross-OS compilation and portable protocol unit tests
         if: needs.classify.outputs.native == 'true'
         shell: bash
