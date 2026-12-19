@@ -323,6 +323,8 @@ struct DeliveryPublication {
 
 #[derive(Clone)]
 pub struct DriverControl {
+    /// Explicitly admitted forge for a review node, including third-party registry bindings.
+    pub(crate) delivery_forge: Option<Arc<openengine_cluster_protocol::SourceForgeIdentity>>,
     token_usage_observation: Arc<std::sync::Mutex<Option<TokenUsageDelta>>>,
     conversation_checkpoints: bool,
     restored_conversation: Arc<AtomicBool>,
@@ -815,6 +817,14 @@ impl NodeRunner for NativeNodeRunner {
             .register(&reference, cancel_sender.clone())
             .await?;
         let runtime = RunnerTaskRuntime {
+            delivery_forge: if plan.role == NodeRole::GitDelivery
+                && request.invocation.worker.as_str()
+                    != crate::native_v2_contract::GIT_DELIVERY_PUSH_WORKER_REF
+            {
+                self.roles.delivery_forge.clone()
+            } else {
+                None
+            },
             file_roots: self.file_roots.borrow().clone(),
             agent_context: self.agent_context.clone(),
             driver: self.driver.clone(),
@@ -874,6 +884,7 @@ impl NodeRunner for NativeNodeRunner {
 }
 
 struct RunnerTaskRuntime {
+    delivery_forge: Option<Arc<openengine_cluster_protocol::SourceForgeIdentity>>,
     file_roots: Vec<std::path::PathBuf>,
     agent_context: Option<Arc<dyn AgentContextProvider>>,
     driver: Arc<dyn NodeDriver>,
@@ -941,6 +952,7 @@ async fn execute(
         auxiliary: task.auxiliary,
     };
     let control = DriverControl {
+        delivery_forge: runtime.delivery_forge,
         token_usage_observation: Default::default(),
         conversation_checkpoints: runtime.sessions.prepares_conversations(),
         restored_conversation: Arc::default(),

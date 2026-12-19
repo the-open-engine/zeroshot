@@ -64,7 +64,13 @@ impl NativeV2DeliveryAdapter {
             return Ok(());
         }
         let is_review = progress.state != DeliveryReviewState::Pushed;
-        let provider = self.authority.forge_provider();
+        // Older registered authorities do not implement forge_provider. Their repository
+        // belongs to the admitted forge, which can differ from the Git transport identity.
+        let forge = control.delivery_forge.as_deref();
+        let provider = self
+            .authority
+            .forge_provider()
+            .or_else(|| forge.map(|identity| identity.provider.as_str()));
         let mut status = DeliveryStatus {
             provider: provider.map(str::to_owned),
             repository: if provider.is_none() {
@@ -84,7 +90,17 @@ impl NativeV2DeliveryAdapter {
         if !status.is_valid() {
             return Ok(());
         }
-        if is_review && let Ok(Some(links)) = self.authority.review_links(review) {
+        // A registry extension may supply links the controller has no grammar for.
+        // Keep its review facts without forwarding an unverifiable URL.
+        if is_review
+            && let Ok(Some(links)) = self.authority.review_links(review)
+            && forge.is_none_or(|identity| {
+                crate::source_code_provider::adapters::core::comment_destination_for(
+                    &links.url, identity,
+                )
+                .is_ok()
+            })
+        {
             status.url = Some(links.url);
             if !status.is_valid() {
                 status.url = None;

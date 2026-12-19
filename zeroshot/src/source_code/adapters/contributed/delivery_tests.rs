@@ -27,6 +27,16 @@ impl SourceDeliveryAuthority for ContributedForge {
     fn forge_credential_field(&self) -> Option<&'static str> {
         Some(TOKEN_FIELD)
     }
+    fn review_links(
+        &self,
+        review: &SourceReviewReceipt,
+    ) -> Result<Option<SourceReviewLinks>, SourceDeliveryError> {
+        Ok(Some(SourceReviewLinks {
+            url: "https://forge.invalid/reviews/482-f".into(),
+            commit_url: format!("https://forge.invalid/commits/{}", review.head_revision),
+        }))
+    }
+
     async fn observe_delivery(
         &self,
         request: SourceDeliveryRead<'_>,
@@ -293,6 +303,15 @@ async fn registered_contribution_executes_existing_pr_and_merge_nodes_with_opaqu
             "forge authentication must refresh its own declared field"
         );
         let review = forge.review.lock().unwrap().clone().assert_value();
+        let progress = stored.snapshot.delivery_status().assert_value();
+        assert_eq!(
+            progress.provider.as_deref(),
+            Some("source.contributed-fixture")
+        );
+        assert_eq!(progress.repository, REPOSITORY);
+        assert_eq!(progress.pull_request_id.as_deref(), Some(REVIEW));
+        assert_eq!(progress.head_revision, review.head_revision);
+        assert!(progress.url.is_none());
         assert_eq!(review.repository, REPOSITORY);
         assert_eq!(review.review_id, REVIEW);
         assert_ne!(
