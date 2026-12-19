@@ -67,21 +67,22 @@ impl AgentContributions {
                                     spans.iter().all(|s| s.len() == 2 && s[0] <= s[1])
                                 }) =>
                         {
-                            if let Some(id) = row.agent.harness.take() {
-                                if let Some(h) = styles.get(&id) {
-                                    row.agent.label.get_or_insert(h.label.clone());
-                                    row.agent.harness_style.get_or_insert_with(|| {
-                                        crate::world::schema::HarnessStyle {
-                                            name: h.label.clone(),
-                                            color: h.style.color.clone(),
-                                            cloak: h.style.cloak.clone(),
-                                            glow: h.style.glow.clone(),
-                                            ..Default::default()
-                                        }
-                                    });
-                                }
-                                row.agent.harness = Some(key(&source, &id));
+                            if let Some(h) =
+                                row.agent.harness.as_ref().and_then(|id| styles.get(id))
+                            {
+                                row.agent.label.get_or_insert(h.label.clone());
+                                row.agent.harness_style.get_or_insert_with(|| {
+                                    crate::world::schema::HarnessStyle {
+                                        name: h.label.clone(),
+                                        color: h.style.color.clone(),
+                                        cloak: h.style.cloak.clone(),
+                                        glow: h.style.glow.clone(),
+                                        ..Default::default()
+                                    }
+                                });
                             }
+                            row.agent.harness =
+                                row.agent.harness.take().map(|id| key(&source, &id));
                             out.rows.push((source.clone(), row, live));
                         }
                         _ => out
