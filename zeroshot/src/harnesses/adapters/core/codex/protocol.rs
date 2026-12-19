@@ -8,7 +8,8 @@ pub(super) struct CodexProtocol {
     pending: Option<u8>,
     interrupt_pending: bool,
     resume: Option<String>,
-    api_key: Option<String>,
+    login: Option<Value>,
+    chatgpt: bool,
     thread: Value,
     turn: Value,
 }
@@ -25,10 +26,24 @@ impl CodexProtocol {
             pending: Some(0),
             interrupt_pending: false,
             resume: resume.map(str::to_owned),
-            api_key: api_key.map(str::to_owned),
+            login: api_key.map(|key| json!({"type":"apiKey","apiKey":key})),
+            chatgpt: false,
             thread,
             turn,
         }
+    }
+
+    pub(super) fn use_chatgpt(&mut self, mut params: Value) {
+        params["type"] = json!("chatgptAuthTokens");
+        self.login = Some(params);
+        self.chatgpt = true;
+    }
+
+    pub(super) fn can_refresh(&self) -> bool {
+        self.chatgpt
+            && !matches!(self.pending, Some(0 | 4))
+            && !self.interrupt_pending
+            && !self.decoder.is_settled()
     }
 
     pub(super) fn initialize() -> Value {
@@ -78,13 +93,16 @@ impl CodexProtocol {
             .ok_or("Codex response has no result")?;
         match id {
             0 => {
-                let next = if let Some(api_key) = self.api_key.take() {
+                let next = if let Some(params) = self.login.take() {
                     self.pending = Some(4);
-                    json!({"id":4,"method":"account/login/start","params":{"type":"apiKey","apiKey":api_key}})
+                    json!({"id":4,"method":"account/login/start","params":params})
                 } else {
                     self.start_thread()
                 };
                 Ok(vec![json!({"method":"initialized","params":{}}), next])
+            }
+            4 if self.chatgpt && result["type"] != "chatgptAuthTokens" => {
+                Err("Codex did not acknowledge ChatGPT authentication".into())
             }
             4 => Ok(vec![self.start_thread()]),
             1 => {

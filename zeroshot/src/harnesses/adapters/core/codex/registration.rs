@@ -71,10 +71,13 @@ fn build(
         search_path: context.search_path,
         process_pool: native.process_pool,
     };
-    let adapter = if native.local {
+    let mut adapter = if native.local {
         super::NativeV2CodexAdapter::new_local(config)
     } else {
         super::NativeV2CodexAdapter::new(config)
     };
+    if let crate::harnesses::HarnessHost::Contained { chatgpt, .. } = context.host {
+        adapter.chatgpt = chatgpt;
+    }
     Ok(HarnessAdapter::new(adapter.with_active_memory(memory)))
 }

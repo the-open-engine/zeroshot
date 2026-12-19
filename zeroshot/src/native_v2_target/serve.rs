@@ -184,7 +184,13 @@ async fn prepare_target(
             directory: config.storage.join("workspace-inputs"),
         }
     });
+    let direct_chatgpt = if config.bootstrap_key_file.is_none() {
+        zeroshot_engine::native_v2_codex::DirectChatGpt::for_target_image()?.map(Arc::new)
+    } else {
+        None
+    };
     let hosting = ProductionHostingConfig {
+        direct_chatgpt,
         file_store: file_store
             .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity)),
         workspace_files,
@@ -211,11 +217,10 @@ fn with_ui(
     public_origin: &str,
     controller: &zeroshot_engine::native_v2_platform::NativeV2PlatformController,
 ) -> Result<NativeV2TargetServer, TargetServeError> {
-    let ui = zeroshot_engine::profile_ui::UiService::for_target(
+    let ui = zeroshot_engine::profile_ui::UiService::for_direct_target(
         std::fs::canonicalize(&config.storage)?,
         public_origin,
-        controller.observations(),
-        zeroshot_engine::native_v2_hosting::host_run_sizes(),
+        controller,
     )?;
     Ok(server.with_ui(ui)?)
 }

@@ -15,7 +15,7 @@ pub(crate) fn local_parts(
 
 pub(crate) fn pool(context: &HarnessBuildContext) -> crate::execution::process::HostedProcessPool {
     match context.host {
-        HarnessHost::Contained { process_pool } => process_pool,
+        HarnessHost::Contained { process_pool, .. } => process_pool,
         HarnessHost::Local { .. } => crate::execution::process::HostedProcessPool::hosted_default(),
     }
 }
