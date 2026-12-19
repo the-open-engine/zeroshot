@@ -75,7 +75,7 @@ The same arctic flight game built in one Codex session versus a three-reviewer (
 
 A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
 committed alongside your code, separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes)
-that binds each node to an agent and model (for example, Codex writing and Claude Code reviewing:
+that binds each node to any supported agent and model (for example, one harness writing and another reviewing:
 [`review-loop.graph.json`](docs/assets/review-loop/review-loop.graph.json) ·
 [`cross-vendor.runtime.json`](docs/assets/review-loop/review-loop.cross-vendor.runtime.json)). Save
 both as a [profile](docs/zeroshot-cli.md#zeroshot-profile-set) to run the exact same process locally,
@@ -87,8 +87,12 @@ in CI, or on managed targets.
   unreachable branches, and loop/concurrency bounds before any agent starts. [Execution rules](docs/concepts/execution.md)
 - **Verdict-driven routing:** reviewers run with fresh context and emit declared enum verdicts; a
   deterministic state reducer chooses the next node so an agent cannot talk its way past a gate.
-- **Deterministic script steps:** run tests, linters, or builds as shell [`script`](docs/reference/runtime-plan.md#script)
-  steps with zero model calls, plus workspace [setup, startup and teardown](docs/guides/runtime-environments.md).
+- **Deterministic script nodes:** run tests, linters, or builds directly as [`script`](docs/reference/runtime-plan.md#script)
+  steps or verifiers with zero model calls — emitting typed outputs or verdict signals without
+  invoking a shell — plus workspace [setup, startup and teardown](docs/guides/runtime-environments.md).
+- **Trusted delivery:** coding agents edit files without holding Git or forge credentials;
+  engine-owned [delivery nodes](docs/guides/forge-delivery.md) push branches, open PRs/MRs, follow
+  CI, and merge.
 - **Durable state and recovery:** local runs persist to SQLite; resume failed runs from checkpoints,
   steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
 
@@ -105,7 +109,7 @@ Compose the control flow your codebase actually needs. [Explore all 19 mechanism
 | Mechanism                                                                              | What it gives you                                                                                                                                                                                                                   |
 | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`loop`** (directed cycles)                                                           | Bounded review → reject → repair → re-review cycles with explicit retry caps                                                                                                                                                        |
-| **`par`** (parallel fan-out/join)                                                      | Run independent reviewers or tracks simultaneously (e.g. Claude Code + Codex on the same diff) and join on all verdicts                                                                                                             |
+| **`par`** (parallel fan-out/join)                                                      | Run independent reviewers or tracks simultaneously across harnesses or models on the same diff and join on all verdicts                                                                                                             |
 | **`map`** (dynamic fan-out)                                                            | Fan out over a list of review units, packages, or files with bounded concurrency and join the results                                                                                                                               |
 | **`choice` & voting**                                                                  | Deterministic branching on structured verdicts or multi-reviewer quorum                                                                                                                                                             |
 | **`seq` & [profile imports](docs/reference/cluster/graph.md#profile-imports)**         | Ordered pipelines and nested subgraphs composed from saved profiles                                                                                                                                                                 |
@@ -122,8 +126,8 @@ skills for Claude Code, Codex, Copilot CLI, Pi and Antigravity. [Installation op
 ### Review a pull request (zero-risk first run)
 
 The built-in [`code-review`](docs/guides/code-review.md) graph is derived from our ReviewBench
-graph. It splits a PR into review units, runs parallel Claude Code and Codex reviewers on each,
-and verifies every finding into one Markdown comment without editing tracked files.
+graph. It splits a PR into review units, runs parallel specialist reviewers across model families
+on each, and verifies every finding into one Markdown comment without editing tracked files.
 
 Sign in to your agent CLI, open it in your repository and ask:
 
