@@ -271,6 +271,22 @@ function scopedWorkspaces(template, scenario) {
       id: { source: 'provider', id: 'shared' },
       repository: { source: 'provider', id: 'missing' },
     });
+  if (scenario === 'session-repository') {
+    views[1].runs = [];
+    views[1].sessions = [
+      { id: { source: 'provider', id: 'claim' }, repository: { source: 'provider', id: 'repo' } },
+    ];
+  }
+  if (scenario === 'execution-run') {
+    views[1].runs = [];
+    views[1].executions = [
+      {
+        id: { source: 'provider', id: 'claim' },
+        run: { source: 'provider', id: 'shared' },
+        node: 'worker',
+      },
+    ];
+  }
   return views;
 }
 
@@ -479,6 +495,8 @@ async function verify() {
     'missing-repository',
     'aliased-repository',
     'chained-repository',
+    'session-repository',
+    'execution-run',
   ]) {
     const repositoryLink = scenario.endsWith('repository');
     const sessions = structuredClone(scopedSessions);
@@ -488,6 +506,8 @@ async function verify() {
         row.repository = { source: 'provider', id: 'repo' };
       }
     }
+    if (scenario === 'execution-run')
+      sessions.push({ id: 'alias', title: 'Unscoped alias', attachedTo: 'shared' });
     writeFileSync(
       nativeAgentFeed,
       JSON.stringify({ version: 1, agents: sessions, timeline: sessions })
@@ -499,7 +519,7 @@ async function verify() {
         workspace,
         ['--factory-feed', nativeFeed, '--agent-feed', nativeAgentFeed],
         null,
-        3
+        sessions.length + Number(scenario === 'session-repository')
       );
       for (const field of ['externalAgents', 'externalAgentTimeline']) {
         for (const row of snapshot[field]) {
@@ -509,7 +529,7 @@ async function verify() {
               : undefined;
           assert.equal(row.attachedTo, owner?.factory);
           assert.equal(row.repoId, owner?.repoId);
-          assert.equal(row.checkoutRoot, null);
+          assert.equal(row.checkoutRoot ?? null, null);
         }
       }
       views.reverse();

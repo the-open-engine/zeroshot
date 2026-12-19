@@ -373,39 +373,19 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
         for view in views.iter().filter(|v| {
             !v.scope.id.is_empty() && row.scope.as_ref().is_none_or(|s| s == &v.scope.id)
         }) {
-            // Normalize claims without requiring their endpoint records to be available.
-            let matches = |kind: EntityKind, claim: &EntityId, id: &EntityId| {
-                same(
-                    view.canonical(&kind, claim).unwrap_or(claim),
-                    view.canonical(&kind, id).unwrap_or(id),
-                )
+            let matches = |kind, id: &EntityId| {
+                view.identity_claims(kind)
+                    .iter()
+                    .any(|claim| same(claim, id))
             };
-            let repository_claim = row.repository.as_ref().is_some_and(|id| {
-                view.scope.sources.contains(&id.source)
-                    && (view
-                        .repositories
-                        .iter()
-                        .any(|r| matches(EntityKind::Repository, &r.id, id))
-                        || view.runs.iter().any(|r| {
-                            r.repository
-                                .as_ref()
-                                .is_some_and(|repo| matches(EntityKind::Repository, repo, id))
-                        })
-                        || view.aliases.iter().any(|a| {
-                            a.kind == EntityKind::Repository
-                                && matches(EntityKind::Repository, &a.alias, id)
-                        }))
-            });
-            let run_claim = row.run.as_ref().is_some_and(|id| {
-                view.scope.sources.contains(&id.source)
-                    && (view
-                        .runs
-                        .iter()
-                        .any(|r| matches(EntityKind::Run, &r.id, id))
-                        || view.aliases.iter().any(|a| {
-                            a.kind == EntityKind::Run && matches(EntityKind::Run, &a.alias, id)
-                        }))
-            });
+            let repository_claim = row
+                .repository
+                .as_ref()
+                .is_some_and(|id| matches(EntityKind::Repository, id));
+            let run_claim = row
+                .run
+                .as_ref()
+                .is_some_and(|id| matches(EntityKind::Run, id));
             if !repository_claim && !run_claim {
                 continue;
             }
@@ -472,20 +452,9 @@ fn resolve(row: &AgentFeedSession, data: &Value, views: &[WorkspaceState]) -> Op
         }) {
             let links = view.links();
             for id in view
-                .runs
+                .identity_claims(EntityKind::Run)
                 .iter()
-                .map(|r| &r.id)
-                .chain(
-                    view.aliases
-                        .iter()
-                        .filter(|a| a.kind == EntityKind::Run)
-                        .map(|a| &a.alias),
-                )
-                .filter(|id| {
-                    id.id == *alias
-                        && !id.source.is_empty()
-                        && view.scope.sources.contains(&id.source)
-                })
+                .filter(|id| id.id == *alias)
             {
                 let run = view.resolve(EntityKind::Run, id)?;
                 let owner = links

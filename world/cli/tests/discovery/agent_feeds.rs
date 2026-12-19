@@ -248,6 +248,8 @@ fn agent_explicit_run_links_retain_unresolved_owners_across_scopes() {
         "missing-repository",
         "aliased-repository",
         "chained-repository",
+        "session-repository",
+        "execution-run",
     ] {
         let repository_link = scenario.ends_with("repository");
         let mut rows = sessions.clone();
@@ -256,6 +258,11 @@ fn agent_explicit_run_links_retain_unresolved_owners_across_scopes() {
                 row.as_object_mut().unwrap().remove("run");
                 row["repository"] = json!({"source":"provider","id":"repo"});
             }
+        }
+        if scenario == "execution-run" {
+            rows.as_array_mut()
+                .unwrap()
+                .push(json!({"id":"alias","title":"Unscoped alias","attachedTo":"shared"}));
         }
         let agents = feed(
             &f,
@@ -287,6 +294,14 @@ fn agent_explicit_run_links_retain_unresolved_owners_across_scopes() {
         if scenario == "conflicting-run" {
             views[1]["runs"].as_array_mut().unwrap().push(json!({"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"missing"}}));
         }
+        if scenario == "session-repository" {
+            views[1]["runs"] = json!([]);
+            views[1]["sessions"] = json!([{"id":{"source":"provider","id":"claim"},"repository":{"source":"provider","id":"repo"}}]);
+        }
+        if scenario == "execution-run" {
+            views[1]["runs"] = json!([]);
+            views[1]["executions"] = json!([{"id":{"source":"provider","id":"claim"},"run":{"source":"provider","id":"shared"},"node":"worker"}]);
+        }
         for _ in 0..2 {
             let factory = feed(
                 &f,
@@ -308,7 +323,16 @@ fn agent_explicit_run_links_retain_unresolved_owners_across_scopes() {
             schema::validate(&data);
             for field in ["externalAgents", "externalAgentTimeline"] {
                 let rows = data[field].as_array().unwrap();
-                assert_eq!(rows.len(), 3);
+                assert_eq!(
+                    rows.len(),
+                    if scenario == "execution-run"
+                        || scenario == "session-repository" && field == "externalAgentTimeline"
+                    {
+                        4
+                    } else {
+                        3
+                    }
+                );
                 for row in rows {
                     let owner = if row["sessionId"] == "one"
                         || row["sessionId"] == "two" && scenario == "available"

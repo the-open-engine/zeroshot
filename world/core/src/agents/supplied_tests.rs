@@ -299,6 +299,107 @@ fn agent_explicit_repository_claims_follow_aliases_before_checking_availability(
 }
 
 #[test]
+fn agent_native_references_keep_unavailable_endpoints_ambiguous() {
+    let fields = [
+        ("runs", "repository", false),
+        ("sessions", "repository", false),
+        ("artifacts", "repository", false),
+        ("work", "repository", false),
+        ("eligibility", "repository", false),
+        ("repositoryRelations", "from", false),
+        ("repositoryRelations", "to", false),
+        ("runs", "parent", true),
+        ("executions", "run", true),
+        ("sessions", "run", true),
+        ("artifacts", "run", true),
+        ("work", "runs", true),
+    ];
+    for ((field, reference, run), state, aliased) in fields.into_iter().flat_map(|field| {
+        ["missing", "available", "unrelated", "foreign"]
+            .into_iter()
+            .flat_map(move |state| [false, true].map(|aliased| (field, state, aliased)))
+    }) {
+        let kind = if run { "run" } else { "repository" };
+        let target = json!({"source":"provider","id":if run { "shared" } else { "repo" }});
+        let mut views = ["one", "two"].map(|scope| json!({
+            "scope":{"id":scope,"sources":["provider","alias"]},
+            "repositories":[{"id":{"source":"provider","id":"repo"},"label":scope}],
+            "runs":[{"id":{"source":"provider","id":"shared"},"repository":{"source":"provider","id":"repo"}}]
+        }));
+        views[1]["repositories"] = json!([]);
+        views[1]["runs"] = json!([]);
+        let mut endpoint = target.clone();
+        if state == "unrelated" {
+            endpoint["id"] = json!("other");
+        }
+        let mut claim = endpoint.clone();
+        if aliased {
+            claim = json!({"source":"alias","id":"old"});
+            views[1]["aliases"] = json!([{"kind":kind,"alias":claim,"canonical":endpoint}]);
+        }
+        let entity = json!({"source":"provider","id":"claim"});
+        let mut record = json!({"id":entity,"title":"Claim","node":"worker"});
+        if field == "eligibility" {
+            record = json!({"factory":entity});
+        }
+        if field == "repositoryRelations" {
+            record = json!({"from":entity,"to":entity,"kind":"reference"});
+        }
+        record[reference] = if reference == "runs" {
+            json!([claim])
+        } else {
+            claim
+        };
+        views[1][field] = json!([record]);
+        if state == "available" {
+            views[1]["repositories"] = views[0]["repositories"].clone();
+            views[1]["repositories"][0]["label"] = json!("two");
+            if run {
+                let available = views[0]["runs"][0].clone();
+                views[1]["runs"].as_array_mut().unwrap().push(available);
+            }
+        }
+        if state == "foreign" {
+            views[1]["scope"]["sources"] = json!([]);
+        }
+        let mut views: Vec<WorkspaceState> = views
+            .into_iter()
+            .map(|v| serde_json::from_value(v).unwrap())
+            .collect();
+        for _ in 0..2 {
+            let mut data = data();
+            crate::world::compatibility::append(&mut data, &views);
+            let explicit = json!({kind:target});
+            let links =
+                std::iter::once(explicit).chain(run.then(|| json!({"attachedTo":"shared"})));
+            for (link, scope) in links.flat_map(|link| {
+                [None, Some("one"), Some("two")].map(move |scope| (link.clone(), scope))
+            }) {
+                let mut row: AgentFeedSession = serde_json::from_value(link.clone()).unwrap();
+                row.scope = scope.map(str::to_owned);
+                let expected = match scope {
+                    Some("one") => Some("one"),
+                    Some("two") if state == "available" => Some("two"),
+                    None if state == "unrelated" || state == "foreign" => Some("one"),
+                    _ => None,
+                }
+                .map(|scope| {
+                    let view = views.iter().find(|v| v.scope.id == scope).unwrap();
+                    token(view, "repository", &view.repositories[0].id)
+                });
+                let actual =
+                    resolve(&row, &data, &views).map(|r| r["factory"].as_str().unwrap().to_owned());
+                assert_eq!(
+                    actual, expected,
+                    "{field}.{reference}, {state}, alias: {aliased}, {link}, scope: {scope:?}"
+                );
+            }
+            views.reverse();
+        }
+    }
+}
+
+#[test]
 fn agent_native_run_aliases_reuse_authorized_links_and_require_a_unique_owner() {
     let mut view: WorkspaceState = serde_json::from_value(json!({
         "scope":{"id":"authorized","sources":["provider","other","alias"]},
