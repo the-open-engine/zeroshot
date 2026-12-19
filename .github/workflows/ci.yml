@@ -116,6 +116,95 @@ jobs:
           PLUGIN_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/plugins.js check --base "$PLUGIN_BASE_SHA"
 
+  pr-cross-os:
+    name: PR cross-OS (${{ matrix.os }})
+    needs: classify
+    if: github.event_name == 'pull_request' && (needs.classify.outputs.native == 'true' || needs.classify.outputs.world_rust == 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            world/web/package-lock.json
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.97.0
+      - name: Restore Cargo registry and compiled dependencies from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
+      - name: Build embedded viewer for native checks
+        if: needs.classify.outputs.native == 'true'
+        run: |
+          npm --prefix ui ci --ignore-scripts
+          npm --prefix ui run build
+      - name: Build World player for cross-OS smoke checks
+        if: needs.classify.outputs.world_rust == 'true'
+        run: |
+          npm --prefix world/web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix world/web run build
+      - name: Test the World Rust workspace
+        if: needs.classify.outputs.world_rust == 'true'
+        run: cargo test --locked --manifest-path world/Cargo.toml --target-dir target --no-fail-fast
+      - name: Check native cross-OS compilation and portable protocol tests
+        if: needs.classify.outputs.native == 'true'
+        shell: bash
+        env:
+          WORLD_RUST_SELECTED: ${{ needs.classify.outputs.world_rust }}
+        run: |
+          set -euo pipefail
+          cargo test --locked -p openengine-cluster-protocol --target-dir target --no-fail-fast
+          if [[ "$WORLD_RUST_SELECTED" == "true" ]]; then
+            cargo check --locked -p zeroshot --bin zeroshot --tests --features ui,world --target-dir target
+          else
+            cargo check --locked -p zeroshot --bin zeroshot --tests --features ui --target-dir target
+          fi
+      - name: Build CLI with World for cross-OS smoke checks
+        if: needs.classify.outputs.world_rust == 'true'
+        shell: bash
+        env:
+          NATIVE_SELECTED: ${{ needs.classify.outputs.native }}
+        run: |
+          set -euo pipefail
+          if [[ "$NATIVE_SELECTED" == "true" ]]; then
+            cargo build --locked -p zeroshot --bin zeroshot --features ui,world --target-dir target
+          else
+            cargo build --locked -p zeroshot --bin zeroshot --features world --target-dir target
+          fi
+      - name: Exercise embedded World player smoke check
+        if: needs.classify.outputs.world_rust == 'true'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot.exe --smoke
+          else
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot --smoke
+          fi
+
   readme-check:
     name: README
     needs: classify
@@ -668,6 +757,7 @@ jobs:
       [
         classify,
         quick-check,
+        pr-cross-os,
         opcore-check,
         readme-check,
         tooling-check,
@@ -688,6 +778,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           QUICK_RESULT: ${{ needs.quick-check.result }}
+          PR_CROSS_OS_RESULT: ${{ needs.pr-cross-os.result }}
           OPCORE_RESULT: ${{ needs.opcore-check.result }}
           CLASSIFY_RESULT: ${{ needs.classify.result }}
           NATIVE_SELECTED: ${{ needs.classify.outputs.native }}
@@ -740,6 +831,12 @@ jobs:
             fi
           }
           require_result "$QUICK_SELECTED" "$QUICK_RESULT" quick-check
+          case "$NATIVE_SELECTED/$WORLD_RUST_SELECTED" in
+            true/true|true/false|false/true) PR_CROSS_OS_SELECTED="$QUICK_SELECTED" ;;
+            false/false) PR_CROSS_OS_SELECTED=false ;;
+            *) echo "::error::Invalid PR cross-OS selection"; exit 1 ;;
+          esac
+          require_result "$PR_CROSS_OS_SELECTED" "$PR_CROSS_OS_RESULT" pr-cross-os
           require_result "$FULL_SELECTED" "$OPCORE_RESULT" opcore-check
           require_result "$README_SELECTED" "$README_RESULT" readme-check
           require_result "$TOOLING_SELECTED" "$TOOLING_RESULT" tooling-check true

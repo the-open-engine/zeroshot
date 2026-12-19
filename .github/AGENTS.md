@@ -15,8 +15,9 @@ affected labels. [Workflow](workflows/issue-triage.yml) · [Tests](../tests/tool
 ## CI
 
 [Path routing](ci-path-classifier.js) selects all lanes when [base selection](select-ci-lanes.sh)
-cannot recover change history. PRs run quick checks. A non-draft PR also waits for Greptile to
-finish reviewing its current head.
+cannot recover change history. PRs run quick checks, plus fast non-fail-fast `windows-latest` and
+`macos-latest` checks (`pr-cross-os`) when native or World Rust files change. A non-draft PR also
+waits for Greptile to finish reviewing its current head.
 Merge groups and manual dispatch run the selected full lanes. The [required job](workflows/ci.yml)
 checks each lane's outcome. Run the [native tests](../CONTRIBUTING.md#validation) locally.
 The Hosted Runs matrix runs the shared v5 contract and portable CLI recovery suites on all

@@ -204,6 +204,19 @@ it('runs full CI once in the merge queue and preserves manual full validation', 
   assert.deepEqual(ci.on.merge_group.types, ['checks_requested']);
   assert.equal(Object.hasOwn(ci.on, 'workflow_dispatch'), true);
   assert.equal(ci.jobs['quick-check'].if, "github.event_name == 'pull_request'");
+  assert.equal(
+    ci.jobs['pr-cross-os'].if,
+    "github.event_name == 'pull_request' && (needs.classify.outputs.native == 'true' || needs.classify.outputs.world_rust == 'true')"
+  );
+  assert.equal(ci.jobs['pr-cross-os'].strategy['fail-fast'], false);
+  assert.deepEqual(ci.jobs['pr-cross-os'].strategy.matrix.os, ['windows-latest', 'macos-latest']);
+  const prCrossOsCaches = ci.jobs['pr-cross-os'].steps.filter((step) =>
+    step.uses?.startsWith('actions/cache')
+  );
+  assert.ok(prCrossOsCaches.length >= 1, 'pr-cross-os should restore pinned Cargo cache from main');
+  for (const cache of prCrossOsCaches) {
+    assert.match(cache.uses, /^actions\/cache\/restore@[0-9a-f]{40}$/);
+  }
   assert.equal(ci.jobs.required.name, 'required');
   assert.equal(ci.jobs.required.if, 'always()');
   for (const job of fullJobs) {
@@ -211,6 +224,7 @@ it('runs full CI once in the merge queue and preserves manual full validation', 
     assert.ok(ci.jobs.required.needs.includes(job), job);
   }
   assert.ok(ci.jobs.required.needs.includes('quick-check'));
+  assert.ok(ci.jobs.required.needs.includes('pr-cross-os'));
   for (const [job, filename] of [['opcore-check', 'opcore.yml']]) {
     assert.equal(ci.jobs[job].uses, `./.github/workflows/${filename}`);
     assert.deepEqual(Object.keys(readWorkflow(filename).on).sort(), [
@@ -228,11 +242,12 @@ function environment(event) {
   env.EVENT_NAME = event;
   env.WORLD_RESULT = 'skipped'; // The native matrix covers World on full runs.
   env.QUICK_RESULT = event === 'pull_request' ? 'success' : 'skipped';
+  env.PR_CROSS_OS_RESULT = event === 'pull_request' ? 'success' : 'skipped';
   if (event === 'pull_request') {
     for (const key of Object.keys(env)) {
       if (
         key.endsWith('_RESULT') &&
-        !['CLASSIFY_RESULT', 'QUICK_RESULT', 'README_RESULT'].includes(key)
+        !['CLASSIFY_RESULT', 'QUICK_RESULT', 'PR_CROSS_OS_RESULT', 'README_RESULT'].includes(key)
       ) {
         env[key] = 'skipped';
       }
@@ -256,11 +271,38 @@ it(
   () => {
     const env = environment('pull_request');
     assert.equal(accepted(env), true);
-    for (const key of ['CLASSIFY_RESULT', 'QUICK_RESULT', 'README_RESULT']) {
+    for (const key of ['CLASSIFY_RESULT', 'QUICK_RESULT', 'PR_CROSS_OS_RESULT', 'README_RESULT']) {
       for (const result of ['failure', 'cancelled', 'skipped', '']) {
         assert.equal(accepted({ ...env, [key]: result }), false, `${key}: ${result}`);
       }
     }
+    assert.equal(
+      accepted({
+        ...env,
+        NATIVE_SELECTED: 'false',
+        WORLD_RUST_SELECTED: 'false',
+        PR_CROSS_OS_RESULT: 'skipped',
+      }),
+      true
+    );
+    assert.equal(
+      accepted({
+        ...env,
+        NATIVE_SELECTED: 'false',
+        WORLD_RUST_SELECTED: 'false',
+        PR_CROSS_OS_RESULT: 'success',
+      }),
+      false
+    );
+    assert.equal(
+      accepted({
+        ...env,
+        NATIVE_SELECTED: 'false',
+        WORLD_RUST_SELECTED: 'true',
+        PR_CROSS_OS_RESULT: 'success',
+      }),
+      true
+    );
     for (const key of ['IMAGE_RESULT', 'OPCORE_RESULT']) {
       assert.equal(accepted({ ...env, [key]: 'success' }), false, key);
     }
@@ -276,13 +318,16 @@ it(
       const env = environment(event);
       assert.equal(accepted(env), true, event);
       for (const key of Object.keys(env).filter(
-        (name) => name.endsWith('_RESULT') && !['QUICK_RESULT', 'WORLD_RESULT'].includes(name)
+        (name) =>
+          name.endsWith('_RESULT') &&
+          !['QUICK_RESULT', 'PR_CROSS_OS_RESULT', 'WORLD_RESULT'].includes(name)
       )) {
         for (const result of ['failure', 'cancelled', 'skipped', '']) {
           assert.equal(accepted({ ...env, [key]: result }), false, `${event}: ${key}: ${result}`);
         }
       }
       assert.equal(accepted({ ...env, QUICK_RESULT: 'success' }), false);
+      assert.equal(accepted({ ...env, PR_CROSS_OS_RESULT: 'success' }), false);
       assert.equal(accepted({ ...env, NATIVE_SELECTED: 'unknown' }), false);
       assert.equal(accepted({ ...env, NATIVE_SELECTED: 'false' }), false);
       assert.equal(accepted({ ...env, EVENT_NAME: 'push' }), false);
