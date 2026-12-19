@@ -1,10 +1,13 @@
 use serde_json::Value;
+use super::failure::{Failure, Reset};
 use crate::harnesses::adapters::core::tool_activity::{ToolActivity, ToolIdentity, ToolEntry};
 use crate::native_v2_capsule::provider_process::{ProviderEmission, text::ProviderText};
 use crate::native_v2_contract::{TokenUsageDelta, parse_token_usage_delta};
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
+use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError, RetryHint};
 
 pub(super) enum CodexEmission {
+    /// The model is producing content. Never forward raw reasoning or repeat the final answer.
+    ModelDelta,
     AgentMessage(String),
     Progress(String),
     StreamError(String),
@@ -13,6 +16,7 @@ pub(super) enum CodexEmission {
 impl CodexEmission {
     pub(super) fn emit(&self, publisher: &ProviderText, emissions: &mut Vec<ProviderEmission>) {
         match self {
+            Self::ModelDelta => {}
             Self::AgentMessage(text) => publisher.emit(emissions, LiveOutputStream::Output, text),
             Self::Progress(text) => publisher.emit(emissions, LiveOutputStream::System, text),
             Self::StreamError(text) => publisher.emit_progress(emissions, text),
@@ -25,6 +29,7 @@ impl CodexEmission {
 enum Terminal {
     Completed,
     Failed,
+    Disconnected,
 }
 
 pub(super) struct CodexOutput {
@@ -34,7 +39,8 @@ pub(super) struct CodexOutput {
     final_message: Option<String>,
     terminal: Option<Terminal>,
     failure: Option<String>,
-    native_error_kind: Option<String>,
+    failure_kind: Option<Failure>,
+    pub(super) reset: Option<Reset>,
     token_usage: Option<TokenUsageDelta>,
     tools: ToolActivity,
 }
@@ -76,7 +82,7 @@ impl CodexOutputDecoder {
         self.output.turn_id = Some(id.to_owned());
         Ok(())
     }
-    pub(super) fn reject_request(&mut self, error: &Value) -> Result<(), String> {
+    pub(super) fn reject_request(&mut self, error: &Value, turn_start: bool) -> Result<(), String> {
         let message = error["message"]
             .as_str()
             .ok_or("Codex returned an invalid RPC error")?;
@@ -84,17 +90,32 @@ impl CodexOutputDecoder {
             return Err("Codex returned an invalid RPC error".to_owned());
         }
         self.output.merge_failure_detail(message.to_owned());
-        self.output.native_error_kind = error["data"]["codexErrorInfo"].as_str().map(str::to_owned);
+        // A correlated turn/start rejection establishes that the prompt was not accepted.
+        self.output.failure_kind = Failure::parse(&error["data"]["codexErrorInfo"])
+            .or_else(|| turn_start.then_some(Failure::Provider(RetryHint::Unclassified)));
         Ok(())
     }
+    pub(super) fn quota_exhausted(&self) -> bool {
+        matches!(self.output.failure_kind, Some(Failure::Quota))
+    }
+    pub(super) fn record_limits(&mut self, result: &Value) {
+        self.output.reset = Reset::blocked(result);
+    }
+    pub(super) fn deny_recovery(&mut self) {
+        self.output.failure_kind = Some(Failure::Quota);
+        self.output.merge_failure_detail(
+            "Codex could not confirm restored included usage on the original account".to_owned(),
+        );
+    }
     pub(super) fn authentication_failed(&mut self) {
-        self.output.native_error_kind = Some("unauthorized".to_owned());
+        self.output.failure_kind = Some(Failure::Auth);
     }
     pub(super) fn protocol_failure(&mut self, detail: String) {
         self.output.merge_failure_detail(detail);
     }
     pub(super) fn finish(mut self) -> CodexOutput {
         if self.output.terminal.is_none() {
+            self.output.terminal = Some(Terminal::Disconnected);
             self.output.merge_failure_detail(
                 "Codex output ended without a terminal turn event".to_owned(),
             );
@@ -124,16 +145,25 @@ impl CodexOutputDecoder {
             // must never settle the owning turn or contribute another thread's usage.
             return Ok(Vec::new());
         }
-        if !matches!(
+        let delta = matches!(
             method,
-            "turn/started"
-                | "turn/completed"
-                | "item/started"
-                | "item/completed"
-                | "error"
-                | "thread/tokenUsage/updated"
-                | "turn/plan/updated"
-        ) {
+            "item/agentMessage/delta"
+                | "item/plan/delta"
+                | "item/reasoning/textDelta"
+                | "item/reasoning/summaryTextDelta"
+        );
+        if !delta
+            && !matches!(
+                method,
+                "turn/started"
+                    | "turn/completed"
+                    | "item/started"
+                    | "item/completed"
+                    | "error"
+                    | "thread/tokenUsage/updated"
+                    | "turn/plan/updated"
+            )
+        {
             return Ok(Vec::new());
         }
         let thread = params["threadId"]
@@ -163,34 +193,18 @@ impl CodexOutputDecoder {
             return Ok(Vec::new());
         }
         let emission = match method {
+            _ if delta
+                && params["delta"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty()) =>
+            {
+                CodexEmission::ModelDelta
+            }
             "turn/started" => {
                 self.output.task_started = true;
                 CodexEmission::Progress("Codex turn started".to_owned())
             }
-            "turn/completed" => {
-                match params["turn"]["status"].as_str() {
-                    Some("completed") => self.output.terminal = Some(Terminal::Completed),
-                    Some("failed") => {
-                        self.output.terminal = Some(Terminal::Failed);
-                        let error = &params["turn"]["error"];
-                        self.output.failure = error_detail(error);
-                        self.output.native_error_kind =
-                            error["codexErrorInfo"].as_str().map(str::to_owned);
-                    }
-                    Some("interrupted") => self
-                        .output
-                        .merge_failure_detail("Codex turn interrupted".to_owned()),
-                    _ => return Err("Codex terminal turn has an invalid status".to_owned()),
-                }
-                CodexEmission::Progress(
-                    if self.output.is_completed() {
-                        "Codex turn completed"
-                    } else {
-                        "Codex turn failed"
-                    }
-                    .to_owned(),
-                )
-            }
+            "turn/completed" => self.finish_turn(&params["turn"])?,
             "error" => {
                 // Retry notices, including willRetry=false, are not terminal evidence. Only the
                 // failed turn or a rejected RPC request supplies a native failure classification.
@@ -210,6 +224,30 @@ impl CodexOutputDecoder {
         };
         Ok(vec![emission])
     }
+
+    fn finish_turn(&mut self, turn: &Value) -> Result<CodexEmission, String> {
+        match turn["status"].as_str() {
+            Some("completed") => self.output.terminal = Some(Terminal::Completed),
+            Some("failed") => {
+                self.output.terminal = Some(Terminal::Failed);
+                let error = &turn["error"];
+                self.output.failure = error_detail(error);
+                self.output.failure_kind = Failure::parse(&error["codexErrorInfo"]);
+            }
+            Some("interrupted") => self
+                .output
+                .merge_failure_detail("Codex turn interrupted".to_owned()),
+            _ => return Err("Codex terminal turn has an invalid status".to_owned()),
+        }
+        Ok(CodexEmission::Progress(
+            if self.output.is_completed() {
+                "Codex turn completed"
+            } else {
+                "Codex turn failed"
+            }
+            .to_owned(),
+        ))
+    }
 }
 
 impl CodexOutput {
@@ -225,7 +263,8 @@ impl CodexOutput {
             final_message: None,
             terminal: None,
             failure: None,
-            native_error_kind: None,
+            failure_kind: None,
+            reset: None,
             token_usage: None,
             tools: ToolActivity::default(),
         }
@@ -251,7 +290,10 @@ impl CodexOutput {
             Some(existing) => format!("{existing}; {detail}"),
             None => detail.to_owned(),
         });
-        self.terminal = Some(Terminal::Failed);
+        self.terminal.get_or_insert(Terminal::Failed);
+    }
+    pub(super) fn disconnected(&self) -> bool {
+        self.terminal == Some(Terminal::Disconnected)
     }
     pub(super) fn failure_message(&self) -> Option<&str> {
         self.failure.as_deref()
@@ -273,14 +315,10 @@ impl CodexOutput {
             .failure
             .clone()
             .unwrap_or_else(|| "Codex rejected the turn".to_owned());
-        match self.native_error_kind.as_deref()? {
-            "usageLimitExceeded" => Some(NodeRunnerError::QuotaExhausted(format!(
-                "Codex usage quota exhausted. Resume with `zeroshot resume RUN_ID` after provider usage becomes available. Native result: {detail}"
-            ))),
-            "unauthorized" => Some(NodeRunnerError::AuthenticationRequired(detail)),
-            "modelNotFound" => Some(NodeRunnerError::ModelUnavailable(detail)),
-            _ => None,
-        }
+        Some(self.failure_kind.as_ref()?.rejection(detail))
+    }
+    pub(super) fn accepted(&self) -> bool {
+        self.turn_id.is_some()
     }
     fn accept_item(&mut self, item: &Value, completed: bool) -> Result<Vec<CodexEmission>, String> {
         let kind = item["type"].as_str().ok_or("Codex item has no type")?;

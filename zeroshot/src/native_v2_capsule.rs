@@ -42,6 +42,7 @@ async fn wait_for_signal(signal: &mut watch::Receiver<bool>) {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapsuleOutputStream {
+    ProviderRetry(Option<openengine_cluster_protocol::UnixTimestampMillis>),
     Output,
     Error,
     System,
@@ -62,6 +63,7 @@ impl CapsuleOutput {
             CapsuleOutputStream::Output => LiveOutputStream::Output,
             CapsuleOutputStream::Error => LiveOutputStream::Error,
             CapsuleOutputStream::System => LiveOutputStream::System,
+            CapsuleOutputStream::ProviderRetry(at) => LiveOutputStream::ProviderRetry(at),
         };
         if self.diagnostic.is_some_and(|kind| match kind {
             FailureDiagnosticKind::Verifier => stream != LiveOutputStream::System,
@@ -83,6 +85,7 @@ impl From<LiveOutput> for CapsuleOutput {
             LiveOutputStream::Output => CapsuleOutputStream::Output,
             LiveOutputStream::Error => CapsuleOutputStream::Error,
             LiveOutputStream::System => CapsuleOutputStream::System,
+            LiveOutputStream::ProviderRetry(at) => CapsuleOutputStream::ProviderRetry(at),
         };
         Self {
             stream,
@@ -104,6 +107,7 @@ pub enum CapsuleNodeFailure {
     AuthenticationRequired,
     ModelUnavailable,
     QuotaExhausted,
+    ProviderRejected,
 }
 
 impl CapsuleNodeFailure {
@@ -111,6 +115,7 @@ impl CapsuleNodeFailure {
         match error {
             NodeRunnerError::AuthenticationRequired(_) => Self::AuthenticationRequired,
             NodeRunnerError::ModelUnavailable(_) => Self::ModelUnavailable,
+            NodeRunnerError::ProviderFailure(..) => Self::ProviderRejected,
             NodeRunnerError::QuotaExhausted(_) => Self::QuotaExhausted,
             NodeRunnerError::CleanupUnconfirmed => Self::CleanupUnconfirmed,
             NodeRunnerError::Cancelled => Self::Cancelled,
@@ -136,6 +141,7 @@ impl CapsuleNodeFailure {
             Self::ModelUnavailable => NodeRunnerError::ModelUnavailable(
                 "remote provider rejected the model; see node diagnostics".to_owned(),
             ),
+            Self::ProviderRejected => NodeRunnerError::provider_stopped("remote provider retry stopped. See node diagnostics for the cause"),
             Self::QuotaExhausted => NodeRunnerError::QuotaExhausted(
                 "remote provider usage exhausted; see node diagnostics for reset and resume guidance"
                     .to_owned(),

@@ -68,7 +68,7 @@ async fn native_terminal_rejections_skip_continuation_and_keep_redacted_reset_hi
 
 #[tokio::test]
 async fn retrying_and_unknown_errors_keep_existing_recovery_semantics() {
-    for scenario in ["retry", "unknown-recovery", "other", "rateLimitExceeded"] {
+    for scenario in ["retry", "unknown-recovery", "other"] {
         let (directory, logs, result) = run_scenario(scenario).await;
         if matches!(scenario, "retry" | "unknown-recovery") {
             assert!(matches!(
@@ -78,18 +78,122 @@ async fn retrying_and_unknown_errors_keep_existing_recovery_semantics() {
             assert_eq!(directory.read("requests").lines().count(), 1);
             assert!(!logs.contains("usage quota exhausted"));
         } else {
-            assert!(matches!(result, Err(NodeRunnerError::DriverDetail(_))));
+            assert!(matches!(
+                result,
+                Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+            ));
             assert_eq!(directory.read("requests").lines().count(), 2);
             assert!(logs.contains("continuing once"));
         }
     }
 }
 
+async fn subscription_attempt(scenario: &str) -> (usize, Result<WorkerOutcome, NodeRunnerError>) {
+    let directory = TestDirectory::new("codex-native-subscription-retry");
+    let mut config = native_adapter(&directory).config.clone();
+    let codex_home = directory.child("codex-home");
+    fs::create_dir(&codex_home).assert_value();
+    config.local_user = Some(NativeV2CodexUser {
+        home: directory.path().to_owned(),
+        codex_home,
+    });
+    let adapter = Arc::new(NativeV2CodexAdapter::new_for_test(config));
+    let capture_path = directory.child("requests").display().to_string();
+    let values = [
+        ("SCENARIO", scenario.to_owned()),
+        ("CAPTURE_PATH", capture_path),
+    ];
+    let mut worker = binding(SessionScope::Execution, &["CAPTURE_PATH", "SCENARIO"]);
+    if scenario == "lost-verification" {
+        crate::harnesses::native_config::tests::set(
+            &mut worker,
+            json!({"args":["--color","never"]}),
+        );
+    }
+    let admitted = admitted(worker, CodexProvider::OpenAi).await;
+    let runtime = runner(&admitted, adapter);
+    let (logs, result) = tokio::time::timeout(
+        Duration::from_secs(20),
+        complete_with_logs(start(&runtime, &admitted, 1, &values).await),
+    )
+    .await
+    .assert_value();
+    assert!(logs.contains("subscription exhausted"), "{logs}");
+    assert!(!logs.contains("private-account"));
+    (directory.read("requests").lines().count(), result)
+}
+
+#[tokio::test]
+async fn native_subscription_wait_rechecks_usage_before_resuming_the_failed_turn() {
+    let (attempts, result) = subscription_attempt("subscription").await;
+    assert!(matches!(
+        result.assert_value(),
+        WorkerOutcome::Verified { .. }
+    ));
+    assert_eq!(attempts, 2);
+}
+
+#[tokio::test]
+async fn interrupted_account_check_cannot_restart_a_configured_agent() {
+    let (attempts, result) = subscription_attempt("lost-verification").await;
+    assert!(
+        matches!(
+            result,
+            Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(attempts, 1);
+}
+
+#[tokio::test]
+async fn rejected_start_retries_the_unaccepted_prompt_instead_of_sending_continue() {
+    let (directory, logs, result) = run_scenario("reject-start").await;
+    result.assert_value_with(&logs);
+    let requests = directory.read("requests");
+    let inputs: Vec<_> = requests
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).assert_value()["params"]["input"].clone())
+        .collect();
+    assert_eq!(inputs.len(), 2);
+    assert!(inputs[0][0]["text"].is_string());
+    assert_eq!(inputs[0], inputs[1]);
+}
+
+#[tokio::test]
+async fn typed_throttle_continues_the_failed_turn_in_the_original_thread() {
+    let (directory, logs, result) = run_scenario("rateLimitExceeded").await;
+    assert!(matches!(
+        result.assert_value_with(&logs),
+        WorkerOutcome::Verified { .. }
+    ));
+    let requests = directory.read("requests");
+    assert_eq!(requests.lines().count(), 2);
+    assert!(requests.lines().last().assert_value().contains("Continue"));
+    assert!(logs.contains("Retrying in"), "{logs}");
+    assert!(!logs.contains("credential-value"));
+}
+
 #[tokio::test]
 async fn malformed_foreign_and_exited_servers_settle_without_hanging() {
     for scenario in ["malformed", "foreign", "exit", "missing-thread"] {
         let (_, _, result) = run_scenario(scenario).await;
-        assert!(matches!(result, Err(NodeRunnerError::DriverDetail(_))));
+        // A foreign completion leaves the owning turn without a terminal response.
+        if matches!(scenario, "foreign" | "exit") {
+            assert!(
+                matches!(
+                    result,
+                    Err(NodeRunnerError::DriverDetail(ref detail))
+                        if detail.contains("ended without a terminal turn event")
+                ),
+                "{scenario}: {result:?}"
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+            ));
+        }
     }
 }
 
@@ -277,7 +381,7 @@ async fn native_app_server_smoke() {
 async fn resumed_thread_response_cannot_switch_native_identity() {
     let (directory, _, result) = run_scenario("changed-thread").await;
     assert!(
-        matches!(result, Err(NodeRunnerError::DriverDetail(ref detail)) if detail.contains("did not match the resumed session")),
+        matches!(result, Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, ref detail)) if detail.contains("did not match the resumed session")),
         "{result:?}"
     );
     assert_eq!(directory.read("requests").lines().count(), 1);

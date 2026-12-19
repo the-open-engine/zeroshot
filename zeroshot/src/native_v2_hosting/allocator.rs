@@ -6,13 +6,12 @@ use environment_hooks::HookContext;
 mod identity_leases;
 mod lanes;
 mod lifecycle;
-use lifecycle::CapsuleShutdown;
 mod workspace;
 use workspace::{
     CapsuleBuildPaths, HostedPendingRestore, PreparedCapsule, WorkspacePreparation,
     transfer_retained_workspace_to_writer,
 };
-use lifecycle::{AllocationTurns, transfer_workspace_ownership};
+use lifecycle::{AllocationTurns, CapsuleShutdown, transfer_workspace_ownership};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -498,6 +497,7 @@ impl ProductionCapsuleAllocator {
             .map(|files| files.file_input_authority_roots(&state.file_input_owner))
             .transpose()
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let candidate = candidate.with_subscription_wait(self.config.subscription_wait);
         let candidate = candidate.with_file_inputs(roots.unwrap_or_default());
         let candidate = candidate.with_agent_context(context::agent_context(
             request.admitted,

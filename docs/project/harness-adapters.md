@@ -252,6 +252,16 @@ python -m unittest discover -s zeroshot/src/harnesses/adapters/contributed/herme
 cargo check --locked --package zeroshot --lib --no-default-features
 ```
 
+## Provider recovery
+
+Keep native error parsing, credential eligibility, account checks and session continuation in
+the adapter. Pass a single semantic `RetryHint` to the runner only after a failed turn. Use
+`Unclassified` only when one safe continuation is supported. Leave the hint absent for ordinary
+process failures. Report native retries and tool lifecycles through `DriverControl`. The runner
+owns elapsed time, jitter, cancellation and wait reporting. A reset requires evidence from the
+active account, a blocking limit and an exact timestamp. Exercise ambiguous evidence, success
+after warnings and unsafe replay with native protocol fixtures.
+
 ## Native configuration ownership
 
 All registered adapters implement [per-node native configuration](../reference/runtime-plan.md#per-node-native-harness-configuration).

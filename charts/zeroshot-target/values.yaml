@@ -8,6 +8,10 @@ storage:
   size: 20Gi
   storageClassName: null # Uses the cluster default.
 
+# Empty values use the target defaults. Set subscriptionWaitTimeout to 0 to disable reset waits.
+providerRetryTimeout: ''
+subscriptionWaitTimeout: ''
+
 resources: {}
 
 nodeSelector:

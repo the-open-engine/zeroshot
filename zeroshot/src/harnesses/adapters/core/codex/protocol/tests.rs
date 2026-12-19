@@ -152,6 +152,125 @@ fn additional_directories_require_native_resolved_roots_and_working_directory() 
     }
 }
 
+fn quota_protocol(limits: Limits, provider: &str) -> (CodexProtocol, Vec<Value>) {
+    let mut protocol = protocol(Some("thread"));
+    protocol.limits = limits;
+    protocol.accept(&json!({"id":0,"result":{}})).assert_value();
+    let requests = protocol
+        .accept(&json!({"id":1,"result":{"thread":{"id":"thread"},"modelProvider":provider}}))
+        .assert_value();
+    (protocol, requests)
+}
+
+#[test]
+fn quota_lookup_requires_native_provider_and_correlated_failure() {
+    for provider in ["openai", "custom"] {
+        let (mut protocol, requests) = quota_protocol(Limits::Inspect, provider);
+        assert_eq!(requests[0]["method"], "turn/start");
+        protocol
+            .accept(&json!({"id":2,"result":{"turn":{"id":"turn"}}}))
+            .assert_value();
+        assert!(protocol.inspect_quota().is_none());
+        protocol.decoder.accept(&json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded","message":"limit"}}}})).assert_value();
+        if provider == "custom" {
+            assert!(protocol.inspect_quota().is_none());
+            continue;
+        }
+        let read = protocol.inspect_quota().assert_value();
+        assert_eq!(read["method"], "account/rateLimits/read");
+        assert_eq!(read["params"]["threadId"], "thread");
+        assert!(protocol.inspect_quota().is_none());
+        let response = json!({"id":5,"result":{"accountId":"original","ordinaryUsageAllowed":false,
+            "rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":1000},
+                "secondary":{"usedPercent":100,"resetsAt":2000}}}}});
+        assert!(protocol.accept(&response).assert_value().is_empty());
+        assert!(protocol.inspect_quota().is_none());
+        let reset = protocol.decoder.finish().reset.assert_value();
+        assert_eq!(reset.account, "original");
+        assert_eq!(reset.at, 2000);
+    }
+}
+
+#[test]
+fn quota_rejection_before_turn_acceptance_retains_the_original_prompt() {
+    let (mut protocol, _) = quota_protocol(Limits::Inspect, "openai");
+    protocol
+        .accept(&json!({"id":2,"error":{"code":-1,"message":"native",
+        "data":{"codexErrorInfo":"usageLimitExceeded"}}}))
+        .assert_value();
+    assert_eq!(
+        protocol.inspect_quota().assert_value()["params"]["threadId"],
+        "thread"
+    );
+    protocol
+        .accept(
+            &json!({"id":5,"result":{"accountId":"original","ordinaryUsageAllowed":false,
+        "rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":1234}}}}),
+        )
+        .assert_value();
+    let output = protocol.decoder.finish();
+    assert!(!output.accepted());
+    assert_eq!(output.reset.assert_value().at, 1234);
+}
+
+#[test]
+fn ambiguous_or_spend_limited_snapshots_never_schedule_recovery() {
+    use super::super::failure::Reset;
+    let result = json!({"accountId":"original","ordinaryUsageAllowed":false,"rateLimits":{
+        "limitId":"codex","primary":{"usedPercent":100,"resetsAt":2000}}});
+    assert!(Reset::blocked(&result).is_some());
+    for (path, value) in [
+        ("/accountId", Value::Null),
+        ("/ordinaryUsageAllowed", Value::Null),
+        ("/ordinaryUsageAllowed", json!(true)),
+        ("/rateLimits/limitId", json!("other")),
+        ("/rateLimits/primary/usedPercent", json!(99)),
+        ("/rateLimits/primary/resetsAt", json!("5 PM")),
+    ] {
+        let mut result = result.clone();
+        *result.pointer_mut(path).assert_value() = value;
+        assert!(Reset::blocked(&result).is_none());
+    }
+    for (field, value) in [
+        ("secondary", json!({"usedPercent":100})),
+        ("spendControlReached", json!(true)),
+        (
+            "rateLimitReachedType",
+            json!("workspace_member_credits_depleted"),
+        ),
+    ] {
+        let mut result = result.clone();
+        result["rateLimits"][field] = value;
+        assert!(Reset::blocked(&result).is_none());
+    }
+}
+
+#[test]
+fn resumption_requires_verified_ordinary_usage_on_same_account_before_sending_prompt() {
+    for (account, allowed, expected) in [
+        ("original", json!(true), true),
+        ("original", json!(false), false),
+        ("original", Value::Null, false),
+        ("other", json!(true), false),
+    ] {
+        let (mut protocol, requests) =
+            quota_protocol(Limits::Verify("original".to_owned()), "openai");
+        assert_eq!(requests[0]["method"], "account/rateLimits/read");
+        let requests = protocol
+            .accept(&json!({"id":5,"result":{"accountId":account,"ordinaryUsageAllowed":allowed}}))
+            .assert_value();
+        if expected {
+            assert_eq!(requests[0]["method"], "turn/start");
+        } else {
+            assert!(requests.is_empty());
+            assert!(protocol.decoder.quota_exhausted());
+        }
+    }
+    let (protocol, requests) = quota_protocol(Limits::Verify("original".to_owned()), "gateway");
+    assert!(requests.is_empty());
+    assert!(protocol.decoder.quota_exhausted());
+}
+
 #[test]
 fn chatgpt_requires_an_acknowledged_ephemeral_login_before_start_or_resume() {
     for resume in [None, Some("thread")] {
@@ -182,4 +301,64 @@ fn chatgpt_requires_an_acknowledged_ephemeral_login_before_start_or_resume() {
             }
         }
     }
+}
+
+#[test]
+fn only_subscription_login_can_recheck_the_blocked_account_before_continuing() {
+    for chatgpt in [false, true] {
+        let mut protocol = CodexProtocol::new(
+            Some("thread"),
+            json!({}),
+            json!({}),
+            (!chatgpt).then_some("api-key"),
+        );
+        if chatgpt {
+            protocol.use_chatgpt(json!({"accessToken":"access","chatgptAccountId":"one"}));
+        }
+        protocol.limits = Limits::Verify("one".to_owned());
+        let init = protocol.accept(&json!({"id":0,"result":{}})).assert_value();
+        if !chatgpt {
+            assert!(init.is_empty());
+            assert!(protocol.decoder.quota_exhausted());
+            continue;
+        }
+        assert_eq!(init[1]["method"], "account/login/start");
+        let start = protocol
+            .accept(&json!({"id":4,"result":{"type":"chatgptAuthTokens"}}))
+            .assert_value();
+        assert_eq!(start[0]["method"], "thread/resume");
+        let inspect = protocol
+            .accept(&json!({"id":1,"result":{"thread":{"id":"thread"},"modelProvider":"openai"}}))
+            .assert_value();
+        assert_eq!(inspect[0]["method"], "account/rateLimits/read");
+        let requests = protocol
+            .accept(&json!({"id":5,"result":{"accountId":"one","ordinaryUsageAllowed":true}}))
+            .assert_value();
+        assert_eq!(requests[0]["method"], "turn/start");
+    }
+}
+
+#[test]
+fn a_settled_subscription_turn_can_refresh_only_while_the_limit_read_is_pending() {
+    let mut protocol = protocol(None);
+    protocol.use_chatgpt(json!({"accessToken":"access","chatgptAccountId":"one"}));
+    protocol.limits = Limits::Inspect;
+    for reply in [
+        json!({"id":0,"result":{}}),
+        json!({"id":4,"result":{"type":"chatgptAuthTokens"}}),
+        json!({"id":1,"result":{"modelProvider":"openai","thread":{"id":"thread"}}}),
+        json!({"id":2,"error":{"code":-1,"message":"limit","data":{"codexErrorInfo":"usageLimitExceeded"}}}),
+    ] {
+        protocol.accept(&reply).assert_value();
+    }
+    assert!(!protocol.can_refresh());
+    protocol.inspect_quota().assert_value();
+    assert!(protocol.can_refresh());
+    let denied = json!({"id":5,"error":{"code":-1,"message":"secret","data":{"codexErrorInfo":"unauthorized"}}});
+    assert!(protocol.accept(&denied).assert_value().is_empty());
+    assert!(!protocol.can_refresh());
+    assert!(matches!(
+        protocol.decoder.finish().rejection(),
+        Some(crate::native_v2_runner::NodeRunnerError::AuthenticationRequired(detail)) if !detail.contains("secret")
+    ));
 }

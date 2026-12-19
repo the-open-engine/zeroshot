@@ -33,6 +33,11 @@ spec:
             - {{ .Values.publicOrigin | quote }}
             - --storage
             - /var/lib/zeroshot/native-v2
+          env:
+            - name: ZEROSHOT_PROVIDER_RETRY_TIMEOUT
+              value: {{ .Values.providerRetryTimeout | quote }}
+            - name: ZEROSHOT_SUBSCRIPTION_WAIT_TIMEOUT
+              value: {{ .Values.subscriptionWaitTimeout | quote }}
           ports:
             - name: http
               containerPort: 8080

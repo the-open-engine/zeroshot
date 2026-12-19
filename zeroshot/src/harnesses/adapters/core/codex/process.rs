@@ -23,7 +23,7 @@ use crate::native_v2_runner::{
 };
 use super::output::{CodexEmission, CodexOutput, CodexOutputDecoder};
 use super::session::CodexSession;
-use super::protocol::CodexProtocol;
+use super::protocol::{CodexProtocol, Limits};
 
 const COMPLETED_TURN_GRACE: Duration = Duration::from_millis(250);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -32,6 +32,7 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(1);
 pub(super) struct CodexProcess {
     process: ProviderProcess,
     api_key: Option<String>,
+    pub(super) limits: Limits,
     pub(super) login: Option<super::chatgpt::WorkerLogin>,
     cancellation: tokio::task::JoinHandle<()>,
 }
@@ -52,10 +53,6 @@ impl Drop for CodexProcess {
     }
 }
 
-pub(super) enum ProcessOpen {
-    Ready(CodexProcess),
-    ProviderFailure(String),
-}
 pub(super) struct ProcessTurnContext<'a> {
     pub(super) control: &'a DriverControl,
     pub(super) session: &'a CodexSession,
@@ -73,7 +70,7 @@ pub(super) async fn open_process(
     files: Arc<ProviderExecutionFiles>,
     mut command: ProcessSessionCommand,
     control: &DriverControl,
-) -> Result<ProcessOpen, NodeRunnerError> {
+) -> Result<CodexProcess, NodeRunnerError> {
     // Unlike exec, app-server deliberately does not read CODEX_API_KEY. Supply it on the
     // private initialized channel with native in-memory storage, preserving the user's login.
     let api_key = command
@@ -88,21 +85,16 @@ pub(super) async fn open_process(
         ]);
     }
     let (kill, cancellation) = tokio::sync::watch::channel(false);
-    let process = match open_provider_process_with_cancellation(
+    let process = open_provider_process_with_cancellation(
         files,
         command,
         control,
         crate::execution::driver::DriverCancellation::new(cancellation),
     )
     .await?
-    {
-        Ok(process) => process,
-        Err(error) => {
-            return Ok(ProcessOpen::ProviderFailure(format!(
-                "provider process could not start: {error}"
-            )));
-        }
-    };
+    .map_err(|error| {
+        NodeRunnerError::provider_stopped(format!("provider process could not start: {error}"))
+    })?;
     // The host's cancellation still forces cleanup if the protocol stalls or the writer blocks.
     let mut cancellation = control.cancellation();
     let cancellation = tokio::spawn(async move {
@@ -110,12 +102,13 @@ pub(super) async fn open_process(
         tokio::time::sleep(INTERRUPT_GRACE).await;
         kill.send_replace(true);
     });
-    Ok(ProcessOpen::Ready(CodexProcess {
+    Ok(CodexProcess {
         process,
         api_key,
+        limits: Limits::Disabled,
         login: None,
         cancellation,
-    }))
+    })
 }
 
 async fn write_protocol(
@@ -211,7 +204,10 @@ impl ProtocolReader<'_> {
                         break 'read;
                     }
                 }
-                if !terminal && self.protocol.decoder.is_settled() {
+                if !terminal
+                    && self.protocol.decoder.is_settled()
+                    && !self.protocol.awaiting_limits()
+                {
                     terminal = true;
                     deadline = Instant::now() + COMPLETED_TURN_GRACE;
                 }
@@ -247,7 +243,11 @@ impl ProtocolReader<'_> {
                 .map_err(|_| "Codex refresh response queue is full or closed".to_owned())?;
             return Ok(false);
         }
-        let requests = self.protocol.accept(&message)?;
+        let mut requests = self.protocol.accept(&message)?;
+        let emissions = self.protocol.decoder.accept(&message)?;
+        if let Some(read) = self.protocol.inspect_quota() {
+            requests.push(read);
+        }
         // Notifications and replies to server requests do not renew a pending request's budget.
         let sent_request = requests
             .iter()
@@ -257,7 +257,20 @@ impl ProtocolReader<'_> {
                 .try_send(request)
                 .map_err(|_| "Codex protocol writer queue is full or closed".to_owned())?;
         }
-        for emission in self.protocol.decoder.accept(&message)? {
+        for emission in emissions {
+            match &emission {
+                CodexEmission::ModelDelta => {
+                    self.context.control.provider_progress();
+                    continue;
+                }
+                CodexEmission::StreamError(_) if message["params"]["willRetry"] == true => {
+                    self.context.control.provider_retrying()
+                }
+                CodexEmission::Tool(entry) => {
+                    self.context.control.provider_tool(entry.is_completed())
+                }
+                _ => {}
+            }
             if self.delivery_error.is_none() {
                 self.delivery_error = emit_text(self.context.control, &emission, self.redactions)
                     .await
@@ -291,6 +304,7 @@ pub(super) async fn exchange_turn(
     });
     super::command::rpc_options(&context.invocation.node.binding, &mut thread, &mut turn)?;
     let mut protocol = CodexProtocol::new(context.resume, thread, turn, process.api_key.as_deref());
+    protocol.limits = std::mem::take(&mut process.limits);
     let login = process.login.take();
     if let Some(login) = &login {
         protocol.use_chatgpt(login.credentials());

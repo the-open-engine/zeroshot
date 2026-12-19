@@ -154,7 +154,8 @@ refer to the observed head, which can differ from the current workspace.
 A `RunWaitTimeout` carries the still-active run handle, and cancelling the Python task detaches in
 the same way. The run continues in both cases.
 
-`status.active_executions` entries expose optional `started_at` ledger recording times. Statuses
+Each entry in `status.active_executions` can expose `started_at` and, while a provider
+retry is scheduled, `provider_retry_at`. Both use Unix milliseconds. Statuses
 yielded by `run.watch()` also expose optional `recorded_at` for the event producing that notification.
 Both use Unix milliseconds, remain `None` when unknown, and are not precise provider measurements.
 Imported history reports its import time rather than its original execution time. Use `cursor` for

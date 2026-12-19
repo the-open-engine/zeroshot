@@ -128,3 +128,24 @@ fn tool_activity_bounds_control_character_expansion_in_cli_and_attach() {
         }
     }
 }
+
+#[test]
+fn late_or_unmatched_receipts_do_not_release_or_reopen_a_different_tool() {
+    let (_cancel, control, _logs) = crate::native_v2_runner::test_support::control();
+    let mut tools = ToolActivity::default();
+    let other = ToolIdentity {
+        id: Some("other".into()),
+        ..identity()
+    };
+    assert!(tools.observe(identity(), false, Some(&control)).is_some());
+    assert!(tools.observe(other.clone(), true, Some(&control)).is_some());
+    let anonymous = ToolIdentity {
+        id: None,
+        ..identity()
+    };
+    assert!(tools.observe(anonymous, true, Some(&control)).is_some());
+    assert!(control.provider_tool_active());
+    assert!(tools.observe(identity(), true, Some(&control)).is_some());
+    assert!(tools.observe(other, false, Some(&control)).is_none());
+    assert!(!control.provider_tool_active());
+}

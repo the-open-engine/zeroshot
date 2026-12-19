@@ -19,7 +19,13 @@ exit 1
         let (workspace, mut handle, mut durable) =
             scripted_failure("claude-malformed-quota-result", &script).await;
         let (captured, result) = tokio::join!(collect_durable(&mut durable), handle.completion());
-        assert!(matches!(result, Err(NodeRunnerError::DriverDetail(_))));
+        assert!(matches!(
+            result,
+            Err(NodeRunnerError::ProviderFailure(
+                crate::native_v2_runner::RetryHint::Permanent,
+                _
+            ))
+        ));
         assert_eq!(workspace.read("starts").lines().count(), 2);
         let logs = captured.logs.join("\n");
         assert_eq!(logs.matches("continuing once").count(), 1);
@@ -154,4 +160,50 @@ fn model_warning_alone_cannot_reclassify_a_cut_or_malformed_stream() {
             Ok(crate::native_v2_capsule::provider_process::ProviderAttempt::Failed(_))
         ));
     }
+}
+
+#[tokio::test]
+async fn a_rejected_claude_subscription_window_resumes_the_same_session() {
+    let workspace = TestDirectory::new("claude-subscription-retry");
+    let script = r#"
+set -eu
+if [ ! -e sent ]; then
+  head -n 1 > sent
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"active-session"}'
+  printf '%s%s%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":' "$(( $(date +%s) + 2 ))" '}}'
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limited","session_id":"active-session"}'
+  exit 1
+fi
+head -n 1 > retry.prompt
+for argument in "$@"; do printf '%s\n' "$argument" >> retry.args; done
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"active-session","structured_output":{"response":"done"}}'
+"#;
+    write_claude_script(&workspace, script);
+    let binding = agent_binding(
+        "claude-sonnet-5",
+        Some(ReasoningEffort::Max),
+        SessionScope::Execution,
+        &["CLAUDE_CODE_OAUTH_TOKEN"],
+    );
+    let runtime = runner(
+        &workspace,
+        ClaudeProvider::Anthropic,
+        binding.clone(),
+        false,
+    )
+    .await;
+    let handle = runtime
+        .start(request(
+            binding,
+            1,
+            &[("CLAUDE_CODE_OAUTH_TOKEN", "oauth-fake")],
+        ))
+        .await
+        .assert_value();
+    let (_, completion) = complete_with_durable(handle).await;
+    assert_verified_completion(completion, json!("done"));
+    assert_eq!(prompt_text(&workspace.read("retry.prompt")), "Continue");
+    let args = workspace.read("retry.args");
+    assert!(args.lines().any(|arg| arg == "--resume"));
+    assert!(args.lines().any(|arg| arg == "active-session"));
 }

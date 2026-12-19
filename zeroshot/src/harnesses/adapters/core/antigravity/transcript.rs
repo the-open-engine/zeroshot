@@ -21,7 +21,7 @@ use crate::native_v2_capsule::provider_process::{
     ProviderResult, ProviderTurnFailure, text::ProviderText, turn::ProviderTranscript,
 };
 use crate::native_v2_contract::TokenUsageDelta;
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
+use crate::native_v2_runner::{DriverControl, LiveOutputStream, NodeRunnerError, RetryHint};
 
 /// Antigravity's stderr record of the provider error that ended a turn.
 const NATIVE_ERROR: &str = "AGY_ERROR: ";
@@ -45,6 +45,7 @@ pub(super) enum TurnEvent {
 pub(super) struct AntigravityTranscript {
     lines: ProviderJsonLines,
     conversation: Option<String>,
+    conflicting_identity: bool,
     /// The result of the turn that has ended. A queued message starts a further turn, which
     /// alone answers from then on.
     terminal: Option<Terminal>,
@@ -54,6 +55,7 @@ pub(super) struct AntigravityTranscript {
     usage_invalid: bool,
     output: ProviderText,
     tools: ToolActivity,
+    control: Option<DriverControl>,
     /// The turn in progress has answered through the `finish` tool.
     finished: bool,
     native_error: Option<Value>,
@@ -65,15 +67,22 @@ impl AntigravityTranscript {
         Self {
             lines: ProviderJsonLines::new(),
             conversation: None,
+            conflicting_identity: false,
             terminal: None,
             usage: None,
             usage_invalid: false,
             output: ProviderText::new(&redactions),
             tools: ToolActivity::default(),
+            control: None,
             finished: false,
             native_error: None,
             events: None,
         }
+    }
+
+    pub(super) fn with_control(mut self, control: &DriverControl) -> Self {
+        self.control = Some(control.clone());
+        self
     }
 
     pub(super) fn reporting(mut self, events: UnboundedSender<TurnEvent>) -> Self {
@@ -106,11 +115,16 @@ impl AntigravityTranscript {
     }
 
     fn observe_conversation(&mut self, record: &Value) {
-        if self.conversation.is_none() {
-            self.conversation = record["conversation_id"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned);
+        let Some(id) = record["conversation_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+        else {
+            return;
+        };
+        if let Some(known) = &self.conversation {
+            self.conflicting_identity |= known != id;
+        } else {
+            self.conversation = Some(id.to_owned());
         }
     }
 
@@ -119,7 +133,11 @@ impl AntigravityTranscript {
         match step["step_type"].as_str() {
             Some("agent_response") => {
                 if let Some(text) = step["text_delta"].as_str() {
-                    self.output.push(emissions, LiveOutputStream::Output, text);
+                    self.output.push_delta(
+                        emissions,
+                        (LiveOutputStream::Output, text),
+                        self.control.as_ref(),
+                    );
                 }
                 if settled {
                     self.output.boundary(emissions);
@@ -141,9 +159,13 @@ impl AntigravityTranscript {
             }
             // Antigravity retries a failed model request itself and names the cause only in the
             // error that ends the turn.
-            Some("error_message") if settled => self
-                .output
-                .emit_progress(emissions, "Antigravity reported a failed model request"),
+            Some("error_message") if settled => {
+                if let Some(control) = &self.control {
+                    control.provider_retrying();
+                }
+                self.output
+                    .emit_progress(emissions, "Antigravity reported a failed model request");
+            }
             _ => {}
         }
     }
@@ -155,7 +177,10 @@ impl AntigravityTranscript {
             id: step.get("step_index").map(Value::to_string),
         };
         // A step that settles at once may be reported only settled.
-        if let Some(identity) = self.tools.record(identity.clone(), false) {
+        if let Some(identity) = self
+            .tools
+            .observe(identity.clone(), false, self.control.as_ref())
+        {
             self.report(TurnEvent::ToolCall(json!({
                 "tool_name": identity.name,
                 "tool_input": info["parameters"],
@@ -165,7 +190,7 @@ impl AntigravityTranscript {
                 .emit(&self.output, emissions);
         }
         if settled(step)
-            && let Some(identity) = self.tools.record(identity, true)
+            && let Some(identity) = self.tools.observe(identity, true, self.control.as_ref())
         {
             let (error, output) = (&info["error"], &info["output"]);
             // A denied call and a subagent settle with neither an output nor an error.
@@ -237,38 +262,51 @@ impl AntigravityTranscript {
     }
 
     /// The provider's own verdict on a failed turn, where Antigravity states one.
-    fn rejection(&self, detail: &str) -> Option<NodeRunnerError> {
+    fn retry_hint(&self, detail: &str) -> Result<Option<RetryHint>, NodeRunnerError> {
         let detail = self.output.redact(detail);
         // Antigravity's own startup diagnostics, before any conversation exists.
         if self.conversation.is_none() {
             if detail.starts_with("authentication failed") {
-                return Some(NodeRunnerError::AuthenticationRequired(format!(
+                return Err(NodeRunnerError::AuthenticationRequired(format!(
                     "{detail}: sign in by running `agy`, or declare a `google` connection"
                 )));
             }
             if detail.starts_with("invalid model selection") {
-                return Some(NodeRunnerError::ModelUnavailable(detail));
+                return Err(NodeRunnerError::ModelUnavailable(detail));
             }
         }
         // A conversation Antigravity was asked to continue and no longer has. A reused session
         // is never replaced silently.
         let lost = |id: &str| detail == format!("conversation \"{id}\" not found");
         if self.conversation.as_deref().is_some_and(lost) {
-            return Some(NodeRunnerError::SessionLost);
+            return Err(NodeRunnerError::SessionLost);
         }
-        let error = self.native_error.as_ref()?;
-        match error["status"].as_str()? {
-            "UNAUTHENTICATED" | "PERMISSION_DENIED" => {
-                Some(NodeRunnerError::AuthenticationRequired(detail))
+        let Some(error) = &self.native_error else {
+            return Ok(None);
+        };
+        match error["status"].as_str() {
+            Some("UNAUTHENTICATED" | "PERMISSION_DENIED") => {
+                Err(NodeRunnerError::AuthenticationRequired(detail))
             }
             // The Gemini API's reason code for a key it does not know.
-            "INVALID_ARGUMENT" if detail.contains("API_KEY_INVALID") => {
-                Some(NodeRunnerError::AuthenticationRequired(detail))
+            Some("INVALID_ARGUMENT") if detail.contains("API_KEY_INVALID") => {
+                Err(NodeRunnerError::AuthenticationRequired(detail))
             }
-            // A model request names no other resource than the model.
-            "NOT_FOUND" => Some(NodeRunnerError::ModelUnavailable(detail)),
-            "RESOURCE_EXHAUSTED" => Some(NodeRunnerError::QuotaExhausted(detail)),
-            _ => None,
+            Some("NOT_FOUND") => Err(NodeRunnerError::ModelUnavailable(detail)),
+            // A throttle is distinct from a hard quota only with explicit native advice.
+            Some("RESOURCE_EXHAUSTED") if error["retryable"] == true => {
+                Ok(Some(RetryHint::Throttled))
+            }
+            Some("RESOURCE_EXHAUSTED") => Err(NodeRunnerError::QuotaExhausted(detail)),
+            Some("CANCELLED" | "INVALID_ARGUMENT" | "FAILED_PRECONDITION" | "OUT_OF_RANGE") => {
+                Err(NodeRunnerError::provider_stopped(detail))
+            }
+            _ if error["retryable"] == false => Err(NodeRunnerError::provider_stopped(detail)),
+            Some("UNAVAILABLE" | "INTERNAL" | "DEADLINE_EXCEEDED") => {
+                Ok(Some(RetryHint::Transient))
+            }
+            _ if error["retryable"] == true => Ok(Some(RetryHint::Unclassified)),
+            _ => Ok(None),
         }
     }
 }
@@ -296,7 +334,7 @@ impl ProviderTranscript for AntigravityTranscript {
 
     /// Antigravity exits zero after a turn that failed, so only a successful result counts.
     fn is_success(&self) -> bool {
-        matches!(self.terminal, Some(Terminal::Complete(_)))
+        !self.conflicting_identity && matches!(self.terminal, Some(Terminal::Complete(_)))
     }
 
     fn observe_stderr(&mut self, stderr: &[u8]) {
@@ -321,12 +359,17 @@ impl ProviderTranscript for AntigravityTranscript {
     ) -> Result<ProviderAttempt, NodeRunnerError> {
         // A final record may arrive without its newline when the process exits.
         let _ = self.finish_stream();
+        if self.conflicting_identity {
+            return Err(NodeRunnerError::provider_stopped(
+                "Antigravity changed its conversation identity during a turn",
+            ));
+        }
         let process_failure = process_failure.filter(|failure| !failure.detail.trim().is_empty());
         let session_id = self.conversation.clone();
-        let failed = |retryable, diagnostic: &str| {
+        let failed = |hint, diagnostic: &str| {
             Ok(ProviderAttempt::Failed(ProviderTurnFailure {
                 session_id: session_id.clone(),
-                retryable,
+                hint,
                 diagnostic: self.output.redact(diagnostic),
             }))
         };
@@ -338,24 +381,17 @@ impl ProviderTranscript for AntigravityTranscript {
                 }))
             }
             // A process that failed after producing an answer must not be treated as usable.
-            (Some(Terminal::Complete(_)), Some(failure)) => failed(false, &failure.detail),
-            (Some(Terminal::Denied(detail)), _) => failed(false, &detail),
+            (Some(Terminal::Complete(_)), Some(failure)) => failed(None, &failure.detail),
+            (Some(Terminal::Denied(detail)), _) => failed(None, &detail),
             (Some(Terminal::Failed(detail)), failure) => {
-                if let Some(rejection) = self.rejection(&detail) {
-                    return Err(rejection);
-                }
-                let incomplete_input = failure.as_ref().is_some_and(|failure| {
+                let hint = self.retry_hint(&detail)?;
+                let incomplete = failure.is_some_and(|failure| {
                     failure.kind == ProviderProcessFailureKind::IncompleteInput
                 });
-                let retryable = !incomplete_input
-                    && self
-                        .native_error
-                        .as_ref()
-                        .is_none_or(|error| error["retryable"] != false);
-                failed(retryable, &detail)
+                failed(hint.filter(|_| !incomplete), &detail)
             }
             (None, failure) => failed(
-                false,
+                None,
                 failure
                     .as_ref()
                     .map_or("Antigravity ended without a result", |failure| {

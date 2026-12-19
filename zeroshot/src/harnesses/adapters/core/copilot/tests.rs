@@ -8,8 +8,8 @@ use openengine_cluster_protocol::{FailureDiagnosticKind, IdempotencyKey, NodeNam
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use serde_json::{Value, json};
 use super::*;
-use crate::native_v2_runner::LiveOutputStream;
 use crate::execution::SessionScope;
+use crate::native_v2_runner::LiveOutputStream;
 use crate::native_v2_candidate::test_support::{
     NodeRequestFixture, TestDirectory, admit, environment_name, full_graph, success_node,
 };
@@ -31,6 +31,7 @@ mod protocol;
 // The backpressure peer uses Linux's F_SETPIPE_SZ to force a small pipe.
 #[cfg(target_os = "linux")]
 mod memory;
+mod retry_policy;
 mod steering;
 mod tool_activity;
 
@@ -855,7 +856,13 @@ async fn grammar_compilation_rate_limit_retries_after_backoff_and_resumes_the_se
     assert!(events.iter().any(|event| matches!(
         event,
         DurableNodeEvent::Output { output, .. }
-            if output.text.contains("Copilot grammar compilation rate limited; retrying")
+            if matches!(output.stream, LiveOutputStream::ProviderRetry(Some(_)))
+                && output.text.contains("Copilot rate limited")
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        DurableNodeEvent::Output { output, .. }
+            if output.text.contains("Grammar compilation rate limit exceeded")
     )));
     let capture = fixture.capture();
     let prompts = capture
@@ -900,34 +907,6 @@ async fn grammar_compilation_retry_preserves_the_current_correction_prompt() {
 }
 
 #[tokio::test]
-async fn grammar_compilation_rate_limit_retry_exhaustion_preserves_provider_error() {
-    let fixture = Fixture::new("grammar_rate_limit_always").await;
-    let (events, outcome) = complete(fixture.start(1).await).await;
-    let Err(NodeRunnerError::DriverDetail(error)) = outcome else {
-        panic!("expected the exhausted provider retry to fail: {outcome:?}");
-    };
-    assert!(error.contains("persisted after 3 retries"), "{error}");
-    assert!(
-        error.contains("Grammar compilation rate limit exceeded"),
-        "{error}"
-    );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| matches!(
-                event,
-                DurableNodeEvent::Output { output, .. }
-                    if output.text.contains("Copilot grammar compilation rate limited; retrying")
-            ))
-            .count(),
-        3
-    );
-    let capture = fixture.capture();
-    assert_eq!(method_count(&capture, "session.send"), 4);
-    assert_eq!(method_count(&capture, "session.resume"), 3);
-}
-
-#[tokio::test]
 async fn grammar_compilation_rate_limit_drain_failure_is_terminal() {
     let fixture = Fixture::new("grammar_rate_limit_drain_error").await;
     let (events, outcome) = complete(fixture.start(1).await).await;
@@ -956,11 +935,7 @@ async fn grammar_compilation_rate_limit_cancellation_during_backoff_does_not_res
             .await
             .assert_value()
             .assert_value();
-        if event.stream == LiveOutputStream::System
-            && event
-                .text
-                .contains("Copilot grammar compilation rate limited; retrying")
-        {
+        if matches!(event.stream, LiveOutputStream::ProviderRetry(Some(_))) {
             break;
         }
     }

@@ -72,6 +72,16 @@ fn status(phase: RunStatus, at: u64) -> RunStatusResult {
     }
 }
 
+fn waiting_execution() -> openengine_cluster_protocol::ActiveExecution {
+    openengine_cluster_protocol::ActiveExecution {
+        provider_retry_at: Some(UnixTimestampMillis::new(25000).assert_value()),
+        started_at: None,
+        node: openengine_cluster_protocol::NodeName::new("worker").assert_value(),
+        execution: execution(),
+        map_indices: vec![],
+    }
+}
+
 fn execution() -> ExecutionRef {
     ExecutionRef::new("execution-1").assert_value()
 }
@@ -129,7 +139,7 @@ impl ClusterBackend for FakeBackend {
             RunStatus::Running {
                 suspend_requested: false,
                 graph_result: None,
-                active_executions: vec![],
+                active_executions: vec![waiting_execution()],
             },
             2,
         ))
@@ -172,7 +182,7 @@ impl ClusterBackend for FakeBackend {
                     status: RunStatus::Running {
                         suspend_requested: false,
                         graph_result: None,
-                        active_executions: vec![],
+                        active_executions: vec![waiting_execution()],
                     },
                 }),
                 RunSubscriptionItem::Closed {
@@ -580,3 +590,39 @@ use assert_value::AssertValue;
 #[path = "support/assert_at.rs"]
 mod assert_at;
 use assert_at::AssertAt;
+
+#[tokio::test]
+async fn retry_times_require_independent_opt_in_on_each_request_and_watch() {
+    let (mut writer, mut reader, server) = initialized_server().await;
+    for method in ["run/status", "run/watch"] {
+        for enabled in [true, false] {
+            let mut frame =
+                json!({"jsonrpc":"2.0","id":1,"method":method,"params":{"runId":"run-1"}});
+            if enabled {
+                frame["includeProviderRetries"] = json!(true);
+            } else {
+                frame["includeDeliveryStatus"] = json!(true);
+            }
+            write_frame(&mut writer, frame).await;
+            let response = read_value(&mut reader).await;
+            let result = if method == "run/watch" {
+                let event = read_value(&mut reader).await;
+                assert_eq!(
+                    read_value(&mut reader).await["method"],
+                    "subscription/closed"
+                );
+                event["params"].clone()
+            } else {
+                response["result"].clone()
+            };
+            let execution = &result["status"]["activeExecutions"][0];
+            assert_eq!(
+                execution.get("providerRetryAt"),
+                enabled.then_some(&json!(25000))
+            );
+            assert_eq!(result.get("deliveryStatus").is_some(), !enabled);
+        }
+    }
+    drop(writer);
+    await_ndjson_shutdown(server).await;
+}

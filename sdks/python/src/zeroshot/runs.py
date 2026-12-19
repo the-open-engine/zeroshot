@@ -69,12 +69,14 @@ class ActiveExecution:
         map_indices: Zero-based map path, outermost first; empty outside maps.
         started_at: Ledger recording time of NodeStarted in Unix milliseconds, or None when
             unknown. This is not a precise provider start measurement.
+        provider_retry_at: Scheduled end of an in-place provider wait in Unix milliseconds.
     """
 
     execution: str
     node: str
     map_indices: tuple[int, ...] = ()
     started_at: int | None = None
+    provider_retry_at: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

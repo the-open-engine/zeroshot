@@ -33,6 +33,9 @@ pub(super) fn document() -> Value {
                 "ArtifactRef": { "$ref": "graph.schema.json#/$defs/ArtifactRef" }
             }
         },
+        "x-provider-retries": {
+            "description": "Set includeProviderRetries to true on a run/status, run/list, run/watch, run/force or run/suspend request envelope to receive providerRetryAt in Unix milliseconds on waiting active executions."
+        },
         "x-delivery-status": {
             "description": "Set `includeDeliveryStatus` to `true` on the JSON-RPC request envelope, \
             alongside `params`, for `run/status`, `run/list`, `run/watch`, `run/force` or `run/suspend`. \

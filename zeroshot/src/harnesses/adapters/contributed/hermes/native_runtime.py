@@ -404,6 +404,8 @@ class Runtime:
                 ephemeral_system_prompt=os.getenv("HERMES_EPHEMERAL_SYSTEM_PROMPT") or resolve_ephemeral_system_prompt(config),
                 prefill_messages=_load_prefill_messages(_resolve_prefill_messages_file(config), get_hermes_home()),
                 stream_delta_callback=lambda text: self.emit("text", text=text) if text else None,
+                tool_start_callback=lambda call_id, *_: self.tool_activity(call_id, False),
+                tool_complete_callback=lambda call_id, *_: self.tool_activity(call_id, True),
                 **kwargs, **checkpoint_agent_kwargs(config),
                 **routing_agent_kwargs(config, frame["model"], self.authority.provider, kwargs.get("base_url")))
         from approval.context import set_current_session_key
@@ -413,6 +415,11 @@ class Runtime:
             apply_launch_yolo(self.agent.session_id)
         self.usage.agent, self.usage.initialized = self.agent, True
         self.emit("initialized", sessionId=frame["sessionId"])
+
+    def tool_activity(self, call_id, completed):
+        # Never send tool arguments, output or display metadata over the private activity stream.
+        if isinstance(call_id, str) and 0 < len(call_id) <= 1024:
+            self.emit("tool_activity", callId=call_id, completed=completed)
 
     def tool(self, name):
         if self.usage is not None and name == "delegate_task":
@@ -479,7 +486,12 @@ class Runtime:
             return {}
         fields = {}
         reason = result.get("failure_reason")
-        if reason in ("auth", "auth_permanent", "model_not_found", "model_entitlement"):
+        if reason in ("auth", "auth_permanent", "model_not_found", "model_entitlement",
+                      "billing", "ssl_cert_verification", "context_overflow", "payload_too_large",
+                      "provider_policy_blocked", "content_policy_blocked", "data_policy_denied", "format_error"):
+            fields["failure_reason"] = reason
+        elif (reason in ("rate_limit", "upstream_rate_limit", "overloaded", "server_error", "timeout")
+              and result.get("failed") is True and not result.get("partial") and not result.get("interrupted")):
             fields["failure_reason"] = reason
         error = result.get("error")
         if error is not None:

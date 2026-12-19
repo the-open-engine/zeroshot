@@ -121,6 +121,7 @@ async fn typed_reads_accept_legacy_results_and_opt_in_outside_strict_params() {
                 serde_json::from_str(&frame).assert_value();
             assert_eq!(old, new.request);
             assert!(new.include_delivery_status);
+            assert!(new.include_provider_retries);
             let mut result = response("run/status");
             if self.upgraded {
                 result["deliveryStatus"] = json!(delivery_status_fixture());

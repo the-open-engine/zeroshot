@@ -15,7 +15,7 @@ use crate::native_v2_capsule::provider_process::{
     ProviderResult, ProviderTurnFailure,
 };
 use crate::native_v2_contract::TokenUsageDelta;
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
+use crate::native_v2_runner::{DriverControl, LiveOutputStream, NodeRunnerError, RetryHint};
 
 const MAX_EVENT_IDENTITIES: usize = 16_384;
 const MAX_NATIVE_SESSION_BYTES: usize = 1024;
@@ -23,12 +23,14 @@ const MAX_NATIVE_SESSION_BYTES: usize = 1024;
 pub(super) struct OpenCodeTranscript {
     lines: ProviderJsonLines,
     output: ProviderText,
+    control: Option<DriverControl>,
     session_id: Option<String>,
     message_id: Option<String>,
     text: String,
     complete: bool,
     step_open: bool,
     failure: Option<String>,
+    recovery_blocked: bool,
     rejection: Option<NodeRunnerError>,
     seen: BTreeSet<String>,
     usage: Option<TokenUsageDelta>,
@@ -40,17 +42,24 @@ impl OpenCodeTranscript {
         Self {
             lines: ProviderJsonLines::new(),
             output: ProviderText::new(&redactions),
+            control: None,
             session_id,
             message_id: None,
             text: String::new(),
             complete: false,
             step_open: false,
             failure: None,
+            recovery_blocked: false,
             rejection: None,
             seen: BTreeSet::new(),
             usage: None,
             usage_invalid: false,
         }
+    }
+
+    pub(super) fn with_control(mut self, control: &DriverControl) -> Self {
+        self.control = Some(control.clone());
+        self
     }
 
     fn accept(
@@ -63,11 +72,13 @@ impl OpenCodeTranscript {
                 ProviderJsonLine::Record(bytes) => match parse_provider_json(&bytes) {
                     Ok(value) => self.accept_record(&value, &mut emissions),
                     Err(_) if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) => {
+                        self.recovery_blocked = true;
                         self.usage_invalid = true
                     }
                     Err(_) => {}
                 },
                 _ => {
+                    self.recovery_blocked = true;
                     self.failure = Some("OpenCode emitted an oversized native event".to_owned());
                     self.usage_invalid = true;
                 }
@@ -84,7 +95,19 @@ impl OpenCodeTranscript {
         if !known_event(kind) {
             return;
         }
+        // Only one well-formed failed terminal can authorize another prompt. Never
+        // recover a stream that also contains a conflicting identity or later step.
+        self.recovery_blocked |= self.failure.is_some();
         if !self.observe_session(value) {
+            return;
+        }
+        if kind == "retry" {
+            // The CLI has already scheduled this attempt. Do not start a second retry.
+            if let Some(control) = &self.control {
+                control.provider_retrying();
+            }
+            self.output
+                .emit_progress(emissions, "OpenCode is retrying the model turn");
             return;
         }
         if kind == "error" {
@@ -113,6 +136,10 @@ impl OpenCodeTranscript {
             "step_start" => self.complete = false,
             "step_finish" => self.accept_finish(part, emissions),
             "tool_use" => {
+                // OpenCode emits the completed tool part on this stream.
+                if let Some(control) = &self.control {
+                    control.provider_tool_receipt();
+                }
                 // Tool failure is evidence for the agent, not a terminal model failure.
                 if let Some(name) = part.get("tool").and_then(Value::as_str) {
                     self.output.emit(
@@ -169,7 +196,11 @@ impl OpenCodeTranscript {
             return;
         };
         self.text.push_str(text);
-        self.output.push(emissions, LiveOutputStream::Output, text);
+        self.output.push_delta(
+            emissions,
+            (LiveOutputStream::Output, text),
+            self.control.as_ref(),
+        );
     }
 
     fn observe_session(&mut self, value: &Value) -> bool {
@@ -215,7 +246,7 @@ impl OpenCodeTranscript {
 fn known_event(kind: &str) -> bool {
     matches!(
         kind,
-        "text" | "step_start" | "step_finish" | "tool_use" | "error"
+        "text" | "step_start" | "step_finish" | "tool_use" | "error" | "retry"
     )
 }
 
@@ -295,6 +326,9 @@ impl ProviderTranscript for OpenCodeTranscript {
                 "OpenCode ended without a completed native step".to_owned()
             }
         });
+        let incomplete = process_failure
+            .as_ref()
+            .is_some_and(|failure| failure.kind == ProviderProcessFailureKind::IncompleteInput);
         if let Some(failure) = process_failure.filter(|failure| {
             failure.kind != ProviderProcessFailureKind::Stderr || !failure.detail.is_empty()
         }) {
@@ -305,12 +339,19 @@ impl ProviderTranscript for OpenCodeTranscript {
             .output
             .failure_diagnostic("OpenCode", [detail.as_str()])
             .unwrap_or_else(|| "OpenCode provider execution failed".to_owned());
-        if let Some(error) = self.rejection {
-            return Err(error);
-        }
+        let hint = match self.rejection {
+            Some(NodeRunnerError::ProviderFailure(hint, _)) if hint != RetryHint::Permanent => {
+                if incomplete || self.complete || self.recovery_blocked {
+                    return Err(NodeRunnerError::provider_stopped(diagnostic));
+                }
+                Some(hint)
+            }
+            Some(error) => return Err(error),
+            None => None,
+        };
         Ok(ProviderAttempt::Failed(ProviderTurnFailure {
             session_id: self.session_id,
-            retryable: false,
+            hint,
             diagnostic,
         }))
     }

@@ -107,6 +107,15 @@ class NativeConfigurationTests(unittest.TestCase):
 
 
 class RuntimeProtocolTests(unittest.TestCase):
+    def test_tool_activity_carries_only_a_bounded_identity_and_completion(self):
+        events = []
+        bridge = runtime.Runtime(lambda kind, **event: events.append((kind, event)))
+        for call_id in (None, "", "x" * 1025, "call-123"):
+            bridge.tool_activity(call_id, False)
+        bridge.tool_activity("call-123", True)
+        self.assertEqual(events, [("tool_activity", {"callId": "call-123", "completed": completed})
+                                  for completed in (False, True)])
+
     def test_rejects_truncated_and_oversized_control_frames(self):
         for wire in (b'{"type":"stop"}', b'x' * (runtime.MAX_FRAME + 1)):
             with self.assertRaises(runtime.BridgeError):
@@ -171,9 +180,12 @@ class FailureDiagnosticTests(unittest.TestCase):
         self.assertEqual(len(fields["error"]), 4096)
 
     def test_native_rejection_reasons_cross_the_private_bridge_without_text_matching(self):
-        for reason in ("auth", "auth_permanent", "model_not_found", "model_entitlement"):
+        for reason in ("auth", "auth_permanent", "model_not_found", "model_entitlement",
+                       "rate_limit", "upstream_rate_limit", "billing", "overloaded", "server_error", "timeout"):
             self.assertEqual(self.bridge.failure_error({"failed": True, "failure_reason": reason}),
                              {"failure_reason": reason})
+        for flag in ("partial", "interrupted"):
+            self.assertEqual(self.bridge.failure_error({"failed": True, flag: True, "failure_reason": "timeout"}), {})
         self.assertEqual(self.bridge.failure_error({"failed": True, "failure_reason": "unknown"}), {})
         self.assertEqual(self.bridge.failure_error({"completed": True, "failure_reason": "auth"}), {})
 

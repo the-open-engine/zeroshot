@@ -46,6 +46,15 @@ const ANTHROPIC_FOUNDRY_API_KEY: &str = "ANTHROPIC_FOUNDRY_API_KEY";
 const ANTHROPIC_FOUNDRY_BASE_URL: &str = "ANTHROPIC_FOUNDRY_BASE_URL";
 const ANTHROPIC_FOUNDRY_RESOURCE: &str = "ANTHROPIC_FOUNDRY_RESOURCE";
 
+pub(super) fn allows_subscription(environment: &BTreeMap<String, String>) -> bool {
+    !environment.keys().any(|key| {
+        matches!(
+            key.as_str(),
+            ANTHROPIC_KEY | ANTHROPIC_TOKEN | ANTHROPIC_BASE_URL
+        ) || key.starts_with("CLAUDE_CODE_USE_")
+    })
+}
+
 /// Claude Code's stream-json stdin line for one user message: the prompt, then steers. Claude
 /// Code takes a steer into the node's own conversation right after the tool call in progress,
 /// whatever its size and also while a subagent works, and replays its text on stdout.

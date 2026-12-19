@@ -41,6 +41,11 @@ Override `image.tag`, `resources`, `storage.size` or `storage.storageClassName` 
 Quote image tags. By default the chart uses its `appVersion` and the cluster's default storage class.
 An existing claim's class is fixed. It can grow if the storage class supports expansion.
 
+Use `providerRetryTimeout` for temporary outages (default `5m`) and `subscriptionWaitTimeout`
+for verified subscription resets (default `24h`). Set `--set subscriptionWaitTimeout=0` to
+disable long waits. A waiting agent retains its execution slot in this pod.
+[Provider recovery](../../docs/reference/cluster/graph.md#provider-recovery)
+
 Replacing the pod marks interrupted runs as lost. Recover with `zeroshot resume RUN_ID --target
 kubernetes` when a checkpoint is available. Helm retains the claim on uninstall. To reuse profiles
 and history, run `helm uninstall zeroshot-target --namespace zeroshot --cascade foreground --wait`,

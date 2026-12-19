@@ -594,3 +594,26 @@ assert not any(name in init['declaredEnvironment'] for name in names)
         std::fs::read_to_string(adapter.config.workspace.join("execution-context")).assert_value();
     assert_execution_environment(&capture, &visit.node.reference, visit.dispatch, "step");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_throttled_turn_continues_in_the_same_hermes_process() {
+    let directory = TestDirectory::new("hermes-throttled");
+    let source = fixture(r#"{"response":null}"#, true).replace(
+        "    assert message['type']=='prompt'",
+        r#"    assert message['type']=='prompt'
+    if len(previous) == 1:
+        previous.append('retried')
+        for completed in [False, False, True]:
+            emit({'type':'tool_activity','callId':'call-one','completed':completed})
+        emit({'type':'result','failed':True,'completed':False,'interrupted':False,
+              'failure_reason':'rate_limit','error':'blocked','usage':{'input':1,'output':0}})
+        continue
+    assert message['text']=='Continue'"#,
+    );
+    let adapter = adapter(&directory, &source);
+    assert!(matches!(
+        run(&adapter, invocation(&[])).await,
+        Ok(WorkerOutcome::Verified { .. })
+    ));
+}

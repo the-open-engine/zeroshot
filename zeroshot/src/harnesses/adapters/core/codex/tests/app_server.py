@@ -34,8 +34,13 @@ for line in sys.stdin:
         else:
             emit({'id':request['id'],'result':{'type':'apiKey'}})
     elif method in ('thread/start', 'thread/resume'):
+        if scenario == 'rateLimitExceeded' and method == 'thread/resume':
+            assert request['params']['threadId'] == 'native-thread'
+            scenario = 'success'
         thread = {} if scenario == 'missing-thread' else {'id': 'foreign-thread' if scenario == 'changed-thread' and method == 'thread/resume' else 'native-thread'}
-        emit({'id': request['id'], 'result': {'thread': thread}})
+        resumed = method == 'thread/resume'
+        confirmed = False
+        emit({'id': request['id'], 'result': {'thread': thread, 'modelProvider': 'openai'}})
         if scenario == 'input-failure':
             # Hold the large turn request until the caller cancels. Failing input first can
             # legitimately finish this attempt and start continuation before cancellation.
@@ -49,9 +54,30 @@ for line in sys.stdin:
                 time.sleep(60)
         if scenario == 'large-prompt':
             emit({'method':'diagnostic/burst','params':{'text':'x' * 5242880}})
+    elif method == 'account/rateLimits/read':
+        assert scenario in ('subscription', 'lost-verification')
+        if resumed and scenario == 'lost-verification':
+            sys.exit(23)
+        assert request['params']['threadId'] == 'native-thread'
+        confirmed = resumed
+        emit({'id': request['id'], 'result': {
+            'accountId': 'private-account', 'ordinaryUsageAllowed': resumed,
+            'rateLimits': {'limitId': 'codex', 'primary': {
+                'usedPercent': 0 if resumed else 100, 'resetsAt': int(time.time()) + 3,
+            }},
+        }})
     elif method == 'turn/start':
+        if scenario in ('subscription', 'lost-verification'):
+            if resumed:
+                assert confirmed and request['params']['input'][0]['text'] == 'Continue'
+                scenario = 'success'
+            else:
+                assert not pathlib.Path(os.environ['CAPTURE_PATH']).exists()
         with open(os.environ['CAPTURE_PATH'], 'a') as capture:
             capture.write(str(len(request['params']['input'][0]['text'].encode())) if scenario == 'large-prompt' else json.dumps(request) + '\n')
+        if scenario == 'reject-start' and not resumed:
+            emit({'id': request['id'], 'error': {'code': -32603, 'message': 'temporary failure'}})
+            continue
         emit({'id': request['id'], 'result': {'turn': {'id': 'native-turn'}}})
         notice('turn/started', turn={'id': 'native-turn', 'status': 'inProgress'})
         if scenario == 'chatgpt-refresh':
@@ -85,7 +111,11 @@ for line in sys.stdin:
             else:
                 continue
         error = {'message': 'native reset at 3pm credential-value', 'additionalDetails': 'No date or timezone', 'codexErrorInfo': scenario}
-        if scenario in ('usageLimitExceeded', 'unauthorized', 'modelNotFound', 'other', 'rateLimitExceeded', 'changed-thread'):
+        if scenario in ('subscription', 'lost-verification'):
+            error['codexErrorInfo'] = 'usageLimitExceeded'
+            notice('turn/completed', turn={'id': 'native-turn', 'status': 'failed', 'error': error})
+            usage(120)
+        elif scenario in ('usageLimitExceeded', 'unauthorized', 'modelNotFound', 'other', 'rateLimitExceeded', 'changed-thread'):
             notice('turn/completed', turn={'id': 'native-turn', 'status': 'failed', 'error': error})
         else:
             if scenario in ('retry', 'unknown-recovery'):

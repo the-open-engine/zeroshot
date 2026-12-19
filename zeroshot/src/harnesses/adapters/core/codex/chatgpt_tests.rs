@@ -127,8 +127,8 @@ async fn cancelled_or_mismatched_requests_do_not_start_a_refresh() {
 #[tokio::test]
 async fn refreshed_login_redacts_both_tokens_from_live_output_and_failure_diagnostics() {
     use super::super::{
-        CodexSession, ProcessOpen, ProcessSessionCommand, ProcessTurnContext,
-        ProviderExecutionFiles, WorkspaceCapability, exchange_turn, open_process,
+        CodexSession, ProcessSessionCommand, ProcessTurnContext, ProviderExecutionFiles,
+        WorkspaceCapability, exchange_turn, open_process,
     };
     use crate::execution::{WorkspaceAccessMode, process::HostedProcessScope};
     use crate::native_v2_runner::{DurableNodeEvent, test_support};
@@ -166,12 +166,9 @@ async fn refreshed_login_redacts_both_tokens_from_live_output_and_failure_diagno
         },
         deadline: None,
     };
-    let ProcessOpen::Ready(mut process) = open_process(Arc::new(files), command, &control)
+    let mut process = open_process(Arc::new(files), command, &control)
         .await
-        .assert_value()
-    else {
-        panic!("fixture did not start")
-    };
+        .assert_value();
     process.login = Some(login);
     let session = Arc::new(CodexSession::new());
     let invocation = test_support::null_worker_invocation(

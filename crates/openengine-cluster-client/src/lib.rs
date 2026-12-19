@@ -69,6 +69,7 @@ fn encode_request(
             serde_json::to_string(&openengine_cluster_protocol::RunObservationRequest {
                 request,
                 include_delivery_status: true,
+                include_provider_retries: true,
             })
         }
         _ => serde_json::to_string(&request),

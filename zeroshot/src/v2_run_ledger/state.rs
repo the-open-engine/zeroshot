@@ -487,6 +487,7 @@ fn apply_run_started(snapshot: &mut RunSnapshot, sequence: u64) -> Result<(), Ru
                 started_recorded_at: None,
                 state,
                 delivery_state: None,
+                provider_retry_at: None,
                 delivery_progress: prior.delivery_progress().cloned().map(Box::new),
                 failure_diagnostic: false,
             },
@@ -523,6 +524,7 @@ fn apply_node_started(
         NodeSnapshot {
             started_recorded_at: None,
             delivery_state: None,
+            provider_retry_at: None,
             delivery_progress: None,
             reference: reference.clone(),
             occurrence: occurrence.clone(),
@@ -669,13 +671,19 @@ fn apply_safe_log(
 ) -> Result<(), RunLedgerError> {
     if let RunEvent::SafeLog {
         execution: Some(id),
+        stream,
         ..
     } = event
-        && !snapshot.executions.contains_key(id)
     {
-        return Err(RunLedgerError::InvalidEvent(
-            "log references an unknown execution",
-        ));
+        let node = snapshot
+            .executions
+            .get_mut(id)
+            .ok_or(RunLedgerError::InvalidEvent(
+                "log references an unknown execution",
+            ))?;
+        if let super::SafeLogStream::ProviderRetry(at) = stream {
+            node.provider_retry_at = *at;
+        }
     }
     apply_failure_diagnostic(snapshot, event, sequence)
 }
@@ -748,6 +756,7 @@ fn diagnostic_execution(
                 ))?;
             node.failure_diagnostic |= kind == FailureDiagnosticKind::Failure;
             Ok(Some(ActiveExecution {
+                provider_retry_at: None,
                 started_at: None,
                 execution: node
                     .reference

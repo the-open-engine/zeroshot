@@ -155,6 +155,22 @@ async fn explicit_provider_authentication_survives_native_grammar_retry() {
 }
 
 #[tokio::test]
+async fn external_provider_quota_cannot_trigger_a_github_account_lookup() {
+    let mut fixture = selected(
+        CopilotProvider::OpenAi,
+        &[("OPENAI_API_KEY", "declared-provider-secret")],
+        BTreeMap::new(),
+    )
+    .await;
+    fixture
+        .values
+        .insert("TEST_MODE".to_owned(), "external_quota".to_owned());
+    let (_, outcome) = complete(fixture.start(1).await).await;
+    assert!(matches!(outcome, Err(NodeRunnerError::QuotaExhausted(_))));
+    assert_eq!(method_count(&fixture.capture(), "session.quota.get"), 0);
+}
+
+#[tokio::test]
 async fn gateway_requires_explicit_protocol_and_preserves_authored_path() {
     for (api, kind, wire) in [
         ("openai-responses", "openai", Some("responses")),

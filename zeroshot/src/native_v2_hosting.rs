@@ -104,6 +104,8 @@ pub async fn build_production_target_authority(
 /// Host-owned non-secret capabilities used to compose one installed target.
 #[derive(Clone)]
 pub struct ProductionHostingConfig {
+    /// Allow in-place waits on verified subscription resets. Disabled for embedded hosts by default.
+    pub subscription_wait: bool,
     /// Authenticated store for both managed breakpoint capture and post-restart receipt lookup.
     pub file_store: Option<(
         Arc<dyn crate::native_v2_files::publication::ManagedPublicationStore>,
@@ -955,6 +957,7 @@ fn set_traversable_directory(_path: &std::path::Path) -> Result<(), std::io::Err
 impl Default for ProductionHostingConfig {
     fn default() -> Self {
         Self {
+            subscription_wait: false,
             file_store: None,
             run_sizes: None,
             agent_context: None,

@@ -50,7 +50,7 @@ fn fixture_backend() -> FixtureBackend {
 
 fn get_request(id: i64) -> crate::connection::DecodedRequest {
     crate::connection::DecodedRequest {
-        include_delivery_status: false,
+        observations: Default::default(),
         id: RequestId::Integer(id),
         method: "get".to_owned(),
         params: Value::Object(serde_json::Map::new()),

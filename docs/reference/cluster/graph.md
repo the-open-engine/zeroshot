@@ -55,8 +55,8 @@ production-verifier responsibilities, not parser claims. Omitting `timeoutMs` le
 completion or cancellation. On a request verifier (`builtin.request.ask@1`), `timeoutMs` is the
 request deadline from creation: omission means 7 days, with a maximum of 30 days. Other explicit
 node deadlines accept the `PositiveInteger` wire range.
-Built-in graphs omit deadlines for every node; provider processes have no separate execution
-deadline. Custom graphs may still declare a node deadline.
+Built-in graphs omit node deadlines. The [provider retry budget](#provider-recovery) still
+bounds a stalled connection or agent. An explicit node deadline includes time spent waiting.
 
 After a step or verifier uses its crash retry attempts, a final worker error ends its path as a
 `fail` with reason `unhandled` unless a guard anywhere in the graph reads that node's `error`
@@ -126,34 +126,48 @@ response stream remains `crash`/`declared_failure` and retains the harness's exi
 policy and the node's crash attempts. A malformed **worker response contract** instead remains
 `malformed`/`malformed_result` after its allowed corrections.
 
-Claude account/session quota exhaustion uses `refusal` with the existing `declared_failure` reason
-when a native `rate_limit_event` has `rate_limit_info.status: rejected` and the native turn ends
-with an explicitly failed native result. Confirmed quota exhaustion bypasses adapter continuation
-and automatic crash attempts. Missing, wrongly typed or unrecognized result subtypes cannot
-confirm quota exhaustion; their existing failure handling stays in place. The ordinary
-failure context identifies the affected node and retains available reset information plus manual
-resume guidance. Whole-second numeric reset timestamps are displayed in UTC; other numeric hints
-and ambiguous text such as `5:08 PM` retain their values without an inferred date or timezone.
-Missing or malformed reset data does not hide a
-confirmed quota failure. Allowed events, warnings (including `overageStatus: rejected` with an
-allowed status), and rejected limits followed by a successful result do not fail a node. Ordinary
-transient throttling without that confirmed rejection keeps its existing retry behavior.
+## Provider recovery
 
-Antigravity's `AGY_ERROR` status `RESOURCE_EXHAUSTED` on a failed result is confirmed quota
-exhaustion too.
+Each agent waits independently in its existing execution. Other nodes can keep working.
+A retry keeps the node attempt and session. A harness may repeat the original prompt only
+when it can do so safely. A restored conversation or an unfinished tool blocks replay.
+A successful turn wins over earlier rate-limit warnings.
 
-Codex app-server terminal `codexErrorInfo: usageLimitExceeded` confirms quota exhaustion and
-uses the same refusal and manual-resume guidance without adapter continuation or crash retries.
-Retry notifications, transient `rateLimitExceeded`, unknown kinds and message-only errors keep
-their existing semantics. Zeroshot never classifies model/tool text or error wording. Native
-reset hints stay redacted and unchanged; no date or timezone is inferred. Live account exhaustion
-has not been verified; quota coverage uses a terminal native protocol stub.
+For a recognized throttle or temporary failure, Zeroshot adds up to five retries with jitter
+around 5, 10, 20, 40 and 60 seconds, capped at 60 seconds. A trustworthy provider delay takes
+precedence and can exceed 60 seconds. A delay outside the remaining budget stops recovery.
+Native retries within a turn count toward elapsed time. Some harnesses allow one continuation
+when a native turn fails without an exact cause. Arbitrary tool output and model text never
+authorize a retry.
 
-Built-in graphs take their existing failure route for a confirmed quota refusal. Custom guards
-and loops retain control of recovery; there is no global abort, cooldown, waiting until reset, or
-automatic resumption. After usage becomes available,
-[resume the failed run](../../guides/observe-and-control.md#restart-or-resume-a-failed-run) using its
-retained workspace or an available checkpoint.
+The default time budget is five minutes. Connection lookup has its own bounded retry window.
+A stalled agent gets the same time limit since its last progress. Known running tools can
+take longer, but an explicit provider outage still starts the clock. A harness that reports only
+completed tools, such as OpenCode, cannot distinguish a long silent tool from a stalled connection.
+Use a longer [controller timeout](../../guides/runtime-environments.md#provider-timeouts)
+for those jobs.
+
+| Harness     | Recovery evidence                                                                                                                                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex       | Terminal app-server errors identify throttling and temporary transport failures. A local or direct-target ChatGPT login can wait on a confirmed blocked Codex window and recheck the same account before continuing. |
+| Claude      | A failed result can confirm an API throttle, overload or a rejected subscription window. Only supported first-party windows with explicit reset seconds qualify. Spend controls and overage do not qualify.          |
+| Copilot     | Session and correlated RPC errors identify throttles. A subscription wait requires one exhausted, non-overage chat or premium bucket with an exact reset from the same session.                                      |
+| Pi          | Native retry evidence can permit a single continuation. Its error text alone cannot establish a reset.                                                                                                               |
+| Antigravity | A retryable native error can identify resource exhaustion or temporary unavailability. An unqualified exhausted quota has no safe reset.                                                                             |
+| OpenCode    | Structured provider errors can supply a status, a normalized retry delay or a hard account limit.                                                                                                                    |
+| Hermes      | Native failure reasons separate retryable throttles, overload and timeouts from billing, policy and configuration errors.                                                                                            |
+
+A confirmed subscription reset can extend the wait beyond the ordinary retry budget on local
+and direct Docker or Helm targets with supported credentials. The default maximum is 24 hours.
+The execution retains its workspace and slot. It can continue once at the reset. Cancellation
+interrupts the wait. Stopping the controller loses the timer. Managed targets and auxiliary
+Active Memory turns skip these long waits.
+
+A permanent rejection, an exhausted retry budget or a quota without a usable reset returns
+`refusal` through the graph's existing failure route. Crash attempts cannot multiply those
+retries. An authored guard or loop can still handle the refusal. For an unrecovered quota,
+[resume the failed run](../../guides/observe-and-control.md#restart-or-resume-a-failed-run)
+once usage is available.
 
 ## Profile imports
 

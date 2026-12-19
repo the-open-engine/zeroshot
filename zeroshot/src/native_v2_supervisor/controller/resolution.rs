@@ -1,9 +1,6 @@
 use super::*;
-use crate::native_v2_runner::ResolvedEnvironment;
+use crate::native_v2_runner::{ResolvedEnvironment, RetrySettings};
 use tokio::time::Instant;
-
-const INITIAL_RETRY_DELAY: Duration = Duration::from_secs(1);
-const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 pub(super) enum InitialEnvironment {
     Ready(ResolvedEnvironment),
@@ -62,15 +59,26 @@ impl NativeV2Supervisor {
         &self,
         invocation: &NodeInvocation,
     ) -> Result<InitialEnvironment, NativeV2SupervisorError> {
-        let mut delay = INITIAL_RETRY_DELAY;
-        loop {
-            match self.environment.resolve(&invocation.binding).await {
+        let deadline = Instant::now() + RetrySettings::from_env(false).transient;
+        let mut attempt = 0;
+        while Instant::now() < deadline {
+            let resolution = self.environment.resolve(&invocation.binding);
+            let Ok(result) = tokio::time::timeout_at(deadline, resolution).await else {
+                break;
+            };
+            match result {
                 Ok(environment) => return Ok(InitialEnvironment::Ready(environment)),
                 Err(RunEnvironmentError::ResolutionUnavailable) => {
+                    let Some(delay) = RetrySettings::connection_delay(attempt) else {
+                        break;
+                    };
+                    if Instant::now() + delay >= deadline {
+                        break;
+                    }
                     self.log_resolution_retry(&invocation.reference, delay)
                         .await?;
                     tokio::time::sleep(delay).await;
-                    delay = delay.saturating_mul(2).min(MAX_RETRY_DELAY);
+                    attempt += 1;
                 }
                 Err(error) => {
                     return Ok(InitialEnvironment::Stopped(DispatchResult::Completed(Ok(
@@ -82,6 +90,9 @@ impl NativeV2Supervisor {
                 }
             }
         }
+        Ok(InitialEnvironment::Stopped(DispatchResult::Completed(Err(
+            NodeRunnerError::provider_stopped("connection resolution retry budget exhausted"),
+        ))))
     }
 
     async fn log_resolution_retry(
@@ -98,9 +109,9 @@ impl NativeV2Supervisor {
                     timestamp: crate::native_v2_runner::current_timestamp(),
                     stream: SafeLogStream::System,
                     line: SafeLogLine::new(format!(
-                        "Node {} waiting for connection resolution; retrying in {}s",
+                        "Node {} waiting for connection resolution; retrying in {}ms",
                         reference.node.as_str(),
-                        delay.as_secs(),
+                        delay.as_millis(),
                     ))?,
                 }],
             )

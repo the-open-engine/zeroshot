@@ -243,7 +243,18 @@ fn provider_retry_extends_dynamic_redactions_in_longest_first_order() {
         ProviderFailureRetry::new("Codex", "prompt".to_owned(), vec!["secret".to_owned()]);
     retry.extend_redactions(&["secret-tail".to_owned(), "secret".to_owned(), String::new()]);
 
-    assert_eq!(retry.redactions, ["secret-tail", "secret"]);
+    assert_eq!(retry.redactions(), ["secret-tail", "secret"]);
+    let first = retry.redactions().to_vec();
+    retry.extend_redactions(&["rotated".to_owned()]);
+    assert!(
+        first
+            .iter()
+            .all(|secret| retry.redactions().contains(secret))
+    );
+    assert_eq!(
+        safe_provider_text("rotated secret-tail", retry.redactions()),
+        "[REDACTED] [REDACTED]"
+    );
     assert_eq!(
         provider_failure_diagnostic(
             "Codex",
@@ -252,6 +263,39 @@ fn provider_retry_extends_dynamic_redactions_in_longest_first_order() {
             &retry.redactions,
         ),
         "Codex provider failure: dynamic=[REDACTED] base=[REDACTED]"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_publishes_and_preserves_the_redacted_cause_on_exhaustion() {
+    use crate::native_v2_runner::{DurableNodeEvent, test_support::control_with_capacity};
+    let (_cancel, control, mut logs) = control_with_capacity(8);
+    let feedback = ProviderFailureRetry::new("Fixture", "prompt".into(), vec!["secret".into()]);
+    let failure = || ProviderTurnFailure {
+        hint: Some(RetryHint::Unclassified),
+        session_id: Some("session".into()),
+        diagnostic: "upstream refused secret".into(),
+    };
+    feedback
+        .after_turn_failure(&control, failure())
+        .await
+        .assert_value();
+    let DurableNodeEvent::Output { output, .. } = logs.recv().await.assert_value() else {
+        panic!("expected provider diagnostic before the wait");
+    };
+    assert!(output.text.contains("upstream refused [REDACTED]"));
+    let result = feedback.after_turn_failure(&control, failure()).await;
+    assert!(
+        matches!(result, Err(NodeRunnerError::ProviderFailure(_, detail))
+        if detail.contains("upstream refused [REDACTED]") && detail.contains("attempts exhausted") && !detail.contains("secret"))
+    );
+
+    let mut expired = failure();
+    expired.hint = Some(RetryHint::ResetAt(1));
+    assert!(
+        matches!(feedback.after_turn_failure(&control, expired).await,
+        Err(NodeRunnerError::QuotaExhausted(detail))
+        if detail.contains("upstream refused [REDACTED]") && detail.contains("outside the automatic wait window") && !detail.contains("secret"))
     );
 }
 

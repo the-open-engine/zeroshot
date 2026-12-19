@@ -456,13 +456,12 @@ impl PiAdapter {
                     .map_err(|detail| NodeRunnerError::DriverDetail(detail.to_owned()))?;
                 resolve_pi_response(turn, result, state).await
             }
-            PiAttempt::Failed(failure) => {
+            PiAttempt::Failed(mut failure) => {
                 observe_session(failure.session_id.as_deref(), &expected)
                     .map_err(|detail| NodeRunnerError::DriverDetail(detail.to_owned()))?;
-                Ok(PiTurnAdvance::ProviderFailure {
-                    retryable: failure.retryable,
-                    diagnostic: failure.diagnostic,
-                })
+                // Pi creates the supplied --session-id even when it omits its header.
+                failure.session_id = Some(expected);
+                Ok(PiTurnAdvance::ProviderFailure(failure))
             }
         }
     }
@@ -510,6 +509,7 @@ impl PiAdapter {
         }
         let (shown, mut user_messages) = tokio::sync::mpsc::unbounded_channel();
         let transcript = PiTranscript::new(self.redactions(&turn.invocation.environment))
+            .with_control(turn.control)
             .reporting_user_messages(shown);
         let mut process = match turn_process::open(files, command, turn.control).await? {
             PiProcessStart::Ready(process) => process,

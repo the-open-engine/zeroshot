@@ -32,6 +32,10 @@ async fn provider_rejection_class_and_model_diagnostic_survive_the_capsule_trans
             CapsuleNodeFailure::QuotaExhausted,
         ),
         (
+            NodeRunnerError::provider_stopped("retry budget exhausted"),
+            CapsuleNodeFailure::ProviderRejected,
+        ),
+        (
             NodeRunnerError::DriverDetail("response stream cut".into()),
             CapsuleNodeFailure::ExecutionFailed,
         ),

@@ -20,11 +20,41 @@ pub(super) async fn receive(
     let data = &event["data"];
     match kind {
         "assistant.usage" => usage(rpc, data).await,
+        "assistant.message_delta" | "assistant.reasoning_delta" | "assistant.tool_call_delta" => {
+            let field = if kind == "assistant.tool_call_delta" {
+                "inputDelta"
+            } else {
+                "deltaContent"
+            };
+            if data[field].as_str().is_some_and(|delta| !delta.is_empty()) {
+                rpc.control.provider_progress();
+            }
+            Ok(())
+        }
+        "model.call_failure" => {
+            if event["agentId"].is_null()
+                && data["retryAttempt"].as_u64().is_some_and(|index| index > 0)
+            {
+                rpc.control.provider_retrying();
+            }
+            Ok(())
+        }
         "assistant.message" => assistant_message(rpc, data).await,
         "user.message" => {
+            if rpc.sending.is_some() && event["agentId"].is_null() && !rpc.prompt_accepted {
+                rpc.prompt_accepted = true;
+                rpc.message_id = data["messageId"].as_str().map(str::to_owned);
+            }
             if let Some(content) = data["content"].as_str() {
                 rpc.user_message_shown(content).await;
             }
+            Ok(())
+        }
+        "session.error"
+            if !event["agentId"].is_null()
+                || matches!((rpc.message_id.as_deref(), data["originatingMessageId"].as_str()),
+                (Some(sent), Some(failed)) if sent != failed) =>
+        {
             Ok(())
         }
         "session.error" => session_error(data),
@@ -39,10 +69,7 @@ fn session_error(data: &Value) -> Result<(), NodeRunnerError> {
     let message = data["message"]
         .as_str()
         .ok_or_else(|| failure("Copilot session error is invalid"))?;
-    if data["errorType"] == "authentication" {
-        return Err(NodeRunnerError::AuthenticationRequired(message.to_owned()));
-    }
-    Err(failure(message))
+    Err(super::recovery::classify(data, message).unwrap_or_else(|| failure(message)))
 }
 
 async fn tool_started(rpc: &mut CopilotRpc<'_>, data: &Value) -> Result<(), NodeRunnerError> {
@@ -60,7 +87,7 @@ async fn tool_started(rpc: &mut CopilotRpc<'_>, data: &Value) -> Result<(), Node
         name,
         id: data["toolCallId"].as_str().map(str::to_owned),
     };
-    if let Some(identity) = rpc.tools.record(identity, false) {
+    if let Some(identity) = rpc.tools.observe(identity, false, Some(rpc.control)) {
         emit_tool(
             rpc,
             ToolEntry::call("Copilot", identity, data["arguments"].clone()),
@@ -76,7 +103,7 @@ async fn tool_completed(rpc: &mut CopilotRpc<'_>, data: &Value) -> Result<(), No
         name: data["toolName"].as_str().unwrap_or("unknown").into(),
         id: data["toolCallId"].as_str().map(str::to_owned),
     };
-    if let Some(identity) = rpc.tools.record(identity, true) {
+    if let Some(identity) = rpc.tools.observe(identity, true, Some(rpc.control)) {
         let status = error_status(data["success"].as_bool().map(|success| !success));
         emit_tool(
             rpc,
@@ -110,8 +137,12 @@ fn known_event(kind: &str) -> bool {
     matches!(
         kind,
         "assistant.message"
+            | "assistant.message_delta"
+            | "assistant.reasoning_delta"
+            | "assistant.tool_call_delta"
             | "user.message"
             | "assistant.usage"
+            | "model.call_failure"
             | "session.error"
             | "permission.requested"
             | "tool.execution_start"
@@ -130,6 +161,7 @@ async fn assistant_message(rpc: &mut CopilotRpc<'_>, data: &Value) -> Result<(),
         .as_str()
         .ok_or_else(|| failure("Copilot assistant content is invalid"))?;
     emit(rpc, LiveOutputStream::Output, content).await?;
+    rpc.prompt_accepted = true;
     rpc.response = Some(content.to_owned());
     Ok(())
 }

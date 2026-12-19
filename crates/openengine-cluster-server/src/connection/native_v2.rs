@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::subscription::{
     establish_subscription, run_established_subscription, EventSource, SubscriptionChannels,
 };
-use super::ConnectionState;
+use super::{ConnectionState, ObservationOptions};
 use crate::native_v2::{
     RunAttachEventStream, RunLogEventStream, RunSubscriptionItem, RunWatchEventStream,
 };
@@ -21,12 +21,12 @@ pub(crate) async fn run_run_watch_subscription<B>(
     dispatcher: Dispatcher<B>,
     (id, params): (RequestId, Value),
     state: ConnectionState,
-    include_delivery_status: bool,
+    observations: ObservationOptions,
 ) where
     B: ClusterBackend,
 {
     let (response, established) = dispatcher.dispatch_run_watch(id.clone(), params).await;
-    run_cursor_subscription((id, include_delivery_status), state, response, established).await;
+    run_cursor_subscription((id, observations), state, response, established).await;
 }
 
 pub(crate) async fn run_run_logs_subscription<B>(
@@ -38,11 +38,21 @@ pub(crate) async fn run_run_logs_subscription<B>(
     B: ClusterBackend,
 {
     let (response, established) = dispatcher.dispatch_run_logs(id.clone(), params).await;
-    run_cursor_subscription((id, false), state, response, established).await;
+    run_cursor_subscription(
+        (id, ObservationOptions::default()),
+        state,
+        response,
+        established,
+    )
+    .await;
 }
 
 trait CursorNotification: serde::Serialize {
-    fn bind_subscription(&mut self, subscription_id: SubscriptionId, include_delivery_status: bool);
+    fn bind_subscription(
+        &mut self,
+        subscription_id: SubscriptionId,
+        observations: ObservationOptions,
+    );
     fn cursor(&self) -> Cursor;
 }
 
@@ -50,11 +60,9 @@ impl CursorNotification for RunWatchEventNotification {
     fn bind_subscription(
         &mut self,
         subscription_id: SubscriptionId,
-        include_delivery_status: bool,
+        observations: ObservationOptions,
     ) {
-        if !include_delivery_status {
-            self.delivery_status = None;
-        }
+        observations.apply(&mut self.status, &mut self.delivery_status);
         self.subscription_id = subscription_id;
     }
 
@@ -67,7 +75,7 @@ impl CursorNotification for RunLogEventNotification {
     fn bind_subscription(
         &mut self,
         subscription_id: SubscriptionId,
-        _include_delivery_status: bool,
+        _observations: ObservationOptions,
     ) {
         self.subscription_id = subscription_id;
     }
@@ -78,7 +86,7 @@ impl CursorNotification for RunLogEventNotification {
 }
 
 async fn run_cursor_subscription<S, E>(
-    (id, include_delivery_status): (RequestId, bool),
+    (id, observations): (RequestId, ObservationOptions),
     state: ConnectionState,
     response: String,
     established: Option<(SubscriptionId, S, ())>,
@@ -95,7 +103,7 @@ async fn run_cursor_subscription<S, E>(
     let mut last_delivered_cursor = None;
     run_established_subscription(established, channels, move |item| match item {
         RunSubscriptionItem::Event(mut event) => {
-            event.bind_subscription(subscription_id.clone(), include_delivery_status);
+            event.bind_subscription(subscription_id.clone(), observations);
             last_delivered_cursor = Some(event.cursor());
             event_notification(event)
         }

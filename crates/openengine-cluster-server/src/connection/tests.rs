@@ -197,7 +197,7 @@ async fn native_v2_subscription_refusals_are_typed_and_release_connection_state(
                     dispatcher.clone(),
                     (id.clone(), params),
                     state.clone(),
-                    false,
+                    Default::default(),
                 )
                 .await;
             }

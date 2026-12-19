@@ -660,6 +660,9 @@ async fn serve_connection(
         {
             let response = match controller.queued_force(request.params).await {
                 Ok(mut result) => {
+                    if frame["includeProviderRetries"] != true {
+                        result.status.omit_provider_retries();
+                    }
                     if frame["includeDeliveryStatus"] != true {
                         result.delivery_status = None;
                     }

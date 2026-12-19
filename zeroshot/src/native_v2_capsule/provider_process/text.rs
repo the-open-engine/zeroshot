@@ -1,5 +1,5 @@
 //! Safe, bounded publication of provider text across native event boundaries.
-use crate::native_v2_runner::{LiveOutputStream, bounded_log_text};
+use crate::native_v2_runner::{DriverControl, LiveOutputStream, bounded_log_text};
 use super::{ProviderEmission, safe_provider_text};
 
 pub(crate) const LIVE_CHUNK_BYTES: usize = 8 * 1024;
@@ -16,9 +16,6 @@ struct PendingText {
 
 impl PendingText {
     fn push(&mut self, stream: LiveOutputStream, text: &str) {
-        if text.is_empty() {
-            return;
-        }
         self.text.push_str(text);
         match self.parts.last_mut() {
             Some((last, end)) if self.open && *last == stream => *end = self.text.len(),
@@ -87,12 +84,19 @@ impl ProviderText {
         (&self.pending.text, self.pending.parts.len())
     }
 
-    pub(crate) fn push(
+    /// Observe a model delta immediately, even when redaction must delay publication.
+    pub(crate) fn push_delta(
         &mut self,
         emissions: &mut Vec<ProviderEmission>,
-        stream: LiveOutputStream,
-        text: &str,
+        (stream, text): (LiveOutputStream, &str),
+        control: Option<&DriverControl>,
     ) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(control) = control {
+            control.provider_progress();
+        }
         if self
             .pending
             .parts
