@@ -6,6 +6,8 @@ use crate::native_v2_contract::{TokenUsageDelta, parse_token_usage_delta};
 use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
 
 pub(super) enum CodexEmission {
+    /// The model is producing content. Never forward raw reasoning or repeat the final answer.
+    ModelDelta,
     AgentMessage(String),
     Progress(String),
     StreamError(String),
@@ -14,6 +16,7 @@ pub(super) enum CodexEmission {
 impl CodexEmission {
     pub(super) fn emit(&self, publisher: &ProviderText, emissions: &mut Vec<ProviderEmission>) {
         match self {
+            Self::ModelDelta => {}
             Self::AgentMessage(text) => publisher.emit(emissions, LiveOutputStream::Output, text),
             Self::Progress(text) => publisher.emit(emissions, LiveOutputStream::System, text),
             Self::StreamError(text) => publisher.emit_progress(emissions, text),
@@ -135,16 +138,25 @@ impl CodexOutputDecoder {
             // must never settle the owning turn or contribute another thread's usage.
             return Ok(Vec::new());
         }
-        if !matches!(
+        let delta = matches!(
             method,
-            "turn/started"
-                | "turn/completed"
-                | "item/started"
-                | "item/completed"
-                | "error"
-                | "thread/tokenUsage/updated"
-                | "turn/plan/updated"
-        ) {
+            "item/agentMessage/delta"
+                | "item/plan/delta"
+                | "item/reasoning/textDelta"
+                | "item/reasoning/summaryTextDelta"
+        );
+        if !delta
+            && !matches!(
+                method,
+                "turn/started"
+                    | "turn/completed"
+                    | "item/started"
+                    | "item/completed"
+                    | "error"
+                    | "thread/tokenUsage/updated"
+                    | "turn/plan/updated"
+            )
+        {
             return Ok(Vec::new());
         }
         let thread = params["threadId"]
@@ -174,33 +186,18 @@ impl CodexOutputDecoder {
             return Ok(Vec::new());
         }
         let emission = match method {
+            _ if delta
+                && params["delta"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty()) =>
+            {
+                CodexEmission::ModelDelta
+            }
             "turn/started" => {
                 self.output.task_started = true;
                 CodexEmission::Progress("Codex turn started".to_owned())
             }
-            "turn/completed" => {
-                match params["turn"]["status"].as_str() {
-                    Some("completed") => self.output.terminal = Some(Terminal::Completed),
-                    Some("failed") => {
-                        self.output.terminal = Some(Terminal::Failed);
-                        let error = &params["turn"]["error"];
-                        self.output.failure = error_detail(error);
-                        self.output.failure_kind = Failure::parse(&error["codexErrorInfo"]);
-                    }
-                    Some("interrupted") => self
-                        .output
-                        .merge_failure_detail("Codex turn interrupted".to_owned()),
-                    _ => return Err("Codex terminal turn has an invalid status".to_owned()),
-                }
-                CodexEmission::Progress(
-                    if self.output.is_completed() {
-                        "Codex turn completed"
-                    } else {
-                        "Codex turn failed"
-                    }
-                    .to_owned(),
-                )
-            }
+            "turn/completed" => self.finish_turn(&params["turn"])?,
             "error" => {
                 // Retry notices, including willRetry=false, are not terminal evidence. Only the
                 // failed turn or a rejected RPC request supplies a native failure classification.
@@ -219,6 +216,30 @@ impl CodexOutputDecoder {
             _ => return Ok(Vec::new()),
         };
         Ok(vec![emission])
+    }
+
+    fn finish_turn(&mut self, turn: &Value) -> Result<CodexEmission, String> {
+        match turn["status"].as_str() {
+            Some("completed") => self.output.terminal = Some(Terminal::Completed),
+            Some("failed") => {
+                self.output.terminal = Some(Terminal::Failed);
+                let error = &turn["error"];
+                self.output.failure = error_detail(error);
+                self.output.failure_kind = Failure::parse(&error["codexErrorInfo"]);
+            }
+            Some("interrupted") => self
+                .output
+                .merge_failure_detail("Codex turn interrupted".to_owned()),
+            _ => return Err("Codex terminal turn has an invalid status".to_owned()),
+        }
+        Ok(CodexEmission::Progress(
+            if self.output.is_completed() {
+                "Codex turn completed"
+            } else {
+                "Codex turn failed"
+            }
+            .to_owned(),
+        ))
     }
 }
 

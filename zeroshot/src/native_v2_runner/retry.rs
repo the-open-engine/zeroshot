@@ -160,13 +160,6 @@ impl Recovery {
         Self { settings, state }
     }
 
-    pub(super) fn progress(&self) {
-        self.state.send_modify(|state| {
-            state.last_progress = Instant::now();
-            state.outage = None;
-        });
-    }
-
     async fn expired(&self) {
         let mut updates = self.state.subscribe();
         loop {
@@ -183,6 +176,14 @@ impl Recovery {
 }
 
 impl DriverControl {
+    /// Genuine model output may still be buffered or private. Retry notices never count.
+    pub(crate) fn provider_progress(&self) {
+        self.recovery.state.send_modify(|state| {
+            state.last_progress = Instant::now();
+            state.outage = None;
+        });
+    }
+
     pub(crate) fn subscription_wait_enabled(&self) -> bool {
         !self.recovery.settings.subscription.is_zero()
             && !self.is_restored_conversation()

@@ -48,6 +48,10 @@ enum Behavior {
         delay: Duration,
         outcome: WorkerOutcome,
     },
+    RunTool {
+        delay: Duration,
+        outcome: WorkerOutcome,
+    },
     Fail(NodeRunnerError),
     Reported {
         message: &'static str,
@@ -153,8 +157,12 @@ impl NodeDriver for FakeDriver {
             .emit(LiveOutput::new(LiveOutputStream::Output, node.clone())?)
             .await?;
         self.state().emissions.push(node.clone());
+        let running_tool = matches!(behavior, Behavior::RunTool { .. });
+        if running_tool {
+            control.provider_tool(false);
+        }
         let result = match behavior {
-            Behavior::Complete { delay, outcome } => {
+            Behavior::Complete { delay, outcome } | Behavior::RunTool { delay, outcome } => {
                 tokio::select! {
                     _ = tokio::time::sleep(delay) => Ok(outcome),
                     _ = control.cancelled() => {
@@ -202,6 +210,9 @@ impl NodeDriver for FakeDriver {
                 result
             }
         };
+        if running_tool {
+            control.provider_tool(true);
+        }
         if let Ok(outcome) = &result {
             crate::native_v2_capsule::provider_process::report_verifier_result(
                 outcome,

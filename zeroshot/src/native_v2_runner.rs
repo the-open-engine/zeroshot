@@ -471,8 +471,8 @@ impl DriverControl {
     }
 
     pub async fn emit(&self, output: LiveOutput) -> Result<(), NodeRunnerError> {
-        if output.stream == LiveOutputStream::Output {
-            self.recovery.progress();
+        if output.stream == LiveOutputStream::Output && !output.text.is_empty() {
+            self.provider_progress();
         }
         self.send_durable(durable_output_event(output.clone()))
             .await?;

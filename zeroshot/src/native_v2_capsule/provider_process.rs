@@ -763,6 +763,14 @@ impl ProviderFailureRetry {
         let Some(hint) = failure.hint else {
             return Err(NodeRunnerError::DriverDetail(diagnostic));
         };
+        // A failed checkpoint restore can use the graph's fresh-session attempt.
+        // Keep known provider failures and any tool activity out of that fallback.
+        if hint == RetryHint::Unclassified
+            && control.is_restored_conversation()
+            && !control.provider_tool_seen()
+        {
+            return Err(NodeRunnerError::DriverDetail(diagnostic));
+        }
         if hint == RetryHint::Permanent
             || (failure.session_id.is_none() && control.provider_tool_seen())
         {

@@ -370,15 +370,16 @@ impl PiTranscript {
 
     fn record_delta(&self, value: &Value) -> Option<String> {
         let event = value.get("assistantMessageEvent")?;
-        match event.get("type").and_then(Value::as_str)? {
-            // Pi streams a model response as many small `text_delta` events. The final assistant
-            // message, not these deltas, is the node's response, so only live output is kept here.
-            "text_delta" => event
-                .get("delta")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            _ => None,
+        let kind = event.get("type")?.as_str()?;
+        let delta = event.get("delta")?.as_str()?;
+        if matches!(kind, "thinking_delta" | "text_delta")
+            && !delta.is_empty()
+            && let Some(control) = &self.control
+        {
+            control.provider_progress();
         }
+        // Only the final assistant message answers the node. Keep reasoning private.
+        (kind == "text_delta").then(|| delta.to_owned())
     }
 
     fn record_usage(&mut self, usage: Option<&Value>) {

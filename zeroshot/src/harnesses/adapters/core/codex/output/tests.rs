@@ -225,3 +225,30 @@ fn terminal_http_variants_use_typed_status_only() {
         Some(NodeRunnerError::AuthenticationRequired(_))
     ));
 }
+
+#[test]
+fn only_nonempty_deltas_for_the_active_turn_mark_progress() {
+    let mut decoder = decoder();
+    for method in [
+        "item/reasoning/textDelta",
+        "item/reasoning/summaryTextDelta",
+        "item/agentMessage/delta",
+        "item/plan/delta",
+    ] {
+        let accepted = decoder
+            .accept(&event(method, json!({"delta":"private"})))
+            .assert_value();
+        assert!(matches!(accepted.as_slice(), [CodexEmission::ModelDelta]));
+        for other in [
+            json!({"delta":""}),
+            json!({"turnId":"foreign","delta":"ignored"}),
+        ] {
+            assert!(
+                decoder
+                    .accept(&event(method, other))
+                    .assert_value()
+                    .is_empty()
+            );
+        }
+    }
+}

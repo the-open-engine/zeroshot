@@ -239,6 +239,10 @@ impl ProtocolReader<'_> {
         }
         for emission in emissions {
             match &emission {
+                CodexEmission::ModelDelta => {
+                    self.context.control.provider_progress();
+                    continue;
+                }
                 CodexEmission::StreamError(_) if message["params"]["willRetry"] == true => {
                     self.context.control.provider_retrying()
                 }

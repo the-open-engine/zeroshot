@@ -111,3 +111,28 @@ fn accepts_more_than_the_old_cumulative_transcript_limit() {
         [11, 4]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn buffered_thinking_keeps_a_turn_alive_but_retry_notices_do_not() {
+    use crate::native_v2_runner::{RetryHint, test_support::control_with_capacity};
+    use std::time::Duration;
+
+    for (event, progress) in [
+        (delta("thinking_delta", "thinking", "still working"), true),
+        (delta("thinking_delta", "thinking", ""), false),
+        (
+            json!({"type":"system","subtype":"api_retry","attempt":2,"max_retries":3}),
+            false,
+        ),
+    ] {
+        let (_cancel, control, _logs) = control_with_capacity(4);
+        let mut transcript = ClaudeTranscript::new(Vec::new()).with_recovery(&control, false);
+        control.provider_retrying();
+        tokio::time::advance(Duration::from_secs(299)).await;
+        let mut bytes = Vec::new();
+        append_event(&mut bytes, event);
+        transcript.push(&bytes);
+        let retry = control.retry_provider("Claude", RetryHint::Throttled).await;
+        assert_eq!(retry.is_ok(), progress);
+    }
+}

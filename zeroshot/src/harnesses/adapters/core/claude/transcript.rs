@@ -549,6 +549,11 @@ impl ClaudeTranscript {
             _ => return,
         };
         if let Some(text) = delta.get(field).and_then(Value::as_str) {
+            if !text.is_empty()
+                && let Some(control) = &self.control
+            {
+                control.provider_progress();
+            }
             if field == "text" {
                 self.visible_text_emitted = true;
             }
