@@ -154,10 +154,14 @@ async fn typed_throttle_continues_the_failed_turn_in_the_original_thread() {
 async fn malformed_foreign_and_exited_servers_settle_without_hanging() {
     for scenario in ["malformed", "foreign", "exit", "missing-thread"] {
         let (_, _, result) = run_scenario(scenario).await;
-        assert!(matches!(
-            result,
-            Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
-        ));
+        if scenario == "exit" {
+            assert!(matches!(result, Err(NodeRunnerError::DriverDetail(_))));
+        } else {
+            assert!(matches!(
+                result,
+                Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, _))
+            ));
+        }
     }
 }
 

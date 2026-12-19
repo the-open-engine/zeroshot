@@ -29,6 +29,7 @@ impl CodexEmission {
 enum Terminal {
     Completed,
     Failed,
+    Disconnected,
 }
 
 pub(super) struct CodexOutput {
@@ -111,6 +112,7 @@ impl CodexOutputDecoder {
     }
     pub(super) fn finish(mut self) -> CodexOutput {
         if self.output.terminal.is_none() {
+            self.output.terminal = Some(Terminal::Disconnected);
             self.output.merge_failure_detail(
                 "Codex output ended without a terminal turn event".to_owned(),
             );
@@ -285,7 +287,10 @@ impl CodexOutput {
             Some(existing) => format!("{existing}; {detail}"),
             None => detail.to_owned(),
         });
-        self.terminal = Some(Terminal::Failed);
+        self.terminal.get_or_insert(Terminal::Failed);
+    }
+    pub(super) fn disconnected(&self) -> bool {
+        self.terminal == Some(Terminal::Disconnected)
     }
     pub(super) fn failure_message(&self) -> Option<&str> {
         self.failure.as_deref()

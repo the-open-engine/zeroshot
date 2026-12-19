@@ -634,11 +634,11 @@ async fn resolve_codex_output(
         if turn.invocation.node.binding.harness_config().is_some() && !output.task_started {
             return Err(NodeRunnerError::DriverDetail(failure.to_owned()));
         }
-        // A resumed process that exits before turn/started can use the graph's
-        // fresh-session crash attempt. Native provider rejections were handled above.
+        // A resumed process that disconnects without a terminal response can use
+        // the graph's fresh-session crash attempt. Rejections were handled above.
         let lost_session = resumed
             && accepted
-            && !output.task_started
+            && output.disconnected()
             && state.verify_account.is_none()
             && !turn.control.provider_tool_seen();
         return Ok(CodexTurnAdvance::Failed {
