@@ -229,6 +229,10 @@ fn normalize_git_tree(
     target: &Path,
     operation: &SnapshotOperation,
 ) -> io::Result<()> {
+    // Rebuild an omitted standalone administration tree from its verified source.
+    if entry_metadata(target)?.is_none() && layout.directory == layout.common {
+        operation.copy(&layout.directory, target)?;
+    }
     let metadata = fs::symlink_metadata(target)?;
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
         return remove_entry(&target.join("worktrees"));

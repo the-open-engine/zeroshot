@@ -41,6 +41,46 @@ impl WorkspaceState {
         }
     }
 
+    /// Authorized identity claims, including endpoints with missing or conflicting records.
+    /// Check these before availability so an unresolved scope cannot make another unique.
+    pub(crate) fn identity_claims(&self, kind: EntityKind) -> Vec<EntityId> {
+        let authorized = |id: &EntityId| {
+            !self.scope.id.is_empty()
+                && !id.source.is_empty()
+                && !id.id.is_empty()
+                && self.scope.sources.contains(&id.source)
+        };
+        let mut ids: Vec<_> = self.ids(&kind).into_iter().cloned().collect();
+        for alias in self
+            .aliases
+            .iter()
+            .filter(|a| a.kind == kind && authorized(&a.alias))
+        {
+            ids.extend([alias.alias.clone(), alias.canonical.clone()]);
+        }
+        for claim in self
+            .relationship_claims()
+            .into_iter()
+            .filter(|c| authorized(&c.from))
+        {
+            if claim.from_kind == kind {
+                ids.push(claim.from);
+            }
+            if claim.to_kind == kind {
+                ids.push(claim.to);
+            }
+        }
+        ids.extend(
+            ids.iter()
+                .filter_map(|id| self.canonical(&kind, id).cloned())
+                .collect::<Vec<_>>(),
+        );
+        ids.retain(authorized);
+        ids.sort_by(|a, b| (&a.source, &a.id).cmp(&(&b.source, &b.id)));
+        ids.dedup_by(|a, b| same(a, b));
+        ids
+    }
+
     /// Follow only verified aliases in the authorized scope. A missing record
     /// still has a key: its explicit relationship claims must not disappear.
     fn canonical<'a>(&'a self, kind: &EntityKind, id: &'a EntityId) -> Option<&'a EntityId> {

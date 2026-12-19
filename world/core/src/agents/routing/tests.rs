@@ -333,6 +333,21 @@ fn worktree_branch_and_location_survive_scratch_noise_and_relative_commands() {
 }
 
 #[test]
+fn parsing_windows_tool_paths_retains_drive_and_verbatim_paths() {
+    for path in [
+        r"C:\Users\runner\AppData\Local\Temp\repo\src\main.rs",
+        "D:/workspace/repo/src/main.rs",
+        r"\\?\C:\Users\runner\AppData\Local\Temp\repo\src\main.rs",
+    ] {
+        assert_eq!(
+            crate::agents::parsing::named_files(&json!({"Path": path})),
+            vec![path],
+            "typed local transcript path must survive parsing"
+        );
+    }
+}
+
+#[test]
 fn parsing_paths_ignores_edit_body_code_and_unanchored_tilde() {
     let args = json!({"CommandLine": "cat \"/Users/alice/repos/world/web/src/app.ts\" && echo \"/Users/alice/repos/world/web/dist\\\" HEAD~1 ~~strike~~"});
     assert_eq!(

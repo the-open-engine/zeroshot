@@ -96,6 +96,7 @@ fn dispatch(
             no_open,
             port,
             factory_feeds,
+            agent_feeds,
             target,
         } => Box::pin(serve_world(WorldCommandOptions {
             path,
@@ -104,6 +105,7 @@ fn dispatch(
             no_open,
             port,
             factory_feeds,
+            agent_feeds,
             target,
         })),
         NativeV2CliCommand::Ui { listen, target } => Box::pin(serve_ui(listen, target)),
@@ -323,6 +325,7 @@ struct WorldCommandOptions {
     no_open: bool,
     port: Option<u16>,
     factory_feeds: Vec<String>,
+    agent_feeds: Vec<String>,
     target: Option<String>,
 }
 
@@ -352,6 +355,8 @@ async fn serve_world(options: WorldCommandOptions) -> Result<(), ProcessError> {
             no_open: options.no_open,
             port: options.port,
             feeds,
+            agent_feeds: zeroshot_world_cli::agent_feeds_from_cli(&options.agent_feeds)
+                .map_err(|error| NativeV2CliError::Local(error.to_string()))?,
             run_feeds: zeroshot_world_cli::zeroshot_world_core::feeds::RunFeedSet::new(vec![
                 Arc::new(world_target::NativeRunFeed::new(
                     LocalCliBackend::production()?,

@@ -21,7 +21,6 @@ function clampWindow(state: AppState, fullMinT: number, fullMaxT: number) {
 /** Full recorded activity extent, without slider zoom or minimum-duration rules. */
 export function timelineExtent(state: AppState) {
   const { scoped } = scopedFactories(state);
-  if (!scoped.length) return null;
   const range = { min: Infinity, max: -Infinity };
   forEachScopedActivity(state, (_townId, fromMs, toMs) => {
     if (fromMs < range.min) range.min = fromMs;

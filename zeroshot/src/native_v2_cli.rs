@@ -491,6 +491,7 @@ pub enum NativeV2CliCommand {
         no_open: bool,
         port: Option<u16>,
         factory_feeds: Vec<String>,
+        agent_feeds: Vec<String>,
         target: Option<String>,
     },
     Ui {

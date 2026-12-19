@@ -8,8 +8,8 @@ use std::{
     sync::Arc,
 };
 use zeroshot_world_cli::{
-    Output, Paths, default_config_dir, discover_paths, factory_feeds_from_cli, local_terminal,
-    serve,
+    agent_feeds_from_cli, Output, Paths, default_config_dir, discover_paths,
+    factory_feeds_from_cli, local_terminal, serve,
 };
 use zeroshot_world_core::{
     error::Result,
@@ -42,7 +42,7 @@ struct Cli {
     #[arg(long)]
     json: bool,
     /// Strip local paths, agent sessions, and operational data for public embedding (requires --json)
-    #[arg(long, requires = "json", conflicts_with = "factory_feeds")]
+    #[arg(long, requires = "json", conflicts_with_all = ["factory_feeds", "agent_feeds"])]
     public: bool,
     /// Embed compact SHA-free village atlases for interactive building drill-down (requires --public)
     #[arg(long, requires = "public")]
@@ -68,6 +68,9 @@ struct Cli {
     /// Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command (env: ZEROSHOT_WORLD_FACTORY_FEED)
     #[arg(long = "factory-feed", value_name = "SOURCE")]
     factory_feeds: Vec<String>,
+    /// Agent feed source (repeatable): an agent-feed-v1 JSON file or executable command (env: ZEROSHOT_WORLD_AGENT_FEED)
+    #[arg(long = "agent-feed", value_name = "SOURCE")]
+    agent_feeds: Vec<String>,
     /// Git repositories to explore (default: current workspace, configured targets and agent repos)
     #[arg(value_name = "PATH")]
     paths: Vec<String>,
@@ -179,7 +182,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     } else {
         factory_feeds_from_cli(&cli.factory_feeds)?
     };
-    let has_feeds = !factory_feeds.is_empty();
+    let agent_feeds = if cli.public {
+        zeroshot_world_core::agents::AgentFeedSet::none()
+    } else {
+        agent_feeds_from_cli(&cli.agent_feeds)?
+    };
+    let has_feeds = !factory_feeds.is_empty() || !agent_feeds.is_empty();
     let paths = sources(&cli.paths, has_feeds)?;
     let unlisted = cli.paths.is_empty() && !has_feeds;
     let focus = (cli.paths.len() == 1 && !has_feeds).then_some(0);
@@ -189,6 +197,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         .include_agents(cli.include_agents)
         .focus(focus)
         .factory_feeds(factory_feeds)
+        .agent_feeds(agent_feeds)
         .run_feeds(zeroshot_world_core::feeds::RunFeedSet::new(vec![Arc::new(
             zeroshot_world_core::feeds::CliRunFeed::default(),
         )]));

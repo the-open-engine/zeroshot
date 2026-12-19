@@ -16,10 +16,34 @@ pub fn write(path: &Path, rows: &[Value], sec: i64) {
             + "\n",
     )
     .unwrap();
-    fs::File::open(path)
+    // Windows requires write access to update a file's timestamps.
+    fs::File::options()
+        .write(true)
+        .open(path)
         .unwrap()
         .set_modified(UNIX_EPOCH + Duration::from_secs(sec as u64))
         .unwrap();
+}
+
+#[test]
+fn transcript_fixture_preserves_rows_and_recorded_modified_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("sessions/transcript.jsonl");
+    let rows = [
+        serde_json::json!({"type":"user","message":"First turn"}),
+        serde_json::json!({"type":"assistant","message":"Second turn"}),
+    ];
+    write(&path, &rows, NOW - 30);
+    let actual: Vec<Value> = fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(actual, rows);
+    assert_eq!(
+        fs::metadata(&path).unwrap().modified().unwrap(),
+        UNIX_EPOCH + Duration::from_secs((NOW - 30) as u64)
+    );
 }
 
 pub fn agent<'a>(rows: &'a [Value], id: &str) -> &'a Value {

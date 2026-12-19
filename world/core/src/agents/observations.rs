@@ -257,7 +257,7 @@ fn session_record(row: &Value, rows: &Map<String, Value>) -> Option<String> {
 }
 
 /// Spans in either list, overlapping ones as one.
-fn union(a: &[Value], b: &[Value]) -> Vec<Value> {
+pub(super) fn union(a: &[Value], b: &[Value]) -> Vec<Value> {
     let mut all: Vec<[i64; 2]> = a
         .iter()
         .chain(b)

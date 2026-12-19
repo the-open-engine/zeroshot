@@ -10,8 +10,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 // Run discovery and adapter regressions before both full replay and platform smoke paths.
 execFileSync(
   process.execPath,
-  ['--import', 'tsx', '--test', 'tests/run-details.test.ts'],
-  { cwd: resolve(import.meta.dirname, '..'), stdio: 'inherit' }
+  ['--import', 'tsx', '--test', 'tests/run-details.test.ts', 'tests/live-replay.test.ts'],
+  {
+    cwd: resolve(import.meta.dirname, '..'),
+    stdio: 'inherit',
+  }
 );
 
 execFileSync(
@@ -27,6 +30,11 @@ execFileSync(
     'zeroshot-world-core',
     '--',
     'common::seeded_threads_are_readable_with_bundled_sqlite',
+    'common::transcript_fixture_preserves_rows_and_recorded_modified_time',
+    'agents::feed::tests',
+    'agents::supplied::tests',
+    'agents::routing::tests::parsing_windows_tool_paths_retains_drive_and_verbatim_paths',
+    'external_agents_tests',
     'feeds::run_feed::tests',
     'feeds::run_details::tests',
     'render::remote::forge::tests',
@@ -69,6 +77,7 @@ const env = {
   XDG_CACHE_HOME: join(home, '.cache'),
   ZEROSHOT_HOME: join(home, '.zeroshot'),
   ZEROSHOT_BIN: join(home, 'missing'),
+  ZEROSHOT_WORLD_AGENT_FEED: '',
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
 };
@@ -99,6 +108,10 @@ function checkout(name) {
 function verifySettlements(factories) {
   for (const entry of factories) {
     if (entry.kind === 'factory' && !entry.settlement) continue;
+    if (entry.kind === 'repo' && !entry.repoRoot && !entry.checkoutRoot) {
+      assert.equal(entry.settlement, undefined);
+      continue;
+    }
     const { settlement } = entry;
     assert.equal(settlement.totalCommits, 3);
     const frames = settlement.timeline;
@@ -137,7 +150,7 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
         const response = await fetch(url + '/status.json', { signal: AbortSignal.timeout(5000) });
         const snapshot = await response.json();
         if (!snapshot.loading && !snapshot.hydrating && !snapshot.startupPreview) {
-          assert.deepEqual(snapshot.factories.map((f) => f.factory).sort(), expected);
+          if (expected) assert.deepEqual(snapshot.factories.map((f) => f.factory).sort(), expected);
           const targets = await (await fetch(url + '/api/targets')).json();
           assert.equal(targets.editable, args.includes('--all'));
           const suggestions = await fetch(url + '/api/targets/suggest');
@@ -148,16 +161,23 @@ async function launch(cwd, args, expected, sessions = 0, extraEnv = {}) {
             assert.equal(targets.canBrowse, false);
           }
           verifySettlements(snapshot.factories);
-          if (process.platform === 'win32') {
+          if (process.platform === 'win32' && snapshot.factories[0]?.checkoutRoot) {
             const id = encodeURIComponent(snapshot.factories[0].repoId);
             const imports = await (await fetch(url + '/api/imports?repoId=' + id)).json();
             assert.match(imports.unavailable, /folders/i);
           }
           assert.equal(snapshot.externalAgentTimeline?.length ?? 0, sessions);
+          if (args.includes('--include-agents')) {
+            const local = snapshot.externalAgentTimeline.find(
+              (s) => s.title === 'Change the fixture'
+            );
+            assert.ok(local, 'The opted-in local transcript must appear alongside supplied feeds');
+            assert.equal(local.checkoutRoot, snapshot.factories[0].checkoutRoot);
+          }
           assert.equal((await fetch(url + '/api/chat/capabilities')).status, 404);
           assert.match(await (await fetch(url)).text(), /<canvas/);
           console.log('Replay OK', expected, sessions, 'external sessions');
-          return;
+          return snapshot;
         }
       }
       await delay(50);
@@ -215,24 +235,347 @@ function verifyRender(first, second, feedPath) {
   console.log('Rendered single and multi-repository MP4s');
 }
 
+function scopedWorkspaces(template, scenario) {
+  const views = ['one', 'two'].map((scope) => ({
+    ...structuredClone(template),
+    scope: { id: scope, sources: ['provider', 'alias'] },
+    repositories: [{ id: { source: 'provider', id: 'repo' }, label: scope }],
+    runs: [
+      {
+        id: { source: 'provider', id: 'shared' },
+        repository: { source: 'provider', id: 'repo' },
+      },
+    ],
+  }));
+  if (scenario === 'missing-owner' || scenario.endsWith('repository')) views[1].repositories = [];
+  if (scenario === 'aliased-repository' || scenario === 'chained-repository') {
+    views[1].runs[0].repository = { source: 'alias', id: 'old' };
+    views[1].aliases = [
+      {
+        kind: 'repository',
+        alias: { source: 'alias', id: 'old' },
+        canonical: { source: 'provider', id: 'repo' },
+      },
+    ];
+  }
+  if (scenario === 'chained-repository') {
+    views[1].aliases[0].canonical = { source: 'alias', id: 'middle' };
+    views[1].aliases.push({
+      kind: 'repository',
+      alias: { source: 'alias', id: 'middle' },
+      canonical: { source: 'provider', id: 'repo' },
+    });
+  }
+  if (scenario === 'conflicting-run')
+    views[1].runs.push({
+      id: { source: 'provider', id: 'shared' },
+      repository: { source: 'provider', id: 'missing' },
+    });
+  if (scenario === 'session-repository') {
+    views[1].runs = [];
+    views[1].sessions = [
+      { id: { source: 'provider', id: 'claim' }, repository: { source: 'provider', id: 'repo' } },
+    ];
+  }
+  if (scenario === 'execution-run') {
+    views[1].runs = [];
+    views[1].executions = [
+      {
+        id: { source: 'provider', id: 'claim' },
+        run: { source: 'provider', id: 'shared' },
+        node: 'worker',
+      },
+    ];
+  }
+  return views;
+}
+
+async function verifyIndependentAgentHistory() {
+  mkdirSync(workspace, { recursive: true });
+  const historyFeed = join(root, 'history-agents.json');
+  const from = Date.parse('2026-12-08T10:00:00Z');
+  const period = 30 * 60_000;
+  const earlier = {
+    id: 'independent',
+    title: 'Earlier work',
+    spans: [[from, from + period]],
+    fileTrail: [[from + 1000, 'docs/guide.md']],
+    workTrail: [[from + 1000, 'docs']],
+  };
+  writeFileSync(historyFeed, JSON.stringify({ version: 1, timeline: [earlier] }));
+  const history = await launch(workspace, ['--agent-feed', historyFeed], [], 1);
+  assert.equal(history.externalAgents.length, 0);
+  assert.equal(history.externalAgentTimeline[0].startedMs, from);
+  assert.equal(history.externalAgentTimeline[0].endedMs, from + period);
+  const current = {
+    id: 'independent',
+    title: 'Current work',
+    spans: [[from + period, from + 2 * period]],
+    fileTrail: [[from + period + 1000, 'src/main.rs']],
+    workTrail: [[from + period + 1000, 'src']],
+  };
+  writeFileSync(
+    historyFeed,
+    JSON.stringify({ version: 1, timeline: [earlier, earlier], agents: [current] })
+  );
+  const merged = await launch(workspace, ['--agent-feed', historyFeed], [], 1);
+  for (const field of ['externalAgents', 'externalAgentTimeline']) {
+    assert.deepEqual(merged[field][0].fileTrail, [...earlier.fileTrail, ...current.fileTrail]);
+    assert.deepEqual(merged[field][0].workTrail, [...earlier.workTrail, ...current.workTrail]);
+  }
+}
+
 async function verify() {
+  await verifyIndependentAgentHistory();
   const first = checkout('alpha');
+  const agentFeed = join(root, 'agents.json');
+  const secondAgentFeed = join(root, 'other-agents.json');
+  const ambientAgentFeed = join(root, 'ambient-agents.json');
+  writeFileSync(
+    agentFeed,
+    JSON.stringify({
+      version: 1,
+      agents: [{ id: 'shared', title: 'Provider live', attachedTo: 'alpha' }],
+      timeline: [{ id: 'shared', title: 'Provider history', attachedTo: 'alpha' }],
+    })
+  );
+  writeFileSync(
+    secondAgentFeed,
+    JSON.stringify({
+      version: 1,
+      timeline: [
+        { id: 'shared', title: 'Another provider', attachedTo: 'alpha' },
+        { id: 'standalone', title: 'Standalone' },
+      ],
+    })
+  );
+  writeFileSync(
+    ambientAgentFeed,
+    JSON.stringify({ version: 1, timeline: [{ id: 'ambient', title: 'Environment provider' }] })
+  );
+  // Use Rust's canonical spelling, including Windows short-name expansion and namespace prefix.
+  const baseline = await launch(first, [], ['alpha']);
+  const transcriptRoot = baseline.factories[0].repoRoot;
+  const privateArchive = join(
+    home,
+    '.claude',
+    'projects',
+    transcriptRoot.replace(/[^a-z0-9]/gi, '-')
+  );
+  mkdirSync(privateArchive, { recursive: true });
+  writeFileSync(
+    join(privateArchive, 'recording.jsonl'),
+    JSON.stringify({
+      type: 'user',
+      cwd: transcriptRoot,
+      timestamp: new Date().toISOString(),
+      message: { content: 'Change the fixture' },
+    }) + '\n'
+  );
+  await launch(first, ['--agent-feed', agentFeed, '--agent-feed', secondAgentFeed], ['alpha'], 3, {
+    ZEROSHOT_WORLD_AGENT_FEED: ambientAgentFeed,
+  });
+  await launch(first, [], ['alpha'], 1, { ZEROSHOT_WORLD_AGENT_FEED: ambientAgentFeed });
+  await launch(first, ['--include-agents', '--agent-feed', agentFeed], ['alpha'], 2);
+  await launch(first, [], ['alpha']);
+  const runFeed = join(root, 'remote-runs.json');
+  const runAgentFeed = join(root, 'run-agents.json');
+  writeFileSync(
+    runFeed,
+    JSON.stringify({
+      version: 1,
+      factories: [
+        {
+          name: 'remote',
+          repoId: 'remote-repo',
+          runTimeline: [{ id: 'remote-run', title: 'Remote run', state: 'running' }],
+        },
+      ],
+      runs: [
+        {
+          runId: 'remote-run',
+          attachedTo: 'remote',
+          repoId: 'remote-repo',
+          title: 'Remote run',
+          status: { phase: 'running' },
+        },
+      ],
+    })
+  );
+  const session = { id: 'agent', title: 'Remote session', attachedTo: 'remote-run' };
+  writeFileSync(
+    runAgentFeed,
+    JSON.stringify({ version: 1, agents: [session], timeline: [session] })
+  );
+  const remote = await launch(
+    workspace,
+    ['--factory-feed', runFeed, '--agent-feed', runAgentFeed],
+    ['remote'],
+    1
+  );
+  assert.equal(remote.expeditionTimeline[0].origin.id, 'remote-run');
+  assert.notEqual(remote.expeditionTimeline[0].run, 'remote-run');
+  for (const field of ['externalAgents', 'externalAgentTimeline']) {
+    assert.equal(remote[field].length, 1);
+    assert.equal(remote[field][0].attachedTo, 'remote');
+    assert.equal(remote[field][0].repoId, 'remote-repo');
+    assert.equal(remote[field][0].checkoutRoot, null);
+  }
+  const nativeFeed = join(root, 'native-runs.json');
+  const nativeAgentFeed = join(root, 'native-agents.json');
+  writeFileSync(
+    nativeFeed,
+    JSON.stringify({
+      version: 1,
+      factories: [],
+      workspaces: [
+        {
+          scope: { id: 'authorized', sources: ['provider', 'other'] },
+          factories: [],
+          eligibility: [],
+          graphs: [],
+          executions: [],
+          sessions: [],
+          artifacts: [],
+          work: [],
+          repositoryRelations: [],
+          aliases: [],
+          repositories: [
+            { id: { source: 'provider', id: 'repo' }, label: 'Remote' },
+            { id: { source: 'other', id: 'repo' }, label: 'Other' },
+          ],
+          runs: [
+            {
+              id: { source: 'provider', id: 'native-run' },
+              repository: { source: 'provider', id: 'repo' },
+            },
+            {
+              id: { source: 'provider', id: 'shared' },
+              repository: { source: 'provider', id: 'repo' },
+            },
+            { id: { source: 'other', id: 'shared' }, repository: { source: 'other', id: 'repo' } },
+          ],
+        },
+      ],
+    })
+  );
+  const nativeSessions = [
+    { id: 'unique', title: 'Native run alias', attachedTo: 'native-run' },
+    { id: 'scoped', title: 'Scoped run', run: { source: 'provider', id: 'native-run' } },
+    { id: 'ambiguous', title: 'Reused ID', attachedTo: 'shared' },
+  ];
+  writeFileSync(
+    nativeAgentFeed,
+    JSON.stringify({ version: 1, agents: nativeSessions, timeline: nativeSessions })
+  );
+  const native = await launch(
+    workspace,
+    ['--factory-feed', nativeFeed, '--agent-feed', nativeAgentFeed],
+    null,
+    3
+  );
+  assert.deepEqual(native.factories.map((r) => r.displayName).sort(), ['Other', 'Remote']);
+  const nativeRepo = native.factories.find((r) => r.displayName === 'Remote');
+  assert.ok(native.expeditionTimeline.every((r) => r.run !== 'native-run' && !r.origin));
+  const verifyNativeSessions = (snapshot) => {
+    for (const field of ['externalAgents', 'externalAgentTimeline']) {
+      assert.equal(snapshot[field].length, 3);
+      for (const row of snapshot[field]) {
+        if (row.sessionId === 'ambiguous') {
+          assert.equal(row.attachedTo, undefined);
+          assert.equal(row.repoId, undefined);
+        } else {
+          assert.equal(row.attachedTo, nativeRepo.factory);
+          assert.equal(row.repoId, nativeRepo.repoId);
+        }
+        assert.equal(row.checkoutRoot, null);
+      }
+    }
+  };
+  verifyNativeSessions(native);
+  for (const scenario of ['missing-owner', 'conflicting-run']) {
+    const partial = structuredClone(native.workspaces[0]);
+    if (scenario === 'missing-owner') {
+      partial.repositories = partial.repositories.filter((r) => r.id.source !== 'other');
+    } else {
+      const conflict = structuredClone(partial.runs.find((r) => r.id.source === 'other'));
+      conflict.repository = { source: 'provider', id: 'repo' };
+      partial.runs.push(conflict);
+    }
+    for (let order = 0; order < 2; order++) {
+      writeFileSync(
+        nativeFeed,
+        JSON.stringify({ version: 1, factories: [], workspaces: [partial] })
+      );
+      verifyNativeSessions(
+        await launch(
+          workspace,
+          ['--factory-feed', nativeFeed, '--agent-feed', nativeAgentFeed],
+          null,
+          3
+        )
+      );
+      partial.runs.reverse();
+      partial.repositories.reverse();
+    }
+  }
+  const scopedSessions = [
+    { id: 'unscoped', title: 'Unscoped run', run: { source: 'provider', id: 'shared' } },
+    { id: 'one', title: 'Selected scope', scope: 'one', run: { source: 'provider', id: 'shared' } },
+    { id: 'two', title: 'Other scope', scope: 'two', run: { source: 'provider', id: 'shared' } },
+  ];
+  for (const scenario of [
+    'available',
+    'missing-owner',
+    'conflicting-run',
+    'missing-repository',
+    'aliased-repository',
+    'chained-repository',
+    'session-repository',
+    'execution-run',
+  ]) {
+    const repositoryLink = scenario.endsWith('repository');
+    const sessions = structuredClone(scopedSessions);
+    if (repositoryLink) {
+      for (const row of sessions) {
+        delete row.run;
+        row.repository = { source: 'provider', id: 'repo' };
+      }
+    }
+    if (scenario === 'execution-run')
+      sessions.push({ id: 'alias', title: 'Unscoped alias', attachedTo: 'shared' });
+    writeFileSync(
+      nativeAgentFeed,
+      JSON.stringify({ version: 1, agents: sessions, timeline: sessions })
+    );
+    const views = scopedWorkspaces(native.workspaces[0], scenario);
+    for (let order = 0; order < 2; order++) {
+      writeFileSync(nativeFeed, JSON.stringify({ version: 1, factories: [], workspaces: views }));
+      const snapshot = await launch(
+        workspace,
+        ['--factory-feed', nativeFeed, '--agent-feed', nativeAgentFeed],
+        null,
+        sessions.length + Number(scenario === 'session-repository')
+      );
+      for (const field of ['externalAgents', 'externalAgentTimeline']) {
+        for (const row of snapshot[field]) {
+          const owner =
+            row.sessionId === 'one' || (row.sessionId === 'two' && scenario === 'available')
+              ? snapshot.factories.find((r) => r.displayName === row.sessionId)
+              : undefined;
+          assert.equal(row.attachedTo, owner?.factory);
+          assert.equal(row.repoId, owner?.repoId);
+          assert.equal(row.checkoutRoot ?? null, null);
+        }
+      }
+      views.reverse();
+    }
+  }
   if (process.argv[3] === '--smoke') {
     await launch(join(first, 'src'), [], ['alpha']);
     return;
   }
   const second = checkout('beta');
-  const archive = join(home, '.claude', 'projects', first.replace(/[^a-z0-9]/gi, '-'));
-  mkdirSync(archive, { recursive: true });
-  writeFileSync(
-    join(archive, 'recording.jsonl'),
-    JSON.stringify({
-      type: 'user',
-      cwd: first,
-      timestamp: new Date().toISOString(),
-      message: { content: 'Change the fixture' },
-    }) + '\n'
-  );
   await launch(join(first, 'src'), [], ['alpha']);
   await launch(first, [second], ['beta']);
   await launch(workspace, ['--all'], ['alpha', 'beta']);

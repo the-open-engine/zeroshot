@@ -1,7 +1,15 @@
 //! Descriptor-driven local coding-agent discovery and 30-day session history timelines.
 use serde_json::Value;
 
+mod feed;
 mod files;
+mod supplied;
+pub use feed::{
+    AGENT_FEED_ENV, AGENT_FEED_VERSION, AgentFeed, AgentFeedPayload, AgentFeedSession,
+    AgentFeedSet, AgentFeedSource,
+};
+pub(crate) use supplied::AgentContributions;
+pub(crate) use feed::LocalAgentFeed;
 pub mod harnesses;
 mod history;
 mod observations;
