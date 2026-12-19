@@ -1,6 +1,6 @@
 //! Contained placement selects only the host's enabled core registrations.
 use crate::execution::process::HostedProcessPool;
-use crate::harnesses::{HarnessBuildContext, HarnessHost, HarnessRegistry};
+use crate::harnesses::{HarnessBuildContext, HarnessHost};
 use crate::native_v2_candidate::NativeV2HarnessConfig;
 use crate::native_v2_capsule::CapsuleFilesystem;
 use crate::native_v2_contract::AdmittedRun;
@@ -23,7 +23,7 @@ impl ProductionCapsuleAllocator {
         let tools_directory = environment::tools_directory(run_root)
             .to_string_lossy()
             .into_owned();
-        let registry = HarnessRegistry::core();
+        let registry = self.config.harnesses();
         admitted
             .runtime
             .lanes()
@@ -48,7 +48,10 @@ impl ProductionCapsuleAllocator {
                         prefix_arguments: launch.arguments,
                         search_path: search_path.clone(),
                         base_environment,
-                        host: HarnessHost::Contained { process_pool },
+                        host: HarnessHost::Contained {
+                            process_pool,
+                            chatgpt: self.config.direct_chatgpt.clone(),
+                        },
                     })
                     .map_err(|_| CapsuleAllocationUnavailable::Runtime)
             })

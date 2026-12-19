@@ -116,7 +116,7 @@ pub struct NativeV2PlatformController {
     delivery_policy: DeliveryPolicy,
     checkpointless_requests: bool,
     hosted_workspace_checkpoint_opt_out: Option<bool>,
-    harnesses: Arc<crate::harnesses::HarnessRegistry>,
+    pub(crate) harnesses: Arc<crate::harnesses::HarnessRegistry>,
     run_sizes: Option<Arc<openengine_cluster_protocol::TargetRunSizesDiscovery>>,
     operator_diagnostics: Arc<crate::native_v2_target_authority::OperatorDiagnosticStore>,
     local_runtime_failure_report:
