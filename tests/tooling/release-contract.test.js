@@ -309,6 +309,35 @@ describe('Embedded UI distribution', () => {
     assert.match(ignore, /^\*\*\/node_modules$/m);
   });
 
+  it('supplies shared Rust fixture includes before compiling target tests', () => {
+    const builder = read('docker/zeroshot-target/Dockerfile')
+      .replaceAll('\r\n', '\n')
+      .split('FROM rust-toolchain AS builder\n')[1]
+      .split(/^FROM /m)[0];
+    const compile = builder.indexOf('RUN export CARGO_BUILD_JOBS=');
+    assert.ok(compile >= 0, 'target tests are compiled');
+    const inputs = builder.slice(0, compile);
+    const copied = [...inputs.matchAll(/^COPY (?!-)(.+) \S+$/gm)]
+      .flatMap((match) => match[1].split(/\s+/))
+      .map((source) => path.resolve(root, source));
+    let checked = 0;
+    for (const directory of ['crates/openengine-cluster-testkit/src', 'zeroshot/src']) {
+      for (const file of fs.globSync(`${directory}/**/*.rs`, { cwd: root })) {
+        for (const match of read(file).matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"/g)) {
+          const included = path.resolve(root, path.dirname(file), match[1]);
+          if (!included.startsWith(path.join(root, 'tests', 'fixtures') + path.sep)) continue;
+          assert.ok(fs.existsSync(included), `${file}: missing ${match[1]}`);
+          assert.ok(
+            copied.some((source) => included === source || included.startsWith(source + path.sep)),
+            `${file}: ${match[1]} is absent from the target test build`
+          );
+          checked++;
+        }
+      }
+    }
+    assert.ok(checked > 0, 'shared Rust fixture inputs were checked');
+  });
+
   it('includes contributed adapters locally and excludes them from the default target image', () => {
     const manifest = read('zeroshot/Cargo.toml');
     const dockerfile = read('docker/zeroshot-target/Dockerfile');

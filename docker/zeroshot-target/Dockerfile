@@ -88,6 +88,7 @@ RUN apt-get update \
 COPY docs ./docs
 COPY protocol ./protocol
 COPY ui/src/fixtures ./ui/src/fixtures
+COPY tests/fixtures ./tests/fixtures
 RUN export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
     && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
         native_v2_local::contract_tests::worktrees -- --test-threads=2 \
