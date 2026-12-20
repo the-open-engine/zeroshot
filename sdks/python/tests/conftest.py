@@ -12,9 +12,14 @@ import pytest
 
 _FAKE_NATIVE = r"""#!/usr/bin/env python3
 import json
+import locale
 import os
 import sys
 import time
+
+sys.stdout.reconfigure(encoding="utf-8")
+if "FAKE_REQUEST_LOCALE" in os.environ:
+    locale.setlocale(locale.LC_CTYPE, os.environ["FAKE_REQUEST_LOCALE"])
 
 args = sys.argv[1:]
 assert args[:2] == ["--api-contract", "zeroshot.hosted-runs/v6"]
@@ -116,6 +121,8 @@ failed_status = {
 }
 
 entry = {"args": args, "cwd": os.getcwd(), "stateDir": os.environ.get("ZEROSHOT_STATE_DIR")}
+if "FAKE_REQUEST_LOCALE" in os.environ:
+    entry["locale"] = locale.setlocale(locale.LC_CTYPE)
 for name in ("--input", "--graph", "--runtime-config", "--uniform-runtime-config"):
     path = option(name)
     if path:
@@ -236,7 +243,7 @@ elif args and args[0] == "list":
                 "v2:0",
             )
         )
-    print(json.dumps({"runs": runs}))
+    print(json.dumps({"runs": runs}, ensure_ascii=False))
 elif args and args[0] == "steer":
     if os.environ.get("FAKE_STEER_FAIL"):
         fail("invalid_request", "invalid_request", "run already has successor next", {})
@@ -261,7 +268,7 @@ elif args[:2] in (["inbox", "list"], ["inbox", "show"]):
         part = option("--part") or os.getenv("FAKE_HEAD_PART") or args[2]
         print(json.dumps({"runId":args[2],
                           "node":"approval","createdAt":1000,
-                          "request":request,"state":"pending"}))
+                          "request":request,"state":"pending"}, ensure_ascii=False))
 elif args and args[0] in ("answer", "resume"):
     if args[0] == "answer" and os.environ.get("FAKE_ANSWER_FAIL"):
         messages = ["$.output.feedback required", "already has successor next",
@@ -301,7 +308,7 @@ elif args and args[0] == "status":
         running = {"phase": "running", "activeExecutions": []}
         print(json.dumps(projection(args[1], running, "child@v2:1")))
     else:
-        print(json.dumps(projection(args[1], {"phase": "admitted"}, "v2:0")))
+        print(json.dumps(projection(args[1], {"phase": "admitted"}, "v2:0"), ensure_ascii=False))
 elif args and args[0] == "watch":
     if os.environ.get("FAKE_WATCH_PID"):
         with open(os.environ["FAKE_WATCH_PID"], "w") as handle:
@@ -368,7 +375,7 @@ elif args and args[0] == "watch":
     if log_path:
         with open(log_path + ".status." + args[1].replace("/", "_"), "w") as stream:
             json.dump({**finished, "atCursor": finished["cursor"]}, stream)
-    print(json.dumps(finished), flush=True)
+    print(json.dumps(finished, ensure_ascii=False), flush=True)
     time.sleep(float(os.environ.get("FAKE_WATCH_HOLD_OPEN", "0")))
     if failure == "terminal":
         fail(
