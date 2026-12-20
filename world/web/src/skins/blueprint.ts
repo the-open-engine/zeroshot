@@ -487,7 +487,8 @@ const BP_HOOKS = Object.freeze<Partial<SkinHooks>>({
   drawCart: (g, c) => g.wireBox({x: c.x, y: c.y, rx: 0.2, ry: 0.2, h: 7, stroke: '#ffc44a', fill: 'rgba(255,196,74,.14)', lw: 1}),
   drawBarn: (g, b) => g.wireBox({x: b.x, y: b.y, rx: 0.5, ry: 0.45, h: 13, stroke: '#56ccff', fill: 'rgba(86,204,255,.12)'}),
   drawExpeditionTent: (g, item, t) => drawBlueprintExpedition(g, item, t),
-  ...BLUEPRINT_PIPELINE_HOOKS,
+  drawMainHealthAtmosphere: BLUEPRINT_PIPELINE_HOOKS.drawMainHealthAtmosphere,
+  drawPipelineCourier: BLUEPRINT_PIPELINE_HOOKS.drawPipelineCourier,
 });
 
 export default Object.freeze({
