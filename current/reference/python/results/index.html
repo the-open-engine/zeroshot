@@ -5372,7 +5372,7 @@ references. Retained managed addresses belong to the original public run.</p>
         </li>
         <li class="doc-section-item field-body">
             <b><code>request</code></b>
-              (<code><a class="autorefs autorefs-internal" title="              HumanRequest(*, id: str, text: str, signals: JsonValue, output: JsonValue, expires_at: int, artifacts: dict[str, JsonValue] = dict())
+              (<code><a class="autorefs autorefs-internal" title="              HumanRequest(*, id: str, text: str, signals: JsonValue, output: JsonValue, expires_at: int, artifacts: dict[str, JsonValue] = dict(), values: dict[str, JsonValue] = dict())
 
   
       dataclass
@@ -5779,7 +5779,7 @@ None for human direction.</p>
         </li>
         <li class="doc-section-item field-body">
             <b><code>request</code></b>
-              (<code><a class="autorefs autorefs-internal" title="              HumanRequest(*, id: str, text: str, signals: JsonValue, output: JsonValue, expires_at: int, artifacts: dict[str, JsonValue] = dict())
+              (<code><a class="autorefs autorefs-internal" title="              HumanRequest(*, id: str, text: str, signals: JsonValue, output: JsonValue, expires_at: int, artifacts: dict[str, JsonValue] = dict(), values: dict[str, JsonValue] = dict())
 
   
       dataclass
@@ -5841,7 +5841,7 @@ None for human direction.</p>
 
 
 <h2 id="zeroshot.HumanRequest" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">HumanRequest</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="nb">id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">signals</span><span class="p">:</span> <span class="n">JsonValue</span><span class="p">,</span> <span class="n">output</span><span class="p">:</span> <span class="n">JsonValue</span><span class="p">,</span> <span class="n">expires_at</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">artifacts</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">JsonValue</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">())</span></code>
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">HumanRequest</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="nb">id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">signals</span><span class="p">:</span> <span class="n">JsonValue</span><span class="p">,</span> <span class="n">output</span><span class="p">:</span> <span class="n">JsonValue</span><span class="p">,</span> <span class="n">expires_at</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">artifacts</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">JsonValue</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(),</span> <span class="n">values</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">JsonValue</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">())</span></code>
 
   <span class="doc doc-labels">
       <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
@@ -5919,6 +5919,20 @@ None for human direction.</p>
           –
           <div class="doc-md-description">
             <p>Explicit attachments on an authorized inbox read; omitted on status views.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>values</code></b>
+              (<code><span title="dict">dict</span>[<span title="str">str</span>, <a class="autorefs autorefs-internal" title="            JsonValue: TypeAlias = bool | int | float | str | list['JsonValue'] | dict[str, 'JsonValue'] | None
+
+  
+      module-attribute
+   (zeroshot.values.JsonValue)" href="../configuration/#zeroshot.JsonValue">JsonValue</a>]</code>, default:
+                  <code><span title="dict">dict</span>()</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Exact prepared input selections beside text; filepath strings grant no file access.</p>
           </div>
         </li>
     </ul>
@@ -6177,7 +6191,7 @@ None for human direction.</p>
         </li>
         <li class="doc-section-item field-body">
             <b><code>request</code></b>
-              (<code><a class="autorefs autorefs-internal" title="              HumanRequest(*, id: str, text: str, signals: JsonValue, output: JsonValue, expires_at: int, artifacts: dict[str, JsonValue] = dict())
+              (<code><a class="autorefs autorefs-internal" title="              HumanRequest(*, id: str, text: str, signals: JsonValue, output: JsonValue, expires_at: int, artifacts: dict[str, JsonValue] = dict(), values: dict[str, JsonValue] = dict())
 
   
       dataclass
@@ -6921,7 +6935,7 @@ metadata retains destination names and the originating node, node instance and e
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-19">19 December 2026</time>
+    Last updated <time datetime="2026-12-20">20 December 2026</time>
   </span>
 
     

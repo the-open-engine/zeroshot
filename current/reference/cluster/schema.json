@@ -2729,7 +2729,7 @@
       "additionalProperties": false,
       "properties": {
         "protocolVersion": {
-          "const": "openengine.cluster/v5",
+          "const": "openengine.cluster/v6",
           "type": "string"
         }
       },
@@ -2744,7 +2744,7 @@
           "$ref": "#/$defs/ServerCapabilities"
         },
         "protocolVersion": {
-          "const": "openengine.cluster/v5",
+          "const": "openengine.cluster/v6",
           "type": "string"
         },
         "status": {
@@ -6312,6 +6312,14 @@
         },
         "text": {
           "type": "string"
+        },
+        "values": {
+          "additionalProperties": false,
+          "description": "Exact prepared input fields other than text. Filepath values grant no file access.",
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_.-]*$": true
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -7312,6 +7320,14 @@
             },
             "text": {
               "type": "string"
+            },
+            "values": {
+              "additionalProperties": false,
+              "description": "Immutable selections captured before request publication.",
+              "patternProperties": {
+                "^[A-Za-z_][A-Za-z0-9_.-]*$": true
+              },
+              "type": "object"
             }
           },
           "required": [
