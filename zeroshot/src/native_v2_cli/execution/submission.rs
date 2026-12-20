@@ -338,6 +338,18 @@ where
             .await
             .map_err(NativeV2CliError::InvalidRun)?;
     }
+    if run.target.is_some()
+        && params
+            .intent
+            .runtime
+            .nodes()
+            .values()
+            .any(|binding| matches!(binding, NodeRuntimeBinding::Script { .. }))
+    {
+        return Err(NativeV2CliError::Usage(
+            "script bindings currently require local execution".into(),
+        ));
+    }
     if run.target.is_none() {
         // Resolve a copy: omitted and explicit sizes remain distinct idempotency inputs.
         crate::native_v2_admission::resolve_runtime_size(
