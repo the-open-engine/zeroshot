@@ -28,7 +28,7 @@ pub struct Cli {
     version: bool,
 
     /// Exact private sidecar contract; obsolete binaries reject this before any command runs.
-    #[arg(long, hide = true, value_parser = ["zeroshot.hosted-runs/v5"])]
+    #[arg(long, hide = true, value_parser = ["zeroshot.hosted-runs/v6"])]
     api_contract: Option<String>,
 
     #[command(subcommand)]

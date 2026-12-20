@@ -48,6 +48,7 @@ async fn seed_request(ledger: &FakeRunLedger, event: usize) -> RunId {
     };
     let request = openengine_cluster_protocol::RunRequest {
         artifacts: Default::default(),
+        values: Default::default(),
         id: VectorId::new("q".repeat(64)).assert_value(),
         text: "Approve?".to_owned(),
         signals: serde_json::from_value(json!({"decision":["approved","rejected"]})).assert_value(),
@@ -76,6 +77,7 @@ async fn seed_request(ledger: &FakeRunLedger, event: usize) -> RunId {
                         created_at: UnixTimestampMillis::MIN,
                         content: RunVectorContent::Request {
                             artifacts: Default::default(),
+                            values: Default::default(),
                             node: node.clone(),
                             text: request.text.clone(),
                             signals: request.signals.clone(),

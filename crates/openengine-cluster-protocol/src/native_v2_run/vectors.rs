@@ -93,6 +93,9 @@ pub enum RunVectorContent {
         artifacts: crate::PublishedFiles,
         node: NodeName,
         text: String,
+        /// Immutable selections captured before request publication.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        values: std::collections::BTreeMap<crate::FieldName, serde_json::Value>,
         signals: std::collections::BTreeMap<crate::FieldName, crate::NonEmptyEnumSet>,
         output: crate::PayloadType,
         #[serde(rename = "expiresAt")]

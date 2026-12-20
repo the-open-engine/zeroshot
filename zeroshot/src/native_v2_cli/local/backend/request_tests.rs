@@ -190,6 +190,7 @@ async fn suspended_run_with_output(
                         created_at,
                         content: RunVectorContent::Request {
                             artifacts: Default::default(),
+                            values: Default::default(),
                             node: node.clone(),
                             text: request.text.clone(),
                             signals: request.signals.clone(),

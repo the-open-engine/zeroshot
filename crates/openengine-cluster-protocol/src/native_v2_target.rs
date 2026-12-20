@@ -32,16 +32,16 @@ use crate::{
 };
 
 pub const TARGET_DISCOVERY_PATH: &str = "/.well-known/zeroshot-native-v2";
-pub const TARGET_RUN_PATH: &str = "/native-v2/v5/run";
+pub const TARGET_RUN_PATH: &str = "/native-v2/v6/run";
 pub const TARGET_RESOURCE_RESOLUTION_PATH: &str = "/native-v2/resources/resolve";
 pub const TARGET_TASK_RESOLUTION_PATH: &str = "/native-v2/tasks/resolve";
 pub const TARGET_SESSION_PATH: &str = "/native-v2/oecp-session";
 pub const TARGET_OECP_PATH: &str = "/native-v2/oecp";
 pub const TARGET_PRIVATE_BOOTSTRAP_PATH: &str = "/native-v2/private-bootstrap";
 pub const TARGET_OPERATOR_DIAGNOSTICS_PATH_PREFIX: &str = "/native-v2/operator-diagnostics/";
-pub const TARGET_DISCOVERY_KIND: &str = "zeroshot.native-v2-target/v6";
+pub const TARGET_DISCOVERY_KIND: &str = "zeroshot.native-v2-target/v7";
 pub const TARGET_CONTROLLER_AUDIENCE: &str = "controller";
-pub const HOSTED_RUNS_KIND: &str = "zeroshot.hosted-runs/v5";
+pub const HOSTED_RUNS_KIND: &str = "zeroshot.hosted-runs/v6";
 pub const RUN_LAUNCH_NAMES_KIND: &str = "openengine.run-launch-names/v1";
 /// Exact opt-in to launch-name fields on a v1 history definition response.
 pub const RUN_LAUNCH_NAMES_HEADER: &str = "x-zeroshot-run-launch-names";

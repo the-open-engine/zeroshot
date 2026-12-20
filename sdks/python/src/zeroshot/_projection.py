@@ -560,6 +560,9 @@ def _human_request(value: object) -> HumanRequest:
         output=cast(JsonValue, dict(_mapping(request.get("output"), "request.output"))),
         expires_at=_positive_javascript_safe_integer(request, "expiresAt", "request"),
         artifacts=_published_files(request.get("artifacts", {})),
+        values=cast(
+            dict[str, JsonValue], dict(_mapping(request.get("values", {}), "request.values"))
+        ),
     )
 
 

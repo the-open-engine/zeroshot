@@ -329,6 +329,9 @@ be answered or reach its deadline before then.
 `question = await run.request()` reads the question, its answer contract, deadline, state,
 and request identity. Keep `question.request.id` when displaying a question to someone.
 The request ID is required when answering, including retries after the run has continued.
+`question.request.values` contains the exact additional typed inputs selected by the request node,
+including complete issue records. These are the prepared values; later state edits do not replace
+them. Requests created without selections expose an empty mapping.
 
 ```python
 async def approve(run, question):

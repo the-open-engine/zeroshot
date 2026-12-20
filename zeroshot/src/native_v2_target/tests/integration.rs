@@ -969,7 +969,7 @@ fn assert_device_exchange(requests: &[CapturedHttpRequest]) {
 fn assert_submit_and_session_requests(requests: &[CapturedHttpRequest], run_id: &RunId) {
     let submit = requests
         .iter()
-        .find(|request| request.path == "/native-v2/v5/run")
+        .find(|request| request.path == "/native-v2/v6/run")
         .assert_value();
     assert_eq!(submit.authorization.as_deref(), Some("Bearer access-2"));
     let request: serde_json::Value = serde_json::from_str(&submit.body).assert_value();

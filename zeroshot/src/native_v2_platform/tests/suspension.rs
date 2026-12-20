@@ -19,6 +19,9 @@ mod initialization;
 #[path = "suspension/request_bounds.rs"]
 mod request_bounds;
 
+#[path = "suspension/request_values.rs"]
+mod request_values;
+
 #[path = "suspension/request_artifacts.rs"]
 mod request_artifacts;
 

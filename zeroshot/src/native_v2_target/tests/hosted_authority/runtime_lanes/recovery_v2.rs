@@ -25,9 +25,9 @@ fn discovery(origin: &str, kind: Option<&str>) -> Value {
             .remove("hosted_workspace_recovery");
     }
     if kind != Some("openengine.hosted-workspace-recovery/v1") {
-        wire["kind"] = json!("zeroshot.native-v2-target/v6");
-        wire["extensions"]["hosted_runs"]["kind"] = json!("zeroshot.hosted-runs/v5");
-        wire["runPath"] = json!("/native-v2/v5/run");
+        wire["kind"] = json!("zeroshot.native-v2-target/v7");
+        wire["extensions"]["hosted_runs"]["kind"] = json!("zeroshot.hosted-runs/v6");
+        wire["runPath"] = json!("/native-v2/v6/run");
         if let Some(routes) = wire
             .pointer_mut("/extensions/hosted_workspace_recovery/route_templates")
             .and_then(Value::as_object_mut)
@@ -37,7 +37,7 @@ fn discovery(origin: &str, kind: Option<&str>) -> Value {
                     route
                         .as_str()
                         .unwrap()
-                        .replace("/native-v2/", "/native-v2/v5/")
+                        .replace("/native-v2/", "/native-v2/v6/")
                 );
             }
         }
@@ -81,7 +81,7 @@ async fn frozen_v1_refuses_unavailable_recovery_choices_before_mutation() {
                 "runId":"logical","title":"Legacy", "size":"medium", "atCursor":format!("r5.1.{}", "a".repeat(64)),
                 "workspaceRecovery":{"recoverable":true},"status":{"phase":"finished","terminalResult":{"status":"failed","reason":"worker_failed"}}
             }).to_string()),
-            ("POST", "/native-v2/v5/runs/logical/resume") => ("200 OK", receipt()),
+            ("POST", "/native-v2/v6/runs/logical/resume") => ("200 OK", receipt()),
             _ => hosted_response(request, origin, tokens, false),
         }).await;
         let result = if key {
@@ -124,7 +124,7 @@ async fn v2_without_workspace_preservation_continues_suspensions_and_refuses_fai
                     "runId":"logical","title":"Older host", "size":"medium", "atCursor":format!("r5.1.{}", "a".repeat(64)),
                     "workspaceRecovery":{"recoverable":true},"status":status
                 }).to_string()),
-                ("POST", "/native-v2/v5/runs/logical/resume") => ("200 OK", receipt()),
+                ("POST", "/native-v2/v6/runs/logical/resume") => ("200 OK", receipt()),
                 _ => hosted_response(request, origin, tokens, false),
             }).await;
             let mut args = vec!["resume", "logical"];
@@ -178,7 +178,7 @@ async fn v2_without_workspace_preservation_never_resends_once_the_run_moved_on()
                 "workspaceRecovery":{"recoverable":true},"status":status
             }).to_string())
         }
-        ("POST", "/native-v2/v5/runs/logical/resume") => ("200 OK", receipt()),
+        ("POST", "/native-v2/v6/runs/logical/resume") => ("200 OK", receipt()),
         _ => hosted_response(request, origin, tokens, false),
     }).await;
     let args = ["resume", "logical", "--operation-key", "retained"];
@@ -222,7 +222,7 @@ async fn v2_replay_after_lost_rewind_response_preserves_later_progress_and_stale
     let points = surviving.clone();
     let target = RecordingTarget::spawn(move |request, origin, tokens| match (request.method.as_str(), request.path.as_str()) {
         DISCOVERY => ("200 OK", discovery(origin, Some("openengine.hosted-workspace-recovery/v2")).to_string()),
-        ("POST", "/native-v2/v5/runs/logical/resume") => {
+        ("POST", "/native-v2/v6/runs/logical/resume") => {
             let body: Value = serde_json::from_str(&request.body).unwrap();
             let expected = json!({"discardWorkspaceChanges":false,"runId":"logical", "operationKey":body["operationKey"], "from":{"kind":"checkpoint","checkpointId":"C1"}});
             assert_eq!(body, expected);
@@ -294,11 +294,11 @@ async fn v2_defaults_answers_optional_pins_and_malformed_receipts_never_downgrad
                     "200 OK",
                     discovery(origin, Some("openengine.hosted-workspace-recovery/v2")).to_string(),
                 ),
-                ("POST", "/native-v2/v5/runs/logical/resume") => (
+                ("POST", "/native-v2/v6/runs/logical/resume") => (
                     "200 OK",
                     invalid_receipt.map_or_else(receipt, str::to_owned),
                 ),
-                ("POST", "/native-v2/v5/runs/logical/checkpoints") => (
+                ("POST", "/native-v2/v6/runs/logical/checkpoints") => (
                     "200 OK",
                     json!({"runId":"logical","checkpoints":[]}).to_string(),
                 ),
@@ -395,7 +395,7 @@ async fn v2_checkpoint_receipt_requires_an_object_envelope() {
                 "200 OK",
                 discovery(origin, Some("openengine.hosted-workspace-recovery/v2")).to_string(),
             ),
-            ("POST", "/native-v2/v5/runs/logical/checkpoints") => {
+            ("POST", "/native-v2/v6/runs/logical/checkpoints") => {
                 ("200 OK", r#"["logical",[]]"#.into())
             }
             _ => hosted_response(request, origin, tokens, false),

@@ -1,5 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import type { HistoryPage, RunDetail } from './run-history';
 import type { RunHistoryReader } from './run-history-source';
@@ -58,6 +59,12 @@ test('completed and restored question cards keep exact accepted files, numbers a
           '<b>literal</b>',
         ],
       };
+      const prepared = JSON.parse(
+        readFileSync(new URL('../../tests/fixtures/request-values.json', import.meta.url), 'utf8')
+      );
+      const changed = structuredClone(prepared);
+      changed.issues[1].body = 'Changed after approval';
+      detail.initialInput = changed;
       assert.ok(Object.is(selection.zero, -0));
       assert.ok(Object.is(selection.nested[0], -0));
       const events = [
@@ -71,6 +78,7 @@ test('completed and restored question cards keep exact accepted files, numbers a
             runId: detail.runId,
             node: 'approval',
             text: 'Choose a file',
+            values: prepared,
             signals: { decision: ['approved', 'rejected'] },
             output: {
               kind: 'record',
@@ -133,12 +141,28 @@ test('completed and restored question cards keep exact accepted files, numbers a
       const root = createRoot(container);
       const assertReceipt = async (card: Element | null) => {
         assert.ok(card, container.innerHTML);
-        for (const group of card.querySelectorAll<HTMLDetailsElement>('.recorded-group')) {
-          await act(async () => {
-            group.open = true;
-            group.dispatchEvent(new window.Event('toggle'));
-          });
+        for (let depth = 0; depth < 8; depth++) {
+          const closed = [...card.querySelectorAll<HTMLDetailsElement>('.recorded-group')].filter(
+            (group) => !group.open
+          );
+          if (!closed.length) break;
+          for (const group of closed) {
+            await act(async () => {
+              group.open = true;
+              group.dispatchEvent(new window.Event('toggle'));
+            });
+          }
         }
+        const selectedStrings = [...card.querySelectorAll('.request-values .recorded-text')].map(
+          (value) => value.textContent
+        );
+        for (const issue of prepared.issues) {
+          for (const literal of [issue.url, issue.title, issue.body, ...issue.labels])
+            assert.ok(selectedStrings.includes(literal), JSON.stringify(selectedStrings));
+        }
+        assert.ok(
+          !card.querySelector('.request-values')!.textContent!.includes(changed.issues[1].body)
+        );
         const text = card.textContent!;
         assert.ok(!text.includes(outcome.output.file), text);
         assert.match(
@@ -180,7 +204,9 @@ test('completed and restored question cards keep exact accepted files, numbers a
           )
         );
         await flushEffects();
-        const step = container.querySelector<HTMLButtonElement>('button.story-step-head');
+        const step = [
+          ...container.querySelectorAll<HTMLButtonElement>('button.story-step-head'),
+        ].find((button) => button.textContent?.includes('Approval'));
         assert.ok(step, container.textContent!);
         assert.ok(step.closest('.state-succeeded'), container.textContent!);
         if (step.getAttribute('aria-expanded') !== 'true') await act(async () => step.click());

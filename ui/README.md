@@ -168,6 +168,10 @@ and CLI/SDK retrieval hints. Managed references identify retained bytes under th
 
 ## Verification
 
+Request cards in Steps and Graph read the prepared `values` from request history and render typed
+selections literally, with the same disclosures and pagination as recorded answers. Request inputs
+can add typed selections beside the required `text` field through the normal input editor.
+
 ```sh
 npm --prefix ui ci --ignore-scripts
 npm --prefix ui test

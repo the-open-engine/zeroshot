@@ -381,6 +381,7 @@ async fn exercise_large_request(ledger: &dyn RunLedger) {
         &run,
         RunVectorContent::Request {
             artifacts: Default::default(),
+            values: Default::default(),
             node: NodeName::new("approval").assert_value(),
             text: "x".repeat(super::super::MAX_EVENT_BYTES - 4096),
             signals: Default::default(),
@@ -403,6 +404,7 @@ async fn exercise_large_request(ledger: &dyn RunLedger) {
         output,
         expires_at,
         artifacts,
+        ..
     } = &vector.content
     else {
         unreachable!()
@@ -412,6 +414,7 @@ async fn exercise_large_request(ledger: &dyn RunLedger) {
         created_at: vector.created_at,
         request: Box::new(openengine_cluster_protocol::RunRequest {
             artifacts: artifacts.clone(),
+            values: Default::default(),
             id: vector.id.clone(),
             text: text.clone(),
             signals: signals.clone(),

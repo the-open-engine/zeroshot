@@ -17,7 +17,7 @@ import sys
 import time
 
 args = sys.argv[1:]
-assert args[:2] == ["--api-contract", "zeroshot.hosted-runs/v5"]
+assert args[:2] == ["--api-contract", "zeroshot.hosted-runs/v6"]
 args = args[2:]
 log_path = os.environ.get("FAKE_ZEROSHOT_LOG")
 handoff = os.environ.get("FAKE_WATCH_HANDOFF")
@@ -43,6 +43,8 @@ def request_status():
                 f"l{index:04d}" + "a" * 123 for index in range(count)
             ]}} for field, count in enumerate([4096, 4096, 4096, 3694])
         }
+    if os.environ.get("FAKE_REQUEST_VALUES"):
+        status["request"]["values"] = json.loads(os.environ["FAKE_REQUEST_VALUES"])
     return status
 
 def canonical(run_id):
@@ -248,9 +250,8 @@ elif args and args[0] == "suspend":
     status = {"phase":"running","activeExecutions":[],"suspendRequested":True}
     print(json.dumps(projection(args[1], status, "v2:1")))
 elif args[:2] in (["inbox", "list"], ["inbox", "show"]):
-    request={"id":option("--request-id") or "question","text":"Approve?",
-             "signals":{"decision":["approved","rejected"]},
-             "output":{"kind":"record","fields":{}},"expiresAt":2000}
+    request=request_status()["request"]
+    request["id"] = option("--request-id") or "question"
     row={"runId":"original","requestId":"question",
          "node":"approval","createdAt":1000,"expiresAt":2000,"state":"pending"}
     if os.getenv("FAKE_INBOX_REQUEST_ID"):

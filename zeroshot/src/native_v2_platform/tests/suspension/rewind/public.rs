@@ -160,6 +160,7 @@ async fn public_resume_after_handoff_suggests_the_original_run_and_named_questio
                         node: NodeName::new("approval").assert_value(),
                         created_at: UnixTimestampMillis::new(1).assert_value(),
                         request: Box::new(openengine_cluster_protocol::RunRequest {
+                            values: Default::default(),
                             id: question.clone(),
                             artifacts: Default::default(),
                             text: "Approve?".into(),

@@ -979,12 +979,8 @@ fn update_bound_field(
     value_type: Option<&Value>,
 ) -> Result<(), ApiError> {
     let fixed_wait = schema == "input"
-        && [
-            crate::native_v2_wait::WAIT_WORKER_REF,
-            crate::native_v2_request::ASK_WORKER_REF,
-        ]
-        .iter()
-        .any(|worker| node["worker"] == *worker);
+        && (node["worker"] == crate::native_v2_wait::WAIT_WORKER_REF
+            || (node["worker"] == crate::native_v2_request::ASK_WORKER_REF && input == "text"));
     let fields = node[schema]["fields"]
         .as_object_mut()
         .ok_or_else(|| invalid("This input uses a scalar schema."))?;

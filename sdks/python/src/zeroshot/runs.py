@@ -369,6 +369,7 @@ class HumanRequest:
         output: Closed record payload schema.
         expires_at: Exclusive answer deadline in Unix epoch milliseconds.
         artifacts: Explicit attachments on an authorized inbox read; omitted on status views.
+        values: Exact prepared input selections beside text; filepath strings grant no file access.
     """
 
     id: str
@@ -377,6 +378,7 @@ class HumanRequest:
     output: JsonValue
     expires_at: int
     artifacts: dict[str, JsonValue] = field(default_factory=dict)
+    values: dict[str, JsonValue] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

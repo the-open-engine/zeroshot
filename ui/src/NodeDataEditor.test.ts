@@ -14,6 +14,67 @@ async function editor(t: TestContext) {
   return server.ssrLoadModule('/src/NodeDataEditor.tsx');
 }
 
+test('request inputs allow structured selections while preserving the required text field', async (t) => {
+  const server = await createViteTestServer(t);
+  const { NodeDataEditor } = await server.ssrLoadModule('/src/NodeDataEditor.tsx');
+  const { AuthoringProvider } = await server.ssrLoadModule('/src/AuthoringProvider.tsx');
+  const node: GraphNode = {
+    kind: 'verifier',
+    name: 'ask',
+    worker: 'builtin.request.ask@1',
+    input: {
+      kind: 'record',
+      fields: {
+        text: { required: true, type: { kind: 'string' } },
+        issues: { required: true, type: { kind: 'array', items: { kind: 'string' } } },
+      },
+    },
+    output: { kind: 'null' },
+    inputBindings: [],
+    writeBindings: [],
+  };
+  const document: Document = {
+    name: 'approval',
+    graph: {
+      profile: 'approval',
+      policy: {},
+      initialInput: { kind: 'null' },
+      root: { kind: 'seq', name: 'root', state: { kind: 'record', fields: {} }, children: [node] },
+    },
+    runtime: { harness: '', provider: '', nodes: { ask: { kind: 'request' } } },
+  };
+  const html = renderToStaticMarkup(
+    createElement(
+      AuthoringProvider,
+      { value: {} },
+      createElement(NodeDataEditor, {
+        document,
+        node,
+        edit: () => {},
+        openJson: () => {},
+        selectNode: () => {},
+      })
+    )
+  );
+  const dom = new JSDOM(html);
+  try {
+    const page = dom.window.document;
+    assert.equal(
+      page.querySelector<HTMLInputElement>('[aria-label="Input text name"]')?.disabled,
+      true
+    );
+    assert.equal(page.querySelector('[aria-label="Remove input text"]'), null);
+    assert.equal(
+      page.querySelector<HTMLInputElement>('[aria-label="Input issues name"]')?.disabled,
+      false
+    );
+    assert.ok(page.querySelector('[aria-label="Remove input issues"]'));
+    assert.ok(page.querySelector('[aria-label="Add input from"]'));
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('rapid data edits reject visibly while the first request owns the lock, then allow retry', async (t) => {
   const { withDataEditLock } = await editor(t);
   const pending = { current: false };

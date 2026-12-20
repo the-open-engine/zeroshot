@@ -8,9 +8,9 @@ description: 'Target discovery, local harness configuration, permissions and wor
 
 ## Wire compatibility
 
-Clients and targets implement `openengine.cluster/v5` at OECP initialization and
-`zeroshot.hosted-runs/v5` for run operations. The discovery envelope is
-`zeroshot.native-v2-target/v6`. Affected HTTP writes advertise version-specific URLs;
+Clients and targets implement `openengine.cluster/v6` at OECP initialization and
+`zeroshot.hosted-runs/v6` for run operations. The discovery envelope is
+`zeroshot.native-v2-target/v7`. Affected HTTP writes advertise version-specific URLs;
 obsolete write URLs return an upgrade problem before admitting work or publishing files.
 Initialize before any OECP operation, including the first message or concurrent writes.
 
@@ -415,7 +415,7 @@ outer discovery extension alongside the existing `hosted_runs` extension:
 
 `TargetWorkspaceExportDiscovery` is the authoritative Rust type. The extension object is strict;
 unknown outer extension keys remain compatible with older clients. Do not add export fields to
-`zeroshot.hosted-runs/v5` or `openengine.hosted-workspace-recovery/v1`. Export requires the exact
+`zeroshot.hosted-runs/v6` or `openengine.hosted-workspace-recovery/v1`. Export requires the exact
 kind above; an absent or unfamiliar kind disables it without a fallback operation.
 
 The route uses the same-origin `hosted_runs.base_url`, including any installation path prefix,

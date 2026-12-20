@@ -11,6 +11,17 @@ fn generated_named_detail_and_answer_event_share_the_same_v5_receipt() {
         serde_json::from_slice(&example.bytes).expect("generated JSON")
     };
     let detail = read("/answered-request.json");
+    let selected = &detail["request"]["values"];
+    assert_eq!(selected["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        read("/suspended-request.json")["request"]["values"],
+        *selected
+    );
+    assert_eq!(
+        read("/inbox-show-with-files.json")["request"]["values"],
+        *selected
+    );
+    assert_eq!(read("/request-vector.json")["values"], *selected);
     let event = read("/answer-vector.json");
     for field in ["runId", "answer", "answeredBy", "answeredAt"] {
         assert_eq!(detail[field], event[field], "receipt field {field}");

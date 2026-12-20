@@ -15,6 +15,9 @@ pub struct RunRequest {
     pub artifacts: crate::PublishedFiles,
     pub id: VectorId,
     pub text: String,
+    /// Exact prepared input fields other than text. Filepath values grant no file access.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<FieldName, serde_json::Value>,
     pub signals: BTreeMap<FieldName, NonEmptyEnumSet>,
     pub output: PayloadType,
     pub expires_at: UnixTimestampMillis,

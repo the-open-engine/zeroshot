@@ -234,7 +234,7 @@ impl NativeV2TargetServer {
             Ok(head) => head,
             Err(error) => return write_request_error(&mut stream, error).await,
         };
-        if head.path == "/native-v2/run" {
+        if matches!(head.path.as_str(), "/native-v2/run" | "/native-v2/v5/run") {
             let mut headers = vec![0; head.encoded_len];
             tokio::io::AsyncReadExt::read_exact(&mut stream, &mut headers).await?;
             return write_http_response(
@@ -242,7 +242,7 @@ impl NativeV2TargetServer {
                 HttpResponse::problem(
                     426,
                     "protocol.upgrade_required",
-                    "Upgrade the Zeroshot client: hosted runs v5 is required",
+                    "Upgrade the Zeroshot client: hosted runs v6 is required",
                 ),
             )
             .await;

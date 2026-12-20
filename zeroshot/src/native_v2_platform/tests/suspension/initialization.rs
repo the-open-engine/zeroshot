@@ -550,6 +550,7 @@ async fn restored_file_answer_keeps_private_authority_after_ledger_reopen() {
     let request_event = crate::v2_run_ledger::vector_event_with_id(
         &run,
         openengine_cluster_protocol::RunVectorContent::Request {
+            values: request.values.clone(),
             node: node.clone(),
             text: request.text.clone(),
             signals: request.signals.clone(),

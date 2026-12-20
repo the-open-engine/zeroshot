@@ -124,6 +124,25 @@ async fn request_nodes_declare_their_own_signals_and_output() {
         Err(NativeV2AdmissionError::InconsistentWorkerReuse { .. })
     ));
 }
+
+#[tokio::test]
+async fn request_inputs_accept_typed_selections_and_reject_invalid_bindings() {
+    for required in [false, true] {
+        let mut node = ask();
+        node["input"]["fields"]["selected"] =
+            json!({"required":required,"type":{"kind":"array","items":{"kind":"null"}}});
+        node["inputBindings"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"target":["selected"],"value":{"source":"state","path":["items"]}}));
+        check(node.clone(), true).await.unwrap();
+        let mut invalid = node.clone();
+        invalid["input"]["fields"]["selected"]["type"] = json!({"kind":"integer"});
+        assert!(check(invalid, true).await.is_err());
+        node["inputBindings"][1]["value"]["path"] = json!(["missing"]);
+        assert!(check(node, true).await.is_err());
+    }
+}
 #[tokio::test]
 async fn request_contract_at_profile_and_run_admission() {
     let mut valid = ask();
@@ -144,10 +163,6 @@ async fn request_contract_at_profile_and_run_admission() {
         (
             "input",
             json!({"kind":"record","fields":{"text":{"required":true,"type":{"kind":"integer"}}}}),
-        ),
-        (
-            "input",
-            json!({"kind":"record","fields":{"text":{"required":true,"type":{"kind":"string"}},"extra":{"required":false,"type":{"kind":"string"}}}}),
         ),
         ("output", json!({"kind":"null"})),
         (

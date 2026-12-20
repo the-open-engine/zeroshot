@@ -812,8 +812,10 @@ item bodies. Neither limit changes the separate 65,536 logical-visit and loop-en
 
 ## Human request binding
 
-`{"kind":"request"}` also binds the host-run verifier `builtin.request.ask@1`. It has exactly one
-required string input `text`, a record output whose fields may include nested records, arrays and filepaths,
+`{"kind":"request"}` also binds the host-run verifier `builtin.request.ask@1`. Its record input
+requires string `text` and may declare additional typed fields using ordinary `inputBindings`.
+These additional fields are frozen in the request's `values` map before publication and shown
+literally alongside the question. Its record output may include nested records, arrays and filepaths,
 authored signals, the fixed `{message: string}` diagnostic, one attempt and no instructions.
 It has no model, lane, credentials or provider session. `--uniform-runtime-config` recognizes it.
 Request nodes require workspace checkpoints and can appear in parallel branches and map items.

@@ -1,7 +1,7 @@
 # Released wire-contract control
 
 This Cargo workspace tests current client, protocol and server crates against Zeroshot v17.1.1 and
-a revision of `main` before workspace support. The [manifest](Cargo.toml)
+revisions of `main` before workspace support and before selected request values. The [manifest](Cargo.toml)
 records the full commits. Its separate lockfile keeps released dependencies out of the product
 workspace. Run the controls from the repository root without provider credentials.
 

@@ -85,7 +85,7 @@ async function connect(origin) {
       pending.set(id, { resolve, reject, timer });
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     });
-  await rpc('initialize', { protocolVersion: 'openengine.cluster/v5' });
+  await rpc('initialize', { protocolVersion: 'openengine.cluster/v6' });
   return { rpc, logs, close: () => socket.close() };
 }
 
@@ -113,7 +113,7 @@ function submission(revision, environment, root) {
 
 async function submit(origin, request) {
   const started = Date.now();
-  const response = await fetch(new URL('/native-v2/v5/run', origin), {
+  const response = await fetch(new URL('/native-v2/v6/run', origin), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(request),

@@ -22,8 +22,8 @@ with [runtime reduction](../zeroshot/AGENTS.md#graphs-and-execution). For watch 
 check cursor order, bounded reads and explicit loss against the [watch contract](../docs/reference/cluster/watch.md).
 Follow the [workspace Rust conventions](../zeroshot/AGENTS.md#rust-changes) for API and test changes.
 
-Hosted Runs v5 uses OECP and hosted-runs v5 with discovery envelope v6: the former v5
-discovery admitted v4 HTTP writes before negotiation. Keep version-specific write routes and reject
+Hosted Runs v6 uses OECP and hosted-runs v6 with discovery envelope v7 so older clients cannot
+silently omit selected request values. Keep version-specific write routes and reject
 obsolete URLs before side effects. Preserve storage readers independently of strict public DTOs.
 Keep established connection admission usable during compatible reinitialization; failed or
 incompatible negotiation revokes it. Cover independent typed clients sharing a transport.
