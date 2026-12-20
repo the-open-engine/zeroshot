@@ -63,11 +63,6 @@ export interface Layer<Item, Captured = undefined> {
   claim?(ground: GroundSpace, items: Item[], ctx: DeriveContext): void;
   /** Defaults are owned by the feature, so omitted hooks in older skins still draw. */
   draw(g: LayerGeometry, item: Item, t: number): void;
-  /** Compatibility belongs to the feature that owns the old names, not to frame dispatch. */
-  legacySkin?: {
-    defaults: Readonly<Record<string, (...args: never[]) => void>>;
-    resolve(hooks: Readonly<Record<string, unknown>>): (g: LayerGeometry, item: Item, t: number) => void;
-  };
   depth?(item: Item): number;
   visible?(item: Item, state: AppState): boolean;
   townId?(item: Item): string | undefined;

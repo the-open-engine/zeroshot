@@ -4,6 +4,8 @@ import { townIdOf } from './repository-bindings.js';
 import { harnessMeta } from './format';
 import { drawAgentOverlays, drawLiveDrone, type ResolvedAgentPose } from './render-agent-choreography';
 import { referenceCompound } from './reference-fixtures';
+import { pipelineLayer } from './layers/pipeline/layer';
+import { layerDraw } from './layers/runtime';
 import type { SkinGeometry } from './skin-geometry';
 import type { ResolvedSkin } from './skin-types';
 
@@ -43,11 +45,18 @@ const LANDMARK_DRAWERS: Record<ReferenceLandmark, (g: SkinGeometry, skin: Resolv
   courier: (g, skin) => skin.hooks.drawPipelineCourier(g, {
     id: 'reference', x: 0, y: 0, dx: 1, dy: 0, kind: 'pr', color: '#38bdf8', carry: 'wagon',
   }, 0),
-  backlog: (g, skin) => skin.hooks.drawBacklogDepot(g, { x: 0, y: 0, total: 4, readyCount: 1, items: [{ number: 23 }], tier: 1 }, townIdOf({ factory: 'reference' }), 0),
-  pr: (g, skin) => skin.hooks.drawPrYard(g, {
-    x: 0, y: 0, total: 1, overflow: 0, hasFailing: false, hasReady: true, hasChecking: false,
-    bays: [{ number: 23, url: '', branch: 'example', ci: 'passing', slot: 0, bayState: 'ready', ribbonColor: null, stale: false }],
-  }, townIdOf({ factory: 'reference' }), 0),
+  backlog: (g, skin) => layerDraw(pipelineLayer, skin.hooks.layers)(g, {
+    townId: townIdOf({ factory: 'reference' }), kind: 'backlogDepot', primary: true,
+    pipeline: { mainCi: 'passing', prYard: null, mergeGate: null, releaseBeacon: null, scrapyard: null,
+      backlogDepot: { x: 0, y: 0, total: 4, readyCount: 1, items: [{ number: 23 }], tier: 1 } },
+  }, 0),
+  pr: (g, skin) => layerDraw(pipelineLayer, skin.hooks.layers)(g, {
+    townId: townIdOf({ factory: 'reference' }), kind: 'prYard', primary: true,
+    pipeline: { mainCi: 'passing', backlogDepot: null, mergeGate: null, releaseBeacon: null, scrapyard: null, prYard: {
+      x: 0, y: 0, total: 1, overflow: 0, hasFailing: false, hasReady: true, hasChecking: false,
+      bays: [{ number: 23, url: '', branch: 'example', ci: 'passing', slot: 0, bayState: 'ready', ribbonColor: null, stale: false }],
+    } },
+  }, 0),
 };
 
 export function drawReferenceLandmark(g: SkinGeometry, skin: ResolvedSkin, landmark: ReferenceLandmark) {

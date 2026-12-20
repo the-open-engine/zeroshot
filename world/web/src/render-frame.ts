@@ -2,7 +2,7 @@
 import { type TownId } from './repository-bindings.js';
 import { drawBuildEffect, drawDeliveryEffect } from './render-feedback';
 import { collectLightSources, frameLighting, paintLighting, setLightingTheme, type LightSource } from './lighting/pass';
-import { legacyLayerHooks } from './layers/skin-hooks';
+import { layers } from './layers/registry';
 import { drawLayers, registerLayerHits } from './layers/runtime';
 import type { Camp } from './layout/types.js';
 import type { ResolvedSkin, ScreenCamera, SkinHooks, SkinTokens } from './skin-types.js';
@@ -41,7 +41,7 @@ import type { VillageStore } from './village-store.js';
 import { registerWorldHits } from './world-hits.js';
 
 export const AOE_BASE_HOOKS = Object.freeze<SkinHooks<BaseGeometry>>({
-  ...legacyLayerHooks(),
+  layers: Object.freeze(Object.fromEntries(layers().map(layer => [layer.id, layer.draw]))),
   drawBuildEffect: (g, effect) => drawBuildEffect(g._env, effect),
   drawDeliveryEffect: (g, event) => drawDeliveryEffect(g._env, event),
   drawTerrain: (g, cache) => drawAoeTerrainPass(cache, g.cam),

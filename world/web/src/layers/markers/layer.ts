@@ -16,7 +16,6 @@ export const markerLayer: Layer<PlacedMarker> = {
     world.markerNextAt = world.liveMode ? nextMarkerTime(state.markers || [], at) : Infinity;
   },
   draw: drawMarker,
-  legacySkin: { defaults: { drawMarker }, resolve: hooks => hooks.drawMarker as typeof drawMarker },
   hits(env, item) {
     const [x, y] = toScreen(env.cam, item.x, item.y, 0);
     const scale = Math.max(0.55, Math.min(1.3, env.cam.scale));

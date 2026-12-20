@@ -1,4 +1,4 @@
-/** The single per-socket dispatcher for World, native skins and legacy overrides. */
+/** The single per-socket dispatcher for built-in pipeline painters. */
 import type { TownId } from '../../repository-bindings';
 import type { LayerGeometry } from '../types';
 import type { PipelineItem } from './layer';
