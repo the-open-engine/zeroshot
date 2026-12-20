@@ -91,11 +91,14 @@ function plaqueFrame(opts: { node: FloorStation; item: ProfileFactory; scale: nu
 const estimate = (_css: string, size: number): Measure => text => text.length * size * .56;
 
 /** Resting plaque boxes on screen, so a hover card can sit clear of a neighbour's name. */
-export function plaqueRects(cam: { scale: number; x: number; y: number }, item: ProfileFactory) {
-  if (cam.scale * item.size < 1.1) return [];
+export function plaqueRects(cam: { scale: number; x: number; y: number }, item: ProfileFactory, pose?: { x: number; y: number; scale: number }) {
+  const s = pose?.scale ?? 1;
+  const effScale = cam.scale * s;
+  if (effScale * item.size < 1.1) return [];
+  const bx = pose?.x ?? item.x, by = pose?.y ?? item.y;
   return item.stations.map(node => {
-    const f = plaqueFrame({ node, item, scale: cam.scale, strong: node.runs.length > 0, badge: false, full: false }, '', estimate);
-    const [x, y] = toScreen(cam, item.x + node.x, item.y + node.y, GANTRY_Z);
+    const f = plaqueFrame({ node, item, scale: effScale, strong: node.runs.length > 0, badge: false, full: false }, '', estimate);
+    const [x, y] = toScreen(cam, bx + node.x * s, by + node.y * s, GANTRY_Z * s);
     return { left: x - f.w / 2, right: x + f.w / 2, top: y + f.top, bottom: y + f.top + f.h };
   });
 }

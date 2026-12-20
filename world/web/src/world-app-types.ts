@@ -50,6 +50,8 @@ interface InspectorState {
   hovered: Selection | null;
   expanded: Set<string>;
   activePop: string | null;
+  /** Optional explicitly selected hosted factory key per town for the central Live Stage. */
+  pinnedProfileByTown?: Map<TownId, string>;
 }
 
 type LabelMode = 'off' | 'minimal' | 'all';

@@ -3,6 +3,7 @@ import type { Layer } from '../types';
 import type { World } from '../../world-types';
 import { STREET_SETBACK } from '../../ground-space';
 import { profileFactories, type ProfileFactory } from './model';
+import { profileBayPose } from './central';
 import { profileHits, profileInteraction } from './interaction';
 import { drawFactory } from './render';
 import { packageHits } from './hits';
@@ -17,12 +18,13 @@ export function profilesFor(world: World, townId: string) {
 const layer: Layer<ProfileFactory> = {
   id: 'profiles', phase: 'metaTowers', lifetime: 'lasting',
   key: item => item.key, position: item => item, townId: item => item.townId,
-  depth: item => item.x + item.y,
+  depth: item => item.x + item.y + (item.central ? 0.35 : 0),
+  visible: (item, state) => profileBayPose(item, state).visible,
   derive: ({ towns, state, at }) => factoryOutput(state, towns.flatMap(town => profileFactories(town, state)), at),
   claim(ground, items, { world }) {
     const towns = new Map<string, ProfileFactory[]>();
     for (const item of items) {
-      Object.assign(item, ground.place(item, PLOT_RADIUS, .35, STREET_SETBACK));
+      if (!item.central) Object.assign(item, ground.place(item, PLOT_RADIUS, .35, STREET_SETBACK));
       if (!towns.has(item.townId)) towns.set(item.townId, []);
       towns.get(item.townId)!.push(item);
     }
@@ -30,6 +32,8 @@ const layer: Layer<ProfileFactory> = {
   },
   draw: drawFactory,
   hits(env, item) {
+    const pose = profileBayPose(item, env.state);
+    if (!pose.visible || pose.alpha < 0.5) return;
     profileHits(env, item);
     outputHit(env, item);
     packageHits(env, item);

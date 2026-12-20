@@ -6,6 +6,7 @@ import { MOOD_RANK, moodBreakdown, plainNodeLabel, runStory, storyLine, type Run
 import { workTitle } from '../../../run-details';
 import type { AppState, Selection } from '../../../world-types';
 import { idleLabel, type FloorStation, type ProfileFactory } from '../model';
+import { profileBayPose } from '../central';
 import { plaqueRects } from '../plaque';
 import { unitEvidence, type RunUnit } from '../units';
 
@@ -57,10 +58,10 @@ export function profileTooltip(state: AppState, hit: Selection, refNow: number) 
     const item = profileOf(state, hit);
     const node = item?.stations.find(s => s.name === hit.step);
     if (!item || !node) return null;
-    return { title: stationTitle(node), sub: runsBreakdown(item, node) || idleLabel(item), avoid: plaqueRects(state.cam, item) };
+    return { title: stationTitle(node), sub: runsBreakdown(item, node) || idleLabel(item), avoid: plaqueRects(state.cam, item, profileBayPose(item, state)) };
   }
   const found = hit.exp && unitOf(state, hit.exp.run);
   if (!found) return null;
   // Clear of the plaques, whose verdicts light up while the run is traced.
-  return { title: short(workTitle(found.unit.run), 44), sub: storyLine(unitStory(found.item, found.unit, refNow)), avoid: plaqueRects(state.cam, found.item) };
+  return { title: short(workTitle(found.unit.run), 44), sub: storyLine(unitStory(found.item, found.unit, refNow)), avoid: plaqueRects(state.cam, found.item, profileBayPose(found.item, state)) };
 }

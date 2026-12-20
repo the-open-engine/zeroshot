@@ -1,11 +1,12 @@
 import { factoryLabel } from '../../factory-types.js';
 import { outputLabel } from './output';
-/** The compound is always open. Its sign names the profile at town zoom and inspects work up close. */
+/** The compound is always open for outdoor plots, and opens smoothly on zoom inside the central building for hosted factories. */
 import { LABEL_CONFIG } from '../../constants';
 import { esc } from '../../format';
 import { toScreen } from '../../iso-primitives';
 import type { AppState, RenderEnv, Selection } from '../../world-types';
 import type { Layer, LayerLabelContext } from '../types';
+import { profileBayPose } from './central';
 import type { ProfileFactory } from './model';
 import { runsBreakdown } from './runs/story';
 import { awaitingNotice, stallNotice } from '../../host/status';
@@ -41,13 +42,15 @@ function selection(item: ProfileFactory): Selection {
 }
 
 export function profileHits(env: RenderEnv, item: ProfileFactory) {
-  const { x, y } = item;
-  const topZ = WALL_Z;
+  const pose = profileBayPose(item, env.state);
+  if (!pose.visible) return;
+  const { x, y, scale: s } = pose;
+  const topZ = WALL_Z * s;
   const [sx, sy] = toScreen(env.cam, x, y, topZ / 2);
   // A low-priority prism yields to stations and run units. Up close, keep the yard clear of hover cards.
   env.hits.addPoint({
-    ...selection(item), label: closeView(env.cam) ? '' : item.name, x: sx, y: sy, r: SCREEN_HALF_H * env.cam.scale,
-    worldRect: { x0: x - HALF_X, x1: x + HALF_X, y0: y - HALF_Y, y1: y + HALF_Y, z: 0, topZ },
+    ...selection(item), label: closeView(env.cam) ? '' : item.name, x: sx, y: sy, r: SCREEN_HALF_H * env.cam.scale * s,
+    worldRect: { x0: x - HALF_X * s, x1: x + HALF_X * s, y0: y - HALF_Y * s, y1: y + HALF_Y * s, z: 0, topZ },
   });
 }
 
@@ -60,7 +63,7 @@ function prominent(item: ProfileFactory) {
   return item.active || !!item.attention;
 }
 
-function profileLabel(ctx: LayerLabelContext, item: ProfileFactory, x: number, y: number) {
+function profileLabel(ctx: LayerLabelContext, item: ProfileFactory, x: number, y: number, wx: number, wy: number) {
   const count = runCount(item);
   const title = item.name;
   const open = (prominent(item) || !!item.factoryId) && closeView(ctx.cam);
@@ -69,7 +72,7 @@ function profileLabel(ctx: LayerLabelContext, item: ProfileFactory, x: number, y
   const detail = open ? item.caption : esc(ref);
   ctx.add({
     id: `profile-${encodeURIComponent(item.key)}`, cls: 'wl wl-operation wl-profile' + (open ? ' working' : item.active ? '' : ' idle'),
-    x, y, wx: item.x, wy: item.y, selection: hit,
+    x, y, wx, wy, selection: hit,
     prio: prominent(item) ? LABEL_CONFIG.prio.active : LABEL_CONFIG.prio.detail,
     html: `<span>${esc(title)}</span>` + (count ? `<span class="sub">${breakable(count)}</span>` : '') + detail,
     rec: { kind: 'badge', title, sub: count },
@@ -81,15 +84,22 @@ function focusFactory(state: AppState, hit: Selection) {
   const town = state.world?.compounds.find(c => c.townId === hit.townId);
   const item = town?.profiles?.find(p => p.key === hit.itemId);
   if (!item) return;
-  return { townId: item.townId, ...floorArea(state.cam, item) };
+  if (item.central) {
+    if (!state.pinnedProfileByTown) state.pinnedProfileByTown = new Map();
+    state.pinnedProfileByTown.set(item.townId, item.key);
+  }
+  const pose = profileBayPose(item, state);
+  const area = floorArea(state.cam, { x: pose.x, y: pose.y });
+  const minScale = item.central ? Math.max(area.minScale, 1.55 / Math.max(0.56, pose.scale)) : area.minScale;
+  return { townId: item.townId, ...area, radius: area.radius * pose.scale, minScale };
 }
 
 /** The sign's center sits just above the north wall's apex, so at town zoom it reads as the
  * compound's own sign rather than a caption for the roads above it. */
-function badgePosition(ctx: LayerLabelContext, item: ProfileFactory, y: number) {
-  const { scale } = ctx.cam;
+function badgePosition(ctx: LayerLabelContext, item: ProfileFactory, y: number, bayScale: number) {
+  const scale = ctx.cam.scale * bayScale;
   // At phone overview the settlement captions already occupy the space above the compound.
-  if (scale < LABEL_CONFIG.zoom.spotlight) return y + SCREEN_HALF_H * scale + 18;
+  if (ctx.cam.scale < LABEL_CONFIG.zoom.spotlight) return y + SCREEN_HALF_H * scale + 18;
   // Clear the top of the north wall. The chimney stands at its east end, away from the sign.
   // A lone run's sign adds its title and progress lines, so it stands taller.
   const tall = closeView(ctx.cam) && item.active && !!item.caption;
@@ -105,11 +115,13 @@ export const profileInteraction: Pick<Layer<ProfileFactory>, 'selections' | 'lab
     const close = closeView(cam);
     const exclusions = [];
     for (const item of items) {
-      if (cam.scale < .72 && state.labelMode !== 'all' && !prominent(item)) continue;
-      const [x, y] = toScreen(cam, item.x, item.y);
-      const r = SCREEN_HALF_W * cam.scale;
+      const pose = profileBayPose(item, state);
+      if (!pose.visible || pose.alpha < 0.55) continue;
+      if (!item.central && cam.scale < .72 && state.labelMode !== 'all' && !prominent(item)) continue;
+      const [x, y] = toScreen(cam, pose.x, pose.y);
+      const r = SCREEN_HALF_W * cam.scale * pose.scale;
       if (!onScreen(cam, x, y, r)) continue;
-      profileLabel(ctx, item, x, badgePosition(ctx, item, y));
+      profileLabel(ctx, item, x, badgePosition(ctx, item, y, pose.scale), pose.x, pose.y);
       outputLabel(ctx, item);
       if (close) exclusions.push({ x, y, w: r * 1.8, h: r });
     }

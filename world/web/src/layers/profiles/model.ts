@@ -23,6 +23,8 @@ export interface FloorStation extends Position, RunDetailsNodesItem {
 export interface ProfileFactory extends Position {
   townId: string;
   key: string;
+  /** True when this hosted factory lives inside the village's central building rather than an outdoor plot. */
+  central?: boolean;
   /** The declared graph this foundry draws. `profileMatcher` over a town's foundries decides ownership. */
   profile: GraphProfile;
   factoryId?: string;
@@ -149,14 +151,16 @@ function build(town: LayerTown, profile: GraphProfile, index: number, matches: E
   const belts = markBelts(routeBelts(stations, profile.edges, step), units.flatMap(u => u.edges));
   markSingleRun(stations, units);
   const notices = runs.map(r => attention(r.runDetails)).filter(Boolean);
+  const central = Boolean(profile.factoryId);
   const identity = profile.factoryId ? ['factory', profile.factoryId, profile.graphId] : profile.name;
   const angle = .35 + index * 2.39996;
   const radius = Math.max(town.folders!.coreR + 3, town.folders!.liveOuterR + 1);
   return {
-    profile, graphId: profile.graphId, output: [], factoryId: profile.factoryId, key: JSON.stringify([town.townId, identity]),
+    profile, graphId: profile.graphId, output: [], factoryId: profile.factoryId, central, key: JSON.stringify([town.townId, identity]),
     attention: notices.find(awaitingNotice) ?? notices[0],
     townId: town.townId, name: profile.name,
-    x: town.cx + radius * Math.cos(angle), y: town.cy + radius * Math.sin(angle),
+    x: central ? town.cx : town.cx + radius * Math.cos(angle),
+    y: central ? town.cy : town.cy + radius * Math.sin(angle),
     stations, size, runs, units, courtyard, columns, step, live, belts, active: stations.some(s => s.runs.length > 0),
     caption: workCaption(runs, units, live), notice: live ? notice : null,
   };
