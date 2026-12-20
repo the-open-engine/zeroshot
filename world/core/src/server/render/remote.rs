@@ -68,11 +68,26 @@ fn sanitize_repo_name(raw: &str) -> String {
 }
 
 fn strip_github_tree_branch(url: &str) -> (String, Option<String>) {
-    if let Some((base, rest)) = url.split_once("/tree/") {
-        let branch = rest.trim_matches('/');
-        if !branch.is_empty() {
-            return (base.to_owned(), Some(branch.to_owned()));
-        }
+    let Some(mut parsed) = url::Url::parse(url)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str() == Some("github.com"))
+    else {
+        return (url.to_owned(), None);
+    };
+    // Only GitHub's browser route marks a branch. Other remotes can contain
+    // literal `tree` namespaces, and GitHub owners and repositories can too.
+    let parts: Vec<_> = parsed.path().splitn(5, '/').collect();
+    if let ["", owner, repo, "tree", branch] = parts.as_slice()
+        && is_valid_slug(owner)
+        && is_valid_slug(repo)
+        && !branch.trim_matches('/').is_empty()
+    {
+        let branch = branch.trim_matches('/').to_owned();
+        let path = format!("/{owner}/{repo}");
+        parsed.set_path(&path);
+        parsed.set_query(None);
+        parsed.set_fragment(None);
+        return (parsed.into(), Some(branch));
     }
     (url.to_owned(), None)
 }

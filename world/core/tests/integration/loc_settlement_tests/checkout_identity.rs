@@ -25,19 +25,10 @@ fn bare_common_directory_is_authoritative_even_when_named_dot_git() {
         );
         let first = base.join("main");
         let second = base.join("feature");
+        fixture::git(&common, &["worktree", "add", "../main", "main"]);
         fixture::git(
             &common,
-            &["worktree", "add", first.to_str().unwrap(), "main"],
-        );
-        fixture::git(
-            &common,
-            &[
-                "worktree",
-                "add",
-                "-b",
-                "feature/topic",
-                second.to_str().unwrap(),
-            ],
+            &["worktree", "add", "-b", "feature/topic", "../feature"],
         );
         // Git can store both checkout pointers and registration back-pointers relatively.
         fixture::write(
@@ -98,10 +89,7 @@ fn separate_git_directory_preserves_primary_and_linked_checkout_identity() {
     );
     fixture::stage(&primary, "src/a.rs", "fn main() {}\n");
     fixture::git(&primary, &["commit", "-qm", "base"]);
-    fixture::git(
-        &primary,
-        &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
-    );
+    fixture::git(&primary, &["worktree", "add", "-b", "topic", "../linked"]);
     for root in [&primary, &linked, &common] {
         let info = git_tools::git_info(root).unwrap();
         assert_eq!(info.canonical_root, common.to_str().unwrap());
@@ -116,20 +104,48 @@ fn separate_git_directory_preserves_primary_and_linked_checkout_identity() {
 fn repository_web_urls_support_forges_and_strip_transport_secrets() {
     let temp = tempfile::tempdir().unwrap();
     fixture::git(temp.path(), &["init", "-qb", "main"]);
-    fixture::git(temp.path(), &["remote", "add", "origin", "https://github.com/Org/Repo.git"]);
+    fixture::git(
+        temp.path(),
+        &["remote", "add", "origin", "https://github.com/Org/Repo.git"],
+    );
     for (remote, expected) in [
-        ("https://github.com/Org/Repo.git", Some("https://github.com/Org/Repo")),
-        ("git@gitlab.com:Group/Subgroup/Repo.git", Some("https://gitlab.com/Group/Subgroup/Repo")),
-        ("ssh://git@bitbucket.org:22/Team/Repo.git", Some("https://bitbucket.org/Team/Repo")),
-        ("git@codeberg.org:Org/Repo.git", Some("https://codeberg.org/Org/Repo")),
-        ("https://user:secret@forge.example:8443/Group/Repo.git/?token=secret#fragment", Some("https://forge.example:8443/Group/Repo")),
-        ("git://forge.example/Group/Repo.git", Some("https://forge.example/Group/Repo")),
-        ("http://forge.example/git/project.git", Some("http://forge.example/git/project")),
+        (
+            "https://github.com/Org/Repo.git",
+            Some("https://github.com/Org/Repo"),
+        ),
+        (
+            "git@gitlab.com:Group/Subgroup/Repo.git",
+            Some("https://gitlab.com/Group/Subgroup/Repo"),
+        ),
+        (
+            "ssh://git@bitbucket.org:22/Team/Repo.git",
+            Some("https://bitbucket.org/Team/Repo"),
+        ),
+        (
+            "git@codeberg.org:Org/Repo.git",
+            Some("https://codeberg.org/Org/Repo"),
+        ),
+        (
+            "https://user:secret@forge.example:8443/Group/Repo.git/?token=secret#fragment",
+            Some("https://forge.example:8443/Group/Repo"),
+        ),
+        (
+            "git://forge.example/Group/Repo.git",
+            Some("https://forge.example/Group/Repo"),
+        ),
+        (
+            "http://forge.example/git/project.git",
+            Some("http://forge.example/git/project"),
+        ),
         ("/local/repo.git", None),
         ("file:///local/repo.git", None),
         ("https://forge.example/", None),
     ] {
         fixture::git(temp.path(), &["remote", "set-url", "origin", remote]);
-        assert_eq!(git_tools::web_url(temp.path().to_str().unwrap()).as_deref(), expected, "{remote}");
+        assert_eq!(
+            git_tools::web_url(temp.path().to_str().unwrap()).as_deref(),
+            expected,
+            "{remote}"
+        );
     }
 }
