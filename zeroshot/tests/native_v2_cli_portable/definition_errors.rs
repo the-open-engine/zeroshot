@@ -31,6 +31,117 @@ fn paths(value: &Value) -> BTreeSet<(String, String, Option<String>)> {
         .collect()
 }
 
+#[test]
+fn validation_checks_static_target_script_placement_without_execution() {
+    let fixture = Fixture::new();
+    let original_graph = read(&fixture, "graph.json");
+    let original_runtime = read(&fixture, "runtime.json");
+    let script_marker = fixture.root.path("script-executed");
+    let mut mismatches = Vec::new();
+    for kind in ["step", "verifier"] {
+        let mut graph = original_graph.clone();
+        graph["root"]["children"][0]["kind"] = json!(kind);
+        if kind == "verifier" {
+            graph["root"]["children"][0]["signals"] = json!({});
+            graph["root"]["children"][0]["diagnostic"] = json!({"kind":"null"});
+        }
+        for script in [false, true] {
+            let mut graph = graph.clone();
+            let mut runtime = original_runtime.clone();
+            if script {
+                graph["root"]["children"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("instructions");
+                runtime["nodes"]["worker"] = json!({"kind":"script", "command":[
+                    "node", "-e", format!(
+                        "require('node:fs').writeFileSync({}, 'executed')",
+                        json!(script_marker)
+                    )
+                ]});
+            }
+            fixture.write("graph.json", &graph);
+            fixture.write("runtime.json", &runtime);
+            success(
+                &fixture
+                    .command(&["profile", "set", "placement", "--graph"])
+                    .arg(fixture.root.path("graph.json"))
+                    .arg("--runtime-config")
+                    .arg(fixture.root.path("runtime.json"))
+                    .output()
+                    .unwrap(),
+            );
+            for saved in [false, true] {
+                for target in [None, Some("platform"), Some("unregistered")] {
+                    let mut command = if saved {
+                        let mut command = fixture.command(&[
+                            "run",
+                            "--title",
+                            "Validate placement",
+                            "--profile",
+                            "local:placement",
+                            "--validate-only",
+                            "--input",
+                        ]);
+                        command.arg(fixture.root.path("input.json"));
+                        command
+                    } else {
+                        fixture.run_command_with("finish", false, &["--validate-only"])
+                    };
+                    if let Some(target) = target {
+                        command.args(["--target", target]);
+                    }
+                    // Local environment hooks are supported only on Linux and macOS.
+                    if cfg!(any(target_os = "linux", target_os = "macos")) || target.is_some() {
+                        fixture.write(
+                            "environment.json",
+                            &json!({
+                                "setup":"echo executed > setup-executed",
+                                "startup":"echo executed > startup-executed",
+                                "teardown":"echo executed > teardown-executed"
+                            }),
+                        );
+                        command
+                            .arg("--environment")
+                            .arg(fixture.root.path("environment.json"));
+                    }
+                    let output = command.env_remove("OPENAI_API_KEY").output().unwrap();
+                    let context =
+                        format!("{kind}, script={script}, saved={saved}, target={target:?}");
+                    if script && target.is_some() {
+                        let mismatch = output.status.code() != Some(1)
+                            || !output.stdout.is_empty()
+                            || !String::from_utf8_lossy(&output.stderr)
+                                .contains("script bindings currently require local execution");
+                        mismatches.extend(mismatch.then(|| format!("{context}: {output:?}")));
+                    } else {
+                        success(&output);
+                        assert_eq!(
+                            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                            json!({"valid":true}),
+                            "{context}"
+                        );
+                    }
+                    assert!(run_directories(&fixture).is_empty(), "{context}");
+                    assert!(!script_marker.exists(), "{context}");
+                    for marker in [
+                        "setup-executed",
+                        "startup-executed",
+                        "teardown-executed",
+                        "mutation.txt",
+                    ] {
+                        assert!(
+                            !fixture.workspace.join(marker).exists(),
+                            "{context}: {marker}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
 fn graph_errors(fixture: &Fixture, graph: &Value, expected: &[(Value, Option<&str>)]) {
     fixture.write("graph.json", graph);
     let value = diagnostic(
