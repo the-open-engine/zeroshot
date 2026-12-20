@@ -274,6 +274,119 @@ fn account_parsing_preserves_forge_and_local_path_precedence() {
     }
 }
 
+#[test]
+fn repository_parsing_preserves_literal_tree_segments() {
+    let cwd = tempfile::tempdir().unwrap();
+    for host in [
+        "github.com",
+        "gitlab.com",
+        "bitbucket.org",
+        "codeberg.org",
+        "forge.example:8443",
+        "github.com.example",
+    ] {
+        for path in ["tree/Repo.git", "Org/tree", "Group/tree/Repo.git"] {
+            for raw in [
+                format!("https://{host}/{path}"),
+                format!("ssh://git@{host}/{path}"),
+                format!("git://{host}/{path}"),
+            ] {
+                let spec = parse_remote_spec(&raw, cwd.path()).unwrap();
+                assert_eq!(spec.url, raw, "{raw}");
+                assert_eq!(spec.branch, None, "{raw}");
+                assert_eq!(
+                    spec.repo_name,
+                    if path == "Org/tree" { "tree" } else { "Repo" }
+                );
+            }
+        }
+    }
+    for raw in [
+        "https://gitlab.com/Group/Repo/tree/Child.git",
+        "https://bitbucket.org/Org/Repo/tree/Child.git",
+        "https://codeberg.org/Org/Repo/tree/Child.git",
+        "https://forge.example:8443/Org/Repo/tree/Child.git",
+        "git@gitlab.com:Group/tree/Repo.git",
+        "git@bitbucket.org:Org/tree/Repo.git",
+        "git@codeberg.org:Org/tree/Repo.git",
+        "git@forge.example:Org/tree/Repo.git",
+        "git@github.com:Org/Repo/tree/Child.git",
+        "ssh://git@github.com/Org/Repo/tree/Child.git",
+        "git://github.com/Org/Repo/tree/Child.git",
+        "https://github.com/Org/Repo/other/tree/main",
+        "https://github.com/Org/Repo/tree/",
+        "https://github.com/Org/Repo.git?path=/tree/main",
+    ] {
+        let spec = parse_remote_spec(raw, cwd.path()).unwrap();
+        assert_eq!(spec.url, raw, "{raw}");
+        assert_eq!(spec.branch, None, "{raw}");
+    }
+}
+
+#[test]
+fn github_branch_links_use_the_host_and_repository_path() {
+    let cwd = tempfile::tempdir().unwrap();
+    for (raw, url, name, branch) in [
+        (
+            "https://github.com/Org/Repo/tree/main",
+            "https://github.com/Org/Repo",
+            "Repo",
+            "main",
+        ),
+        (
+            "http://github.com/Org/Repo/tree/feature/topic/",
+            "http://github.com/Org/Repo",
+            "Repo",
+            "feature/topic",
+        ),
+        (
+            "https://GITHUB.COM/tree/Repo/tree/feature/tree/topic",
+            "https://github.com/tree/Repo",
+            "Repo",
+            "feature/tree/topic",
+        ),
+        (
+            "https://github.com/Org/tree/tree/main",
+            "https://github.com/Org/tree",
+            "tree",
+            "main",
+        ),
+        (
+            "github.com/Org/Repo/tree/feature/topic",
+            "https://github.com/Org/Repo",
+            "Repo",
+            "feature/topic",
+        ),
+        (
+            "https://github.com/Org/Repo/tree/main?tab=readme#section",
+            "https://github.com/Org/Repo",
+            "Repo",
+            "main",
+        ),
+    ] {
+        let spec = parse_remote_spec(raw, cwd.path()).unwrap();
+        assert_eq!(spec.url, url, "{raw}");
+        assert_eq!(spec.repo_name, name, "{raw}");
+        assert_eq!(spec.branch.as_deref(), Some(branch), "{raw}");
+    }
+    for (raw, expected) in [
+        ("Org/Repo", "https://github.com/Org/Repo.git"),
+        ("tree/Repo.git", "https://github.com/tree/Repo.git"),
+        (
+            "gitlab.com/Group/tree/Repo.git",
+            "https://gitlab.com/Group/tree/Repo.git",
+        ),
+    ] {
+        let spec = parse_remote_spec(raw, cwd.path()).unwrap();
+        assert_eq!(spec.url, expected, "{raw}");
+        assert_eq!(spec.branch, None, "{raw}");
+    }
+    std::fs::create_dir_all(cwd.path().join("tree/Repo")).unwrap();
+    for raw in ["tree/Repo", "./tree/Repo", "/tree/Repo", "~/tree/Repo"] {
+        assert!(parse_remote_spec(raw, cwd.path()).is_none(), "{raw}");
+    }
+}
+
 #[tokio::test]
 async fn all_forges_paginate_rank_filter_and_keep_stable_ties() {
     for forge in [Forge::GitHub, Forge::GitLab, Forge::Codeberg] {
