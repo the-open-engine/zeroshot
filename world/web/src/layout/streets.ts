@@ -137,7 +137,6 @@ type Outpost = { plot: RoadPlot; stop: RoadPlot; factory?: NonNullable<Compound[
 function stationOutposts(c: Compound): Outpost[] {
   const posts: Outpost[] = c.stations.map(({ x, y }) => ({ plot: { x, y, r: 1.65 }, stop: { x, y, r: 0.6 } }));
   for (const factory of c.profiles ?? []) {
-    if (factory.central) continue;
     const { x, y } = factory;
     posts.push({ factory, plot: { x, y, r: PLOT_RADIUS }, stop: { x, y, r: 1.55 } });
   }

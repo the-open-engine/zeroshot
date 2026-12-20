@@ -91,14 +91,11 @@ function plaqueFrame(opts: { node: FloorStation; item: ProfileFactory; scale: nu
 const estimate = (_css: string, size: number): Measure => text => text.length * size * .56;
 
 /** Resting plaque boxes on screen, so a hover card can sit clear of a neighbour's name. */
-export function plaqueRects(cam: { scale: number; x: number; y: number }, item: ProfileFactory, pose?: { x: number; y: number; scale: number }) {
-  const s = pose?.scale ?? 1;
-  const effScale = cam.scale * s;
-  if (effScale * item.size < 1.1) return [];
-  const bx = pose?.x ?? item.x, by = pose?.y ?? item.y;
+export function plaqueRects(cam: { scale: number; x: number; y: number }, item: ProfileFactory) {
+  if (cam.scale * item.size < 1.1) return [];
   return item.stations.map(node => {
-    const f = plaqueFrame({ node, item, scale: effScale, strong: node.runs.length > 0, badge: false, full: false }, '', estimate);
-    const [x, y] = toScreen(cam, bx + node.x * s, by + node.y * s, GANTRY_Z * s);
+    const f = plaqueFrame({ node, item, scale: cam.scale, strong: node.runs.length > 0, badge: false, full: false }, '', estimate);
+    const [x, y] = toScreen(cam, item.x + node.x, item.y + node.y, GANTRY_Z);
     return { left: x - f.w / 2, right: x + f.w / 2, top: y + f.top, bottom: y + f.top + f.h };
   });
 }
@@ -128,6 +125,53 @@ function paintPlaque(ctx: Canvas, frame: Frame, theme: Theme, style: PlaqueStyle
 function plaqueAlpha(lit: boolean, quiet: boolean) {
   if (!lit) return .3;
   return quiet ? .75 : 1;
+}
+
+/** Paint every station plaque with screen-space de-overlap so tight parallel stations never collide. */
+export function drawStationPlaques(ctx: Canvas, opts: { item: ProfileFactory; scale: number; style: PlaqueStyle; focus: Focus; lit: (node: FloorStation) => boolean }) {
+  const { item, scale, style, focus, lit } = opts;
+  if (scale * item.size < 1.1) return;
+  const placed: { left: number; right: number; top: number; bottom: number }[] = [];
+  const entries = item.stations.map(node => {
+    const verdict = verdictAt(focus, node);
+    const theme = plaqueTheme(node, verdict, style);
+    const isLit = lit(node);
+    const traced = isLit && !!(focus.unit || focus.station);
+    const frame = plaqueFrame({ node, item, scale, strong: theme.active || traced, badge: theme.badge, full: traced || theme.badge }, style.font,
+      css => { ctx.font = css; return text => ctx.measureText(text).width; });
+    const [wx, wy] = P(node.x, node.y, GANTRY_Z);
+    const prio = (traced ? 4 : 0) + (theme.warn ? 3 : 0) + (theme.active ? 2 : 0);
+    return { node, verdict, theme, isLit, traced, frame, wx, wy, sx: wx * scale, sy: wy * scale, prio };
+  }).sort((a, b) => b.prio - a.prio || a.sy - b.sy);
+
+  for (const e of entries) {
+    const { w, h, top } = e.frame;
+    // Try default below-foot position, then nudge down/up to avoid colliding with higher-priority plaques.
+    const candidates = [
+      e.sy + top + h / 2,
+      e.sy + top + h * 1.65,
+      e.sy - 18 * item.size * scale - h / 2,
+      e.sy + top + h * 2.8,
+      e.sy - 18 * item.size * scale - h * 1.65,
+    ];
+    let chosenY = candidates[0];
+    for (const cy of candidates) {
+      const box = { left: e.sx - w / 2 - 3, right: e.sx + w / 2 + 3, top: cy - h / 2 - 2, bottom: cy + h / 2 + 2 };
+      const hits = placed.some(p => box.left < p.right && box.right > p.left && box.top < p.bottom && box.bottom > p.top);
+      if (!hits) { chosenY = cy; placed.push(box); break; }
+    }
+    const dyPx = chosenY - e.sy;
+    ctx.save();
+    ctx.globalAlpha *= plaqueAlpha(e.isLit, !e.theme.active && !e.traced && item.stations.length >= DENSE);
+    ctx.font = e.frame.css;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.translate(e.wx, e.wy);
+    ctx.scale(1 / scale, 1 / scale);
+    ctx.translate(0, dyPx);
+    paintPlaque(ctx, e.frame, e.theme, style, e.verdict);
+    ctx.restore();
+  }
 }
 
 /** A plaque names the station. Run counts live in the courtyard, never as ×N here. `lit` is

@@ -15,7 +15,6 @@ import { isRealMultiBuildingDistrict } from './village-model.js';
 import { overall } from './selectors.js';
 import { ago, fmtAgeDays, quiet, since } from './time.js';
 import { viewRefNow } from './timeline-state.js';
-import { centralCutaway, centralProfilesFor } from './layers/profiles/central';
 
 function addExpeditionHit(env: RenderEnv, item: Compound['exps'][number]) {
   const { cam, hits } = env;
@@ -212,14 +211,9 @@ function townMinHitRadius(scale: number) {
 function addCompoundHits(env: RenderEnv, comp: Compound, refNow: number) {
   const { cam, hits, state } = env;
   const { townId, f, cx, cy, maturity } = comp;
-  const hallCut = centralCutaway(cam, comp);
-  if (hallCut < 0.5) {
-    const [hsx, hsy] = toScreen(cam, cx, cy, Math.round((comp.peakZ || townApexZ(maturity)) * 0.42));
-    const ageStr = fmtAgeDays(comp.ageDays);
-    const hostedCount = centralProfilesFor(comp).length;
-    const subParts = [overall(state, f, comp.epochMs)[0], hostedCount ? `${hostedCount} ${hostedCount === 1 ? 'factory' : 'factories'} inside` : null, ageStr ? `last commit ${ageStr}` : null];
-    hits.addPoint({ x: hsx, y: hsy, r: Math.max(townMinHitRadius(cam.scale), (24 + townCoreR(maturity) * 18) * cam.scale), kind: 'factory', townId, label: factoryLabel(f), sub: subParts.filter(Boolean).join(' · ') });
-  }
+  const [hsx, hsy] = toScreen(cam, cx, cy, Math.round((comp.peakZ || townApexZ(maturity)) * 0.42));
+  const ageStr = fmtAgeDays(comp.ageDays);
+  hits.addPoint({ x: hsx, y: hsy, r: Math.max(townMinHitRadius(cam.scale), (24 + townCoreR(maturity) * 18) * cam.scale), kind: 'factory', townId, label: factoryLabel(f), sub: [overall(state, f, comp.epochMs)[0], ageStr ? `last commit ${ageStr}` : null].filter(Boolean).join(' · ') });
   const vFrame = state.villageFrames?.get(townId);
   for (const d of comp.districts) {
     if (skipDistrictHit(vFrame, d, cam.scale)) continue;

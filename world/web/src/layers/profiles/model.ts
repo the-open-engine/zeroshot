@@ -8,6 +8,7 @@ import { workCaption } from './caption';
 import { packCourtyard, runUnits, type Courtyard, type RunUnit } from './units';
 import { HALF_X, HALF_Y } from './zoom';
 import { activityNotice, type ActivityNotice, type DiscoveryInput } from './discovery';
+import { industrialAvenueSlot } from './central';
 import { profileMatcher } from './matching';
 
 /** A station's own flags are single-run verdicts. They stay clear while
@@ -23,8 +24,6 @@ export interface FloorStation extends Position, RunDetailsNodesItem {
 export interface ProfileFactory extends Position {
   townId: string;
   key: string;
-  /** True when this hosted factory lives inside the village's central building rather than an outdoor plot. */
-  central?: boolean;
   /** The declared graph this foundry draws. `profileMatcher` over a town's foundries decides ownership. */
   profile: GraphProfile;
   factoryId?: string;
@@ -138,7 +137,7 @@ function unmatchedRuns(runs: readonly Expedition[]) {
   }).length;
 }
 
-function build(town: LayerTown, profile: GraphProfile, index: number, matches: Expedition[], notice: ActivityNotice | null): ProfileFactory {
+function build(town: LayerTown, profile: GraphProfile, index: number, hostedIndex: number, hostedTotal: number, matches: Expedition[], notice: ActivityNotice | null): ProfileFactory {
   const live = town.folders!.liveMode;
   const { stations, size, step, columns, front } = layout(profile.nodes);
   const runs = matches.filter(run => {
@@ -151,16 +150,20 @@ function build(town: LayerTown, profile: GraphProfile, index: number, matches: E
   const belts = markBelts(routeBelts(stations, profile.edges, step), units.flatMap(u => u.edges));
   markSingleRun(stations, units);
   const notices = runs.map(r => attention(r.runDetails)).filter(Boolean);
-  const central = Boolean(profile.factoryId);
   const identity = profile.factoryId ? ['factory', profile.factoryId, profile.graphId] : profile.name;
-  const angle = .35 + index * 2.39996;
-  const radius = Math.max(town.folders!.coreR + 3, town.folders!.liveOuterR + 1);
+  const baseR = Math.max(town.folders!.coreR + 2.5, town.folders!.liveOuterR + 0.8);
+  const pos = profile.factoryId
+    ? industrialAvenueSlot(town.cx, town.cy, baseR, hostedIndex, hostedTotal)
+    : (() => {
+        const angle = .35 + index * 2.39996;
+        const radius = Math.max(town.folders!.coreR + 3, town.folders!.liveOuterR + 1);
+        return { x: town.cx + radius * Math.cos(angle), y: town.cy + radius * Math.sin(angle) };
+      })();
   return {
-    profile, graphId: profile.graphId, output: [], factoryId: profile.factoryId, central, key: JSON.stringify([town.townId, identity]),
+    profile, graphId: profile.graphId, output: [], factoryId: profile.factoryId, key: JSON.stringify([town.townId, identity]),
     attention: notices.find(awaitingNotice) ?? notices[0],
     townId: town.townId, name: profile.name,
-    x: central ? town.cx : town.cx + radius * Math.cos(angle),
-    y: central ? town.cy : town.cy + radius * Math.sin(angle),
+    x: pos.x, y: pos.y,
     stations, size, runs, units, courtyard, columns, step, live, belts, active: stations.some(s => s.runs.length > 0),
     caption: workCaption(runs, units, live), notice: live ? notice : null,
   };
@@ -173,6 +176,10 @@ export function profileFactories(town: LayerTown, discovery: DiscoveryInput = {}
   if (!profiles?.length) return [];
   const groups = groupedRuns(profiles, town.folders.runs);
   const notice = activityNotice(discovery, unmatchedRuns(town.folders.runs));
-  return profiles.map((profile, i) =>
-    build(town, profile, i, Array.from(groups.get(profile)?.values() ?? []), notice));
+  const hostedTotal = profiles.filter(p => Boolean(p.factoryId)).length;
+  let hostedCursor = 0;
+  return profiles.map((profile, i) => {
+    const hIdx = profile.factoryId ? hostedCursor++ : -1;
+    return build(town, profile, i, hIdx, hostedTotal, Array.from(groups.get(profile)?.values() ?? []), notice);
+  });
 }

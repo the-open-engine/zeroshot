@@ -116,8 +116,6 @@ function FactoryAttentionPill() {
 
   const jumpTo = (ex: FactoryException) => {
     actions.closeMenus();
-    if (!state.pinnedProfileByTown) state.pinnedProfileByTown = new Map();
-    state.pinnedProfileByTown.set(ex.townId, ex.profile.key);
     actions.openInspect({
       kind: 'layer:profiles',
       layerId: 'profiles',

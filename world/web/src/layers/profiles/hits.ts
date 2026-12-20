@@ -2,7 +2,6 @@
 import { toScreen } from '../../iso-primitives';
 import { workTitle } from '../../run-details';
 import type { RenderEnv, Selection } from '../../world-types';
-import { profileBayPose } from './central';
 import type { ProfileFactory } from './model';
 import { stationTitle } from './runs/story';
 import { unitSize, type RunUnit } from './units';
@@ -15,15 +14,12 @@ function unitHit(unit: RunUnit): Selection {
 
 /** Exact prisms, so a crowded courtyard or a small zoom never lets one target swallow its neighbours. */
 export function packageHits(env: RenderEnv, item: ProfileFactory) {
-  const pose = profileBayPose(item, env.state);
-  if (!pose.visible) return;
-  const s = pose.scale;
   // Hit testing pads each prism, so keep the core narrow: parallel reviewers stand close together.
-  const reach = .08 * item.size * s;
+  const reach = .08 * item.size;
   for (const node of item.stations) {
-    const x = pose.x + node.x * s, y = pose.y + node.y * s;
-    const worldRect = { x0: x - reach, x1: x + reach, y0: y - reach, y1: y + reach, z: GANTRY_Z * s, topZ: (GANTRY_Z + 16 * item.size) * s };
-    const [sx, sy] = toScreen(env.cam, x, y, (GANTRY_Z + 10 * item.size) * s);
+    const x = item.x + node.x, y = item.y + node.y;
+    const worldRect = { x0: x - reach, x1: x + reach, y0: y - reach, y1: y + reach, z: GANTRY_Z, topZ: GANTRY_Z + 16 * item.size };
+    const [sx, sy] = toScreen(env.cam, x, y, GANTRY_Z + 10 * item.size);
     const spot = { x: sx, y: sy, r: 0, worldRect, step: node.name, layerId: 'profiles' };
     if (node.runs.length === 1) {
       const exp = node.runs[0];
@@ -32,11 +28,11 @@ export function packageHits(env: RenderEnv, item: ProfileFactory) {
       env.hits.addPoint({ ...spot, kind: 'layer:profile-station', itemId: item.key, townId: item.townId, label: stationTitle(node) });
     }
   }
-  const half = item.courtyard.pitch * .3 * s, topZ = (YARD_Z + 11 * unitSize(item)) * s;
+  const half = item.courtyard.pitch * .3, topZ = YARD_Z + 11 * unitSize(item);
   for (const unit of item.units) {
-    const x = pose.x + unit.x * s, y = pose.y + unit.y * s;
-    const [sx, sy] = toScreen(env.cam, x, y, (YARD_Z * s + topZ) / 2);
+    const x = item.x + unit.x, y = item.y + unit.y;
+    const [sx, sy] = toScreen(env.cam, x, y, (YARD_Z + topZ) / 2);
     env.hits.addPoint({ ...unitHit(unit), x: sx, y: sy, r: 0,
-      worldRect: { x0: x - half, x1: x + half, y0: y - half, y1: y + half, z: YARD_Z * s, topZ } });
+      worldRect: { x0: x - half, x1: x + half, y0: y - half, y1: y + half, z: YARD_Z, topZ } });
   }
 }

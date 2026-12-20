@@ -1,31 +1,19 @@
-/** Central factory hall logic: Live Stage selection, zoom cutaway, bay placement, and cross-world attention summaries. */
+/** Hosted factory industrial quarter: distinct architectural silhouettes, closed-when-idle roof lift, and cross-world attention summaries. */
 import type { TownId } from '../../repository-bindings.js';
 import { factoryLabel } from '../../factory-types.js';
 import type { ScreenCamera } from '../../skin-types';
 import { P } from '../../iso-primitives';
 import { awaitingNotice, stallNotice } from '../../host/status';
 import { MOOD_RANK } from '../../hud/run-live/run-story';
-import type { AppState, Compound, World } from '../../world-types';
+import type { Compound, World } from '../../world-types';
 import type { ProfileFactory } from './model';
 import { HALF_X, HALF_Y } from './zoom';
 
-/** Minimum zoom scale where the central building roof begins lifting to reveal the Live Stage. */
-export const HALL_CUTAWAY_START = 0.86;
-/** Zoom scale where the central building roof finishes dissolving away. */
-export const HALL_CUTAWAY_END = 1.38;
-/** Maximum simultaneous live bays placed on the central Live Stage before overflow stays in the switcher. */
-export const MAX_STAGE_BAYS = 4;
+export type FactoryArchetype = 'assembly' | 'conservatory' | 'sorting';
 
-export interface BayPose {
-  visible: boolean;
-  inStage: boolean;
-  x: number;
-  y: number;
-  scale: number;
-  alpha: number;
-  index: number;
-  total: number;
-}
+/** Zoom range over which an idle factory's roof smoothly lifts off its walls when approached. */
+export const IDLE_ROOF_LIFT_START = 0.92;
+export const IDLE_ROOF_LIFT_END = 1.42;
 
 export interface FactoryException {
   kind: 'awaiting' | 'stalled';
@@ -36,29 +24,18 @@ export interface FactoryException {
   count: number;
 }
 
-export function isCentralProfile(item: Pick<ProfileFactory, 'central'>): boolean {
-  return Boolean(item.central);
+export function isHostedFactory(item: Pick<ProfileFactory, 'factoryId'>): boolean {
+  return Boolean(item.factoryId);
 }
 
-export function centralProfilesFor(comp?: Compound | null): ProfileFactory[] {
-  return (comp?.profiles ?? []).filter(isCentralProfile);
-}
-
-function smoothstep(t: number) {
-  const u = Math.max(0, Math.min(1, t));
-  return u * u * (3 - 2 * u);
-}
-
-/** Smooth 0..1 roof-lift fraction for a village's central factory building based on camera zoom and framing. */
-export function centralCutaway(cam: ScreenCamera | undefined, comp: Compound | undefined): number {
-  if (!cam || !comp || !centralProfilesFor(comp).length) return 0;
-  if (cam.scale <= HALL_CUTAWAY_START) return 0;
-  const [u, v] = P(comp.cx, comp.cy);
-  const sx = u * cam.scale + cam.x;
-  const sy = v * cam.scale + cam.y;
-  const margin = Math.max(240, Math.min(cam.w, cam.h) * 0.65);
-  if (sx < -margin || sx > cam.w + margin || sy < -margin || sy > cam.h + margin) return 0;
-  return smoothstep((cam.scale - HALL_CUTAWAY_START) / (HALL_CUTAWAY_END - HALL_CUTAWAY_START));
+/** Deterministic architectural silhouette inferred from a factory's name and graph structure. */
+export function factoryArchetype(item: Pick<ProfileFactory, 'name' | 'profile'>): FactoryArchetype {
+  const name = item.name.toLowerCase();
+  if (/(visitor|doc|intake|review|content|website|landing|site|blog)/.test(name)) return 'conservatory';
+  if (/(triage|issue|support|audit|meta|route|router|screen|classify)/.test(name)) return 'sorting';
+  const hasDelivery = item.profile.nodes.some(n => n.kind === 'delivery');
+  if (!hasDelivery && item.profile.nodes.length >= 6) return 'sorting';
+  return 'assembly';
 }
 
 export function profileHasAwaiting(item: ProfileFactory): boolean {
@@ -69,77 +46,57 @@ export function profileHasStalled(item: ProfileFactory): boolean {
   return Boolean(item.attention && stallNotice(item.attention)) || item.units.some(u => u.status === 'stalled');
 }
 
-export function isLiveProfile(item: ProfileFactory): boolean {
-  return item.active || item.runs.length > 0 || Boolean(item.attention) || item.output.length > 0;
+/** True when a factory has active, stalled, awaiting-input, or repairing work right now. */
+export function isLiveFactory(item: ProfileFactory): boolean {
+  return item.active || item.runs.length > 0 || Boolean(item.attention);
 }
 
-function bayRank(item: ProfileFactory): number {
-  if (profileHasAwaiting(item)) return 0;
-  if (profileHasStalled(item)) return 1;
-  if (item.units.some(u => u.status === 'repairing')) return 2;
-  if (item.active || item.runs.length > 0) return 3;
-  if (item.attention) return 4;
-  if (item.output.length > 0) return 5;
-  return 6;
+function smoothstep(t: number) {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * (3 - 2 * u);
 }
 
-/** Live Stage (Concept 1): only active, stalled, needs-you, shipped, or explicitly pinned factories take the floor.
- * Idle factories stay quietly in the catalog/switcher; if everything is idle, one calm unlit floor is shown. */
-export function liveStageBays(profiles: readonly ProfileFactory[], pinnedKey?: string | null): ProfileFactory[] {
-  if (!profiles.length) return [];
-  const indexed = profiles.map((p, index) => ({ p, index, rank: bayRank(p), live: isLiveProfile(p), pinned: pinnedKey != null && p.key === pinnedKey }));
-  const onStage = indexed.filter(e => e.live || e.pinned);
-  if (!onStage.length) return [profiles[0]];
-  onStage.sort((a, b) => a.rank - b.rank || a.index - b.index);
-  if (onStage.length <= MAX_STAGE_BAYS) return onStage.map(e => e.p);
-  const top = onStage.slice(0, MAX_STAGE_BAYS);
-  if (pinnedKey && !top.some(e => e.pinned)) {
-    const pinned = onStage.find(e => e.pinned);
-    if (pinned) top[top.length - 1] = pinned;
-  }
-  return top.map(e => e.p);
+export function focusedProfileKey(state: { inspect?: { layerId?: string; itemId?: string } | null; hovered?: { layerId?: string; itemId?: string } | null }): string | null {
+  if (state.inspect?.layerId === 'profiles' && state.inspect.itemId) return state.inspect.itemId;
+  if (state.hovered?.layerId === 'profiles' && state.hovered.itemId) return state.hovered.itemId;
+  return null;
 }
 
-/** Bay layout centered on `(cx, cy)`: 1 full-scale floor, 2 side-by-side bays, or a 2x2 architectural quadrant. */
-export function centralBaySlot(cx: number, cy: number, index: number, total: number): { x: number; y: number; scale: number } {
-  if (total <= 1) return { x: cx, y: cy, scale: 1 };
-  if (total === 2) {
-    const scale = 0.62;
-    const dx = (HALF_X + 0.52) * scale;
-    return { x: cx + (index === 0 ? -dx : dx), y: cy, scale };
-  }
-  const scale = 0.52;
-  const dx = (HALF_X + 0.52) * scale;
-  const dy = (HALF_Y + 0.36) * scale;
-  const col = index % 2;
-  const row = Math.floor(index / 2);
-  return { x: cx + (col === 0 ? -dx : dx), y: cy + (row === 0 ? -dy : dy), scale };
+/** 0 = roof wide open (courtyard exposed), 1 = roof solidly closed (quiet idle building).
+ * Active/stalled/awaiting factories are always open on the map; idle hosted factories stay closed
+ * unless explicitly focused/hovered or centered directly under the camera at close zoom. */
+export function factoryRoofClosure(item: ProfileFactory, cam?: ScreenCamera, focusedKey?: string | null): number {
+  if (!isHostedFactory(item) || isLiveFactory(item)) return 0;
+  if (focusedKey && focusedKey === item.key) return 0;
+  if (!cam || cam.scale <= IDLE_ROOF_LIFT_START) return 1;
+  const [u, v] = P(item.x, item.y);
+  const sx = u * cam.scale + cam.x;
+  const sy = v * cam.scale + cam.y;
+  const dist = Math.hypot(sx - cam.w * 0.5, sy - cam.h * 0.5);
+  const innerR = Math.min(cam.w, cam.h) * 0.24;
+  const outerR = Math.min(cam.w, cam.h) * 0.42;
+  if (dist >= outerR) return 1;
+  const zoomOpen = smoothstep((cam.scale - IDLE_ROOF_LIFT_START) / (IDLE_ROOF_LIFT_END - IDLE_ROOF_LIFT_START));
+  const centerWeight = dist <= innerR ? 1 : 1 - smoothstep((dist - innerR) / Math.max(1, outerR - innerR));
+  return 1 - zoomOpen * centerWeight;
 }
 
-/** Resolve live rendering/hit pose for any ProfileFactory without mutating its stable lasting coordinates. */
-export function profileBayPose(item: ProfileFactory, state: AppState): BayPose {
-  if (!item.central) {
-    return { visible: true, inStage: true, x: item.x, y: item.y, scale: 1, alpha: 1, index: 0, total: 1 };
-  }
-  const comp = state.world?.compounds.find(c => c.townId === item.townId);
-  if (!comp) {
-    return { visible: false, inStage: false, x: item.x, y: item.y, scale: 1, alpha: 0, index: -1, total: 0 };
-  }
-  const all = centralProfilesFor(comp);
-  const pinned = state.pinnedProfileByTown?.get(comp.townId) ?? null;
-  const stage = liveStageBays(all, pinned);
-  const index = stage.findIndex(p => p.key === item.key);
-  if (index < 0) {
-    return { visible: false, inStage: false, x: comp.cx, y: comp.cy, scale: 1, alpha: 0, index: -1, total: stage.length };
-  }
-  const alpha = centralCutaway(state.cam, comp);
-  const slot = centralBaySlot(comp.cx, comp.cy, index, stage.length);
-  return { visible: alpha > 0.02, inStage: true, ...slot, alpha, index, total: stage.length };
+/** Desired organized Industrial Avenue slot beside a village (up to 3 factories per row, aligned to isometric axes). */
+export function industrialAvenueSlot(cx: number, cy: number, baseR: number, index: number, total: number): { x: number; y: number } {
+  const cols = Math.min(3, Math.max(1, total));
+  const col = index % cols;
+  const row = Math.floor(index / cols);
+  const stepX = HALF_X * 2 + 1.35;
+  const stepY = HALF_Y * 2 + 1.45;
+  const rowCount = Math.min(cols, total - row * cols);
+  const xOffset = (col - (rowCount - 1) / 2) * stepX;
+  const yBase = cy + baseR + HALF_Y + 0.85;
+  return { x: cx + xOffset, y: yBase + row * stepY };
 }
 
-/** Aggregate central factory roof flags for a village when its roof is closed. */
+/** Aggregate hosted factory alerts for a village's Town Center roof flags at strategic island zoom. */
 export function townCentralSignals(comp: Compound): { hasHosted: boolean; active: boolean; awaiting: boolean; stalled: boolean } {
-  const list = centralProfilesFor(comp);
+  const list = (comp.profiles ?? []).filter(isHostedFactory);
   if (!list.length) return { hasHosted: false, active: false, awaiting: false, stalled: false };
   return {
     hasHosted: true,
@@ -155,7 +112,7 @@ export function worldProfileExceptions(world: World | null): { awaiting: Factory
   const stalled: FactoryException[] = [];
   if (!world) return { awaiting, stalled };
   for (const comp of world.compounds) {
-    for (const profile of centralProfilesFor(comp)) {
+    for (const profile of (comp.profiles ?? []).filter(isHostedFactory)) {
       const awaitingUnits = profile.units.filter(u => u.status === 'awaiting');
       const awaitingCount = awaitingUnits.length || (awaitingNotice(profile.attention) ? 1 : 0);
       if (awaitingCount > 0) {

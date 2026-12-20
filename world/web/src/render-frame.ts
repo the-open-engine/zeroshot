@@ -18,7 +18,6 @@ import { collectExternalTargets, drawWorktreeSoftOverlaps } from './render-agent
 import { pushLiveCrew, pushLiveDrones, pushLiveExternalAgents } from './render-live-actors';
 import { pipelineCouriersFor } from './layers/pipeline/couriers';
 import { drawMainHealthAtmosphere, drawPipelineCourier } from './layers/pipeline/render';
-import { centralCutaway } from './layers/profiles/central';
 import {
   drawAoeTerrainPass,
   drawGroundLayers,
@@ -115,20 +114,7 @@ function pushCompoundActors<G extends { ctx: CanvasRenderingContext2D; cam: Scre
 ) {
   const { comp, frame, t } = opts;
   H.pushTownWalls(g, comp, things, t);
-  const hallCut = centralCutaway(env.cam, comp);
-  if (hallCut < 0.96) {
-    things.push({
-      d: comp.cx + comp.cy + 0.4,
-      draw() {
-        if (hallCut <= 0.01) { H.drawTownCenter(g, comp, t); return; }
-        env.ctx.save();
-        env.ctx.globalAlpha *= 1 - hallCut;
-        env.ctx.translate(0, -hallCut * 18);
-        H.drawTownCenter(g, comp, t);
-        env.ctx.restore();
-      },
-    });
-  }
+  things.push({ d: comp.cx + comp.cy + 0.4, draw: () => H.drawTownCenter(g, comp, t) });
   (comp.rubble || []).forEach(rb => things.push({ d: rb.x + rb.y - 0.02, draw: () => H.drawRubbleStone(g, rb) }));
   (comp.wildFlora || []).forEach(fl => things.push({ d: fl.x + fl.y + 0.04, draw: () => H.drawWildFlora(g, fl, t) }));
   comp.districts.forEach(d => {

@@ -4,7 +4,6 @@ import { P, toScreen } from '../../iso-primitives';
 import { attachedTownId } from '../../repository-bindings';
 import type { AppState, RenderEnv, Selection } from '../../world-types';
 import type { LayerGeometry, LayerLabelContext } from '../types';
-import { profileBayPose } from './central';
 import type { ProfileFactory } from './model';
 import { profileMatcher } from './matching';
 import { stationCrate } from './worker';
@@ -83,22 +82,16 @@ function outputSelection(p: ProfileFactory): Selection {
 
 export function outputHit(env: RenderEnv, p: ProfileFactory) {
   if (!p.output.length) return;
-  const pose = profileBayPose(p, env.state);
-  if (!pose.visible) return;
-  const s = pose.scale;
-  const x = pose.x + dock.x * s, y = pose.y + dock.y * s, topZ = 10 * scale * visible(p) * s;
+  const x = p.x + dock.x, y = p.y + dock.y, topZ = 10 * scale * visible(p);
   const [sx, sy] = toScreen(env.cam, x, y, topZ / 2);
-  env.hits.addPoint({ ...outputSelection(p), x: sx, y: sy, r: 12 * env.cam.scale * s,
-    worldRect: { x0: x - .21 * s, x1: x + .21 * s, y0: y - .21 * s, y1: y + .21 * s, z: 0, topZ } });
+  env.hits.addPoint({ ...outputSelection(p), x: sx, y: sy, r: 12 * env.cam.scale,
+    worldRect: { x0: x - .21, x1: x + .21, y0: y - .21, y1: y + .21, z: 0, topZ } });
 }
 
 export function outputLabel(ctx: LayerLabelContext, p: ProfileFactory) {
   if (!p.output.length || ctx.cam.scale < .55) return;
-  const pose = profileBayPose(p, ctx.state);
-  if (!pose.visible || pose.alpha < 0.55) return;
-  const s = pose.scale;
-  const wx = pose.x + dock.x * s, wy = pose.y + dock.y * s;
-  const [x, y] = toScreen(ctx.cam, wx, wy, -6 * s);
+  const wx = p.x + dock.x, wy = p.y + dock.y;
+  const [x, y] = toScreen(ctx.cam, wx, wy, -6);
   const selection = outputSelection(p);
   const title = p.output.length + ' done';
   ctx.add({ id: 'output-' + encodeURIComponent(p.key), cls: 'wl wl-operation', x, y: y + 12, wx, wy,
