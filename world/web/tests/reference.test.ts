@@ -95,3 +95,51 @@ test('harness specimens share live renderer normalization and fallback metadata'
     assert.deepEqual(metadata, harnessMeta({ harness }), harness);
   }
 });
+
+test('pipeline previews use namespaced overrides and built-in painters without palette fallback', async () => {
+  const { paintReferenceSample } = await import('../src/reference-preview');
+  const { resolveSkin } = await import('../src/skin-contract');
+  const { AOE_BASE_HOOKS } = await import('../src/render-frame');
+  const { default: world } = await import('../src/skins/world');
+  const { default: orbital } = await import('../src/skins/orbital');
+  const { default: blueprint } = await import('../src/skins/blueprint');
+  const { makeStubCtx } = await import('./skin-fixture');
+  const { testState } = await import('./state-fixture');
+  const state = testState(), camera = { ...state.cam };
+  const ctx = makeStubCtx();
+  const canvas = { dataset: {}, getContext: () => ctx } as unknown as HTMLCanvasElement;
+  const saved = ['window', 'OffscreenCanvas'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { devicePixelRatio: 1 } });
+  Object.defineProperty(globalThis, 'OffscreenCanvas', { configurable: true, value: class {
+    constructor(public width: number, public height: number) {}
+    getContext() { return makeStubCtx(); }
+  } });
+  try {
+    const calls: string[] = [];
+    const custom = resolveSkin({ id: 'custom', hooks: { layers: { pipeline(g, item: import('../src/layers/pipeline/layer').PipelineItem, t) {
+      assert.equal(g.ctx, ctx);
+      assert.notEqual(g.cam, state.cam);
+      assert.equal(g._env.reducedMotion, true);
+      assert.equal(t, 0);
+      assert.equal(item.townId, referenceCompound(18000).townId);
+      assert.ok(item.kind);
+      assert.deepEqual([item.pipeline[item.kind]!.x, item.pipeline[item.kind]!.y], [0, 0]);
+      calls.push(item.kind);
+    } } } }, world.tokens, AOE_BASE_HOOKS);
+    const skins = [custom, ...[world, orbital, blueprint].map(skin => resolveSkin(skin, world.tokens, AOE_BASE_HOOKS)),
+      resolveSkin(world, world.tokens, { ...AOE_BASE_HOOKS, layers: {} })];
+    for (const skin of skins) for (const landmark of ['backlog', 'pr'] as const) {
+      const before = ctx.calls;
+      paintReferenceSample(canvas, skin, state, { landmark });
+      assert.equal(canvas.dataset.previewFallback, 'false', `${skin.id} ${landmark}`);
+      if (skin !== custom) assert.ok(ctx.calls - before > 10, `${skin.id} ${landmark} must paint geometry`);
+    }
+    assert.deepEqual(calls, ['backlogDepot', 'prYard']);
+    assert.deepEqual(state.cam, camera);
+  } finally {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

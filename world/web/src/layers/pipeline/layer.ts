@@ -4,10 +4,10 @@ import { deriveCompoundPipeline, claimCompoundPipeline } from './model';
 import { getSocketHysteresis } from './events';
 import { collectPipelineLabels } from './labels';
 import { addPipelineHits } from './hits';
-import { pipelineSkin, WORLD_PIPELINE_HOOKS, type PipelineSkinHooks } from './skin-hooks';
+import { pipelineSkin, WORLD_PIPELINE_HOOKS } from './skin-hooks';
 import { labelTier } from '../../village-labels';
 import type { World } from '../../world-types';
-import type { Layer, LayerGeometry } from '../types';
+import type { Layer } from '../types';
 import type { CompoundPipeline, SocketHysteresis } from './types';
 
 type Socket = 'backlogDepot' | 'prYard';
@@ -39,10 +39,6 @@ export const pipelineLayer: Layer<PipelineItem, ReadonlyMap<string, SocketHyster
     placed.set(world, new Map(items.map(item => [item.townId, item])));
   },
   draw: pipelineSkin(WORLD_PIPELINE_HOOKS),
-  legacySkin: {
-    defaults: { ...WORLD_PIPELINE_HOOKS },
-    resolve: hooks => pipelineSkin(hooks as unknown as PipelineSkinHooks<LayerGeometry>),
-  },
   // Landmarks are submitted individually by the shared draw adapter to preserve isometric occlusion.
   depth: item => { const at = item.kind ? item.pipeline[item.kind] : null; return at ? at.x + at.y : 0; },
   townId: item => item.townId,
