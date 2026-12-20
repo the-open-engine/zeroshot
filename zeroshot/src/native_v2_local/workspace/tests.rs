@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use openengine_cluster_testkit::assertions::AssertValue;
 
-use super::{canonical_future_path, read_worktree_owner, resolve_workspace, validate_workspace_state};
+use super::{
+    canonical_future_path, read_worktree_owner, resolve_existing_component, resolve_workspace,
+    validate_workspace_state,
+};
 use crate::native_v2_local::LocalCompositionError;
 
 struct Fixture {
@@ -94,6 +97,35 @@ fn disjoint_missing_state_remains_missing_after_preflight() {
     let fixture = Fixture::new();
     validate_workspace_state(&fixture.workspace, &fixture.state()).assert_value();
     assert!(!fixture.state().exists());
+}
+
+#[test]
+fn concurrent_state_creation_does_not_fail_path_resolution() {
+    let fixture = Fixture::new();
+    let root = std::fs::canonicalize(fixture.root.path()).assert_value();
+    for suffix in ["state", "state/runs", "state/runs/runtime"] {
+        for attempt in 0..256 {
+            let state = root.join(attempt.to_string()).join(suffix);
+            let barrier = std::sync::Barrier::new(2);
+            let resolved = std::thread::scope(|scope| {
+                let creator = scope.spawn(|| {
+                    barrier.wait();
+                    std::fs::create_dir_all(&state).assert_value();
+                });
+                barrier.wait();
+                let resolved = resolve_existing_component(state.clone());
+                creator.join().assert_value();
+                resolved
+            });
+            assert_eq!(
+                resolved.expect("resolve concurrently created state directory"),
+                state,
+                "{suffix}, {attempt}"
+            );
+            validate_workspace_state(&fixture.workspace, &state).assert_value();
+            std::fs::remove_dir_all(root.join(attempt.to_string())).assert_value();
+        }
+    }
 }
 
 #[test]
