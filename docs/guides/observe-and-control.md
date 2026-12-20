@@ -381,6 +381,11 @@ on that execution in `status`, `list` and `watch`. The run logs explain the wait
 is needed while the node is waiting. If the run fails with a quota refusal, check the reset
 hint and resume when usage is available. See [provider recovery](../reference/cluster/graph.md#provider-recovery).
 
+The CLI requests retry times automatically. Custom clients can opt in on each status, list,
+watch, force or suspend request. Set `includeProviderRetries` to `true` on the JSON-RPC envelope
+or send the `X-Zeroshot-Include-Provider-Retries: true` header over hosted HTTP. Older targets
+may omit the timestamp.
+
 Recovery keeps the current workspace by default, including edits made after failure. Direct
 targets keep their exact retained remote workspace. Graph selection does not restore files.
 

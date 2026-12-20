@@ -201,9 +201,13 @@ impl TargetHttpControlAuthority {
         let access = self
             .access_token(target, &auth, &controller.audience)
             .await?;
-        self.hosted_run_post((url, &access, params), "hosted run suspend", None)
-            .await
-            .map(Some)
+        self.hosted_status_json(
+            (self.client.post(url).json(&params), &access),
+            "hosted run suspend",
+            None,
+        )
+        .await
+        .map(Some)
     }
 
     pub(in super::super) async fn hosted_run_resume(

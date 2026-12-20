@@ -299,6 +299,7 @@ async fn hosted_suspend_uses_the_advertised_authenticated_http_route() {
         ]
     );
     let request = requests.last().assert_value();
+    assert!(request.provider_retries);
     assert_eq!(request.authorization.as_deref(), Some("Bearer access-1"));
     assert_eq!(
         serde_json::from_str::<Value>(&request.body).assert_value(),
