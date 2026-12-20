@@ -99,6 +99,7 @@ pub(super) struct CapturedHttpRequest {
     pub(super) path: String,
     pub(super) authorization: Option<String>,
     pub(super) organization: Option<String>,
+    pub(super) provider_retries: bool,
     #[cfg(feature = "ui")]
     pub(super) launch_names: Option<String>,
     pub(super) body: String,
@@ -495,6 +496,8 @@ pub(super) async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Cap
     let content_length = header_value(head, "content-length")
         .map_or(0, |value| value.parse::<usize>().assert_value());
     let authorization = header_value(head, "authorization").map(str::to_owned);
+    let provider_retries =
+        header_value(head, "x-zeroshot-include-provider-retries") == Some("true");
     let organization = header_value(head, "x-zeroshot-organization").map(str::to_owned);
     #[cfg(feature = "ui")]
     let launch_names =
@@ -505,6 +508,7 @@ pub(super) async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Cap
         path,
         authorization,
         organization,
+        provider_retries,
         #[cfg(feature = "ui")]
         launch_names,
         body: String::from_utf8(

@@ -20,6 +20,7 @@ use zeroshot_engine::native_v2_cli::{
 };
 use crate::native_v2_target::{TargetAccess, TargetAuthorityError, TargetRecord};
 
+const INCLUDE_PROVIDER_RETRIES: &str = "x-zeroshot-include-provider-retries";
 const NDJSON_MEDIA_TYPE: &str = "application/x-ndjson";
 const MAX_STREAM_FRAME_BYTES: usize = 64 * 1024;
 
@@ -194,6 +195,7 @@ impl TargetHttpControlAuthority {
             .await
     }
 
+    #[cfg(feature = "world")]
     pub(super) async fn hosted_get_json<T: DeserializeOwned>(
         &self,
         request: (Url, &AccessToken),
@@ -209,21 +211,42 @@ impl TargetHttpControlAuthority {
             .await
     }
 
+    async fn hosted_status_json(
+        &self,
+        request: (RequestBuilder, &AccessToken),
+        operation: &'static str,
+        maximum_bytes: Option<usize>,
+    ) -> Result<CliRunStatusResult, TargetAuthorityError> {
+        let (request, access) = request;
+        let request = self
+            .authorized(request, access)?
+            .header(INCLUDE_PROVIDER_RETRIES, "true")
+            .header(ACCEPT, "application/json")
+            .header(CACHE_CONTROL, "no-store");
+        self.hosted_json((request, access), operation, maximum_bytes)
+            .await
+    }
+
     async fn hosted_stream<E>(
         &self,
-        request: (Url, &AccessToken),
+        request: (RequestBuilder, &AccessToken),
         operation: &'static str,
         maximum_frame_bytes: usize,
     ) -> Result<BoxedSubscription<E>, TargetAuthorityError>
     where
         E: DeserializeOwned + Send + 'static,
     {
-        let (url, access) = request;
-        let response = self
-            .authorized(self.stream_client.get(url.clone()), access)?
+        let (request, access) = request;
+        let request = self
+            .authorized(request, access)?
             .header(ACCEPT, NDJSON_MEDIA_TYPE)
             .header(CACHE_CONTROL, "no-store")
-            .send()
+            .build()
+            .map_err(|error| TargetAuthorityError::request_failed(operation, &error))?;
+        let url = request.url().clone();
+        let response = self
+            .stream_client
+            .execute(request)
             .await
             .map_err(|error| TargetAuthorityError::request_failed(operation, &error))?;
         require_response_route(&response, &url)?;
@@ -249,6 +272,7 @@ impl TargetHttpControlAuthority {
         let url = routes.list_url()?;
         let response = self
             .authorized(self.client.get(url.clone()), &access)?
+            .header(INCLUDE_PROVIDER_RETRIES, "true")
             .header(ACCEPT, "application/json")
             .header(CACHE_CONTROL, "no-store")
             .send()
@@ -271,10 +295,10 @@ impl TargetHttpControlAuthority {
         let (routes, access) = self.require_hosted_run_access(target).await?;
         let url = routes.status_url(&params.run_id)?;
         let url = selected_url(url, params.part_id.as_ref());
-        self.hosted_get_json(
-            (url, &access),
+        self.hosted_status_json(
+            (self.client.get(url), &access),
             "hosted run status",
-            openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES,
+            Some(openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES),
         )
         .await
     }
@@ -288,7 +312,12 @@ impl TargetHttpControlAuthority {
         let url = routes.watch_url(&params.run_id, params.from_cursor.as_ref())?;
         let url = selected_url(url, params.part_id.as_ref());
         self.hosted_stream(
-            (url, &access),
+            (
+                self.stream_client
+                    .get(url)
+                    .header(INCLUDE_PROVIDER_RETRIES, "true"),
+                &access,
+            ),
             "hosted run watch",
             openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES,
         )
@@ -307,8 +336,12 @@ impl TargetHttpControlAuthority {
             params.execution.as_ref(),
         )?;
         let url = selected_url(url, params.part_id.as_ref());
-        self.hosted_stream((url, &access), "hosted run logs", MAX_STREAM_FRAME_BYTES)
-            .await
+        self.hosted_stream(
+            (self.stream_client.get(url), &access),
+            "hosted run logs",
+            MAX_STREAM_FRAME_BYTES,
+        )
+        .await
     }
 
     pub(super) async fn hosted_run_force(
@@ -322,8 +355,12 @@ impl TargetHttpControlAuthority {
             Some(part) => serde_json::json!({ "partId": part }),
             None => serde_json::json!({}),
         };
-        self.hosted_run_post((url, &access, body), "hosted run force", None)
-            .await
+        self.hosted_status_json(
+            (self.client.post(url).json(&body), &access),
+            "hosted run force",
+            None,
+        )
+        .await
     }
 }
 
