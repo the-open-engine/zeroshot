@@ -114,6 +114,11 @@ export function PersonRequestView({
   return (
     <div className="person-request">
       <blockquote>{request.text}</blockquote>
+      {request.values && Object.keys(request.values).length > 0 && (
+        <div className="request-values">
+          <RecordedValue value={request.values} decodeJsonStrings={false} />
+        </div>
+      )}
       <RequestAttachments requestId={request.id} runId={request.runId ?? runId} />
       {fields.length > 0 && (
         <div className="request-options">

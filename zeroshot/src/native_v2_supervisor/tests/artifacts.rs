@@ -41,6 +41,95 @@ struct Publisher {
     sessions: Arc<FakeSessionFactory>,
     fail_after_commit: AtomicBool,
 }
+
+struct UnavailablePublisher;
+#[async_trait]
+impl RunFilePublisher for UnavailablePublisher {
+    async fn publish(
+        &self,
+        _: crate::native_v2_files::publication::FilePublication,
+    ) -> std::io::Result<PublishedFiles> {
+        Err(std::io::Error::other("interrupted before publication"))
+    }
+}
+
+#[tokio::test]
+async fn prepared_values_survive_interruption_before_publication_and_sqlite_reopen() {
+    let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let mut harness = harness(
+        graph(
+            sequence(vec![selected_ask(), succeed("done")], selected_state()),
+            selected_state(),
+        ),
+        json!({"text":"Review", "selected":selected_values()}),
+        FakeDriver::default(),
+    )
+    .await;
+    harness.supervisor = super::checkpoint_tests::RecordingCheckpointStore::attach(&harness).0;
+    let store = attach(&mut harness, temp.path(), false);
+    harness.supervisor = harness
+        .supervisor
+        .clone()
+        .with_file_publisher(Some(Arc::new(UnavailablePublisher)));
+    assert!(matches!(
+        harness.supervisor.drive().await,
+        Err(NativeV2SupervisorError::FilePublication(_))
+    ));
+    let stored = stored_run(&harness.ledger).await;
+    let pending = stored.snapshot.pending_request.as_ref().unwrap();
+    let openengine_cluster_protocol::RunSuspension::Request { request, .. } = &pending.suspension
+    else {
+        panic!()
+    };
+    assert_eq!(
+        serde_json::to_value(&request.values).unwrap(),
+        json!({"selected":selected_values()})
+    );
+    let id = request.id.clone();
+    let root = temp.path().join("reopened");
+    drop(copy_run_at_cut(&root, &harness, &stored).await);
+    let ledger = Arc::new(
+        crate::v2_run_ledger::sqlite::SqliteRunLedger::open(root.join("runs.sqlite3")).unwrap(),
+    );
+    let runner = Arc::new(
+        NativeNodeRunner::new(
+            &stored.admitted,
+            harness.driver.clone(),
+            Arc::new(FakeSessionFactory::default()),
+        )
+        .unwrap(),
+    );
+    let mut recovered = NativeV2Supervisor::new(
+        harness.supervisor.run_id.clone(),
+        ledger,
+        runner,
+        harness.supervisor.environment.clone(),
+    )
+    .with_file_publisher(Some(Arc::new(ManagedFilePublisher {
+        workspace: temp.path().join("workspace"),
+        store,
+        identity: identity(),
+    })));
+    recovered.checkpoints = harness.supervisor.checkpoints.clone();
+    recovered.wall_clock = harness.supervisor.wall_clock.clone();
+    let outcome = recovered.drive().await;
+    assert!(
+        matches!(outcome, Err(NativeV2SupervisorError::Suspended)),
+        "{outcome:?}"
+    );
+    let inbox = crate::v2_run_ledger::inbox::show(
+        recovered.ledger.as_ref(),
+        &recovered.run_id,
+        UnixTimestampMillis::MIN,
+    )
+    .await
+    .unwrap();
+    assert_eq!(inbox.request.id, id);
+    assert_eq!(
+        serde_json::to_value(&inbox.request.values).unwrap(),
+        json!({"selected":selected_values()})
+    );
+}
 #[async_trait]
 impl RunFilePublisher for Publisher {
     async fn publish(
@@ -66,6 +155,28 @@ impl RunFilePublisher for Publisher {
 }
 fn state() -> Value {
     json!({"kind":"record","fields":{"text":{"required":true,"type":{"kind":"string"}}}})
+}
+fn selected_values() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/request-values.json"
+    ))
+    .unwrap()
+}
+fn selected_state() -> Value {
+    let mut state = state();
+    state["fields"]["selected"] = json!({"required":true,"type":
+        serde_json::from_str::<Value>(include_str!("../../../../tests/fixtures/request-values-schema.json")).unwrap()
+    });
+    state
+}
+fn selected_ask() -> Value {
+    let mut node = ask();
+    node["input"] = selected_state();
+    node["inputBindings"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"target":["selected"],"value":{"source":"state","path":["selected"]}}));
+    node
 }
 fn ask() -> Value {
     json!({"kind":"verifier","name":"approval","worker":crate::native_v2_request::ASK_WORKER_REF,
@@ -130,10 +241,13 @@ async fn request_capture_replays_the_committed_receipt_before_suspension_and_red
     let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let mut harness = harness_with_session_scope(
         graph(
-            sequence(vec![step("writer", 1000), ask(), succeed("done")], state()),
-            state(),
+            sequence(
+                vec![step("writer", 1000), selected_ask(), succeed("done")],
+                selected_state(),
+            ),
+            selected_state(),
         ),
-        json!({"text":"Review"}),
+        json!({"text":"Review", "selected":selected_values()}),
         FakeDriver::default(),
         SessionScope::NodeInstance,
     )
@@ -171,6 +285,10 @@ async fn request_capture_replays_the_committed_receipt_before_suspension_and_red
     else {
         panic!()
     };
+    assert_eq!(
+        serde_json::to_value(&pending.values).unwrap(),
+        json!({"selected":selected_values()})
+    );
     std::fs::remove_dir_all(temp.path().join("workspace")).unwrap();
     // Recovery retries the frozen request ID; workspace loss cannot recapture different bytes.
     let sessions = Arc::new(FakeSessionFactory::default());
@@ -426,15 +544,17 @@ async fn copy_run_at_cut(
 async fn production_restart_after_committed_publication(request: bool, committed: bool) {
     use crate::native_v2_hosting::{ProductionHostingConfig, ProductionTargetControllerFactory};
     let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-    let state = json!({"kind":"record","fields":{
-        "text":{"required":true,"type":{"kind":"string"}},
-        "artifact":{"required":true,"type":{"kind":"filepath"}}
-    }});
+    let mut state = selected_state();
+    state["fields"]["artifact"] = json!({"required":true,"type":{"kind":"filepath"}});
     let artifacts = json!({
         "literal":{"kind":"literal","path":"report"},
         "bound":{"kind":"binding","value":{"source":"state","path":["artifact"]}}
     });
-    let mut breakpoint = if request { ask() } else { succeed("done") };
+    let mut breakpoint = if request {
+        selected_ask()
+    } else {
+        succeed("done")
+    };
     breakpoint["artifacts"] = artifacts;
     let mut children = vec![step("writer", 1000), breakpoint];
     if request {
@@ -442,7 +562,7 @@ async fn production_restart_after_committed_publication(request: bool, committed
     }
     let mut harness = harness_with_session_scope(
         graph(sequence(children, state.clone()), state),
-        json!({"text":"Review", "artifact":"report"}),
+        json!({"text":"Review", "artifact":"report", "selected":selected_values()}),
         FakeDriver::default(),
         SessionScope::NodeInstance,
     )
@@ -516,12 +636,17 @@ async fn production_restart_after_committed_publication(request: bool, committed
             };
             assert_eq!(question.id.as_str(), id.as_str());
             assert_eq!(question.artifacts, files);
+            assert_eq!(
+                serde_json::to_value(&question.values).unwrap(),
+                json!({"selected":selected_values()})
+            );
             let inbox = controller
                 .inbox_show(openengine_cluster_protocol::InboxShowParams::new(
                     stored.snapshot.run_id.clone(),
                 ))
                 .await
                 .unwrap();
+            assert_eq!(inbox.request.values, question.values);
             assert!(serde_json::to_string(&inbox).unwrap().contains("requests/"));
             assert!(
                 !serde_json::to_string(&controller.list().await.unwrap())

@@ -1,0 +1,25 @@
+{
+  "kind": "record",
+  "fields": {
+    "issues": {
+      "required": true,
+      "type": {
+        "kind": "array",
+        "items": {
+          "kind": "record",
+          "fields": {
+            "url": { "required": true, "type": { "kind": "string" } },
+            "title": { "required": true, "type": { "kind": "string" } },
+            "body": { "required": true, "type": { "kind": "string" } },
+            "labels": {
+              "required": true,
+              "type": { "kind": "array", "items": { "kind": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "count": { "required": true, "type": { "kind": "integer" } },
+    "summary": { "required": true, "type": { "kind": "string" } }
+  }
+}

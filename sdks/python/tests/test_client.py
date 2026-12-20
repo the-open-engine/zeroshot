@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import locale
 import os
 from pathlib import Path
 
@@ -1140,6 +1141,47 @@ def test_request_is_preserved_by_status_and_run_inventory(
             assert status.request.signals == {"decision": ["approved", "rejected"]}
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("text_locale", ["", "C"], ids=["environment-locale", "c-locale"])
+def test_request_selected_values_are_exact_on_inbox_status_inventory_and_watch(
+    fake_native: Path, monkeypatch: pytest.MonkeyPatch, text_locale: str
+) -> None:
+    previous_locale = locale.setlocale(locale.LC_CTYPE)
+    try:
+        selected_locale = locale.setlocale(locale.LC_CTYPE, text_locale)
+        monkeypatch.setenv("LC_ALL", selected_locale)
+        monkeypatch.setenv("PYTHONUTF8", "0")
+        monkeypatch.setenv("PYTHONCOERCECLOCALE", "0")
+        monkeypatch.setenv("FAKE_REQUEST_LOCALE", selected_locale)
+        selected = json.loads(
+            (Path(__file__).parents[3] / "tests/fixtures/request-values.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        monkeypatch.setenv("FAKE_REQUEST_VALUES", json.dumps(selected))
+        monkeypatch.setenv("FAKE_REQUEST_STATUS", "1")
+        monkeypatch.setenv("FAKE_LIST_ONE", "1")
+        monkeypatch.setenv("FAKE_REQUEST_STREAM_BYTES", "1")
+
+        async def exercise() -> None:
+            assert locale.setlocale(locale.LC_CTYPE) == selected_locale
+            async with Client() as client:
+                run = client.get_run("original")
+                shown = await run.request()
+                status = await run.status()
+                listed = (await client.list_runs())[0]
+                events = [event async for event in run.watch()]
+                for request in [shown.request, status.request, listed.request, events[-1].request]:
+                    assert request is not None
+                    assert request.values == selected
+
+        asyncio.run(exercise())
+        calls = read_invocations(fake_native)
+        assert len(calls) == 4
+        assert all(call["locale"] == selected_locale for call in calls)
+    finally:
+        locale.setlocale(locale.LC_CTYPE, previous_locale)
 
 
 @pytest.mark.parametrize(

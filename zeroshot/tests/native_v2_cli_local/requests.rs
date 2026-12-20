@@ -642,6 +642,74 @@ fn kinds(vectors: &Value, kind: &str) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn selected_issue_records_remain_archived_after_a_body_only_edit() {
+    let fixture = LocalFixture::new();
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/request-values-schema.json"
+    ))
+    .unwrap();
+    let values: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/request-values.json")).unwrap();
+    let bindings = json!([
+        {"target":["issues"],"value":{"source":"state","path":["issues"]}},
+        {"target":["count"],"value":{"source":"state","path":["count"]}},
+        {"target":["summary"],"value":{"source":"state","path":["summary"]}}
+    ]);
+    let mut request_input = schema.clone();
+    request_input["fields"]["text"] = json!({"required":true,"type":{"kind":"string"}});
+    let mut request_bindings = bindings.as_array().unwrap().clone();
+    request_bindings.push(json!({"target":["text"],"value":{"source":"state","path":["summary"]}}));
+    let ask = json!({"kind":"verifier","name":"approval","worker":"builtin.request.ask@1",
+        "input":request_input,"output":{"kind":"record","fields":{"feedback":{"required":true,"type":{"kind":"string"}}}},
+        "signals":{"decision":["approved","rejected"]},
+        "diagnostic":{"kind":"record","fields":{"message":{"required":true,"type":{"kind":"string"}}}},
+        "inputBindings":request_bindings,"writeBindings":[],"attempts":1});
+    let edit = json!({"kind":"step","name":"edit","worker":"script.edit@1",
+        "input":schema,"output":schema,"inputBindings":bindings,
+        "writeBindings":[{"value":{"node":"edit","channel":"out","path":["issues"]},"target":["issues"]}],"attempts":1});
+    let mut graph: Value = serde_json::from_slice(&fs::read(&fixture.graph).unwrap()).unwrap();
+    graph["initialInput"] = schema.clone();
+    graph["root"]["state"] = schema.clone();
+    graph["root"]["children"] = json!([ask,edit,
+        {"kind":"succeed","name":"done","output":schema,"bindings":bindings}]);
+    let helper = fixture.root.path("edit-issues");
+    let source = openengine_cluster_testkit::fixture::python3_script(
+        "#!/usr/bin/env python3\nimport json,sys\nvalue=json.load(sys.stdin)\nvalue['issues'][1]['body']='Changed after approval'\nprint(json.dumps(value))\n",
+    );
+    openengine_cluster_testkit::fixture::write_executable(&helper, source.as_bytes(), 0o755)
+        .unwrap();
+    let mut runtime = local_runtime();
+    runtime["nodes"] =
+        json!({"approval":{"kind":"request"},"edit":{"kind":"script","command":[helper]}});
+    write_json(&fixture.graph, &graph);
+    write_json(&fixture.runtime, &runtime);
+    write_json(&fixture.input, &values);
+    let output = fixture.run("Review two issues", "finish", false).await;
+    assert_success(&output, "selected request suspension");
+    let lines = json_lines(&output.stdout);
+    let run = lines[0]["runId"].as_str().unwrap();
+    let pending = fixture.own_inbox(run).await;
+    let id = pending["request"]["id"].as_str().unwrap();
+    assert_eq!(pending["request"]["values"], values);
+    let next = successor(&fixture.answer(run, &approve()).await);
+    wait_for_exit(fixture.ready_pid(&next)).await;
+    let status = fixture.json(&["status", run], "finish").await;
+    let mut changed = values.clone();
+    changed["issues"][1]["body"] = json!("Changed after approval");
+    assert_eq!(
+        status["status"]["terminalResult"],
+        json!({"status":"succeeded","output":changed})
+    );
+    let archived = fixture
+        .json(&["inbox", "show", run, "--request-id", id], "finish")
+        .await;
+    assert_eq!(archived["state"], "answered");
+    assert_eq!(archived["request"]["values"], values);
+    let vector = fixture.json(&["vectors", "show", run, id], "finish").await;
+    assert_eq!(vector["values"], values);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lost_and_failed_answer_successors_recover_after_the_answer() {
     let fixture = two_request_fixture();
     let rating = json!({"signals":{"score":"high"},"output":{"count":3}});

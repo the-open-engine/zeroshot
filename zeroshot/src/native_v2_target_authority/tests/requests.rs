@@ -258,6 +258,7 @@ async fn seed_with_output(
                         created_at: UnixTimestampMillis::new(1000).assert_value(),
                         content: RunVectorContent::Request {
                             artifacts: Default::default(),
+                            values: Default::default(),
                             node: NodeName::new("approval").assert_value(),
                             text: question.text.clone(),
                             signals: question.signals.clone(),

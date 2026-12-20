@@ -484,11 +484,25 @@ answers. Continuations extend the same ordered record. For a request inside a co
 The run viewer shows questions and answers in order. Use the CLI or SDK to answer a pending question.
 
 Request nodes use `builtin.request.ask@1` with `{"kind":"request"}`. They must be verifiers with
-exactly one required string input `text`, a record output, the fixed message diagnostic, no
+a record input containing required string `text`, a record output, the fixed message diagnostic, no
 instructions and one attempt. Output fields can be scalar values, enums, nested records, arrays or
 filepaths. They may appear in sequences, choices, loops, parallel branches and map items.
 Request nodes in one graph may declare different signals and outputs. Each answer is checked
 against the node that asked.
+Declare additional typed input fields and bind them with ordinary `inputBindings` to show selected
+state directly. For example, an `issues` array can hold each issue's complete `url`, `title`, `labels`
+and `body`. The editor's **Inputs** section supports these connections. CLI `inbox show`, SDK
+`detail.request.values` and the viewer's Steps and Graph cards expose those exact values.
+Strings retain their whitespace and punctuation, including strings that look like JSON or Markdown.
+Open the viewer's disclosures and page controls to read larger selections.
+
+Selected values are copied into `RequestPrepared` before publication. Publication retries, restarts
+and archived requests retain that snapshot, even if a later step edits the state. Older requests
+without recorded selections have no `values`. Filepath selections display their path; only explicit
+`artifacts` declarations publish downloadable files. The existing serialized input, ledger-event,
+request-declaration and response limits still apply; oversized selections are refused in full.
+Displaying a selection does not enforce downstream filing authorization; later steps follow their
+authored bindings.
 Workspace checkpoints must be enabled. Stack profiles cannot contain requests.
 To pause until a time instead of a person, see [Wait until a time](wait.md).
 

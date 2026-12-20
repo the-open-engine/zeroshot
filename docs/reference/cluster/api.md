@@ -43,7 +43,7 @@ Set `includeDeliveryStatus` to `true` on the JSON-RPC request envelope, alongsid
 
 | Name | Required | Schema |
 | --- | --- | --- |
-| <code>protocolVersion</code> | Yes | <code>{&quot;const&quot;:&quot;openengine.cluster/v5&quot;,&quot;type&quot;:&quot;string&quot;}</code> |
+| <code>protocolVersion</code> | Yes | <code>{&quot;const&quot;:&quot;openengine.cluster/v6&quot;,&quot;type&quot;:&quot;string&quot;}</code> |
 
 #### Result
 

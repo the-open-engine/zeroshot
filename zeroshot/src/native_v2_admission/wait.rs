@@ -39,13 +39,10 @@ pub(super) fn validate_binding(
         && node.instructions.is_none()
         && node.attempts == 1
         && (if ask {
-            crate::native_v2_request::input_schema()
+            crate::native_v2_request::valid_input(&node.contract.input)
         } else {
-            native_v2_wait::input_schema()
+            native_v2_wait::input_schema().ok().as_ref() == Some(&node.contract.input)
         })
-        .ok()
-        .as_ref()
-            == Some(&node.contract.input)
         && (if ask {
             crate::native_v2_request::valid_output(&node.contract.output)
         } else {

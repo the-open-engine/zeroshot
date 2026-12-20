@@ -11,6 +11,10 @@ publish = false
 openengine-cluster-client = { path = "../../../openengine-cluster-client" }
 openengine-cluster-protocol = { path = "../../../openengine-cluster-protocol" }
 openengine-cluster-server = { path = "../../../openengine-cluster-server" }
+# Last main before prepared structured request values changed observation output.
+prior-client = { package = "openengine-cluster-client", git = "https://github.com/the-open-engine/zeroshot", rev = "75681c267431cf7395d4e99183c74c868b81c4e8" }
+prior-protocol = { package = "openengine-cluster-protocol", git = "https://github.com/the-open-engine/zeroshot", rev = "75681c267431cf7395d4e99183c74c868b81c4e8" }
+prior-server = { package = "openengine-cluster-server", git = "https://github.com/the-open-engine/zeroshot", rev = "75681c267431cf7395d4e99183c74c868b81c4e8" }
 # Actual pre-workspace main, including run/part and artifact contracts.
 base-client = { package = "openengine-cluster-client", git = "https://github.com/the-open-engine/zeroshot", rev = "79ccf9effe15a47cf44b893421320816f8c1ce6f" }
 base-protocol = { package = "openengine-cluster-protocol", git = "https://github.com/the-open-engine/zeroshot", rev = "79ccf9effe15a47cf44b893421320816f8c1ce6f" }

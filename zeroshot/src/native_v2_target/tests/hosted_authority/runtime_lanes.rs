@@ -26,7 +26,7 @@ const DISCOVERY: (&str, &str) = ("GET", "/.well-known/zeroshot-native-v2");
 const OAUTH_METADATA: (&str, &str) = ("GET", "/oauth/metadata");
 const TOKEN: (&str, &str) = ("POST", "/oauth/token");
 const SESSION: (&str, &str) = ("GET", "/session");
-const RUN: (&str, &str) = ("POST", "/native-v2/v5/run");
+const RUN: (&str, &str) = ("POST", "/native-v2/v6/run");
 const PROFILE_SET: (&str, &str) = ("POST", "/native-v2/profiles/set");
 const RUN_RECEIPT: &str = r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#;
 

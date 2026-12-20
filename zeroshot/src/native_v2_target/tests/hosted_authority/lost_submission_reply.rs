@@ -69,7 +69,7 @@ impl Submission {
 
     const fn route(self) -> &'static str {
         match self {
-            Self::Direct | Self::Hosted => "/native-v2/v5/run",
+            Self::Direct | Self::Hosted => "/native-v2/v6/run",
             Self::HostedProfile => "/native-v2/profiles/run",
         }
     }

@@ -283,6 +283,18 @@ impl NativeV2Supervisor {
             id: openengine_cluster_protocol::VectorId::new(uuid::Uuid::now_v7().to_string())
                 .map_err(|_| NativeV2SupervisorError::InvalidState)?,
             text,
+            values: dispatch
+                .input
+                .as_object()
+                .ok_or(NativeV2SupervisorError::InvalidState)?
+                .iter()
+                .filter(|(name, _)| name.as_str() != "text")
+                .map(|(name, value)| {
+                    openengine_cluster_protocol::FieldName::new(name)
+                        .map(|name| (name, value.clone()))
+                        .map_err(|_| NativeV2SupervisorError::InvalidState)
+                })
+                .collect::<Result<_, _>>()?,
             signals: node.signals.clone(),
             output: node.output.clone(),
             expires_at,

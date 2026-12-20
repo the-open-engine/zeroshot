@@ -10,6 +10,7 @@ async fn request_history_hides_preparation_and_keeps_attachments_in_the_authoriz
         let mut suspension: RunSuspension = serde_json::from_value(serde_json::json!({
             "reason":"request", "node":"worker", "createdAt":1,
             "request":{"id":"private-prepared-request", "text":"Private preparation text",
+                "values":{"selected":{"body":"private-unpublished-body"},"path":"/private/display-only"},
                 "signals":{"decision":["approved","rejected"]},
                 "output":{"kind":"record","fields":{}}, "expiresAt":1000}
         }))
@@ -75,6 +76,7 @@ async fn request_history_hides_preparation_and_keeps_attachments_in_the_authoriz
                 created_at: *created_at,
                 content: RunVectorContent::Request {
                     artifacts: request.artifacts.clone(),
+                    values: request.values.clone(),
                     node: node.clone(),
                     text: request.text.clone(),
                     signals: request.signals.clone(),
@@ -103,6 +105,10 @@ async fn request_history_hides_preparation_and_keeps_attachments_in_the_authoriz
             .assert_value();
             assert_eq!(inbox.request.artifacts, request_artifacts(&suspension));
             assert_eq!(inbox.request.artifacts.len(), 2);
+            assert_eq!(
+                serde_json::to_value(&inbox.request.values).unwrap(),
+                serde_json::json!({"selected":{"body":"private-unpublished-body"},"path":"/private/display-only"})
+            );
             let definition =
                 serde_json::to_value(history.definition(&id).await.assert_value()).assert_value();
             assert!(

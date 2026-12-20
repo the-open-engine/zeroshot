@@ -87,9 +87,9 @@ elif node == 'receiver':
                 connection.settimeout(10)
                 connection.connect(target['socket'])
                 with connection.makefile('rb') as response:
-                    connection.sendall((json.dumps({'jsonrpc':'2.0','id':0,'method':'initialize','params':{'protocolVersion':'openengine.cluster/v5'}})+'\n').encode())
+                    connection.sendall((json.dumps({'jsonrpc':'2.0','id':0,'method':'initialize','params':{'protocolVersion':'openengine.cluster/v6'}})+'\n').encode())
                     initialized = json.loads(response.readline(256*1024))
-                    assert initialized['result']['protocolVersion'] == 'openengine.cluster/v5', initialized
+                    assert initialized['result']['protocolVersion'] == 'openengine.cluster/v6', initialized
                     connection.sendall((json.dumps(request)+'\n').encode())
                     return json.loads(response.readline(256*1024))
         for job in json.loads(jobs_path.read_text()):

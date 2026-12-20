@@ -326,6 +326,7 @@ pub(super) async fn assert_inbox_show_during_successor_startup() {
             &fixture.run_id,
             RunVectorContent::Request {
                 artifacts: Default::default(),
+                values: Default::default(),
                 node: node.clone(),
                 text: request.text.clone(),
                 signals: request.signals.clone(),

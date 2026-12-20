@@ -25,6 +25,13 @@ pub fn input_schema() -> Result<PayloadType, ContractValueError> {
     })
 }
 
+/// Request inputs may include any typed selections beside the required question.
+pub fn valid_input(input: &PayloadType) -> bool {
+    matches!(input, PayloadType::Record { fields }
+        if fields.iter().any(|(name, field)| name.as_str() == "text"
+            && field.required && field.value_type == PayloadType::String))
+}
+
 pub(crate) fn has_live_file_answers(root: &openengine_cluster_protocol::GraphNode) -> bool {
     needs_live_file_inputs(root, false)
 }

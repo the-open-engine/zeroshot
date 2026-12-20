@@ -83,7 +83,7 @@ fn response(
             "200 OK",
             json!({"runs": [], "nextCursor": null}).to_string(),
         ),
-        ("POST", "/native-v2/v5/run") => run_submission_response(run_response),
+        ("POST", "/native-v2/v6/run") => run_submission_response(run_response),
         ("POST", "/native-v2/oecp-session") => (
             "200 OK",
             format!(r#"{{"endpoint":"ws://{address}/native-v2/oecp"}}"#),

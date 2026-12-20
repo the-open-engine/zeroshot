@@ -56,19 +56,17 @@ function Value({ value: rawValue, ancestors, depth, decodeJsonStrings }: ValuePr
   if (!Array.isArray(value) && !isRecordedObject(value))
     return <span className="recorded-limit">Unsupported value</span>;
   if (ancestors.includes(value)) return <span className="recorded-limit">Circular reference</span>;
-  if (depth >= MAX_DISPLAY_DEPTH)
-    return <span className="recorded-limit">Display depth limit reached</span>;
   const count = Array.isArray(value) ? value.length : Object.keys(value).length;
   if (!count)
     return (
       <code className="recorded-scalar recorded-empty">{Array.isArray(value) ? '[]' : '{}'}</code>
     );
-  if (depth >= 2 && (Array.isArray(value) || count > 1))
+  if (depth >= MAX_DISPLAY_DEPTH || (depth >= 2 && (Array.isArray(value) || count > 1)))
     return (
       <Group
         value={value}
         ancestors={ancestors}
-        depth={depth}
+        depth={depth >= MAX_DISPLAY_DEPTH ? 0 : depth}
         count={count}
         decodeJsonStrings={decodeJsonStrings}
       />

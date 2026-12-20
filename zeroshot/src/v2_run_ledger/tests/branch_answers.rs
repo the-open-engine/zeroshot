@@ -18,6 +18,7 @@ async fn acknowledged_force_stop_fences_late_answer_transaction() {
     let until = UnixTimestampMillis::new(100).unwrap();
     let request = RunRequest {
         artifacts: Default::default(),
+        values: Default::default(),
         id: VectorId::new("q1").unwrap(),
         text: "Accept?".into(),
         signals: Default::default(),
@@ -115,6 +116,7 @@ fn request_vector(
             created_at: now,
             content: RunVectorContent::Request {
                 artifacts: Default::default(),
+                values: Default::default(),
                 node: node.clone(),
                 text: request.text.clone(),
                 signals: request.signals.clone(),
