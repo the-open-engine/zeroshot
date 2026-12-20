@@ -141,9 +141,10 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
     )
   );
   const sdkStep = ci.jobs['hosted-runs-conformance'].steps.find(
-    (step) => step.name === 'Test SDK stream frame boundaries'
+    (step) => step.name === 'Test SDK request and stream boundaries'
   );
   assert.equal(sdkStep?.if, "matrix.suite == 'cluster-and-lib'");
+  assert.match(sdkStep.run, /\brequest_selected_values\b/);
   assert.deepEqual(ci.jobs['hosted-runs-world-viewer'].strategy.matrix.os, [
     'ubuntu-latest',
     'macos-latest',

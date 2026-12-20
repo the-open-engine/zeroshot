@@ -137,7 +137,7 @@ where
         } else {
             Err(BackendError::application(
                 UNSUPPORTED_PROTOCOL_VERSION,
-                "Upgrade and initialize with openengine.cluster/v5 before using this connection",
+                "Upgrade and initialize with openengine.cluster/v6 before using this connection",
                 None,
             ))
         }

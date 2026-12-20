@@ -18,8 +18,8 @@
       "kind": "openengine.run-vectors/v1"
     }
   },
-  "kind": "zeroshot.native-v2-target/v6",
+  "kind": "zeroshot.native-v2-target/v7",
   "oecpPath": "/native-v2/oecp",
-  "runPath": "/native-v2/v5/run",
+  "runPath": "/native-v2/v6/run",
   "sessionPath": "/native-v2/oecp-session"
 }

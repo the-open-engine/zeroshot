@@ -205,7 +205,7 @@ mod wire_contract {
                         "each preview reads only the selected parent, never child profiles"
                     );
                     assert!(
-                        !requests.iter().any(|r| r.path == "/native-v2/v5/run"
+                        !requests.iter().any(|r| r.path == "/native-v2/v6/run"
                             || r.path == "/native-v2/oecp-session")
                     );
                     assert!(dialer.sessions.lock().assert_value().is_empty());

@@ -10,19 +10,22 @@ enum CrashCut {
 }
 
 async fn parallel_harness(cut: CrashCut) -> Harness {
-    let mut sibling = ask();
+    let mut sibling = selected_ask();
     sibling["name"] = json!("sibling");
     sibling["artifacts"] = json!({});
     let branches = if cut == CrashCut::PublishingFirstRequest {
-        vec![ask(), sibling]
+        vec![selected_ask(), sibling]
     } else {
-        vec![sibling, ask()]
+        vec![sibling, selected_ask()]
     };
-    let group = json!({"kind":"par","name":"reviews","state":state(),"branches":branches,
+    let group = json!({"kind":"par","name":"reviews","state":selected_state(),"branches":branches,
         "join":{"kind":"all"},"promotedStatePaths":[]});
     let mut harness = harness(
-        graph(sequence(vec![group, succeed("done")], state()), state()),
-        json!({"text":"Review"}),
+        graph(
+            sequence(vec![group, succeed("done")], selected_state()),
+            selected_state(),
+        ),
+        json!({"text":"Review", "selected":selected_values()}),
         FakeDriver::default(),
     )
     .await;
@@ -90,6 +93,10 @@ async fn restart_parallel_requests(cut: CrashCut) {
         panic!("expected a request")
     };
     let id = request.id.clone();
+    assert_eq!(
+        serde_json::to_value(&request.values).unwrap(),
+        json!({"selected":selected_values()})
+    );
     assert_eq!(files.len(), 1);
     if cut == CrashCut::BothRequestsParked {
         harness
@@ -136,6 +143,10 @@ async fn restart_parallel_requests(cut: CrashCut) {
             .unwrap();
         assert_eq!(detail.request.id, id);
         assert_eq!(detail.request.artifacts, files);
+        assert_eq!(
+            serde_json::to_value(&detail.request.values).unwrap(),
+            json!({"selected":selected_values()})
+        );
         if cut == CrashCut::PublishingFirstRequest {
             assert_runtime_lost(&recovered);
             assert_eq!(detail.state, RequestState::Stopped);

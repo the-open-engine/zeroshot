@@ -124,6 +124,42 @@ test('typed recorded strings retain literal text through forward and backward pa
   }
 });
 
+test('typed selections remain reachable across collection pages and deep disclosures', async (t) => {
+  installBrowser(t);
+  const { RecordedValue } = await import('./RecordedValue');
+  const { createRoot } = await import('react-dom/client');
+  const values = Array.from({ length: 12 }, (_, index) => ` {"issue":${index}} \n`);
+  let deep: unknown = values;
+  for (let index = 0; index < 70; index++) deep = { nested: deep };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(createElement(RecordedValue, { value: deep, decodeJsonStrings: false }))
+    );
+    assert.equal(container.querySelectorAll('.recorded-text').length, 0);
+    for (let index = 0; index < 8; index++) {
+      const disclosure = container.querySelector<HTMLDetailsElement>('details:not([open])');
+      if (!disclosure) break;
+      await act(async () => {
+        disclosure.open = true;
+        disclosure.dispatchEvent(new window.Event('toggle'));
+      });
+    }
+    const texts = () =>
+      [...container.querySelectorAll('.recorded-text')].map((node) => node.textContent);
+    assert.deepEqual(texts(), values.slice(0, 10));
+    await clickButton(container, 'Next items');
+    assert.deepEqual(texts(), values.slice(10));
+    await clickButton(container, 'Previous items');
+    assert.deepEqual(texts(), values.slice(0, 10));
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
 test('recorded renderer preserves nested structure while bounding initial DOM work', async (t) => {
   const server = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),

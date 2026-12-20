@@ -5,7 +5,6 @@
  * renderer with zero global state or hitbox mutation. Any omitted token or hook falls back
  * cleanly to the base skin so new core features never cause skin rot.
  */
-import { legacyLayerHookNames, mergeLayerHooks } from './layers/skin-hooks';
 import type { ResolvedSkin, SkinDefinition, SkinHooks, SkinTokens } from './skin-types.js';
 
 export const HQ_ROLES = Object.freeze(['autonomous', 'systems', 'web', 'docs', 'script']);
@@ -44,7 +43,6 @@ export const SKIN_HOOK_NAMES = Object.freeze([
   'drawCategoryStack',
   'drawCrate',
   'drawExpeditionTent',
-  ...legacyLayerHookNames(),
   'drawMainHealthAtmosphere',
   'drawPipelineCourier',
   'drawRuinMist',
@@ -242,7 +240,7 @@ function mergeHooks(base: Partial<SkinHooks>, overrides: Partial<SkinHooks>) {
     hooks[name] = typeof overrides[name] === 'function' ? overrides[name] : base[name];
   }
   SKIN_HOOK_NAMES.forEach(copy);
-  hooks.layers = mergeLayerHooks(base, overrides);
+  hooks.layers = Object.freeze({ ...base.layers, ...overrides.layers });
   return Object.freeze(hooks);
 }
 

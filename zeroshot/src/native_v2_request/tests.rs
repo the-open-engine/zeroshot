@@ -36,6 +36,95 @@ fn suspension() -> RunSuspension {
         "request":{"id":"request-1","text":"Review?","signals":{"decision":["approved","rejected"]},
         "output":{"kind":"record","fields":{"feedback":{"required":true,"type":{"kind":"string"}}}},"expiresAt":2000}})).assert_value()
 }
+
+#[test]
+fn selected_values_keep_legacy_reads_and_serialized_event_limits() {
+    use crate::native_v2_contract::{ExecutionId, ExecutionRef, NodeInstanceId};
+    use crate::v2_run_ledger::{MAX_EVENT_BYTES, PendingRequest, validate_event};
+    use openengine_cluster_protocol::MAX_REQUEST_DECLARATION_BYTES;
+    let hold = suspension();
+    let RunSuspension::Request { request, .. } = &hold else {
+        panic!()
+    };
+    assert!(request.values.is_empty());
+    assert!(
+        serde_json::to_value(request)
+            .unwrap()
+            .get("values")
+            .is_none()
+    );
+    let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
+        run_id: RunId::new("bound-run"),
+        node: serde_json::from_value(json!("approval")).unwrap(),
+        node_instance: NodeInstanceId::new(1).unwrap(),
+        execution: ExecutionId::new(1).unwrap(),
+    };
+    let mut vector = serde_json::to_value(request).unwrap();
+    vector.as_object_mut().unwrap().remove("id");
+    vector["kind"] = json!("request");
+    vector["node"] = json!("approval");
+    vector["values"] = json!({"selection":""});
+    let vector = crate::v2_run_ledger::vector_event(
+        &reference.run_id,
+        serde_json::from_value(vector).unwrap(),
+    )
+    .unwrap();
+    for (event, pointer, maximum) in [
+        (
+            RunEvent::NodeStarted {
+                reference,
+                occurrence: crate::full_v1_reducer::StructuralOccurrence {
+                    node: serde_json::from_value(json!("approval")).unwrap(),
+                    map_indices: vec![],
+                },
+                attempt: openengine_cluster_protocol::PositiveInteger::new(1).unwrap(),
+                input: json!({"text":"Review?", "selection":""}),
+            },
+            "/input/selection",
+            MAX_EVENT_BYTES,
+        ),
+        (
+            RunEvent::RequestPrepared {
+                pending: PendingRequest {
+                    branch: None,
+                    suspension: hold.clone(),
+                    paths: Default::default(),
+                },
+            },
+            "/pending/suspension/request/values/selection",
+            MAX_REQUEST_DECLARATION_BYTES,
+        ),
+        (
+            vector,
+            "/vector/values/selection",
+            MAX_REQUEST_DECLARATION_BYTES,
+        ),
+        (
+            RunEvent::Suspended { suspension: hold },
+            "/suspension/request/values/selection",
+            MAX_REQUEST_DECLARATION_BYTES,
+        ),
+    ] {
+        for extra in [0, 1] {
+            let mut wire = serde_json::to_value(&event).unwrap();
+            let parent = pointer.rsplit_once('/').unwrap().0;
+            if wire.pointer(parent).is_none() {
+                let request = parent.strip_suffix("/values").unwrap();
+                wire.pointer_mut(request).unwrap()["values"] = json!({});
+            }
+            let (parent, key) = pointer.rsplit_once('/').unwrap();
+            wire.pointer_mut(parent).unwrap()[key] = json!("");
+            let padding = maximum - serde_json::to_vec(&wire).unwrap().len() + extra;
+            *wire.pointer_mut(pointer).unwrap() =
+                json!("\\".repeat(padding / 2) + &"x".repeat(padding % 2));
+            let event: RunEvent = serde_json::from_value(wire).unwrap();
+            assert_eq!(serde_json::to_vec(&event).unwrap().len(), maximum + extra);
+            assert_eq!(validate_event(&event).is_ok(), extra == 0, "{pointer}");
+        }
+    }
+}
 fn answer(value: serde_json::Value) -> RunResumeFrom {
     serde_json::from_value(value).assert_value()
 }

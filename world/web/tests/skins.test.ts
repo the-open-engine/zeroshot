@@ -3,7 +3,8 @@ import test from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { AOE_BASE_HOOKS } from '../src/render-frame';
 import { layers } from '../src/layers/registry';
-import { drawLayers } from '../src/layers/runtime';
+import { drawLayers, layerDraw } from '../src/layers/runtime';
+import { pipelineLayer } from '../src/layers/pipeline/layer';
 import { buildWorld, createLayoutCache } from '../src/layout/world';
 import * as contract from '../src/skin-contract';
 import type { DrawItem, RenderEnv, Selection } from '../src/world-types';
@@ -20,6 +21,9 @@ import { blueprintFieldUnit } from '../src/layers/profiles/skins-blueprint';
 import { orbitalUnit } from '../src/layers/profiles/skins-orbital';
 import type { RunStatus } from '../src/layers/profiles/units';
 import { expeditionStageSummary } from '../src/zeroshot-stages';
+import { createSkinRuntime } from '../src/skins-runtime';
+import { HudStore } from '../src/hud/hud-store';
+import { LoopbackTransport } from '../src/transport';
 
 const baseHooks = { ...AOE_BASE_HOOKS, ...Object.fromEntries(contract.SKIN_HOOK_NAMES.map(n => [n, () => `base:${n}`])) };
 
@@ -90,8 +94,9 @@ for (const rawSkin of [orbital, blueprint]) {
       H.drawCrate(g, comp.yardCrates[0], comp.townId);
       H.drawStation(g, comp.stations[0], comp.townId, 1.5);
       H.drawExpeditionTent(g, comp.exps[0], 1.5);
-      if (comp.pipeline.backlogDepot) H.drawBacklogDepot(g, comp.pipeline.backlogDepot, comp.townId, 1.5);
-      if (comp.pipeline.prYard) H.drawPrYard(g, comp.pipeline.prYard, comp.townId, 1.5);
+      for (const kind of ['backlogDepot', 'prYard'] as const) {
+        if (comp.pipeline[kind]) layerDraw(pipelineLayer, H.layers)(g, { townId: comp.townId, kind, primary: true, pipeline: comp.pipeline }, 1.5);
+      }
       H.drawMainHealthAtmosphere(g, comp, 1.5);
       H.drawPipelineCourier(g, { id: 'c1', x: comp.cx + 1, y: comp.cy - 1, dx: 1, dy: 0, kind: 'merge', color: '#fde047', carry: 'orb' }, 1.5);
       H.drawRuinMist(g, comp, 1.5);
@@ -132,6 +137,39 @@ test('the catalog preserves bundled skins and accepts only unique, local drop-in
   const users = userSkinEntries(entries);
   assert.deepEqual([...builtinSkins, ...users].map(s => s.id), ['world', 'orbital', 'blueprint', 'cyber-grid']);
   assert.deepEqual(users, [{ id: 'cyber-grid', builtin: false, url: '/user-skins/cyber-grid.js' }]);
+});
+
+test('the current loader accepts a namespaced-only custom skin and retains other base layers', async () => {
+  const saved = ['document', 'requestAnimationFrame'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: {
+    classList: { add() {}, remove() {} }, dataset: {}, style: { setProperty() {} },
+  } } });
+  Object.defineProperty(globalThis, 'requestAnimationFrame', { configurable: true, value: () => 0 });
+  try {
+    const state = testState();
+    const hud = new HudStore(state, new LoopbackTransport(async () => Response.json({})));
+    const runtime = createSkinRuntime(state, hud, {
+      baseHooks: () => AOE_BASE_HOOKS, fetchSkins: async () => ({ skins: [] }),
+      closeMenus() {}, clearTerrainCache() {}, redraw() {},
+    });
+    const source = `export default { id: 'custom', name: 'Custom', tokens: ${JSON.stringify(worldSkin.tokens)},
+      hooks: { layers: { pipeline(g, item, t) { g.ctx.fillText(item.kind, t, 0); } } } };`;
+    const skin = await runtime.loadSkinUrl(`data:text/javascript,${encodeURIComponent(source)}`);
+    assert.equal(runtime.getActiveSkin(), skin);
+    assert.equal(state.activeSkin, skin);
+    assert.equal(skin.hooks.layers?.markers, AOE_BASE_HOOKS.layers?.markers);
+    const labels: unknown[][] = [];
+    const ctx = makeStubCtx();
+    ctx.fillText = (...args: unknown[]) => { labels.push(args); };
+    const comp = world.compounds[0];
+    layerDraw(pipelineLayer, skin.hooks.layers)(testGeometry(ctx), { townId: comp.townId, kind: 'prYard', primary: true, pipeline: comp.pipeline }, 1.25);
+    assert.deepEqual(labels, [['prYard', 1.25, 0]]);
+  } finally {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });
 
 test('built dist emits drop-in skin contracts, iso-kit, and bundled skins', async () => {
@@ -261,7 +299,7 @@ test('Orbital reduced motion keeps structures and status readable without worker
   const H = contract.resolveSkin(orbital, worldSkin.tokens, AOE_BASE_HOOKS).hooks;
   const comp = world.compounds[0];
   H.drawExternalWorker(still, comp.extWorking[0], 1);
-  H.drawPrYard(still, comp.pipeline!.prYard!, comp.townId, 1);
+  layerDraw(pipelineLayer, H.layers)(still, { townId: comp.townId, kind: 'prYard', primary: true, pipeline: comp.pipeline! }, 1);
   H.drawMainHealthAtmosphere(still, comp, 1);
   assert.ok(ctx.calls > 0, 'static structures and health indicators remain visible');
 });

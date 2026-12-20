@@ -64,12 +64,12 @@ class Fixture:
                         "openengine.hosted-workspace-recovery/" + version
                     )
                     if version == "v2":
-                        wire["kind"] = "zeroshot.native-v2-target/v6"
-                        wire["extensions"]["hosted_runs"]["kind"] = "zeroshot.hosted-runs/v5"
-                        wire["runPath"] = "/native-v2/v5/run"
+                        wire["kind"] = "zeroshot.native-v2-target/v7"
+                        wire["extensions"]["hosted_runs"]["kind"] = "zeroshot.hosted-runs/v6"
+                        wire["runPath"] = "/native-v2/v6/run"
                         recovery = wire["extensions"]["hosted_workspace_recovery"]["route_templates"]
                         for name, route in recovery.items():
-                            recovery[name] = route.replace("/native-v2/", "/native-v2/v5/")
+                            recovery[name] = route.replace("/native-v2/", "/native-v2/v6/")
                         wire["extensions"]["workspace_preservation"] = {
                             "kind": "openengine.workspace-preservation/v1"
                         }

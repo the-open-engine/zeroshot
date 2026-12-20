@@ -56,15 +56,11 @@ fn canonical_future_path(path: &Path) -> io::Result<PathBuf> {
 }
 
 fn resolve_existing_component(path: PathBuf) -> io::Result<PathBuf> {
-    match std::fs::canonicalize(&path) {
-        Ok(existing) => Ok(existing),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            if std::fs::symlink_metadata(&path).is_ok() {
-                Err(error)
-            } else {
-                Ok(path)
-            }
-        }
+    // Observe existence first: another submitter may create a missing state directory now.
+    // Existing entries must still resolve, so dangling links remain errors.
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => std::fs::canonicalize(&path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path),
         Err(error) => Err(error),
     }
 }

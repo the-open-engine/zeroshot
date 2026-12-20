@@ -28,7 +28,7 @@ pub struct Cli {
     version: bool,
 
     /// Exact private sidecar contract; obsolete binaries reject this before any command runs.
-    #[arg(long, hide = true, value_parser = ["zeroshot.hosted-runs/v5"])]
+    #[arg(long, hide = true, value_parser = ["zeroshot.hosted-runs/v6"])]
     api_contract: Option<String>,
 
     #[command(subcommand)]
@@ -948,8 +948,9 @@ struct RunArgs {
 
     /// Validate and materialize the run without submitting it or running preparation scripts.
     ///
-    /// Remote profiles still require target access. This does not check dependency installation
-    /// or connection availability.
+    /// Checks structure and known static target restrictions. Remote profiles still require target
+    /// access. This does not check dependency installation or connection availability, and success
+    /// does not guarantee authentication or final admission.
     #[arg(long)]
     validate_only: bool,
 

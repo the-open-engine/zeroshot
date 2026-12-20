@@ -68,6 +68,7 @@ fn request(part: &RunId) -> RunEvent {
         part,
         RunVectorContent::Request {
             artifacts: Default::default(),
+            values: Default::default(),
             node: NodeName::new("approval").assert_value(),
             text: "Approve the change?".to_owned(),
             signals: Default::default(),

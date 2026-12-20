@@ -24,6 +24,27 @@
         "rejected"
       ]
     },
-    "text": "Ready to continue?"
+    "text": "Ready to continue?",
+    "values": {
+      "count": 2,
+      "issues": [
+        {
+          "body": "  # Exact body\n\n**Keep** `markers`, Unicode 方向 and whitespace.\t\n",
+          "labels": [
+            "bug",
+            "needs review"
+          ],
+          "title": "First issue — 方向",
+          "url": "https://github.com/example/project/issues/11"
+        },
+        {
+          "body": "{\"message\":\"keep this JSON-looking string literally\"}",
+          "labels": [],
+          "title": "Second issue",
+          "url": "https://github.com/example/project/issues/22"
+        }
+      ],
+      "summary": "Review two issues"
+    }
   }
 }

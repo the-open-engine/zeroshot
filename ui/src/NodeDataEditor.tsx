@@ -84,6 +84,7 @@ export function NodeDataEditor({
   const fixed =
     isDeliveryKind(document.runtime.nodes[node.name]?.kind) ||
     document.runtime.nodes[node.name]?.kind === 'request';
+  const ask = node.worker === 'builtin.request.ask@1';
   usePendingText(busy);
   const current = useRef(document),
     mounted = useRef(true),
@@ -200,7 +201,8 @@ export function NodeDataEditor({
               local(() => renameInputField(document, node.name, before, after))
             }
             raw={() => openJson(node.name)}
-            fixed={fixed}
+            fixed={fixed && !ask}
+            fixedFields={ask ? ['text'] : []}
             busy={busy}
             hint="What this step is given when it starts. Its instructions can refer to each input by name."
             hints={inputHints(dataDocument, node)}
@@ -556,6 +558,7 @@ export function BoundFields({
   rename,
   raw,
   fixed = false,
+  fixedFields = [],
   busy = false,
   hint,
   hints = [],
@@ -568,6 +571,7 @@ export function BoundFields({
   rename: (before: string, after: string) => void;
   raw: () => void;
   fixed?: boolean;
+  fixedFields?: readonly string[];
   busy?: boolean;
   hint?: string;
   hints?: readonly DataHint[];
@@ -582,6 +586,7 @@ export function BoundFields({
       <Hints hints={hints.filter((entry) => !entry.field)} selectNode={selectNode} />
       {rows.map((field) => {
         const selected = inputSourceId(document, node, field.name, choices);
+        const fixedField = fixed || fixedFields.includes(field.name);
         return (
           <div className="node-data-bound" key={field.name}>
             <div className="node-data-bound-heading">
@@ -589,10 +594,10 @@ export function BoundFields({
                 label={`${input ? 'Input' : 'Output'} ${field.name} name`}
                 value={field.name}
                 commit={(value) => rename(field.name, value)}
-                disabled={fixed || busy}
+                disabled={fixedField || busy}
               />
               <span className="node-data-type">{typePhrase(field.type)}</span>
-              {!fixed && (
+              {!fixedField && (
                 <button
                   className="icon-button"
                   title={`Remove ${field.name}`}

@@ -12,6 +12,8 @@ use zeroshot_world_core::{
     repo::{self, git_tools, loc},
 };
 
+mod checkout_identity;
+
 struct Repo(TempDir);
 impl Repo {
     fn new() -> Self {

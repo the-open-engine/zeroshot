@@ -1,0 +1,18 @@
+{
+  "issues": [
+    {
+      "url": "https://github.com/example/project/issues/11",
+      "title": "First issue — 方向",
+      "labels": ["bug", "needs review"],
+      "body": "  # Exact body\n\n**Keep** `markers`, Unicode 方向 and whitespace.\t\n"
+    },
+    {
+      "url": "https://github.com/example/project/issues/22",
+      "title": "Second issue",
+      "labels": [],
+      "body": "{\"message\":\"keep this JSON-looking string literally\"}"
+    }
+  ],
+  "count": 2,
+  "summary": "Review two issues"
+}

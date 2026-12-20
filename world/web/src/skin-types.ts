@@ -1,6 +1,5 @@
 /** Drawing contracts shared by bundled and drop-in skins. */
 import { type TownId } from './repository-bindings.js';
-import type { PipelineSkinHooks } from './layers/pipeline/skin-hooks';
 import type { BuildEffect } from './build-lifecycle';
 import type { AgentPosture, WorldPulseEvent } from './layers/pipeline/types';
 import type { CrewMember } from './activity-types.js';
@@ -151,12 +150,7 @@ interface SettlementHooks<G> {
   drawPipelineCourier(g: G, courier: PipelineCourier, t: number): void;
 }
 
-/** Retained public names for existing local skins. Resolved into hooks.layers at load time. */
-export interface LegacyLayerSkinHooks<G> extends PipelineSkinHooks<G> {
-  drawCollision(g: G, item: import('./layers/collisions/model').CollisionMarker, t: number): void;
-  drawMarker(g: G, item: import('./layers/markers/model').PlacedMarker, t: number): void;
-}
-export interface SkinHooks<G = SkinGeometry> extends GroundHooks<G>, SettlementHooks<G>, LegacyLayerSkinHooks<G> {
+export interface SkinHooks<G = SkinGeometry> extends GroundHooks<G>, SettlementHooks<G> {
   layers?: import('./layers/types').LayerDrawHooks<G>;
   drawCampfire(g: G, item: Camp, t: number): void;
   drawBenchLog(g: G, points: number[][], stone: boolean): void;

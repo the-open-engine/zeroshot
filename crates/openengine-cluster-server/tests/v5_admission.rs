@@ -52,6 +52,16 @@ impl ClusterBackend for Backend {
 
 #[tokio::test]
 async fn first_failed_and_concurrent_writes_cannot_overtake_initialization() {
+    for version in [
+        "openengine.cluster/v4",
+        "openengine.cluster/v5",
+        "openengine.cluster/v999",
+    ] {
+        assert_initialization_admission(version).await;
+    }
+}
+
+async fn assert_initialization_admission(unsupported_version: &str) {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let writes = Arc::new(AtomicUsize::new(0));
@@ -66,7 +76,12 @@ async fn first_failed_and_concurrent_writes_cannot_overtake_initialization() {
     let refuse = |response: String| {
         let value: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(value["error"]["data"]["code"], UNSUPPORTED_PROTOCOL_VERSION);
-        assert!(value["error"]["message"].as_str().unwrap().contains("v5"));
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(PROTOCOL_VERSION)
+        );
     };
     refuse(
         dispatcher
@@ -78,7 +93,7 @@ async fn first_failed_and_concurrent_writes_cannot_overtake_initialization() {
             .dispatch_decoded(
                 RequestId::Integer(2),
                 "initialize",
-                json!({"protocolVersion":"openengine.cluster/v4"}),
+                json!({"protocolVersion":unsupported_version}),
             )
             .await,
     )
@@ -139,7 +154,7 @@ async fn first_failed_and_concurrent_writes_cannot_overtake_initialization() {
         .dispatch_decoded(
             RequestId::Integer(8),
             "initialize",
-            json!({"protocolVersion":"openengine.cluster/v4"}),
+            json!({"protocolVersion":unsupported_version}),
         )
         .await;
     refuse(

@@ -54,6 +54,7 @@ export type RunSummary = {
     request?: {
       id: string;
       text: string;
+      values?: Record<string, unknown>;
       signals: Record<string, string[]>;
       output: unknown;
       expiresAt: number;
@@ -269,6 +270,7 @@ export type PersonRequest = {
   id: string;
   node: string;
   text: string;
+  values?: Record<string, unknown>;
   /** The labels each answer signal allows. */
   signals: Record<string, string[]>;
   output: unknown;
@@ -307,6 +309,7 @@ type VectorRecord = {
   kind: string;
   node?: string;
   text?: string;
+  values?: Record<string, unknown>;
   signals?: Record<string, string[]>;
   output?: unknown;
   expiresAt?: number;
@@ -1021,6 +1024,7 @@ function readVector(vector: VectorRecord, index: number, projection: HistoryProj
       id: vector.id,
       node: vector.node,
       text: vector.text,
+      values: vector.values,
       signals: vector.signals ?? {},
       output: vector.output,
       createdAt: at,

@@ -312,7 +312,7 @@ fn controller_response(
         ("GET", "/api/v1/machine") => Some(json!({"owner":
             if request.authorization.as_deref() == Some("Bearer user-machine-key") { "user" } else { "org" }
         }).to_string()),
-        ("POST", "/native-v2/v5/run") => {
+        ("POST", "/native-v2/v6/run") => {
             Some(r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned())
         }
         ("POST", "/native-v2/oecp-session") => Some(format!(
@@ -324,9 +324,9 @@ fn controller_response(
 
 fn hosted_discovery(origin: &str) -> String {
     json!({
-        "kind": "zeroshot.native-v2-target/v6",
+        "kind": "zeroshot.native-v2-target/v7",
         "authentication": "hosted_oauth",
-        "runPath": "/native-v2/v5/run",
+        "runPath": "/native-v2/v6/run",
         "sessionPath": "/native-v2/oecp-session",
         "oecpPath": "/native-v2/oecp",
         "audience": "controller",
@@ -366,7 +366,7 @@ fn hosted_discovery(origin: &str) -> String {
                 }
             },
             "hosted_runs": {
-                "kind": "zeroshot.hosted-runs/v5",
+                "kind": "zeroshot.hosted-runs/v6",
                 "base_url": origin,
                 "route_templates": hosted_run_routes()
             },
