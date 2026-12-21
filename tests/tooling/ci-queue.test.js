@@ -222,7 +222,7 @@ for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]
     assert selected.count(identity) == 1, (platform, selected)
     for selection in unix_fixtures:
         assert selected.count(selection) == (0 if name == 'nt' else 1), (platform, selection, selected)
-    for selection in ['native_v2_cli::update::tests::', 'native_v2_target_authority::tests::history::']:
+    for selection in ['native_v2_cli::update::tests::', 'native_v2_target_authority::tests::history::', 'native_v2_target_authority::tests::http_fixture::']:
         assert selected.count(selection) == 1, (platform, selection, selected)
     commands = []
     runner.run = lambda *args: commands.append(args)

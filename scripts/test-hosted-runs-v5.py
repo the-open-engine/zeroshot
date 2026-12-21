@@ -39,6 +39,7 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::oecp::tests::",
     "native_v2_cli::update::tests::",
     "native_v2_target_authority::tests::history::",
+    "native_v2_target_authority::tests::http_fixture::",
     "native_v2_cli::tests::checkpoint_tests::",
     "native_v2_observability::history::contract::tests::canonical_projections::",
     "native_v2_observability::lineage::tests::",
