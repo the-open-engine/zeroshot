@@ -739,6 +739,7 @@ mod wire_contract {
             "{error}"
         );
         let profile = openengine_cluster_protocol::RunProfileRunRequest {
+            requests: None,
             profile_name: None,
             environment_name: None,
             run_id: request.run_id,
@@ -791,6 +792,7 @@ async fn old_hosted_target_refuses_profile_git_source_and_resume_credentials_bef
         hosted_authority_with(HostedCapability::Git(None)).await;
     let request = generic_git_request(true, false);
     let profile = openengine_cluster_protocol::RunProfileRunRequest {
+        requests: None,
         profile_name: None,
         environment_name: None,
         workspace: None,

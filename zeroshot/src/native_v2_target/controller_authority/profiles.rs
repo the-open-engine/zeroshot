@@ -48,6 +48,9 @@ impl ProfileOperation {
 }
 
 trait ProfileBody: serde::Serialize + Sync {
+    fn requests_invoker(&self) -> bool {
+        false
+    }
     fn requires_workspaces(&self) -> bool {
         false
     }
@@ -73,6 +76,9 @@ impl ProfileBody for RunProfileListRequest {}
 impl ProfileBody for RunProfileSelector {}
 impl ProfileBody for RunProfileDefaultRequest {}
 impl ProfileBody for RunProfileRunRequest {
+    fn requests_invoker(&self) -> bool {
+        self.requests.is_some()
+    }
     fn requires_comparison(&self) -> bool {
         self.source
             .iter()
@@ -110,6 +116,11 @@ impl TargetHttpControlAuthority {
         input: &impl ProfileBody,
     ) -> Result<(RunProfilesDescriptor, Option<AccessToken>, bool), TargetAuthorityError> {
         let (origin, wire) = self.discovery(target).await?;
+        if input.requests_invoker() && matches!(target.access, TargetAccess::Direct) {
+            return Err(authority_error(
+                "--requests requires an ordinary hosted launch",
+            ));
+        }
         let controller = super::contract::build_controller_descriptor(
             &origin,
             wire.clone(),
@@ -138,6 +149,10 @@ impl TargetHttpControlAuthority {
                         &graph.root,
                         zeroshot_engine::native_v2_request::ASK_WORKER_REF,
                     ),
+                    request_inbox: graph_has_worker(
+                        &graph.root,
+                        zeroshot_engine::native_v2_request::inbox::INBOX_WORKER_REF,
+                    ),
                     request_wait: graph_has_worker(
                         &graph.root,
                         zeroshot_engine::native_v2_wait::WAIT_WORKER_REF,
@@ -149,6 +164,7 @@ impl TargetHttpControlAuthority {
         require_request_capabilities(
             &controller,
             RequestCapabilities {
+                request_inbox: input.requests_invoker(),
                 run_workspaces: input.requires_workspaces(),
                 resource_resolution: input.requires_comparison(),
                 issue_references: input.issue_references(),

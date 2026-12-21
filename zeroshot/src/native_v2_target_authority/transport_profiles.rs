@@ -226,6 +226,11 @@ impl super::NativeV2TargetAuthority {
         request: RunProfileRunRequest,
         store: LocalRunProfileStore,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        if request.requests.is_some() {
+            return Err(TargetAuthorityError::invalid(
+                "private request routing requires an authenticated hosted invoker",
+            ));
+        }
         if !is_canonical_uuid_v7(&request.run_id) {
             return Err(TargetAuthorityError::invalid(
                 "target run ID must be a canonical UUIDv7",
@@ -263,6 +268,7 @@ impl super::NativeV2TargetAuthority {
                 .submit_profile(
                     &controller,
                     TargetRunRequest {
+                        requests: None,
                         run_id: request.run_id,
                         submission,
                         connections: request.connections,

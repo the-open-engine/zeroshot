@@ -99,6 +99,13 @@ pub struct RunProfileDefaultResult {
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunProfileRunRequest {
+    /// Route requests exclusively to the authenticated calling run. Hosted ordinary launches only.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::request_inbox::deserialize_requests"
+    )]
+    pub requests: Option<crate::RunRequests>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_name: Option<super::RunLaunchName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -544,6 +544,7 @@ pub(super) fn run_intent() -> TargetRunIntent {
 
 pub(super) fn run_request() -> PreparedRunRequest {
     PreparedRunRequest {
+        requests: None,
         context_sources: Vec::new(),
         cwd: None,
         worktree: None,
@@ -571,6 +572,7 @@ pub(super) fn run_request() -> PreparedRunRequest {
 pub(super) fn exact_run_request() -> TargetRunRequest {
     let request = run_request();
     TargetRunRequest {
+        requests: None,
         run_id: request.run_id,
         submission: openengine_cluster_protocol::RunSubmission {
             profile_name: None,

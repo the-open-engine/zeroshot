@@ -16,6 +16,8 @@ class RunRequest:
     """Inputs for one custom Zeroshot graph run.
 
     Args:
+        requests: Set to "invoker" to route questions exclusively to the authenticated calling
+            run on a supporting hosted target. None preserves ordinary routing.
         title: Human-readable persisted run title.
         graph: Opaque GraphSpec passed to Zeroshot without changes.
         initial_input: Closed JSON input that Zeroshot validates against the graph.
@@ -57,6 +59,7 @@ class RunRequest:
     workspace_placement: Literal["in-place", "managed"] | None = None
     workspace_seeds: tuple[str, ...] = ()
     copy_workspace: bool = False
+    requests: Literal["invoker"] | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -176,7 +179,28 @@ class ControllerObservation:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class RunStatus:
+class _RunObservation:
+    run_id: str
+    title: str
+    source: ResolvedSource | None
+    size: str
+    cursor: str
+    phase: Literal["queued", "admitted", "running", "stopping", "suspended", "finished"]
+    graph_result: RunResult | None = None
+    controller: ControllerObservation | None = None
+    suspend_requested: bool = False
+    reason: Literal["command", "wait", "request", "inbox"] | None = None
+    node: str | None = None
+    created_at: int | None = None
+    due_at: int | None = None
+    request: HumanRequest | None = None
+    inbox_wait: JsonValue = None
+    workspace: JsonValue = None
+    delivery_status: DeliveryStatus | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RunStatus(_RunObservation):
     """Current durable projection for one run.
 
     Args:
@@ -197,6 +221,7 @@ class RunStatus:
         created_at: Suspension time in Unix epoch milliseconds.
         due_at: Earliest continuation time for a suspended wait, in epoch milliseconds.
         request: Human request contract when suspended for a request.
+        inbox_wait: Original occurrence, optional child filter, warm cutoff and inbox deadline.
         steers: Human and peer messages with recorded receiving executions.
         omitted_steers: Older directions omitted by the bounded status listing.
         recorded_at: Ledger recording time of the event producing a watch notification, in Unix
@@ -205,31 +230,15 @@ class RunStatus:
         workspace: Native placement and selected folder metadata, or None in repository mode.
     """
 
-    run_id: str
-    title: str
-    source: ResolvedSource | None
-    size: str
-    cursor: str
-    phase: Literal["queued", "admitted", "running", "stopping", "suspended", "finished"]
     active_executions: tuple[ActiveExecution, ...] = ()
     result: RunResult | None = None
-    graph_result: RunResult | None = None
-    controller: ControllerObservation | None = None
-    suspend_requested: bool = False
-    reason: Literal["command", "wait", "request"] | None = None
-    node: str | None = None
-    created_at: int | None = None
-    due_at: int | None = None
-    request: HumanRequest | None = None
     steers: tuple[RunSteer, ...] = ()
     omitted_steers: int = 0
     recorded_at: int | None = None
-    workspace: JsonValue = None
-    delivery_status: DeliveryStatus | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class RunSummary:
+class RunSummary(_RunObservation):
     """Inventory projection returned by Client.list_runs().
 
     Args:
@@ -249,26 +258,11 @@ class RunSummary:
         created_at: Suspension time in Unix epoch milliseconds.
         due_at: Earliest continuation time for a suspended wait, in epoch milliseconds.
         request: Human request contract when suspended for a request.
+        inbox_wait: Original occurrence, optional child filter, warm cutoff and inbox deadline.
         workspace: Native workspace selection, or None in repository mode.
     """
 
-    run_id: str
-    title: str
-    source: ResolvedSource | None
-    size: str
-    cursor: str
-    phase: Literal["queued", "admitted", "running", "stopping", "suspended", "finished"]
     force_stop_requested: bool
-    graph_result: RunResult | None = None
-    controller: ControllerObservation | None = None
-    suspend_requested: bool = False
-    reason: Literal["command", "wait", "request"] | None = None
-    node: str | None = None
-    created_at: int | None = None
-    due_at: int | None = None
-    request: HumanRequest | None = None
-    workspace: JsonValue = None
-    delivery_status: DeliveryStatus | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -450,6 +450,11 @@ impl NativeV2TargetServer {
             Ok(submission) => submission,
             Err(_) => return invalid_request_response("target run request is malformed"),
         };
+        if submission.requests.is_some() {
+            return invalid_request_response(
+                "private request routing requires an authenticated hosted invoker",
+            );
+        }
         if !is_canonical_uuid_v7(&submission.run_id) {
             return invalid_request_response("target run ID must be a canonical UUIDv7");
         }
@@ -596,6 +601,9 @@ impl NativeV2TargetServer {
         }
         if self.target.supports_request_ask() {
             document = document.with_request_ask().with_request_ids();
+        }
+        if self.target.supports_request_inbox() {
+            document = document.with_request_inbox();
         }
         if self.target.supports_run_suspension() {
             document = document.with_run_suspension();

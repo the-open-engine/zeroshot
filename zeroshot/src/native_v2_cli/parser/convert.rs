@@ -589,6 +589,9 @@ impl RunArgs {
             delivery: self.delivery.selection(),
         })?;
         Ok(NativeV2CliCommand::Run(Box::new(RunCommand {
+            requests: self
+                .requests
+                .map(|_| openengine_cluster_protocol::RunRequests::Invoker),
             controller: self.controller.controller.unwrap_or_default(),
             target: route.target.clone(),
             workspace: if self.workspace {

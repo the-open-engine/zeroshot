@@ -181,6 +181,7 @@ fn run_environment_is_exact_and_request_debug_is_redacted() {
     assert!(!selected_debug.contains("unused-secret"));
 
     let request = crate::native_v2_target_authority::TargetRunRequest {
+        requests: None,
         run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
         submission: submission(
             runtime,
@@ -558,19 +559,7 @@ async fn invalid_submission_fails_before_run_allocation() {
     );
 
     let error = factory
-        .submit(
-            &controller,
-            crate::native_v2_target_authority::TargetRunRequest {
-                run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
-                submission: sourceful,
-                connections: BTreeMap::new(),
-                connection_resolver: None,
-                git_credentials: None,
-                github_token: None,
-                commit_identity: None,
-                commit_co_author: None,
-            },
-        )
+        .submit(&controller, fixtures::target_request(sourceful))
         .await
         .assert_error_with("invalid runtime must fail admission");
 
@@ -616,6 +605,7 @@ async fn delivery_metadata_rejection_precedes_hosted_allocation_and_execution() 
                 .submit(
                     &controller,
                     crate::native_v2_target_authority::TargetRunRequest {
+                        requests: None,
                         run_id: RunId::new("hosted-delivery-metadata"),
                         submission: request,
                         connections: serde_json::from_value(json!({
@@ -673,6 +663,7 @@ async fn invalid_run_environment_fails_before_allocation() {
         .submit(
             &controller,
             crate::native_v2_target_authority::TargetRunRequest {
+                requests: None,
                 run_id: RunId::new("018f5e78-7f96-7c22-8d98-3f15af20c991"),
                 submission: sourceful,
                 connections: BTreeMap::new(),

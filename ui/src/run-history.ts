@@ -47,10 +47,11 @@ export type RunSummary = {
   phase: string;
   suspendRequested?: boolean;
   suspension?: {
-    reason: 'command' | 'wait' | 'request';
+    reason: 'command' | 'wait' | 'request' | 'inbox';
     node: string;
     createdAt: number;
     wait?: { dueAt: number };
+    inbox?: { occurrenceId: string; fromRunId?: string; warmUntil: number; dueAt: number };
     request?: {
       id: string;
       text: string;
@@ -349,7 +350,7 @@ export function excerpt(text: string, limit = 60): string {
  * readable; the request node's inspector shows it in full.
  */
 export function suspensionStatus(suspension: RunSummary['suspension']): string {
-  const wait = suspension?.wait,
+  const wait = suspension?.wait ?? suspension?.inbox,
     request = suspension?.request;
   return `Suspended (${suspension?.reason ?? 'command'}) at ${suspension?.node ?? 'checkpoint'}${wait ? ` until ${new Date(wait.dueAt).toISOString()}` : ''}${request ? `: ${excerpt(request.text)} (deadline ${new Date(request.expiresAt).toISOString()})` : ''}`;
 }
@@ -474,6 +475,8 @@ function continuationLabel(record: HistoryEvent): string | undefined {
       return 'Continued after a request';
     case 'wait':
       return 'Continued after a wait';
+    case 'inbox':
+      return 'Continued for an inbox request';
     case 'command':
       return 'Resumed after a pause';
     case 'retry':
