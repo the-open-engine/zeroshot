@@ -97,6 +97,31 @@ impl NativeV2Supervisor {
         self.append_dispatch_events(events).await.map(|_| ())
     }
 
+    pub(super) async fn retire_inbox_frontier(&self) -> Result<(), NativeV2SupervisorError> {
+        let snapshot = self.snapshot().await?;
+        if snapshot.inbox_frontier_cut.is_some()
+            && !snapshot.inbox_retired
+            && snapshot.terminal.is_none()
+        {
+            self.ledger
+                .append(&self.run_id, vec![RunEvent::InboxFrontierRetired])
+                .await?;
+        }
+        loop {
+            match self.publish_inbox_frontier().await {
+                // A fenced predecessor can no longer publish a new cut.
+                Err(NativeV2SupervisorError::InboxSync(InboxWaitSyncError::ObsoleteWriter)) => {
+                    return Ok(());
+                }
+                result => result?,
+            };
+            let snapshot = self.snapshot().await?;
+            if snapshot.inbox_frontier_cut == snapshot.inbox_acknowledged_cut {
+                return Ok(());
+            }
+        }
+    }
+
     pub(super) async fn publish_inbox_frontier(&self) -> Result<bool, NativeV2SupervisorError> {
         self.sync_inbox_frontier(&self.snapshot().await?, false)
             .await

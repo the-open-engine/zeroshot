@@ -863,37 +863,16 @@ impl NativeV2Supervisor {
     }
 
     async fn cleanup_runtime(&self, exit: RunRuntimeExit) -> Result<(), NativeV2SupervisorError> {
-        if self.request_inbox.is_some() && exit != RunRuntimeExit::Suspended {
-            let snapshot = self.snapshot().await?;
-            if snapshot.inbox_frontier_cut.is_some()
-                && !snapshot.inbox_retired
-                && snapshot.terminal.is_none()
-            {
-                self.ledger
-                    .append(&self.run_id, vec![RunEvent::InboxFrontierRetired])
-                    .await?;
-            }
-            loop {
-                match self.publish_inbox_frontier().await {
-                    // The host has already fenced this generation. It cannot acknowledge a
-                    // predecessor's new cut, and that predecessor must still release its runtime.
-                    Err(NativeV2SupervisorError::InboxSync(
-                        crate::native_v2_request::inbox::InboxWaitSyncError::ObsoleteWriter,
-                    )) => break,
-                    result => {
-                        result?;
-                    }
-                }
-                let snapshot = self.snapshot().await?;
-                if snapshot.inbox_frontier_cut == snapshot.inbox_acknowledged_cut {
-                    break;
-                }
-            }
+        // Failure to acknowledge retired waits must never strand a disposable runtime.
+        let retirement = if self.request_inbox.is_some() && exit != RunRuntimeExit::Suspended {
+            self.retire_inbox_frontier().await
+        } else {
+            Ok(())
+        };
+        if let Some(cleanup) = &self.runtime_cleanup {
+            cleanup.cleanup(exit).await?;
         }
-        match &self.runtime_cleanup {
-            Some(cleanup) => cleanup.cleanup(exit).await.map_err(Into::into),
-            None => Ok(()),
-        }
+        retirement
     }
 
     async fn load(&self) -> Result<StoredRun, NativeV2SupervisorError> {

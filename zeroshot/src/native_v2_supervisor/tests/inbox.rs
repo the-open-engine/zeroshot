@@ -17,6 +17,7 @@ struct Host {
     override_response: StdMutex<Option<InboxWaitSyncResult>>,
     revoked: AtomicBool,
     unavailable: AtomicBool,
+    exits: StdMutex<Vec<RunRuntimeExit>>,
     timeouts: AtomicBool,
     revoke_after_match: AtomicBool,
 }
@@ -559,6 +560,45 @@ async fn inbox_parallel_join_retires_wait_before_draining_cancelled_workers() {
             && matches!(&node.state, NodeState::Completed { outcome, .. }
                 if outcome == &inbox::outcome(&received()).assert_value())
     }));
+}
+
+#[async_trait]
+impl RunRuntimeCleanup for Host {
+    async fn cleanup(&self, exit: RunRuntimeExit) -> Result<(), RuntimeCleanupUnavailable> {
+        self.exits.lock().assert_value().push(exit);
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn inbox_outage_during_stop_releases_runtime_and_keeps_retirement_pending() {
+    let (mut harness, host, _) = waiting(inbox_graph()).await;
+    harness.supervisor.runtime_cleanup = Some(host.clone());
+    let mut active = dispatch_initial(&harness).await;
+    let supervisor = &harness.supervisor;
+    supervisor.publish_inbox_frontier().await.assert_value();
+    supervisor.force_stop().await.assert_value();
+    supervisor.drain_failed_tasks(&mut active.tasks).await;
+    host.unavailable.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        supervisor
+            .cleanup_runtime(RunRuntimeExit::ForceStopped)
+            .await,
+        Err(NativeV2SupervisorError::InboxSync(
+            InboxWaitSyncError::Unavailable
+        ))
+    ));
+    assert_eq!(
+        *host.exits.lock().assert_value(),
+        [RunRuntimeExit::ForceStopped]
+    );
+    let pending = supervisor.snapshot().await.assert_value();
+    assert!(pending.inbox_retired);
+    assert_ne!(pending.inbox_frontier_cut, pending.inbox_acknowledged_cut);
+    host.unavailable.store(false, Ordering::SeqCst);
+    supervisor.retire_inbox_frontier().await.assert_value();
+    let synced = supervisor.snapshot().await.assert_value();
+    assert_eq!(synced.inbox_acknowledged_cut, pending.inbox_frontier_cut);
 }
 
 #[tokio::test(start_paused = true)]
