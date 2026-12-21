@@ -3705,16 +3705,20 @@ rather than a bypass argument.</p>
 Fields belonging to another kind are rejected.</p>
 <h3 id="script"><code>script</code><a class="headerlink" href="#script" title="Permanent link">&para;</a></h3>
 <p>A script binding executes a caller-owned program on an existing <code>step</code> or <code>verifier</code>, using the
-node's typed input and output. The node must omit <code>instructions</code>. Script bindings are local only.
-Named targets and contained placements reject script bindings.</p>
+node's typed input and output. The node must omit <code>instructions</code>. Scripts run locally and on
+targets that advertise <code>openengine.script-bindings/v1</code>. For a named target, <code>--validate-only</code>
+checks this capability without running the program. The executable and any dependencies must
+be available in the target environment. Durable script effects require local execution.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"script"</span><span class="p">,</span><span class="w"> </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"python3"</span><span class="p">,</span><span class="w"> </span><span class="s2">"retrieve.py"</span><span class="p">],</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="p">{}</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
 <p><code>command</code> is an executable followed by literal arguments. zeroshot does not invoke a shell.
 There must be 1 to 128 entries, each at most 8,192 bytes, with no NUL characters and at most
 65,536 bytes in total. The executable must be nonblank. Paths resolve from the run workspace.
-Scripts inherit a small process environment for executable lookup, the user's home directory,
-temporary files and locale. Public run variables and explicitly declared connection fields are
-added through the existing connection resolver. Other ambient credentials are not inherited.</p>
+Local scripts inherit a small process environment for executable lookup, the user's home
+directory, temporary files and locale. Hosted scripts run as the capsule's unprivileged workspace
+writer with a clean environment and a separate home for each execution. Steps and verifiers
+share the run's writable workspace. Both placements receive public run variables and explicitly
+declared connection fields. Other ambient credentials are not inherited.</p>
 <p>The program receives one JSON value on stdin, followed by EOF, and must exit zero with exactly
 one JSON value on stdout. For a step, that value is the plain output, validated against the
 step's output schema. For a verifier, stdout must be exactly an object with <code>output</code>, <code>signals</code>
