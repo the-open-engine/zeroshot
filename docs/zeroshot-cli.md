@@ -1839,7 +1839,7 @@ RUNTIME CONFIGURATION
     <provider>/<model> locator. Zeroshot does not maintain or validate provider model catalogs.
 
     Size identifiers are target-owned strings. List offered sizes with `zeroshot target sizes NAME`.
-    Omit size to use the target default; the target decides whether a requested size is available.
+    Runtime size overrides environment size. If both are omitted, the target uses its default.
 
     Every executable graph node needs a same-named binding. Agent bindings require kind and model.
     Optional fields are effort (low, medium, high, xhigh, or max when supported), sessionScope

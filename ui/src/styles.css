@@ -961,6 +961,21 @@ h2 {
   color: var(--ink-muted);
   line-height: 1.5;
 }
+/* Native selects stay on one line. Repeat long specs below the control where they wrap. */
+.run-size-select {
+  text-overflow: ellipsis;
+}
+.run-size-select + small .gpu-specs {
+  display: block;
+}
+.run-size-select + small .cpu-specs {
+  display: none;
+}
+@media (max-width: 480px) {
+  .run-size-select + small .cpu-specs {
+    display: block;
+  }
+}
 .field-row {
   display: flex;
   gap: 12px;

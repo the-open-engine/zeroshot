@@ -3,6 +3,25 @@ use crate::RuntimePlan;
 use serde_json::json;
 
 #[test]
+fn environment_size_is_optional_and_uses_the_runtime_identifier_contract() {
+    for input in [json!({}), json!({"size":null})] {
+        let definition: RuntimeEnvironment = serde_json::from_value(input).unwrap();
+        assert_eq!(serde_json::to_value(definition).unwrap(), json!({}));
+    }
+    let input = json!({"size":"future-box/v2", "startup":"npm ci"});
+    let definition: RuntimeEnvironment = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(serde_json::to_value(definition).unwrap(), input);
+    for invalid in [
+        json!(""),
+        json!("bad\nsize"),
+        json!(42),
+        json!("x".repeat(129)),
+    ] {
+        assert!(serde_json::from_value::<RuntimeEnvironment>(json!({"size":invalid})).is_err());
+    }
+}
+
+#[test]
 fn environment_rejects_reserved_names_oversized_scripts_and_ambiguous_credentials() {
     for name in ["PATH", "HOME", "ZEROSHOT_TOOLS", "CODEX_HOME", "TMPDIR"] {
         let environment: RuntimeEnvironment =

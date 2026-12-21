@@ -66,8 +66,9 @@ Hosted targets may return the current organization's enabled catalog through aut
 
 The CLI and SDK forward an explicitly requested identifier unchanged. They do not maintain size
 names or reject a request because a discovery list is missing, empty, or stale. The target decides
-availability and rejects unsupported or disabled sizes. An omitted or null size selects the target's
-default at admission; the accepted run stores that concrete size. Requests retain their original
+availability and rejects unsupported or disabled sizes. The target uses the first non-null size from
+the runtime, the selected environment, and its own default. It validates that choice and stores
+the concrete size in the accepted runtime. Requests retain their original
 identity, so an exact retry still returns the accepted run after a catalog/default change.
 
 An empty catalog offers no sizes and has no default. Local execution and `target serve` offer `host`,

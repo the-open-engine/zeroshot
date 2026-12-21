@@ -47,7 +47,8 @@ offers no adapters.
 
 `runSizes` (`openengine.run-sizes/v2`) lists the host's size IDs and default. Optional `machines` entries provide display labels,
 resources and Boost lane counts. With only machine metadata, the picker offers those sizes. With
-neither catalog, the user can enter a size. Choosing _Target default_ removes the explicit size.
+neither catalog, the user can enter a size. Choosing _Use environment or target default_ removes the runtime override.
+The picker shows the supplied CPU, memory, disk and GPU specs for each machine.
 Machine metadata stays out of the saved runtime. [Size catalog](src/run-sizes.ts)
 
 `POST authoring` and `POST data` return drafts. `POST profile-outputs` resolves saved-profile calls

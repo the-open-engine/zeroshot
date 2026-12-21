@@ -1,7 +1,9 @@
 import { ApiError, createApiClient } from './api';
+import { validSizeId } from './run-sizes';
 import { isSeedSelection, type SeedSelection } from './file-workflows';
 
 export type EnvironmentDefinition = {
+  size?: string | null;
   setup?: string;
   startup?: string;
   variables?: Record<string, string>;
@@ -89,6 +91,7 @@ function environmentSummary(value: unknown): EnvironmentSummary | undefined {
 export function isEnvironmentDefinition(value: unknown): value is EnvironmentDefinition {
   if (!record(value)) return false;
   return Object.entries(value).every(([name, field]) => {
+    if (name === 'size') return field === null || validSizeId(field);
     if (name === 'setup' || name === 'startup') return typeof field === 'string';
     if (name === 'seeds') return Array.isArray(field) && field.every(isSeedSelection);
     if (name === 'variables')

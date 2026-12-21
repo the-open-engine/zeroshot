@@ -28,7 +28,7 @@ independent of a provider's context window and the selected run size.
 | ---------- | -------- | ---------------------------------------------------------------------------------- |
 | `harness`  | Yes      | Registered harness of the default lane                                             |
 | `provider` | Yes      | Provider of the default lane, supported by the selected harness                    |
-| `size`     | No       | Target-owned size identifier. Omit it to use the target's default.                 |
+| `size`     | No       | Overrides the environment size. Otherwise the target default applies if needed.    |
 | `nodes`    | Yes      | Object mapping each executable graph node name to a [node binding](#node-bindings) |
 
 Local runs offer `host`, which uses the current machine's CPU, memory and storage; local
@@ -621,7 +621,7 @@ the fields of several providers.
 | ---------------- | -------- | ------------------------------------------------------------------------------------------------------- |
 | `harness`        | Yes      | As in `RuntimePlan`                                                                                     |
 | `provider`       | Yes      | As in `RuntimePlan`                                                                                     |
-| `size`           | No       | As in `RuntimePlan`; omit it to use the target's default                                                |
+| `size`           | No       | As in `RuntimePlan`, overrides the environment size                                                     |
 | `model`          | Yes      | As in an `agent` binding                                                                                |
 | `effort`         | No       | As in an `agent` binding                                                                                |
 | `contextWindow`  | No       | As in an `agent` binding                                                                                |

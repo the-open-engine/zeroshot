@@ -259,7 +259,8 @@ For hosting integrations, see the [workspace export contract](../reference/targe
 ## Sizes and supported agents
 
 Run `zeroshot target sizes NAME` to list available sizes; add `--json` for structured output.
-Omitting a size uses the target's default. Local execution and direct targets offer `host`, using
+Runtime size overrides environment size. If neither is set, the target uses its default.
+Local execution and direct targets offer `host`, using
 the machine's resources. The target decides which other sizes are available.
 
 Official local builds include contributed adapters; Platform and the default Docker image include

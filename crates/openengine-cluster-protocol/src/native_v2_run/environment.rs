@@ -17,6 +17,9 @@ pub const MAX_RUNTIME_VARIABLE_BYTES: usize = 256 * 1024;
 #[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RuntimeEnvironment {
+    /// Target-owned machine size, used when the runtime omits its override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<super::RunSize>,
     /// Read-only repositories pinned by the submitting client, in checkout order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 16))]

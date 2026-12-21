@@ -357,8 +357,10 @@ where
     }
     if run.target.is_none() {
         // Resolve a copy: omitted and explicit sizes remain distinct idempotency inputs.
+        let mut runtime = params.intent.runtime.clone();
+        runtime.inherit_environment_size(params.intent.environment.as_ref());
         crate::native_v2_admission::resolve_runtime_size(
-            &mut params.intent.runtime.clone(),
+            &mut runtime,
             &crate::native_v2_hosting::host_run_sizes(),
         )
         .map_err(NativeV2CliError::InvalidRun)?;
