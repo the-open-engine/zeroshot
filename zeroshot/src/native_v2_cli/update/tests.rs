@@ -949,14 +949,47 @@ async fn wave11_cli_contract_update_wrappers_fail_before_remote_or_replacement_e
         "{error}"
     );
 
-    let error = install(
-        &std::env::current_exe().unwrap(),
-        &test_executables(),
-        ReleaseVersion([8, 11, 0]),
-    )
-    .assert_error()
-    .to_string();
-    assert!(error.contains("could not verify the update"), "{error}");
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let current = root.join(format!("zeroshot{}", std::env::consts::EXE_SUFFIX));
+    let restic = root.join("restic");
+    fs::write(&current, b"installed CLI").unwrap();
+    fs::write(&restic, b"installed Restic").unwrap();
+    // Arbitrary invalid bytes can fail at launch or run and fail verification, depending on OS.
+    let cases = [
+        (
+            format!("#!{}\n", root.join("missing-interpreter").display()).into_bytes(),
+            "could not verify the update",
+        ),
+        #[cfg(unix)]
+        (
+            b"#!/bin/sh\nprintf 'zeroshot 8.10.0\\n'\n".to_vec(),
+            "downloaded release executable failed verification",
+        ),
+        #[cfg(unix)]
+        (
+            b"#!/bin/sh\nprintf 'zeroshot 8.11.0\\n'\nexit 1\n".to_vec(),
+            "downloaded release executable failed verification",
+        ),
+    ];
+    for (contents, expected) in cases {
+        let executables = ReleaseExecutables {
+            zeroshot: contents,
+            ..test_executables()
+        };
+        let error = install(&current, &executables, ReleaseVersion([8, 11, 0]))
+            .assert_error()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+        assert!(
+            error.ends_with("npm install --global @the-open-engine-company/zeroshot@8.11.0"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&current).unwrap(), b"installed CLI");
+        assert_eq!(fs::read(&restic).unwrap(), b"installed Restic");
+        // Only the installed pair and persistent update lock remain.
+        assert_eq!(root.read_dir().unwrap().count(), 3);
+    }
 }
 
 enum ArchiveEntry<'a> {
