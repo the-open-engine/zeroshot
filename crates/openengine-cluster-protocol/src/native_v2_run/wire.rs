@@ -20,7 +20,7 @@ use super::{
 pub struct RuntimePlan {
     pub harness: HarnessId,
     pub provider: ProviderId,
-    /// Omission asks the selected target to choose its advertised default.
+    /// Overrides the environment size. If both are absent, the target chooses its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<RunSize>,
     /// Maximum owned leaf and auxiliary executions. Omission uses 64 on every placement.
@@ -104,6 +104,13 @@ impl RuntimePlan {
     #[must_use]
     pub const fn size(&self) -> Option<&RunSize> {
         self.size.as_ref()
+    }
+
+    /// Apply the environment default to a run copy before target size validation.
+    pub fn inherit_environment_size(&mut self, environment: Option<&super::RuntimeEnvironment>) {
+        if self.size.is_none() {
+            self.size = environment.and_then(|definition| definition.size.clone());
+        }
     }
 
     #[must_use]

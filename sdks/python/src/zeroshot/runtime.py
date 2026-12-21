@@ -121,7 +121,7 @@ class UniformRuntime:
             own default.
         max_tokens: Optional caller-declared model output limit. None keeps the provider's own
             default.
-        size: Opaque target-owned size identifier. None leaves the choice to the target default.
+        size: Target size ID. None uses the environment size or the target default.
         max_concurrency: Optional run-wide owned execution limit. None uses the native default 64.
         workspace_checkpoints: Whether to capture workspace snapshots. Defaults to enabled.
             Named targets require advertised checkpoint opt-out support for False.

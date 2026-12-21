@@ -764,7 +764,7 @@ async fn no_environment_is_an_explicit_empty_override_and_omission_stays_unselec
         let Some(Call::Submit { environment, .. }) = calls.last() else {
             panic!("expected submit")
         };
-        assert_eq!(environment.as_ref(), flag.then_some(&Default::default()));
+        assert_eq!(environment.as_deref(), flag.then_some(&Default::default()));
     }
     let files = FixtureFiles::with_runtime(
         environment_graph(),

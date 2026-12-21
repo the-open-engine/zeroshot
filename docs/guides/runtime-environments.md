@@ -33,6 +33,11 @@ selection to the host. Direct Docker uses the base environment when none is supp
 [Stack](stacks.md) manifests also accept a top-level `environment`; the definition applies to each
 run in that stack, while omission allows the host to resolve each repository's default.
 
+Set an optional `size` in the same definition to choose a machine for this environment.
+For example, `{"size":"large","startup":"npm ci"}` requests `large` on a target that offers it.
+An explicit runtime size wins. If both sizes are absent, the target uses its default.
+An unavailable choice fails admission. See [target sizes](../reference/target-runtime.md#discovery-and-sizes).
+
 Hosts may provide saved environments and choose repository defaults before accepting a run.
 zeroshot executes the resolved definition and preserves it for queued and resumed attempts; it
 does not store environment resources or interpret repository defaults. The local UI has no

@@ -9,7 +9,7 @@ test('hosted environment reads project host responses and preserve conditional-w
     id: 'env-1',
     name: 'node-tools',
     revision: 'r1',
-    definition: { startup: 'npm ci' },
+    definition: { size: 'build', startup: 'npm ci' },
   };
   const store = createEnvironmentStore(
     new URL('https://example.test/workspace/environments?context=repo-1'),

@@ -378,8 +378,10 @@ test('mounted Runtime dialog edits a draft shared by its Form and JSON views', a
   // Closing without changes is immediate.
   await openRuntime();
   assert.ok(dialog());
-  assert.equal(labelled('Run size').selectedOptions[0].text, 'Large · 2 lanes');
-  assert.doesNotMatch(dialog()!.textContent ?? '', /vCPU|GiB|VRAM/);
+  assert.equal(
+    labelled('Run size').selectedOptions[0].text,
+    'Large · 2 lanes · 4 vCPU · 16 GiB RAM · 128 GiB disk'
+  );
   assert.match(
     dialog()!.textContent ?? '',
     /Starting this size with Boost uses 2 Boosts for the run/
@@ -402,9 +404,9 @@ test('mounted Runtime dialog edits a draft shared by its Form and JSON views', a
     confirmDialog,
   });
 
-  // Target-owned IDs pass through JSON unchanged; Target default keeps size omitted.
+  // Target-owned IDs pass through JSON unchanged; inheritance keeps size omitted.
   await openRuntime();
-  await choose(labelled('Run size'), 'future-box/v2');
+  await choose(labelled('Run size'), 'future-box/v2 · Resources offered by this target.');
   const targetRuntime = await runtimeJson();
   assert.equal(targetRuntime.value.size, 'future-box/v2');
   targetRuntime.value.size = null;
@@ -413,7 +415,7 @@ test('mounted Runtime dialog edits a draft shared by its Form and JSON views', a
   assert.equal(labelled('Run size').value, '');
   assert.equal((await runtimeJson()).value.size, null, 'rendering preserves explicit null');
   await click(button(dialog()!, 'Form'));
-  await choose(labelled('Run size'), 'Target default (large)');
+  await choose(labelled('Run size'), 'Use environment or target default');
   assert.equal(Object.hasOwn((await runtimeJson()).value, 'size'), false);
   await click(button(dialog()!, 'Form'));
   await click(button(dialog()!, 'Apply changes'));

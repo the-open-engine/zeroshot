@@ -324,6 +324,9 @@ impl NativeV2Admission {
         context: NativeV2AdmissionContext<'_>,
     ) -> Result<AdmittedRun, NativeV2AdmissionError> {
         if let Some(catalog) = context.run_sizes {
+            submission
+                .runtime
+                .inherit_environment_size(submission.environment.as_ref());
             resolve_runtime_size(&mut submission.runtime, catalog)?;
         } else if submission.runtime.size.is_none() {
             return Err(NativeV2AdmissionError::InvalidRuntime(
