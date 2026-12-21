@@ -27,6 +27,47 @@ const fullJobs = [
   'opcore-check',
 ];
 
+for (const [ecosystem, directory, manifest, lockfile] of [
+  ['npm', '/', 'package.json', 'package-lock.json'],
+  ['cargo', '/', 'Cargo.toml', 'Cargo.lock'],
+  ['cargo', '/world', 'Cargo.toml', 'Cargo.lock'],
+  ['npm', '/ui', 'package.json', 'package-lock.json'],
+  ['npm', '/world/web', 'package.json', 'package-lock.json'],
+]) {
+  it(`keeps Dependabot enabled for ${ecosystem}:${directory}`, () => {
+    const dependabot = yaml.load(
+      fs.readFileSync(path.join(root, '.github/dependabot.yml'), 'utf8')
+    );
+    assert.equal(dependabot.version, 2);
+    const entries = dependabot.updates.filter(
+      (entry) => entry['package-ecosystem'] === ecosystem && entry.directory === directory
+    );
+    assert.equal(entries.length, 1, `expected one updater for ${ecosystem}:${directory}`);
+    const [entry] = entries;
+    assert.deepEqual(entry.schedule, {
+      interval: 'weekly',
+      day: 'monday',
+      time: '09:00',
+      timezone: 'Europe/Oslo',
+    });
+    assert.ok((entry['open-pull-requests-limit'] ?? 5) > 0, 'version updates must be enabled');
+    for (const filename of [manifest, lockfile]) {
+      assert.ok(fs.statSync(path.join(root, directory.slice(1), filename)).isFile(), filename);
+    }
+    if (ecosystem === 'cargo') {
+      assert.ok(
+        [undefined, 'auto', 'increase', 'increase-if-necessary'].includes(
+          entry['versioning-strategy']
+        ),
+        'Cargo updates must permit manifest requirement changes'
+      );
+      for (const group of Object.values(entry.groups ?? {})) {
+        assert.equal(group['dependency-type'], undefined, 'unsupported Cargo group filter');
+      }
+    }
+  });
+}
+
 it('keeps squash validation in semantic and reruns it on PR body edits', () => {
   assert.equal(prPolicy.jobs.semantic.name, 'semantic');
   assert.equal(prPolicy.jobs.semantic.if, undefined);
