@@ -55,6 +55,7 @@ impl NativeV2CliBackend for InProcessCliBackend {
     ) -> Result<RunSubmitResult, NativeV2CliError> {
         self.target(target)?;
         let PreparedRunRequest {
+            requests: _,
             run_id,
             intent,
             connections,

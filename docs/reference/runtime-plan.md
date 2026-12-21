@@ -823,3 +823,12 @@ Stack profiles exclude requests. The deadline is `timeoutMs` from request creati
 most 30 days. `answer` validates signals and output and continues the same run; late answers settle
 with the existing `timeout` error. `inbox` reads pending or historical questions from vectors.
 Named targets require `openengine.request-ask/v1`. See [Ask a person](../guides/ask-a-person.md).
+
+`{"kind":"request"}` also binds `builtin.request.inbox@1` on supporting hosted targets. Its input
+record has only optional string `fromRunId`. Declare `inbox: [received, timeout]`, the fixed
+`{message: string}` diagnostic, and an output record with optional string `runId` and `requestId`.
+A received result contains both IDs; a timeout contains `{}`. It permits one attempt, no
+instructions or artifacts, requires checkpoints, and uses a seven-day default `timeoutMs` with a
+thirty-day maximum. Uniform runtime expansion preserves this builtin. See
+[Private child requests](../guides/request-inbox.md) for parallel/map waits, explicit timeout
+routing, access and recovery.

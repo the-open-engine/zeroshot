@@ -93,6 +93,7 @@ struct RequestCapabilities<'a> {
     issue_references: bool,
     request_ask: bool,
     request_wait: bool,
+    request_inbox: bool,
 }
 
 impl TargetHttpControlAuthority {
@@ -476,6 +477,11 @@ impl TargetHttpControlAuthority {
         target: &TargetRecord,
         request: &openengine_cluster_protocol::TargetRunRequest,
     ) -> Result<(ControllerDescriptor, Option<AccessToken>), TargetAuthorityError> {
+        if request.requests.is_some() && matches!(target.access, TargetAccess::Direct) {
+            return Err(authority_error(
+                "--requests requires an ordinary hosted launch",
+            ));
+        }
         self.controller_access_inner(
             target,
             TargetSessionPurpose::General,
@@ -498,6 +504,11 @@ impl TargetHttpControlAuthority {
                     &request.submission.graph.root,
                     zeroshot_engine::native_v2_request::ASK_WORKER_REF,
                 ),
+                request_inbox: request.requests.is_some()
+                    || graph_has_worker(
+                        &request.submission.graph.root,
+                        zeroshot_engine::native_v2_request::inbox::INBOX_WORKER_REF,
+                    ),
                 request_wait: graph_has_worker(
                     &request.submission.graph.root,
                     zeroshot_engine::native_v2_wait::WAIT_WORKER_REF,
@@ -644,6 +655,11 @@ fn require_request_capabilities(
     if capabilities.run_workspaces && !controller.run_workspaces {
         return Err(authority_error(
             "target does not advertise openengine.run-workspaces/v1",
+        ));
+    }
+    if capabilities.request_inbox && !controller.request_inbox {
+        return Err(authority_error(
+            "target does not advertise openengine.request-inbox/v1",
         ));
     }
     if capabilities.request_ask && !controller.request_ask {
@@ -813,7 +829,10 @@ pub(super) use credentials::TargetCredentialStore;
 #[path = "controller_authority/tests.rs"]
 mod tests;
 
-fn graph_has_worker(root: &openengine_cluster_protocol::GraphNode, worker: &str) -> bool {
+pub(super) fn graph_has_worker(
+    root: &openengine_cluster_protocol::GraphNode,
+    worker: &str,
+) -> bool {
     match root {
         openengine_cluster_protocol::GraphNode::Verifier(node)
             if node.worker.as_str() == worker =>

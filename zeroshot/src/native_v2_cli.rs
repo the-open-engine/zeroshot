@@ -166,6 +166,7 @@ pub enum LocalWorktreeBase {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunCommand {
+    pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub controller: local::LocalControllerMode,
     pub target: Option<String>,
     pub cwd: Option<PathBuf>,
@@ -257,6 +258,7 @@ pub enum RunRuntime {
 /// [`openengine_cluster_protocol::TargetRunRequest`]; local runs snapshot the current workspace.
 #[derive(Clone, PartialEq)]
 pub struct PreparedRunRequest {
+    pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub run_id: RunId,
     pub intent: TargetRunIntent,
     pub connections: RunConnectionValues,
@@ -1273,4 +1275,51 @@ pub fn merge_resume_requirements(
     runtime: &openengine_cluster_protocol::RunResumeRuntime,
 ) -> RunConnectionRequirements {
     crate::native_v2_runtime_config::merge_requirements(base, runtime)
+}
+
+#[cfg(test)]
+impl RunCommand {
+    fn fixture(title: RunTitle, selection: RunSelection) -> RunCommand {
+        RunCommand {
+            requests: None,
+            workspace: None,
+            controller: Default::default(),
+            environment: None,
+            target: None,
+            cwd: None,
+            worktree: None,
+            source_connection: None,
+            source_forge: None,
+            title,
+            input: "input.json".into(),
+            selection,
+            repository: None,
+            branch: None,
+            revision: None,
+            detach: false,
+            validate_only: false,
+            submission_key: None,
+            forward_github_token: false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl PreparedRunRequest {
+    fn fixture(run_id: RunId, intent: TargetRunIntent) -> Self {
+        Self {
+            run_id,
+            intent,
+            requests: None,
+            connections: Default::default(),
+            github_token: None,
+            git_credentials: None,
+            cwd: None,
+            worktree: None,
+            source_connection: None,
+            source: None,
+            context_sources: Vec::new(),
+            profile: None,
+        }
+    }
 }

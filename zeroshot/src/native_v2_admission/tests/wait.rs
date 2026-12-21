@@ -82,8 +82,7 @@ async fn wait_requires_exact_host_contract_and_binding() {
 #[tokio::test]
 async fn wait_under_parallel_or_map_is_accepted_even_below_a_sequence() {
     let bindings = BTreeMap::from([(named("wait"), NodeRuntimeBinding::Request {})]);
-    let state = json!({"kind":"record","fields":{"items":{"required":true,"type":{"kind":"array","items":{"kind":"null"}}}}});
-    for group in groups_with_builtin(state, wait()) {
+    for group in groups_with_builtin(items_state(), wait()) {
         let graph = graph(vec![group, succeed("done")]);
         let runtime = submission(graph.clone(), bindings.clone()).runtime;
         NativeV2Admission

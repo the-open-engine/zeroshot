@@ -10,6 +10,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 mod problem;
+pub(crate) mod request_inbox;
+pub use request_inbox::*;
 mod resource;
 pub use resource::{PreparedResource, ResourceKind, ResourceRequest, SourceComparison};
 mod run_sizes;
@@ -242,6 +244,13 @@ impl fmt::Debug for TargetConnectionResolver {
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TargetRunRequest {
+    /// Route requests exclusively to the authenticated calling run. Hosted ordinary launches only.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::request_inbox::deserialize_requests"
+    )]
+    pub requests: Option<crate::RunRequests>,
     pub run_id: RunId,
     pub submission: RunSubmission,
     pub connections: RunConnectionValues,
@@ -771,6 +780,12 @@ pub struct TargetDiscoveryExtensions {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::request_inbox::deserialize_capability"
+    )]
+    pub request_inbox: Option<crate::TargetRequestInboxDiscovery>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::memory_export::deserialize_capability"
     )]
     pub memory_export: Option<crate::TargetMemoryExportDiscovery>,
@@ -897,7 +912,8 @@ impl TargetDiscoveryExtensions {
     }
 
     const fn controller_extensions_empty(&self) -> bool {
-        self.run_suspension.is_none()
+        self.request_inbox.is_none()
+            && self.run_suspension.is_none()
             && self.steering.is_none()
             && self.hosted_run_controls.is_none()
             && self.run_vectors.is_none()
@@ -928,6 +944,13 @@ impl TargetDiscoveryExtensions {
 }
 
 impl TargetDiscoveryDocument {
+    pub fn with_request_inbox(mut self) -> Self {
+        self.extensions.request_inbox = Some(crate::TargetRequestInboxDiscovery {
+            kind: crate::REQUEST_INBOX_KIND.into(),
+        });
+        self
+    }
+
     pub fn with_run_launch_names(mut self) -> Self {
         self.extensions.run_launch_names = Some(TargetRunLaunchNamesDiscovery {
             kind: RUN_LAUNCH_NAMES_KIND.into(),

@@ -1270,9 +1270,10 @@ impl NativeV2CliBackend for LocalCliBackend {
                 },
                 ..params.clone()
             };
-            let mut receipt = self
-                .resume_or_answer_local(physical, discard_workspace_changes)
-                .await?;
+            // Keep live-answer transport state out of the suspended continuation's
+            // bounded CLI frame while it decodes the recovery graph.
+            let mut receipt =
+                Box::pin(self.resume_or_answer_local(physical, discard_workspace_changes)).await?;
             receipt.run_id = lineage.root().clone();
             Ok(receipt)
         }

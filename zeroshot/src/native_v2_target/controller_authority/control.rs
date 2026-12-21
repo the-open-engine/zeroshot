@@ -290,12 +290,7 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         &self,
         target: &TargetRecord,
     ) -> Result<(), TargetAuthorityError> {
-        let (origin, wire) = self.discovery(target).await?;
-        let descriptor = super::contract::build_controller_descriptor(
-            &origin,
-            wire,
-            target.access.authentication(),
-        )?;
+        let descriptor = self.controller_descriptor(target).await?;
         super::require_session_capability(&descriptor, super::TargetSessionPurpose::RunSuspension)
     }
 
@@ -335,13 +330,22 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         &self,
         target: &TargetRecord,
     ) -> Result<(), TargetAuthorityError> {
-        let (origin, wire) = self.discovery(target).await?;
-        let descriptor = super::contract::build_controller_descriptor(
-            &origin,
-            wire,
-            target.access.authentication(),
-        )?;
+        let descriptor = self.controller_descriptor(target).await?;
         super::require_session_capability(&descriptor, super::TargetSessionPurpose::RequestAsk)
+    }
+
+    async fn validate_request_inbox(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<(), TargetAuthorityError> {
+        let descriptor = self.controller_descriptor(target).await?;
+        super::require_request_capabilities(
+            &descriptor,
+            super::RequestCapabilities {
+                request_inbox: true,
+                ..Default::default()
+            },
+        )
     }
 
     async fn steering_session(

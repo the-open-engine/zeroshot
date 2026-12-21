@@ -32,6 +32,7 @@ pub struct PortableRunEngine {
 }
 
 pub struct PortableRunEngineBootstrap {
+    pub request_inbox: Option<Arc<dyn crate::native_v2_hosting::HostedWorkspaceStorage>>,
     pub wait_policy: crate::native_v2_wait::WaitPolicy,
     pub(crate) request_grace: std::time::Duration,
     pub run_id: RunId,
@@ -50,6 +51,7 @@ impl PortableRunEngine {
     #[must_use]
     pub fn start(bootstrap: PortableRunEngineBootstrap) -> Arc<Self> {
         let PortableRunEngineBootstrap {
+            request_inbox,
             wait_policy,
             request_grace,
             run_id,
@@ -73,6 +75,7 @@ impl PortableRunEngine {
             )
             .with_wait_threshold(wait_policy.in_place_threshold)
             .with_request_grace(request_grace)
+            .with_request_inbox(request_inbox)
             .with_wall_clock(wait_policy.wall_clock)
             .with_postmortem(postmortem)
             .with_file_publisher(runtime.file_publisher)

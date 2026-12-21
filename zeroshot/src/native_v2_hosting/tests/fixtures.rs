@@ -148,6 +148,22 @@ pub(in crate::native_v2_hosting) fn capsule_allocator(
     ProductionCapsuleAllocator::new(Arc::new(config), diagnostics)
 }
 
+pub(super) fn target_request(
+    submission: RunSubmission,
+) -> crate::native_v2_target_authority::TargetRunRequest {
+    crate::native_v2_target_authority::TargetRunRequest {
+        requests: None,
+        run_id: openengine_cluster_protocol::RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
+        submission,
+        connections: BTreeMap::new(),
+        connection_resolver: None,
+        git_credentials: None,
+        github_token: None,
+        commit_identity: None,
+        commit_co_author: None,
+    }
+}
+
 pub(super) fn submission(runtime: RuntimePlan, revision: &str, key: &str) -> RunSubmission {
     RunSubmission {
         profile_name: None,

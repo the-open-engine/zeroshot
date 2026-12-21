@@ -75,7 +75,7 @@ fn method_document(descriptor: &MethodDescriptor) -> Value {
         .as_object_mut()
         .assert_value_with("OpenRPC method builders must return objects");
     if matches!(descriptor.name, "inbox/list" | "inbox/show") {
-        object.insert("description".to_owned(),json!("Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged."));
+        object.insert("description".to_owned(),json!("Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. The optional request_inbox (openengine.request-inbox/v1) extension supports private child requests visible only to their authenticated recipient run with current authority. Reads leave execution state unchanged."));
     }
     object.insert("name".to_owned(), json!(descriptor.name));
     object.insert(

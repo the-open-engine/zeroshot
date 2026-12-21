@@ -16,6 +16,13 @@ SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
     "execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes",
+    "native_v2_request::inbox::tests::",
+    "native_v2_admission::tests::inbox::",
+    "native_v2_admission::profile_expansion::wire_contract::inbox_",
+    "native_v2_supervisor::tests::inbox_tests::",
+    "native_v2_cli::tests::parser_tests::inbox_",
+    "profile_ui::tests::static_assets_and_bootstrap_are_native_and_self_contained",
+    "profile_ui::tests::selected_wait_workers_connect_validate_and_save_each_fixed_input",
     "active_memory::tests::export_tests::",
     "active_memory::store::export::tests::",
     "native_v2_target_authority::tests::memory_export::",
@@ -62,6 +69,8 @@ ZEROSHOT_LIB_SELECTIONS = (
 )
 
 ZEROSHOT_BIN_SELECTIONS = (
+    "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::inbox_",
+    "native_v2_target::tests::contracts::inbox_",
     "native_v2_target::tests::hosted_authority::memory_export::",
     "native_v2_target::controller_authority::hosted_runs::stream_tests::",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::hosted_inbox_details_are_bound_to_the_requested_run_and_question",

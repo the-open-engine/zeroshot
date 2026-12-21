@@ -66,6 +66,7 @@ nav:
           - Build a review loop: guides/review-loop.md
           - Ask a person: guides/ask-a-person.md
           - Wait until a time: guides/wait.md
+          - Private child requests: guides/request-inbox.md
           - Work with files and folders: guides/file-workflows.md
           - Active Memory: guides/active-memory.md
       - Review and delivery:

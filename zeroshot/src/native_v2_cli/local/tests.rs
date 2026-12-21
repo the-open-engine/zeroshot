@@ -197,16 +197,9 @@ pub(super) fn prepared_local_run(
 #[cfg(unix)]
 fn prepared_request(run_id: RunId, submission_key: &str) -> PreparedRunRequest {
     let submission = contract_submission(submission_key);
-    PreparedRunRequest {
-        context_sources: Vec::new(),
-        git_credentials: None,
-
-        cwd: None,
-        worktree: None,
-        source_connection: None,
-
+    PreparedRunRequest::fixture(
         run_id,
-        intent: TargetRunIntent {
+        TargetRunIntent {
             profile_name: None,
             environment_name: None,
             workspace: None,
@@ -218,11 +211,7 @@ fn prepared_request(run_id: RunId, submission_key: &str) -> PreparedRunRequest {
             branch: None,
             submission_key: submission.submission_key,
         },
-        connections: BTreeMap::new(),
-        github_token: None,
-        source: None,
-        profile: None,
-    }
+    )
 }
 
 fn initialize_local_repository(root: &Path) {

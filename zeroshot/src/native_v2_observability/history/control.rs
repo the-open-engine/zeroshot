@@ -273,6 +273,9 @@ impl ControlReplay {
     fn project_event(&mut self, event: RunEvent) -> Result<(), &'static str> {
         match event {
             RunEvent::BranchParked { .. }
+            | RunEvent::InboxFrontierAcknowledged { .. }
+            | RunEvent::InboxFrontierRefresh
+            | RunEvent::InboxFrontierRetired
             | RunEvent::RequestPrepared { .. }
             | RunEvent::FinalArtifactsPublished { .. }
             | RunEvent::DeliveryState { .. }

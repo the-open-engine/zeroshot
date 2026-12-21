@@ -12,6 +12,68 @@ fn control_document(origin: &str) -> Value {
 }
 
 #[tokio::test]
+async fn inbox_launch_requires_exact_discovery_before_tokens_or_submission_for_both_shapes() {
+    for marker in [
+        Value::Null,
+        json!({"kind":"future"}),
+        json!(false),
+        json!({"kind":openengine_cluster_protocol::REQUEST_INBOX_KIND}),
+    ] {
+        for profile in [false, true] {
+            let supported = marker.get("kind").and_then(Value::as_str)
+                == Some(openengine_cluster_protocol::REQUEST_INBOX_KIND);
+            let root = temp_root();
+            let marker = marker.clone();
+            let server = RecordingTarget::spawn(move |request, origin, tokens| {
+                if (request.method.as_str(), request.path.as_str()) == DISCOVERY {
+                    let mut document = control_document(origin);
+                    document["extensions"]["request_inbox"] = marker.clone();
+                    ("200 OK", document.to_string())
+                } else if request.path == "/native-v2/profiles/run" {
+                    ("200 OK", RUN_RECEIPT.into())
+                } else {
+                    hosted_response(request, origin, tokens, true)
+                }
+            })
+            .await;
+            let (record, authority) = authenticated_authority(&root, &server.origin).await;
+            let mut inline = run_request(lane_free_binding());
+            inline.requests = Some(openengine_cluster_protocol::RunRequests::Invoker);
+            let result = if profile {
+                let value = serde_json::to_value(&inline).assert_value();
+                let request = serde_json::from_value::<openengine_cluster_protocol::RunProfileRunRequest>(json!({
+                    "requests":"invoker","runId":inline.run_id,"profile":{"scope":"user","name":"child"},
+                    "title":"Child","initialInput":null,"source":value["submission"]["source"],
+                    "submissionKey":"inbox-retry","connections":{}
+                })).assert_value();
+                authority.profile_run(&record, &request).await
+            } else {
+                authority.submit(&record, &inline).await
+            };
+            let requests = server.stop();
+            if supported {
+                result.assert_value();
+                let body: Value =
+                    serde_json::from_str(&requests.last().assert_value().body).assert_value();
+                assert_eq!(body["requests"], "invoker");
+            } else {
+                assert!(
+                    result
+                        .assert_error()
+                        .to_string()
+                        .contains("openengine.request-inbox/v1")
+                );
+                assert!(
+                    requests
+                        .iter()
+                        .all(|request| request.method == "GET" && request.path != SESSION.1)
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn hosted_request_profile_checks_its_graph_before_tokens_or_storage() {
     for marker in [None, Some("request_wait"), Some("request_ask")] {
         let root = temp_root();

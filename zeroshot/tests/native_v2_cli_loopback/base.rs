@@ -274,6 +274,7 @@ pub(crate) async fn submit_test_run(
     request: TargetRunRequest,
 ) -> Result<TargetRunReceipt, TargetAuthorityError> {
     let TargetRunRequest {
+        requests: _,
         run_id,
         submission,
         connections,

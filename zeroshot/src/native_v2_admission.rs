@@ -151,6 +151,8 @@ pub struct NativeV2AdmissionContext<'a> {
     pub run_sizes: Option<&'a openengine_cluster_protocol::TargetRunSizesDiscovery>,
     /// Host-owned continuation history permits requests after workspace snapshots are disabled.
     pub checkpointless_requests: bool,
+    /// Authenticated host inbox matching and continuation support.
+    pub request_inbox: bool,
     /// None preserves local policy. Hosted admission requires explicit opt-out support and
     /// refuses checkpoint-dependent graph paths even when the host supports opt-out.
     pub hosted_workspace_checkpoint_opt_out: Option<bool>,
@@ -168,6 +170,7 @@ impl<'a> NativeV2AdmissionContext<'a> {
             delivery_policy,
             run_sizes: None,
             checkpointless_requests: false,
+            request_inbox: false,
             hosted_workspace_checkpoint_opt_out: None,
         }
     }
@@ -200,12 +203,12 @@ impl NativeV2Admission {
         delivery_policy: DeliveryPolicy,
     ) -> Result<(), NativeV2AdmissionError> {
         let harnesses = crate::harnesses::HarnessRegistry::local();
-        self.validate_profile_with_context(
-            graph,
-            runtime,
-            NativeV2AdmissionContext::new(&harnesses, delivery_policy),
-        )
-        .await
+        let mut context = NativeV2AdmissionContext::new(&harnesses, delivery_policy);
+        // Reusable definitions can describe host-only nodes. Execution admission separately
+        // requires an explicit authenticated host capability.
+        context.request_inbox = true;
+        self.validate_profile_with_context(graph, runtime, context)
+            .await
     }
 
     /// Validates against the host's enabled implementations without runtime effects.
@@ -240,6 +243,7 @@ impl NativeV2Admission {
         if let Some(node) = executable_declarations(&graph.root).iter().find(|node| {
             [
                 crate::native_v2_wait::WAIT_WORKER_REF,
+                crate::native_v2_request::inbox::INBOX_WORKER_REF,
                 crate::native_v2_request::ASK_WORKER_REF,
             ]
             .contains(&node.worker.as_str())

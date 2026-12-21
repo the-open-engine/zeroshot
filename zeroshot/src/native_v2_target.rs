@@ -546,10 +546,22 @@ where
                 "named target submission requires a resolved worktree source".into(),
             ));
         }
+        if request.profile.is_some()
+            && controller_authority::graph_has_worker(
+                &request.intent.graph.root,
+                zeroshot_engine::native_v2_request::inbox::INBOX_WORKER_REF,
+            )
+        {
+            self.authority
+                .validate_request_inbox(&target)
+                .await
+                .map_err(|error| self.authority.redact_error(error).into_cli(&target))?;
+        }
         let recovery_requirements =
             self.record_initial_recovery_authorization(&target, &request)?;
         let receipt = if let Some(profile) = request.profile {
             let request = RunProfileRunRequest {
+                requests: request.requests,
                 profile_name: request.intent.profile_name,
                 environment_name: request.intent.environment_name,
                 run_id: request.run_id,
@@ -571,6 +583,7 @@ where
             .await?
         } else {
             let request = TargetRunRequest {
+                requests: request.requests,
                 run_id: request.run_id,
                 submission: RunSubmission {
                     profile_name: request.intent.profile_name.clone(),

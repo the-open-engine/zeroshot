@@ -59,6 +59,10 @@ enum Behavior {
     },
     Together(Arc<tokio::sync::Barrier>),
     CancelAfterStart(Arc<tokio::sync::Barrier>, NodeRunnerError),
+    DelayedCancellation {
+        cancelled: Arc<tokio::sync::Notify>,
+        cleanup: Arc<tokio::sync::Notify>,
+    },
     VerifierThenHang(WorkerOutcome),
     Hang,
 }
@@ -186,6 +190,13 @@ impl NodeDriver for FakeDriver {
             Behavior::Hang => {
                 control.cancelled().await;
                 self.state().cancellations.push(node.clone());
+                Err(NodeRunnerError::Cancelled)
+            }
+            Behavior::DelayedCancellation { cancelled, cleanup } => {
+                control.cancelled().await;
+                self.state().cancellations.push(node.clone());
+                cancelled.notify_one();
+                cleanup.notified().await;
                 Err(NodeRunnerError::Cancelled)
             }
             Behavior::VerifierThenHang(outcome) => {
@@ -374,6 +385,7 @@ async fn harness_with_options(
                     node.worker.as_str(),
                     crate::native_v2_request::ASK_WORKER_REF
                         | crate::native_v2_wait::WAIT_WORKER_REF
+                        | crate::native_v2_request::inbox::INBOX_WORKER_REF
                 )
             }) {
                 return (name, json!({"kind":"request"}));
@@ -410,8 +422,14 @@ async fn harness_with_options(
     }))
     .assert_value_with("valid submission");
     let submission_key = submission.submission_key.clone();
+    let harnesses = crate::harnesses::HarnessRegistry::local();
+    let mut context = crate::native_v2_admission::NativeV2AdmissionContext::new(
+        &harnesses,
+        DeliveryPolicy::Optional,
+    );
+    context.request_inbox = true;
     let admitted = NativeV2Admission
-        .admit(submission)
+        .admit_with_context(submission, context)
         .await
         .assert_value_with("graph admits");
     let run_id = RunId::new("run-supervisor-test");
@@ -506,6 +524,9 @@ mod postmortem_tests;
 
 #[path = "tests/suspension.rs"]
 mod suspension_tests;
+
+#[path = "tests/inbox.rs"]
+mod inbox_tests;
 
 #[path = "tests/concurrency.rs"]
 mod concurrency;

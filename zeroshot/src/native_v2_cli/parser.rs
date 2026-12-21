@@ -829,6 +829,9 @@ EXIT STATUS
     1  The run finished failed, or the command failed. A failed run's summary is printed on
        stderr. `zeroshot watch RUN_ID` waits for a detached run and exits the same way."#)]
 struct RunArgs {
+    /// Deliver this ordinary hosted run's requests exclusively to the authenticated calling run.
+    #[arg(long, value_parser = ["invoker"], requires = "target")]
+    requests: Option<String>,
     #[command(flatten)]
     controller: ControllerArgs,
     /// Human-readable title recorded with the run.
@@ -1273,7 +1276,7 @@ pub use convert::parse_native_v2_args;
 #[derive(Debug, Args)]
 struct RunAnswerArgs {
     /// Select the question by its request ID. Reuse that ID to retry the same answer safely.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", allow_hyphen_values = true)]
     request_id: Option<String>,
     #[command(flatten)]
     run: LocalLaunchArgs,
@@ -1305,7 +1308,7 @@ enum InboxCommand {
         #[command(flatten)]
         run: RunSelectorArgs,
         /// Read a particular question by its stable request ID.
-        #[arg(long, value_name = "ID")]
+        #[arg(long, value_name = "ID", allow_hyphen_values = true)]
         request_id: Option<String>,
     },
 }

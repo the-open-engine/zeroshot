@@ -142,18 +142,8 @@ impl NativeV2PlatformController {
                 submission_key,
             )?;
             self.validate_harnesses(&submission.runtime)?;
-            let mut admission = crate::native_v2_admission::NativeV2AdmissionContext::new(
-                &self.harnesses,
-                self.delivery_policy,
-            );
-            admission.checkpointless_requests = self.checkpointless_requests;
-            admission.hosted_workspace_checkpoint_opt_out =
-                self.hosted_workspace_checkpoint_opt_out;
-            if let Some(catalog) = self.run_sizes.as_deref() {
-                admission = admission.with_run_sizes(catalog);
-            }
             admitted = NativeV2Admission
-                .admit_with_context(submission, admission)
+                .admit_with_context(submission, self.admission_context())
                 .await?;
             crate::v2_run_ledger::validate_admitted_run(&admitted)?;
         }

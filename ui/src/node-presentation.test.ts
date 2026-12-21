@@ -86,3 +86,13 @@ test('wait has a clock and a model-free label without a worker catalog', () => {
   assert.notEqual(presentation.Icon, nodeIcons.verifier);
   assert.deepEqual(doc, before);
 });
+
+test('inbox waits have their own label without a model or worker catalog', () => {
+  const leaf = { ...deliver('receive'), worker: 'builtin.request.inbox@1' };
+  const doc = document(seq('root', [leaf]));
+  doc.runtime.nodes.receive = { kind: 'request' };
+  const presentation = nodePresentation(doc, leaf, []);
+  assert.equal(presentation.label, 'Wait for inbox');
+  assert.equal(presentation.detail, 'Wait for inbox');
+  assert.equal(presentation.Icon, nodeIcons.request);
+});

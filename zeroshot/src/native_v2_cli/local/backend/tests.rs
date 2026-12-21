@@ -38,6 +38,7 @@ fn prepared_request(run_id: RunId) -> PreparedRunRequest {
     }))
     .assert_value();
     PreparedRunRequest {
+        requests: None,
         context_sources: Vec::new(),
         git_credentials: None,
 
