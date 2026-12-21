@@ -190,6 +190,7 @@ def run_cluster_and_lib() -> None:
             "native_v2_cli::local::local_contract_tests::",
             "native_v2_delivery::transport::chaos_tests::cancelled_git_",
             "native_v2_pi::tests::process::",
+            "native_v2_pi::tests::output::",
         ):
             run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
 

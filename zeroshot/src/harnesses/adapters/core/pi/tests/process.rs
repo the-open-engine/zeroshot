@@ -33,6 +33,48 @@ fn script_exiting(code: u8, lines: &[&str]) -> String {
     body
 }
 
+pub(super) fn script_waiting(body: &str, seconds: u8) -> String {
+    // Keep the stalled provider in the directly reaped process, without an incidental child.
+    format!("{body}\nexec sleep {seconds}\n")
+}
+
+#[test]
+fn waiting_fixtures_keep_the_provider_pid() {
+    for (before_wait, seconds) in [
+        ("exec 0<&-".to_owned(), 30),
+        (format!("printf '%s\\n' '{FAILED_TURN}'\nexec 0<&-"), 30),
+        ("exec 1>&-".to_owned(), 30),
+        ("cat > /dev/null".to_owned(), 15),
+    ] {
+        let directory = TestDirectory::new("pi-waiting-provider-pid");
+        directory.write_executable(
+            "sleep",
+            "#!/bin/sh\nprintf '%s\\n' \"$$\" \"$@\" > \"$0.calls\"\nexit 19\n",
+        );
+        let executable = directory.write_executable(
+            "pi",
+            &script_waiting(&format!("#!/bin/sh\n{before_wait}"), seconds),
+        );
+        let child = std::process::Command::new(executable)
+            .env_clear()
+            .env(
+                "PATH",
+                std::env::join_paths([directory.path(), Path::new("/usr/bin"), Path::new("/bin")])
+                    .assert_value(),
+            )
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .assert_value();
+        let pid = child.id();
+        let output = child.wait_with_output().assert_value();
+        assert_eq!(output.status.code(), Some(19));
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(directory.read("sleep.calls"), format!("{pid}\n{seconds}\n"));
+    }
+}
+
 const NARRATION: &str = r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"working"}}"#;
 const FAILED_TURN: &str = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"provider rejected the configured model","content":[]}}"#;
 const COMPLETED_TURN: &str = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"response\":null}"}]}}"#;
@@ -184,9 +226,12 @@ async fn a_turn_cancelled_while_the_provider_runs_settles_as_cancelled() {
     // test would pass without exercising a running provider or its cleanup.
     let directory = TestDirectory::new("pi-scripted-mid-turn-cancel");
     let marker = directory.child("pi-running");
-    let body = format!(
-        "#!/bin/sh\ncat > /dev/null &\n: > '{marker}'\nsleep 15\nexit 0\n",
-        marker = marker.display()
+    let body = script_waiting(
+        &format!(
+            "#!/bin/sh\ncat > /dev/null\n: > '{marker}'\n",
+            marker = marker.display()
+        ),
+        15,
     );
     let adapter = std::sync::Arc::new(scripted_adapter(&directory, &body));
     let (cancel, control, mut durable) = control();
@@ -289,9 +334,12 @@ async fn a_provider_that_never_reads_its_stdin_reports_the_input_failure() {
     for native_failure in ["", FAILED_TURN] {
         let directory = TestDirectory::new("pi-scripted-input-failure");
         let marker = directory.child("starts");
-        let body = format!(
-            "#!/bin/sh\nprintf 'started\n' >> '{marker}'\nprintf '%s\n' '{native_failure}'\nexec 0<&-\nsleep 30\n",
-            marker = marker.display()
+        let body = script_waiting(
+            &format!(
+                "#!/bin/sh\nprintf 'started\n' >> '{marker}'\nprintf '%s\n' '{native_failure}'\nexec 0<&-\n",
+                marker = marker.display()
+            ),
+            30,
         );
         let adapter = scripted_adapter(&directory, &body);
         let mut turn = scripted_invocation();

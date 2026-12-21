@@ -333,6 +333,7 @@ unix_fixtures = [
     'native_v2_cli::local::local_contract_tests::',
     'native_v2_delivery::transport::chaos_tests::cancelled_git_',
     'native_v2_pi::tests::process::',
+    'native_v2_pi::tests::output::',
 ]
 for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]:
     selected = []

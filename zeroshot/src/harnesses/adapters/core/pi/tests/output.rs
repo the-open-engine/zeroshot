@@ -1,5 +1,5 @@
 use super::*;
-use super::process::{run_invocation, run_turn, script, scripted_adapter};
+use super::process::{run_invocation, run_turn, script, script_waiting, scripted_adapter};
 use crate::native_v2_runner::LiveOutputStream;
 use serde_json::json;
 use crate::native_v2_runner::NodeDriver;
@@ -14,7 +14,7 @@ fn delta(text: &str) -> String {
 #[tokio::test]
 async fn a_lost_output_consumer_stops_a_provider_that_would_keep_running() {
     let record = delta("visible output\n");
-    let body = script(&[&record]).replace("exit 0\n", "sleep 30\n");
+    let body = script_waiting(&script(&[&record]).replace("exit 0\n", ""), 30);
     assert_unpublishable_provider_stops(&body, serde_json::Value::Null).await;
 }
 
@@ -23,9 +23,12 @@ async fn output_failure_at_eof_interrupts_a_provider_with_unread_stdin() {
     // Short text stays buffered until stdout closes. The prompt is larger than the stdin pipe,
     // so waiting for input to finish before acting on that final output failure would deadlock.
     let record = delta("buffered output");
-    let body = script(&[&record])
-        .replace("cat > /dev/null\n", "")
-        .replace("exit 0\n", "exec 1>&-\nsleep 30\n");
+    let body = script_waiting(
+        &script(&[&record])
+            .replace("cat > /dev/null\n", "")
+            .replace("exit 0\n", "exec 1>&-\n"),
+        30,
+    );
     assert_unpublishable_provider_stops(&body, json!("x".repeat(512 * 1024))).await;
 }
 
