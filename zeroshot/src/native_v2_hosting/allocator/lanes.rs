@@ -36,7 +36,8 @@ impl ProductionCapsuleAllocator {
             .workspace
             .parent()
             .ok_or(CapsuleAllocationUnavailable::Runtime)?;
-        let mut values = workspace_environment(admitted, root);
+        let mut values = self.config.script_transport.clone();
+        values.extend(workspace_environment(admitted, root));
         values.insert(
             "PATH".into(),
             environment::search_path(root, &self.config.executable_search_path),

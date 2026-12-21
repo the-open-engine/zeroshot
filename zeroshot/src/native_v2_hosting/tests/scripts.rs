@@ -74,6 +74,7 @@ async fn root_hosted_scripts_use_the_writer_and_isolate_declared_connections() {
         test -w "$HOME"
         test -w "$TMPDIR"
         test "${PATH%%:*}" = "$ZEROSHOT_TOOLS/bin"
+        test "$HTTPS_PROXY" = http://proxy.test
         test -z "${GH_TOKEN:-}"
         test -z "${ZEROSHOT_API_KEY:-}"
         test "$SCRIPT_TOKEN" = fixture-credential
@@ -111,7 +112,10 @@ async fn root_hosted_scripts_cancel_the_child_process_tree() {
 async fn run_scripts(command: &str, cancel: bool) -> TerminalResult {
     use openengine_cluster_protocol::{RunForceParams, RunLogsParams, RunStatus, RunStatusParams};
     let root = TestDirectory::new("hosted-scripts");
-    let factory = ProductionTargetControllerFactory::new(capsule_config(root.path().to_owned()));
+    let mut config = capsule_config(root.path().to_owned());
+    config.script_transport = [("HTTPS_PROXY".into(), "http://proxy.test".into())].into();
+    config.forge_network = [("HTTPS_PROXY".into(), "http://private.test".into())].into();
+    let factory = ProductionTargetControllerFactory::new(config);
     let controller = factory.create_controller().await.assert_value();
     let mut request = target_request(script_run(command));
     request.connections =

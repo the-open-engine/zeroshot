@@ -140,6 +140,9 @@ pub struct ProductionHostingConfig {
     /// forge HTTP clients of delivery and comments. Empty means direct connections; the target's
     /// own process environment is consulted only through [`process_forge_network`].
     pub forge_network: std::collections::BTreeMap<String, String>,
+    /// Public proxy and CA defaults for untrusted scripts. Never copy the host environment
+    /// or the private forge client settings here. Leave empty for direct execution.
+    pub script_transport: std::collections::BTreeMap<String, String>,
     pub storage_root: PathBuf,
     pub copilot_executable: PathBuf,
     pub codex_executable: PathBuf,
@@ -993,6 +996,7 @@ impl Default for ProductionHostingConfig {
             request_ask: false,
             delivery_validation: None,
             forge_network: std::collections::BTreeMap::new(),
+            script_transport: std::collections::BTreeMap::new(),
             storage_root: PathBuf::from("/var/lib/zeroshot/native-v2"),
             copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
             direct_chatgpt: None,
