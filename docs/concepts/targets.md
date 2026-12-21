@@ -10,8 +10,8 @@ graph and models.
 | Target                        | Use it for                              | Source                                             |
 | ----------------------------- | --------------------------------------- | -------------------------------------------------- |
 | Local                         | Work in a folder on your machine        | Your existing files, including uncommitted changes |
-| Direct (Docker or Kubernetes) | Run on infrastructure you manage        | An exact committed Git revision                    |
-| Hosted                        | Use a service such as zeroshot Platform | An exact committed Git revision                    |
+| Direct (Docker or Kubernetes) | Run on infrastructure you manage        | An exact Git revision or a managed file workspace  |
+| Hosted                        | Use a service such as zeroshot Platform | An exact Git revision or a managed file workspace  |
 
 Local and Direct targets work without a zeroshot Platform account.
 [See what the CLI connects to.](../reference/installation.md#network-access)
@@ -59,10 +59,17 @@ for each harness's behavior.
 
 ### Workspace snapshot disk usage
 
-Snapshots include ignored files such as `node_modules/` and `target/`. Where filesystem cloning is
-unavailable, staging needs another full workspace copy as well as checkpoint storage. Concurrent
-runs increase peak usage. Remove unnecessary build artifacts or keep large generated directories
-outside the workspace when disk space is tight.
+Workspace checkpoints omit subdirectories containing a valid
+[`CACHEDIR.TAG`](https://bford.info/cachedir/), before copying them into staging. The workspace root
+and `.git` trees are always retained. Omitted caches stay in the live workspace during capture;
+restoring a checkpoint removes stale caches, and build tools regenerate them as needed. Older
+checkpoints still restore any cache data they contain.
+
+Untagged ignored files and directories, including `node_modules/` and existing `target/` directories
+without a valid tag, remain included. Where filesystem cloning is unavailable, staging needs another
+copy of the included workspace data as well as checkpoint storage. Concurrent runs increase peak
+usage. Remove unnecessary build artifacts or keep large generated directories outside the workspace
+when disk space is tight.
 
 Restic failures report the operation and failure stage or exit status without exposing private
 child output. A failed backup leaves the previous published checkpoint available.
@@ -94,14 +101,17 @@ If you change the browser origin, set `--public-origin` to match it.
 
 Docker must be running. The restart policy recovers from reboots and unexpected exits; after a
 manual stop, use `docker start zeroshot-target`. Interrupted runs are marked lost. If recovery data
-exists, start a successor with `zeroshot resume RUN_ID --target local-target`.
+exists, continue the run with `zeroshot resume RUN_ID --target local-target`.
 
-Direct and hosted runs use an exact committed Git revision from the remote. `--cwd` chooses the
-client checkout used to select that source. Its upstream takes precedence; otherwise zeroshot
-selects the unique eligible HTTPS or SSH remote. For ambiguous remotes, set an upstream or pass
+Git-backed runs on direct and hosted targets use an exact remote revision. PR review URLs supply
+the source directly. When selecting source from a client checkout, `--cwd` chooses that checkout.
+Its upstream takes precedence. Otherwise zeroshot selects the unique eligible HTTPS or SSH remote.
+For ambiguous remotes, set an upstream or pass
 `--repository` with a credential-free clone URL or GitHub `owner/name`. Use `--branch` and
 `--revision` to select a branch and exact commit. Detached worktrees need repository and branch
 overrides. Generic Git transport requires a target advertising `openengine.git-transport/v1`.
+
+Targets that support [managed file workspaces](execution.md#file-workspaces) can run without a Git source.
 
 If a submission reply is lost, zeroshot retries with the same submission key. If it still cannot
 confirm the result, check `zeroshot list --target NAME` or rerun with the reported
@@ -152,6 +162,47 @@ Helm selects the newest stable chart and its matching image. Pass `--version X.Y
 on install or upgrade. A pod replacement interrupts active runs. The persistent volume preserves
 profiles and run history. See the [chart guide](https://github.com/the-open-engine/zeroshot/blob/main/charts/zeroshot-target/README.md)
 for storage and proxy settings, uninstall behavior, and Docker access.
+
+## Use a ChatGPT subscription on a direct target { #direct-chatgpt }
+
+Docker and Helm targets support one shared ChatGPT login by default. Sign in once per target,
+then select that login on the Codex/OpenAI nodes that should use it. Use a separate target and
+volume for each account.
+
+!!! danger "Sign in only on a trusted target"
+
+    Anyone who can submit runs can use the account's quota. Setup scripts run as root and can
+    read the login. Restrict access to the target, trust the code you run and protect volume backups.
+
+Run the command for your target, then follow the link printed by Codex and enter the device code
+in your browser.
+
+- [Docker](#direct-target) — `docker exec -it zeroshot-target codex login --device-auth`
+- [Helm](#kubernetes-target) — `kubectl -n zeroshot exec -it deployment/zeroshot-target -- codex login --device-auth`
+
+Use this runtime with `--uniform-runtime-config`. Choose a model listed in Codex for the signed-in
+ChatGPT account. An OpenAI API model ID may be unavailable with a subscription.
+For an exact runtime, place the same `harnessConfig` on each agent that should use the account.
+
+```json
+{
+  "harness": "codex",
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "harnessConfig": { "options": { "auth": "chatgpt" } }
+}
+```
+
+Omit API keys, endpoint overrides and `harnessConfig.args` on these nodes. Other nodes keep
+their usual connection requirements. A missing or expired login that cannot be refreshed fails
+the run. Sign in again and resume it. Local runs use the local Codex login without this option.
+Hosted targets, including Platform, do not support this option.
+
+Codex stores the refresh credential unencrypted in the owner-only file
+`/var/lib/zeroshot/chatgpt/auth.json` on the target volume. Workers receive a short-lived access
+token through the Codex app-server connection. To check the login, replace `codex login --device-auth`
+above with `codex login status`. To remove the login or switch accounts, stop active runs and use
+`codex logout`. Replacing the container or pod keeps the login on the volume.
 
 ## Use a hosted target { #hosted-target }
 
@@ -217,8 +268,8 @@ core adapters only. Check [harness support](../project/harness-adapters.md) befo
 
 ## Source and delivery credentials
 
-Local Git operations can reuse your Git authentication. PR and merge delivery support GitHub and
-GitLab; other Git hosts support checkout and push. See [forge setup](../guides/forge-delivery.md).
+Local Git operations can reuse your Git authentication. GitHub, GitLab, Azure DevOps and Forgejo
+support PR or merge request delivery. Other Git hosts support checkout and push. [Forge setup](../guides/forge-delivery.md)
 
 In-place local delivery commits on the checked-out branch and pushes to the remote branch with the
 same name, including any existing unpushed commits. `--pr` and `--ship` target a different upstream
@@ -249,7 +300,7 @@ Named targets normally resolve GitHub access from their stored `github` connecti
 local `GH_TOKEN` for GitHub.com checkout and delivery, pass `--forward-gh-token` to `run`, `resume`
 or `stack submit`. The flag fails if the token is unset and does not apply it to another Git host.
 It can also fill a declared `GH_TOKEN` connection field and support direct-target `--task-from`
-resolution. Model nodes receive credentials only through their declared connections.
+resolution. Model nodes use their declared connections or the [direct target ChatGPT login](#direct-chatgpt).
 
 Transport secrets stay out of source records, history and checkpoints. Direct-target resume keeps
 the original source authorization and resolves fresh values. The submission receipt reports the
@@ -270,5 +321,5 @@ reads require advertised routes in the independent `hosted_inbox` extension, kin
 See [Ask a person](../guides/ask-a-person.md).
 
 On a local or direct target, a run keeps its original ID across suspension, answers and checkpoint
-retries. Status includes the current part ID. Each part owns its logs and checkpoints. A Docker
+retries. Status, logs and checkpoint selection use that original ID. A Docker
 or Helm target keeps the handoff records on the same persistent volume as its run storage.

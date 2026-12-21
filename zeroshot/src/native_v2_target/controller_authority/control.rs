@@ -66,6 +66,20 @@ impl TargetHttpControlAuthority {
 
 #[async_trait]
 impl TargetControlAuthority for TargetHttpControlAuthority {
+    async fn workspace_preservation(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<bool, TargetAuthorityError> {
+        let (_, wire) = self.discovery(target).await?;
+        Ok(wire
+            .extensions
+            .workspace_preservation
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::WORKSPACE_PRESERVATION_KIND
+            }))
+    }
+
     async fn release_staged_uploads(
         &self,
         target: &TargetRecord,
@@ -96,6 +110,16 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         self.review_snapshot_namespace(target, github_token)
             .await
             .map(Some)
+    }
+
+    async fn resolve_resource(
+        &self,
+        target: &TargetRecord,
+        request: openengine_cluster_protocol::ResourceRequest,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, TargetAuthorityError> {
+        self.resolve_resource_request(target, request, runtime)
+            .await
     }
 
     async fn resolve_review(
@@ -211,13 +235,19 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         let (controller, access) = self
             .controller_access_for_submission(target, request)
             .await?;
+        // Older targets keep their closed request format. Names are optional display metadata.
+        let mut request = request.clone();
+        if !controller.run_launch_names {
+            request.submission.profile_name = None;
+            request.submission.environment_name = None;
+        }
         let response = self
             .with_access(
                 self.client.post(controller.run_url.clone()),
                 access.as_deref(),
             )?
             .header(ACCEPT, "application/json")
-            .json(request)
+            .json(&request)
             .send()
             .await
             .map_err(|error| {
@@ -408,6 +438,14 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         TargetHttpControlAuthority::connection_delete(self, target, request).await
     }
 
+    async fn memory_export(
+        &self,
+        target: &TargetRecord,
+        request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, TargetAuthorityError> {
+        TargetHttpControlAuthority::memory_export(self, target, request).await
+    }
+
     async fn profile_list(
         &self,
         target: &TargetRecord,
@@ -493,6 +531,27 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         TargetHttpControlAuthority::stack_force(self, target, stack_id).await
     }
 
+    async fn hosted_recovery_version(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, TargetAuthorityError>
+    {
+        TargetHttpControlAuthority::hosted_recovery_version(self, target).await
+    }
+    async fn hosted_resume_v2(
+        &self,
+        target: &TargetRecord,
+        params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, TargetAuthorityError> {
+        TargetHttpControlAuthority::hosted_resume_v2(self, target, params).await
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        target: &TargetRecord,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, TargetAuthorityError> {
+        TargetHttpControlAuthority::hosted_checkpoints_v2(self, target, params).await
+    }
     async fn hosted_run_resume(
         &self,
         target: &TargetRecord,

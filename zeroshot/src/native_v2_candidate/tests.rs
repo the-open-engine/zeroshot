@@ -437,6 +437,7 @@ impl CapsuleAllocator for CandidateAllocator {
             admitted,
             agents,
             CandidateBindings {
+                issues: None,
                 scripts: None,
                 git: Some(delivery),
                 comment: None,
@@ -447,6 +448,7 @@ impl CapsuleAllocator for CandidateAllocator {
         let endpoint = Arc::new(NativeCapsuleNodeEndpoint::new(Arc::new(local)));
         let remote = Arc::new(RemoteCapsuleNodeRunner::new(endpoint));
         Ok(AllocatedCapsule {
+            request_continuation: None,
             file_publisher: None,
             node_instance_floor: Default::default(),
             vector_seed: Vec::new(),
@@ -628,6 +630,7 @@ async fn node_instance_session_reused_through_a_loop_stays_on_its_lane() {
             (claude_anthropic(), CandidateAgents::new(claude.clone())),
         ]),
         CandidateBindings {
+            issues: None,
             scripts: None,
             git: Some(routing_delivery(root.path())),
             comment: None,
@@ -809,7 +812,10 @@ async fn coverage_contract_candidate_builders_bind_only_to_their_admitted_lane_a
     build_local_owner_native_v2_candidate(
         &codex,
         local_candidate_config(RuntimePlanKind::Codex, &repository, github.clone()),
-        BTreeMap::new(),
+        TrustedDeliveryCapabilities {
+            local_git_environment: Some(BTreeMap::new()),
+            ..Default::default()
+        },
     )
     .assert_value_with("owner-scoped local candidate");
 
@@ -1048,6 +1054,7 @@ fn candidate_node_lane_routes_each_agent_binding_only_to_its_own_lane() {
     let codex_agent = Arc::as_ptr(&codex).cast::<()>();
     let claude_agent = Arc::as_ptr(&claude).cast::<()>();
     let routes = CandidateNodeLane {
+        issues: None,
         scripts: None,
         decisions: None,
         comment_delivery: None,
@@ -1083,6 +1090,7 @@ fn candidate_node_lane_routes_each_agent_binding_only_to_its_own_lane() {
     );
 
     let claude_only = CandidateNodeLane {
+        issues: None,
         scripts: None,
         decisions: None,
         comment_delivery: None,
@@ -1253,6 +1261,7 @@ exec /usr/bin/git "${{arguments[@]}}"
             private_directory: repository.root.path(),
             git_identity: None,
             local_environment: None,
+            forge_network: Default::default(),
             required_capabilities: crate::native_v2_delivery::DeliveryMode::Push
                 .required_capabilities(),
             operator_diagnostics: None,

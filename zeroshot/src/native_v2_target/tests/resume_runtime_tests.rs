@@ -20,6 +20,10 @@ async fn direct_resume_runtime_authorizes_new_declarations_and_preserves_source_
         BTreeMap::from([(key.clone(), vec![field.clone()])])
     );
     let params = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
+        discard_workspace_changes: None,
         runtime: Some(runtime),
         part_id: fixture.run_id.clone(),
         run_id: fixture.run_id.clone(),
@@ -37,26 +41,31 @@ async fn direct_resume_runtime_authorizes_new_declarations_and_preserves_source_
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     };
-    fixture
+    let previous_connections = fixture
         .connector
         .prepare_workspace_recovery_resume("vm", &params)
+        .await
+        .assert_value();
+    assert!(
+        fixture
+            .registry
+            .recovery_authorization(&fixture.target.id, &params.successor_run_id)
+            .is_err()
+    );
+    fixture
+        .connector
+        .workspace_recovery_resumed("vm", &params, previous_connections)
         .await
         .assert_value();
     assert_eq!(
         fixture
             .registry
-            .recovery_authorization(&fixture.target.id, &params.successor_run_id)
-            .assert_value(),
-        requirements
-    );
-    assert_eq!(
-        fixture
-            .registry
             .recovery_authorization(&fixture.target.id, &fixture.run_id)
             .assert_value(),
-        fixture.trusted
+        requirements
     );
 }
 
@@ -66,14 +75,16 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
     let target = direct_target("http://127.0.0.1:8080");
     registry.insert(target.clone()).assert_value();
     let run_id = run_request().run_id;
-    let original =
-        serde_json::from_value(serde_json::json!({"custom-forge":["GITLAB_TOKEN"]})).assert_value();
+    let original = serde_json::from_value(
+        serde_json::json!({"custom-forge":["GITLAB_TOKEN"],"custom-azure":["AZURE_DEVOPS_TOKEN"]}),
+    )
+    .assert_value();
     registry
         .record_recovery_authorization(&target.id, &run_id, &original)
         .assert_value();
     let dialer = FakeDialer::default();
     let expected: RunConnectionRequirements = serde_json::from_value(serde_json::json!({
-        "gitlab":["GITLAB_TOKEN"],"new-provider":["ANTHROPIC_API_KEY"]
+        "gitlab":["GITLAB_TOKEN"],"azure-devops":["AZURE_DEVOPS_TOKEN"],"new-provider":["ANTHROPIC_API_KEY"]
     }))
     .assert_value();
     *dialer.resume_requirements.lock().assert_value() = Some(expected.clone());
@@ -110,6 +121,10 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
         })
         .collect();
     let params = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
+        discard_workspace_changes: None,
         part_id: run_id.clone(),
         run_id: run_id.clone(),
         successor_run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c993"),
@@ -120,6 +135,7 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     };
     connector
@@ -146,4 +162,41 @@ async fn direct_resume_runtime_accepts_forge_default_names_without_expanding_sec
                 .is_err()
         );
     }
+}
+
+#[tokio::test]
+async fn direct_live_answer_needs_no_successor_credentials_and_preserves_source_authority() {
+    let fixture = direct_recovery_fixture().await;
+    let mut params: RunResumeParams = serde_json::from_value(serde_json::json!({
+        "runId":fixture.run_id,
+        "from":{"kind":"answer","requestId":"question","signals":{},"output":{}},
+        "connections":{}
+    }))
+    .unwrap();
+    let original = fixture
+        .registry
+        .recovery_authorization(&fixture.target.id, &fixture.run_id)
+        .unwrap();
+    assert!(!original.is_empty());
+    fixture
+        .connector
+        .prepare_workspace_recovery_resume("vm", &params)
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .registry
+            .recovery_authorization(&fixture.target.id, &fixture.run_id)
+            .unwrap(),
+        original
+    );
+    params.connections =
+        serde_json::from_value(serde_json::json!({"unapproved":{"TOKEN":"fixture-only"}})).unwrap();
+    assert!(
+        fixture
+            .connector
+            .prepare_workspace_recovery_resume("vm", &params)
+            .await
+            .is_err()
+    );
 }

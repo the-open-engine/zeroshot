@@ -136,39 +136,58 @@ impl TargetRunHistoryTransport {
         descriptor: &RunHistoryDescriptor,
         request: &RunHistoryRequest,
     ) -> Result<reqwest::Url, RunHistoryTransportError> {
+        validate_request_id(request)?;
         match request {
-            RunHistoryRequest::List { after } => {
-                if after.as_ref().is_some_and(|id| !is_canonical_uuid_v7(id)) {
+            RunHistoryRequest::List { after } => descriptor.list_url(after.as_ref()),
+            RunHistoryRequest::DefinitionAt { id, position } => {
+                if !valid_run_cursor(position) {
                     return Err(RunHistoryTransportError::incompatible());
                 }
-                descriptor.list_url(after.as_ref())
+                descriptor.detail_url(id).map(|mut url| {
+                    url.query_pairs_mut().append_pair("at", position.as_str());
+                    url
+                })
             }
-            RunHistoryRequest::Detail { id } => {
-                if !is_canonical_uuid_v7(id) {
+            RunHistoryRequest::Detail { id } => descriptor.detail_url(id),
+            RunHistoryRequest::TimelinePage { id, after } => {
+                if after
+                    .as_ref()
+                    .is_some_and(|cursor| !valid_run_cursor(cursor))
+                {
                     return Err(RunHistoryTransportError::incompatible());
                 }
-                descriptor.detail_url(id)
+                descriptor.timeline_page_url(id, after.as_ref())
             }
-            RunHistoryRequest::Page { id, after } => {
-                if !is_canonical_uuid_v7(id) || !valid_cursor(after) {
-                    return Err(RunHistoryTransportError::incompatible());
-                }
-                descriptor.page_url(id, after)
-            }
+            RunHistoryRequest::Page { .. } => return Err(RunHistoryTransportError::incompatible()),
         }
         .map_err(incompatible)
     }
 }
 
-fn valid_cursor(cursor: &openengine_cluster_protocol::Cursor) -> bool {
-    cursor
-        .as_str()
-        .strip_prefix("v2:")
-        .is_some_and(|sequence| sequence.parse::<u64>().is_ok())
+fn validate_request_id(request: &RunHistoryRequest) -> Result<(), RunHistoryTransportError> {
+    let id = match request {
+        RunHistoryRequest::List { after } => after.as_ref(),
+        RunHistoryRequest::DefinitionAt { id, .. }
+        | RunHistoryRequest::Detail { id }
+        | RunHistoryRequest::Page { id, .. }
+        | RunHistoryRequest::TimelinePage { id, .. } => Some(id),
+    };
+    if id.is_some_and(|id| !is_canonical_uuid_v7(id)) {
+        return Err(RunHistoryTransportError::incompatible());
+    }
+    Ok(())
+}
+
+fn valid_run_cursor(cursor: &openengine_cluster_protocol::Cursor) -> bool {
+    zeroshot_engine::native_v2_observability::valid_run_position(cursor.as_str())
 }
 
 #[async_trait]
 impl RunHistoryTransport for TargetRunHistoryTransport {
+    async fn canonical(&self) -> Result<bool, RunHistoryTransportError> {
+        Ok(self.descriptor().await?.routes.canonical)
+    }
+
     async fn get(
         &self,
         request: RunHistoryRequest,
@@ -176,12 +195,24 @@ impl RunHistoryTransport for TargetRunHistoryTransport {
         let descriptor = self.descriptor().await?;
         let url = Self::request_url(&descriptor.routes, &request)?;
         let access = self.access(descriptor).await?;
-        let response = self
+        let mut builder = self
             .authority
             .with_access(self.authority.client.get(url.clone()), access.as_deref())
             .map_err(unavailable)?
             .header(ACCEPT, "application/json")
-            .header(CACHE_CONTROL, "no-store")
+            .header(CACHE_CONTROL, "no-store");
+        if descriptor.routes.run_launch_names
+            && matches!(
+                request,
+                RunHistoryRequest::Detail { .. } | RunHistoryRequest::DefinitionAt { .. }
+            )
+        {
+            builder = builder.header(
+                openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER,
+                openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
+            );
+        }
+        let response = builder
             .send()
             .await
             .map_err(|_| RunHistoryTransportError::unavailable())?;

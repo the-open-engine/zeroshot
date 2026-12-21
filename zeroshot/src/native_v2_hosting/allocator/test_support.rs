@@ -25,6 +25,7 @@ impl ProductionCapsuleAllocator {
         run_directory(&self.config.storage_root, run_id)
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::native_v2_hosting) fn recovery_delivery_run_id(
         &self,
         run_id: &RunId,
@@ -32,6 +33,7 @@ impl ProductionCapsuleAllocator {
         read_recovery(&recovery_path(&self.config.storage_root, run_id))?.delivery_run_id
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::native_v2_hosting) fn set_test_filesystem(
         &mut self,
         prepare: FilesystemPreparer,
@@ -39,6 +41,7 @@ impl ProductionCapsuleAllocator {
         self.prepare_filesystem = prepare;
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::native_v2_hosting) fn write_test_recovery(
         &self,
         run_id: &RunId,
@@ -53,11 +56,13 @@ impl ProductionCapsuleAllocator {
                 delivery_run_id: Some(run_id.clone()),
                 resumed_from,
                 successor_run_id,
+                pending_restore: None,
             },
         )
         .expect("test recovery metadata should be writable");
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::native_v2_hosting) fn reconcile_test_recovery(&self) {
         reconcile_retained_allocations(&self.config.storage_root)
             .expect("test recovery metadata should reconcile");

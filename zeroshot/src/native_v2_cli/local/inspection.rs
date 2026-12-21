@@ -54,11 +54,7 @@ impl LocalCliBackend {
             crate::native_v2_portable_controller::process::read_runtime_failure(&paths)
         {
             use std::io::Write;
-            let _ = writeln!(
-                std::io::stderr(),
-                "zeroshot: run {} controller failure: {report}",
-                id.as_str()
-            );
+            let _ = writeln!(std::io::stderr(), "zeroshot: controller failure: {report}");
         }
     }
 
@@ -247,7 +243,7 @@ impl LocalCliBackend {
                 return controller_request(
                     &params.run_id.clone(),
                     "attach",
-                    spawn_attach(transport, params, None).established(),
+                    spawn_attach(transport, params).established(),
                 )
                 .await;
             }
@@ -309,6 +305,7 @@ impl LocalCliBackend {
         &self,
         status: &RunStatusResult,
         document: &LocalRecoveryDocument,
+        rewinding: bool,
     ) -> Result<Option<String>, NativeV2CliError> {
         let failed = matches!(
             status.status,
@@ -323,7 +320,7 @@ impl LocalCliBackend {
         let suspended = match &status.status {
             openengine_cluster_protocol::RunStatus::Suspended { suspension, .. } => suspension
                 .due_at()
-                .is_none_or(|due| crate::native_v2_runner::current_timestamp() >= due),
+                .is_none_or(|due| rewinding || crate::native_v2_runner::current_timestamp() >= due),
             _ => false,
         };
         let stopped_suspension = if matches!(
@@ -376,14 +373,20 @@ impl LocalCliBackend {
                 {
                     "; make the original folder available at that path, then resume with its current contents; in-place runs never snapshot or restore the folder".to_owned()
                 } else if matches!(status.status, RunStatus::Suspended { .. }) {
-                    "; restore the original workspace at that path before resuming; \
-                     suspended runs do not support checkpoint restoration"
-                        .to_owned()
+                    "; restore the original workspace at that path before resuming".to_owned()
                 } else if document.workspace_checkpoints_enabled() {
+                    let restart = if document.pending_restore.is_none() {
+                        format!(
+                            "; alternatively, make the original folder available at that path, then run `zeroshot resume {} --restart` to restart at the original graph entry and keep the current files",
+                            status.run_id.as_str()
+                        )
+                    } else {
+                        String::new()
+                    };
                     format!(
                         "; to restore a checkpoint, \
                      create a new empty folder at that path, then run `zeroshot resume {} \
-                     --from-checkpoint CHECKPOINT_ID --discard-workspace-changes`",
+                     --from-checkpoint CHECKPOINT_ID --discard-workspace-changes`{restart}",
                         status.run_id.as_str()
                     )
                 } else {
@@ -516,8 +519,7 @@ pub(super) fn controller_unavailable(status: &RunStatusResult) -> NativeV2CliErr
         _ => "unknown or unreachable",
     };
     local_message(format!(
-        "controller is {state}; recorded state is unchanged. Use `zeroshot resume {0}` or `zeroshot force-stop {0}`",
-        status.run_id.as_str()
+        "controller is {state}; recorded state is unchanged. Use `zeroshot resume RUN_ID` or `zeroshot force-stop RUN_ID` with the original submission ID"
     ))
 }
 

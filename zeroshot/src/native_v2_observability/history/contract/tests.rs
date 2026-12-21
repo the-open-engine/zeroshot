@@ -8,6 +8,9 @@ use super::*;
 use crate::v2_run_ledger::fake::FakeRunLedger;
 use crate::v2_run_ledger::{CreateRun, RunLedger};
 
+#[path = "tests/canonical.rs"]
+mod canonical_projections;
+
 async fn definition() -> RunDefinition {
     let run_id = RunId::new(uuid::Uuid::now_v7().to_string());
     let ledger = Arc::new(FakeRunLedger::new());

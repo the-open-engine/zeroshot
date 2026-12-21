@@ -50,6 +50,10 @@ mod head_update;
 mod local_branch;
 #[path = "tests/metadata.rs"]
 mod metadata;
+#[path = "tests/metadata_diagnostics.rs"]
+mod metadata_diagnostics;
+#[path = "tests/progress.rs"]
+mod progress;
 #[path = "tests/review_binding.rs"]
 mod review_binding;
 #[path = "tests/review_sync.rs"]
@@ -1095,6 +1099,7 @@ async fn run_delivery_with_id(
 struct DeliveryExecution {
     outcome: WorkerOutcome,
     output: Vec<LiveOutput>,
+    progress: Vec<openengine_cluster_protocol::DeliveryStatus>,
 }
 
 async fn run_delivery_execution(
@@ -1242,10 +1247,26 @@ async fn run_with_adapter_token(
     pull_request_feedback: PullRequestFeedback,
     token: Option<&str>,
 ) -> DeliveryExecution {
-    let mut handle = start_with_adapter_token(request, adapter, pull_request_feedback, token).await;
+    let handle = start_with_adapter_token(request, adapter, pull_request_feedback, token).await;
+    let (outcome, output, progress) = collect_delivery_output(handle).await;
+    DeliveryExecution {
+        outcome: outcome.assert_value(),
+        output,
+        progress,
+    }
+}
+
+async fn collect_delivery_output(
+    mut handle: crate::native_v2_runner::NodeHandle,
+) -> (
+    Result<WorkerOutcome, NodeRunnerError>,
+    Vec<LiveOutput>,
+    Vec<openengine_cluster_protocol::DeliveryStatus>,
+) {
     let mut durable = handle.take_initial_output().assert_value();
     let drain = async {
         let mut output = Vec::new();
+        let mut progress = Vec::new();
         while let Ok(event) = durable.recv().await {
             match event {
                 crate::native_v2_runner::DurableNodeEvent::Output { output: event, .. } => {
@@ -1255,15 +1276,15 @@ async fn run_with_adapter_token(
                     .acknowledge_delivery_state(state.generation.get())
                     .unwrap(),
                 crate::native_v2_runner::DurableNodeEvent::TokenUsage(_) => {}
+                crate::native_v2_runner::DurableNodeEvent::DeliveryProgress(status) => {
+                    progress.push(*status)
+                }
             }
         }
-        output
+        (output, progress)
     };
-    let (completion, output) = tokio::join!(handle.completion(), drain);
-    DeliveryExecution {
-        outcome: completion.assert_value().outcome,
-        output,
-    }
+    let (completion, (output, progress)) = tokio::join!(handle.completion(), drain);
+    (completion.map(|node| node.outcome), output, progress)
 }
 
 async fn start_with_adapter_token(
@@ -1309,6 +1330,8 @@ async fn start_with_adapter_token(
             dispatch: Default::default(),
             invocation: NodeInvocation {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: RunId::new(request.run_id),
                     node: NodeName::new("deliver").assert_value(),
                     node_instance: native_v2_contract::NodeInstanceId::new(1).assert_value(),
@@ -1358,6 +1381,8 @@ fn delivery_submission(
         pull_request_feedback,
     };
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,
@@ -1442,6 +1467,7 @@ mod contributed_delivery;
 
 fn source_for_revision(revision: &str) -> Option<ResolvedSource> {
     Some(ResolvedSource {
+        comparison: None,
         remote: None,
         repository: SourceRepositoryId::new("acme/project").assert_value(),
         branch: SourceBranchId::new("main").assert_value(),

@@ -27,6 +27,10 @@ pub struct Cli {
     #[arg(short = 'V', long, exclusive = true)]
     version: bool,
 
+    /// Exact private sidecar contract; obsolete binaries reject this before any command runs.
+    #[arg(long, hide = true, value_parser = ["zeroshot.hosted-runs/v6"])]
+    api_contract: Option<String>,
+
     #[command(subcommand)]
     command: Option<CliCommand>,
 }
@@ -41,12 +45,17 @@ enum CliCommand {
         #[arg(long)]
         all: bool,
     },
+    /// Inspect and reconcile durable local script effects.
+    Effect {
+        #[command(subcommand)]
+        command: super::EffectCommand,
+    },
     /// Manage files and named directory trees on the selected target. Bytes stream outside graph JSON.
     File {
         #[command(subcommand)]
         command: FileCliCommand,
     },
-    /// Initialize local Active Memory through the canonical skill.
+    /// Export Active Memory lessons or initialize local memory.
     Memory {
         #[command(subcommand)]
         command: super::MemoryCommand,
@@ -93,6 +102,15 @@ enum CliCommand {
         command: TemplateCommand,
     },
 
+    /// Print offline JSON Schema from the installed graph and runtime types.
+    ///
+    /// Output is JSON in terminals and when redirected. No credentials, network access or
+    /// repository are needed. Structural schema validation does not replace admission checks.
+    Schema {
+        #[command(subcommand)]
+        command: super::SchemaCommand,
+    },
+
     /// Validate, submit, and observe hosted stacks of dependent runs.
     Stack {
         #[command(subcommand)]
@@ -116,13 +134,13 @@ enum CliCommand {
     /// dependencies and untracked resources are not copied or installed. Resume reuses the same
     /// workspace and attached branch without rewinding shared refs. Remove worktrees explicitly.
     ///
-    /// Select --workspace for delivery-free file work without a Git source. Locally it uses the
+    /// Select --workspace for file work without a Git source. Locally it uses the
     /// exact invoking folder or --cwd in place, including a Git subfolder. --copy-workspace freezes
     /// that folder's contents into a disposable managed copy. --workspace-placement managed starts
     /// empty, or accepts repeated --workspace-seed user:PATH / org:PATH selections from target files
     /// (append #MEMBER to select a subtree). Files keep their basename; folders keep their name and
     /// descendants. Named targets always use managed placement. Inputs are pinned before acceptance;
-    /// later library edits do not change the run. Workspace mode rejects delivery, Git source flags,
+    /// later library edits do not change the run. Workspace mode supports issue and comment delivery. It rejects Git delivery, Git source flags,
     /// and context repositories. Managed copies reject external Git administration such as linked
     /// worktree .git pointers; use in-place placement or select files without Git metadata.
     /// Only graph memory applies.
@@ -140,6 +158,54 @@ enum CliCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum WorldAction {
+    /// Save a local Git history replay as an MP4 using headless Chrome or Chromium.
+    ///
+    /// Only the selected checkouts contribute to the video. No agent sessions, local runs
+    /// or factory feeds are included. Review visible repository and folder names before sharing.
+    Render(Box<WorldRenderArgs>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Args)]
+pub struct WorldRenderArgs {
+    /// Local Git checkouts. Defaults to the current repository.
+    #[arg(value_name = "PATH", default_value = ".")]
+    pub paths: Vec<PathBuf>,
+
+    /// New MP4 file. Existing files are never overwritten.
+    #[arg(short, long, value_name = "FILE", default_value = "replay.mp4")]
+    pub out: PathBuf,
+
+    /// Video dimensions (square, vertical, 720p, 1080p, 4k or WxH).
+    #[arg(long, default_value = "square")]
+    pub size: String,
+
+    /// Built-in map theme.
+    #[arg(long, default_value = "blueprint", value_parser = ["blueprint", "world", "orbital"])]
+    pub skin: String,
+
+    /// Duration in seconds.
+    #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u32).range(1..=600))]
+    pub duration: u32,
+
+    /// Frames per second.
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=120))]
+    pub fps: u32,
+
+    /// Display this title above the map.
+    #[arg(long, value_name = "TEXT")]
+    pub title: Option<String>,
+
+    /// Optional credit in the lower left during the final hold.
+    #[arg(long, value_name = "TEXT")]
+    pub watermark: Option<String>,
+
+    /// Chrome or Chromium executable. Otherwise use CHROME_BIN or a system installation.
+    #[arg(long, value_name = "PATH")]
+    pub chrome: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
 enum InterfaceCommand {
     /// Serve one local Zeroshot profile as an experimental ACP agent over stdio.
     ///
@@ -148,6 +214,49 @@ enum InterfaceCommand {
     /// harnesses with node-instance sessions, without maps, delivery, connections, MCP, or session
     /// reload.
     Acp(AcpArgs),
+
+    /// Replay your repository's history on a local map (beta).
+    ///
+    /// Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub.
+    /// Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player.
+    /// Use ./render for a checkout named render.
+    #[command(args_conflicts_with_subcommands = true)]
+    World {
+        #[command(subcommand)]
+        action: Option<WorldAction>,
+
+        /// Git checkout to replay. Defaults to the current repository.
+        #[arg(value_name = "PATH", conflicts_with = "all")]
+        path: Option<PathBuf>,
+
+        /// Discover repositories in the workspace, configured targets and local run history.
+        #[arg(long)]
+        all: bool,
+
+        /// Also read local session archives from external coding agents.
+        #[arg(long)]
+        include_agents: bool,
+
+        /// Print the player URL without opening a browser.
+        #[arg(long)]
+        no_open: bool,
+
+        /// Bind this loopback port. Use 0 to pick a free port.
+        #[arg(long)]
+        port: Option<u16>,
+
+        /// Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command.
+        #[arg(long = "factory-feed", value_name = "SOURCE")]
+        factory_feeds: Vec<String>,
+
+        /// Agent feed source (repeatable): an agent-feed-v1 JSON file or executable command (env: ZEROSHOT_WORLD_AGENT_FEED).
+        #[arg(long = "agent-feed", value_name = "SOURCE")]
+        agent_feeds: Vec<String>,
+
+        /// Visualize hosted Platform factories from this configured target (e.g. platform).
+        #[arg(long, value_name = "NAME")]
+        target: Option<String>,
+    },
 
     /// Serve the local profile editor and live or recorded run history.
     ///
@@ -197,6 +306,12 @@ enum UtilityCommand {
     /// Finished runs need no controller and omit this entry. A successful read exits 0.
     Status(RunSelectorArgs),
 
+    /// Read one bounded page of retained run history as JSON, without starting or recovering a controller.
+    ///
+    /// Local runs only. Reads the surviving history across continuation and rewind.
+    /// A successful read exits 0, whatever the run's result.
+    History(RunHistoryArgs),
+
     /// Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization.
     Watch(RunWatchArgs),
 
@@ -214,16 +329,16 @@ enum UtilityCommand {
 
     /// Request suspension at the next checkpoint and print status immediately.
     ///
-    /// Its successor continues captured node-instance conversations from that checkpoint.
+    /// Resuming continues captured node-instance conversations from that checkpoint.
     Suspend(RunSelectorArgs),
 
     /// Send direction to agents or publish guidance to authorized graph networks.
     Steer(RunSteerArgs),
 
-    /// Answer a suspended request from a JSON file and start its successor.
+    /// Answer a named request from a JSON file and continue the run.
     ///
     /// The file contains signals and output matching the request's declared shape. At or after
-    /// the deadline, the command starts the timeout successor and exits 1 naming it.
+    /// the deadline, the authority applies expiry and the command exits 1.
     /// The retained workspace is used as it is; earlier nodes and agent sessions do not restart.
     Answer(RunAnswerArgs),
 
@@ -233,46 +348,37 @@ enum UtilityCommand {
     /// Read one page of the run vector record, or show an entry in full.
     Vectors(RunVectorsArgs),
 
-    /// Start a successor from a failed or suspended run's retained workspace.
+    /// Continue or rewind a run, keeping its public ID and current workspace.
     ///
-    /// A suspended run continues at its saved boundary without restoring files. A suspended wait
-    /// continues after its wait node, from the due time onward. Suspended runs accept no checkpoint
-    /// selection or --discard-workspace-changes. Every successor takes over the vector record.
-    /// By default, a failed run selects its newest entry checkpoint. The selected node can run
-    /// again, even when it completed before the failure. Local restores require
-    /// --discard-workspace-changes. Use --from-checkpoint to select a specific entry instead.
-    /// Use --restart to restart where the failed run started, on its retained workspace: a submitted
-    /// run at the root of its graph, a successor at the boundary it began at, so an answered
-    /// request stays answered. A local run keeps its
-    /// checkout as it is now, including files and Git state changed after the failure; a named
-    /// target restarts on the latest snapshot of its retained copy.
-    /// List available entries with `zeroshot checkpoints`. Restoring a local checkpoint replaces
-    /// the checkout and requires --discard-workspace-changes.
-    /// Files and the index return to the checkpoint; attached HEAD and branch tips are kept.
-    /// After a local history rewrite, first merge the published head into the run branch to
-    /// preserve published ancestry, or start a new run on a feature branch based on that head.
-    /// Older local Git-delivery runs without recorded branch ownership cannot resume; preserve
-    /// their workspace and start a new run from the intended attached branch or with --worktree.
-    /// The successor resolves credentials again for its effective runtime and saved environment;
-    /// make those credentials available.
+    /// A failed run selects its newest surviving entry checkpoint by default. The selected node
+    /// can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin
+    /// at the original graph entry, including after an answer, resume or rewind. A suspended run's
+    /// ordinary continuation preserves completed work; waits continue once due and requests need
+    /// an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
     ///
-    /// Target runs reuse the saved environment definition: setup runs before workspace restore,
-    /// then startup runs before the graph. Startup must tolerate existing workspace files.
-    /// Checkpoint continuations and suspended successors restore captured node-instance agent
-    /// conversations. Missing or unsupported conversations start new with a system log explanation.
-    /// Restarting a successor restores the conversations it started with; restarting a submitted
-    /// run, and execution-scoped agents, start new ones. Token usage starts at zero.
-    /// Services and Docker state are not restored.
-    /// In-place workspace runs always keep the original folder's current contents and cannot
-    /// restore file snapshots. Managed local runs with checkpoints disabled restart from their
-    /// original pinned inputs; suspension continues the current managed copy.
+    /// Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes
+    /// to restore the selected checkpoint's files, or the original prepared files with --restart.
+    /// Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders
+    /// cannot restore snapshots. An interrupted file restore must finish before another run starts.
+    /// Each recovery runs setup and startup again. Credentials resolve freshly.
+    ///
+    /// Named targets must advertise workspace preservation before a failed run's keep request can
+    /// be submitted; continuing a suspended run needs no advertisement because it restores nothing.
+    /// Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before
+    /// writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK
+    /// requires a caller-retained operation_key. Failed canonical requests never fall back to
+    /// another history or file selection.
+    ///
+    /// Checkpoint and suspended continuations restore supported node-instance conversations;
+    /// unavailable conversations start new with a system log. Root restart starts new conversations.
+    /// Services and Docker state are not restored. Run usage includes all work across recovery.
     Resume(RunResumeArgs),
 
     /// List one page of a run's saved workspace checkpoints as JSON.
     ///
-    /// Each entry restores the workspace and graph state before its named node or outer
+    /// Each entry holds the graph state and the workspace as saved before its named node or outer
     /// parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`.
-    /// Local restores also require --discard-workspace-changes and keep attached HEAD and branch tips.
+    /// Graph selection keeps current files; add --discard-workspace-changes to restore files too.
     /// When nextAfter is present, pass it as --after to fetch the next page.
     /// Local reads exit 0 and include controller.state and controller.observedAt when an unfinished
     /// run's controller is unavailable, without changing recorded state.
@@ -573,11 +679,14 @@ enum TemplateName {
 
     /// Review a PR with parallel specialist reviewers, verify their findings, and post one report.
     CodeReview,
+
+    /// Review a PR for concrete bugs, regressions and severe inefficiencies and post one report.
+    CodeReviewFocused,
 }
 
 #[derive(Debug, Args)]
 struct DeliveryArgs {
-    /// Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none.
+    /// Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none.
     #[arg(long, value_name = "MODE", conflicts_with_all = ["push", "pr", "ship"])]
     delivery: Option<String>,
 
@@ -669,7 +778,7 @@ struct TemplateShowArgs {
 
     The run-level harness and provider are the default lane. An agent binding may add
     "lane": {"harness": "claude", "provider": "anthropic"} to run that node on another accepted
-    pair; git_delivery and comment_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
+    pair; git_delivery, comment_delivery and issue_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
     node. Named targets must advertise per-node lane support (openengine.node-runtime-lanes/v1), and
     targets advertise enabled pairs through openengine.runtime-harnesses/v1. A local run first checks
     that each registered lane's executable is on PATH.
@@ -696,7 +805,8 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. Both hooks rerun on resume; startup must tolerate existing files.
+    prepared workspace. Every attempt, including a resumed one, runs setup and startup again;
+    startup must tolerate files an earlier attempt prepared.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
@@ -733,18 +843,17 @@ struct RunArgs {
     #[arg(long, value_enum, value_name = "TEMPLATE")]
     template: Option<TemplateName>,
 
-    /// Load the graph's initial input from this JSON file.
-    #[arg(
-        long,
-        value_name = "FILE",
-        required_unless_present = "task_from",
-        conflicts_with = "task_from"
-    )]
+    /// Load graph input from JSON. With --task-from, supply only additional graph fields.
+    #[arg(long, value_name = "FILE", required_unless_present = "task_from")]
     input: Option<PathBuf>,
 
-    /// Resolve a GitHub issue or pull-request URL into review input before starting.
+    /// Read an issue or pull request into the task, url, context and issueNumber fields the graph declares.
     #[arg(long, value_name = "URL", required_unless_present = "input")]
     task_from: Option<String>,
+
+    /// Read the URL using this connection at the selected target.
+    #[arg(long, value_name = "KEY", requires = "task_from")]
+    task_connection: Option<String>,
 
     /// Load an exact secret-free runtime plan from this JSON file.
     #[arg(long, value_name = "FILE")]
@@ -754,9 +863,10 @@ struct RunArgs {
     #[arg(long, value_name = "FILE")]
     uniform_runtime_config: Option<PathBuf>,
 
-    /// Load setup, startup, public variables, and hook connections from JSON.
+    /// Load setup, startup, teardown, public variables, and hook connections from JSON.
     ///
-    /// Local runs on Linux and macOS also accept teardown for orderly cleanup.
+    /// Teardown runs at the end of each attempt, before startup services stop, in local runs and
+    /// on Docker targets; Zeroshot Platform refuses it for now.
     #[arg(long, value_name = "FILE", conflicts_with = "no_environment")]
     environment: Option<PathBuf>,
 
@@ -778,7 +888,7 @@ struct RunArgs {
     #[arg(long, value_name = "FOLDER")]
     cwd: Option<PathBuf>,
 
-    /// Execute without a Git source or delivery.
+    /// Execute without a Git source. Issue and comment delivery can use destination connections.
     #[arg(long)]
     workspace: bool,
 
@@ -838,8 +948,9 @@ struct RunArgs {
 
     /// Validate and materialize the run without submitting it or running preparation scripts.
     ///
-    /// Remote profiles still require target access. This does not check dependency installation
-    /// or connection availability.
+    /// Checks structure and known static target restrictions. Remote profiles still require target
+    /// access. This does not check dependency installation or connection availability, and success
+    /// does not guarantee authentication or final admission.
     #[arg(long)]
     validate_only: bool,
 
@@ -906,8 +1017,7 @@ struct TargetRouteArgs {
 
 #[derive(Debug, Args)]
 struct RunSelectorArgs {
-    /// Select the exact run part for inspection, or the expected current part for a control.
-    #[arg(long, value_name = "PART_ID")]
+    #[arg(skip)]
     part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
@@ -937,6 +1047,26 @@ struct LocalLaunchArgs {
 
 #[derive(Debug, Args)]
 struct RunResumeArgs {
+    /// Continue all current suspended waits due at scan time, locally or on a direct target.
+    /// Print one JSON action per attempt and a summary; exit 1 if any attempt fails.
+    #[arg(long, conflicts_with_all = ["run_id", "api_require_operation_key", "operation_key", "runtime_config", "uniform_runtime_config", "from_checkpoint", "restart", "discard_workspace_changes"])]
+    due: bool,
+    /// Public run ID, or omit with --due.
+    #[arg(value_name = "RUN_ID", required_unless_present = "due")]
+    run_id: Option<String>,
+    #[arg(skip)]
+    part: Option<String>,
+    /// Use this named target. If omitted, use local state.
+    #[arg(long, value_name = "NAME")]
+    target: Option<String>,
+    #[arg(skip)]
+    api_observed_part: Option<String>,
+    /// Refuse hosted v2 recovery when the SDK has no caller-retained key.
+    #[arg(long, hide = true)]
+    api_require_operation_key: bool,
+    /// Hosted v2 operation identity. Reuse it with the identical request after a lost response.
+    #[arg(long, value_name = "KEY")]
+    operation_key: Option<String>,
     /// Replace the saved runtime with this exact runtime plan.
     #[arg(long, value_name = "FILE", conflicts_with = "uniform_runtime_config")]
     runtime_config: Option<PathBuf>,
@@ -944,28 +1074,20 @@ struct RunResumeArgs {
     #[arg(long, value_name = "FILE")]
     uniform_runtime_config: Option<PathBuf>,
     #[command(flatten)]
-    run: LocalLaunchArgs,
+    controller: ControllerArgs,
 
-    /// Restore this checkpoint and continue from its saved graph boundary.
+    /// Continue from this checkpoint's saved graph boundary, keeping current files unless
+    /// discard is explicit.
     #[arg(long, value_name = "ID", conflicts_with = "restart")]
     from_checkpoint: Option<String>,
-    /// Restart where the failed run began instead of selecting its newest entry checkpoint.
+    /// Begin at the original graph entry, keeping current files unless discard is explicit.
     #[arg(long)]
     restart: bool,
-    /// Preserve native API resume defaults for the bundled SDK.
-    #[arg(
-        long,
-        hide = true,
-        conflicts_with_all = ["from_checkpoint", "restart", "discard_workspace_changes"]
-    )]
-    api_default: bool,
-    /// Allow a local checkpoint restore to replace the current checkout.
+    /// Restore selected checkpoint files, or original prepared files with --restart.
     ///
-    /// The checkpoint replaces tracked, staged, untracked, and ignored files and the index.
-    /// Attached HEAD, branch tips, commits, and Git configuration are kept. Restoring files does
-    /// not recover published ancestry after a history rewrite. Named targets restore their own
-    /// retained copy and do not accept this flag.
-    #[arg(long, conflicts_with = "target")]
+    /// Omission keeps the exact current workspace. Local restoration replaces tracked, staged,
+    /// untracked and ignored files and the index while keeping attached HEAD and branch tips.
+    #[arg(long)]
     discard_workspace_changes: bool,
     /// Send the GH_TOKEN from this shell with the resume.
     ///
@@ -1028,8 +1150,7 @@ struct RunSteerArgs {
     subcommand_precedence_over_arg = true
 )]
 struct RunVectorsArgs {
-    /// Select the exact run part for inspection, or the expected current part for a control.
-    #[arg(long, value_name = "PART_ID")]
+    #[arg(skip)]
     part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
@@ -1112,9 +1233,22 @@ struct RunLogsArgs {
 }
 
 #[derive(Debug, Args)]
+struct RunHistoryArgs {
+    #[command(flatten)]
+    run: RunSelectorArgs,
+
+    /// Read strictly after this history cursor. Pass the page's nextCursor unchanged.
+    #[arg(long, value_name = "CURSOR", conflicts_with = "definition")]
+    after: Option<String>,
+
+    /// Export the frozen admitted graph, runtime and initial input instead of history events.
+    #[arg(long)]
+    definition: bool,
+}
+
+#[derive(Debug, Args)]
 struct AttachArgs {
-    /// Select the exact run part for inspection, or the expected current part for a control.
-    #[arg(long, value_name = "PART_ID")]
+    #[arg(skip)]
     part: Option<String>,
     /// Public run ID.
     #[arg(value_name = "RUN_ID")]
@@ -1138,6 +1272,9 @@ pub use convert::parse_native_v2_args;
 
 #[derive(Debug, Args)]
 struct RunAnswerArgs {
+    /// Select the question by its request ID. Reuse that ID to retry the same answer safely.
+    #[arg(long, value_name = "ID")]
+    request_id: Option<String>,
     #[command(flatten)]
     run: LocalLaunchArgs,
     /// JSON answer file, containing signals and output. No standard-input form.
@@ -1163,6 +1300,12 @@ enum InboxCommand {
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=100))]
         limit: Option<u32>,
     },
-    /// Show this run's own request, shape, deadline, state and successor.
-    Show(RunSelectorArgs),
+    /// Show a question's declaration, deadline, state, accepted answer and answerer.
+    Show {
+        #[command(flatten)]
+        run: RunSelectorArgs,
+        /// Read a particular question by its stable request ID.
+        #[arg(long, value_name = "ID")]
+        request_id: Option<String>,
+    },
 }

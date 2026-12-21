@@ -10,19 +10,20 @@ Install with Node.js 18 or newer:
 npm install --global @the-open-engine-company/zeroshot
 ```
 
-This installs the native CLI and its agent skills. Releases support Linux and macOS on x64 and
-arm64, and Windows on x64. The npm command uses Node.js to launch the bundled Rust executable.
+This installs the native CLI and its [agent skills](#agent-skills) (set
+`ZEROSHOT_SKIP_SKILLS=1` to install only the binary). Releases support Linux and macOS on x64
+and arm64, and Windows on x64. The npm command uses Node.js to launch the bundled Rust executable.
 
 To use zeroshot through ChatGPT, Codex or Claude without the CLI,
 [install the plugin](../guides/plugins.md).
 
 ## Prepare a local run
 
-Install and sign in to the agent CLI you want to use: Codex, Claude Code, GitHub Copilot or Pi.
-Put it on `PATH`. Claude Code requires version 2.1.310 or newer; see
-[harness adapters](../project/harness-adapters.md) for all supported agents and providers.
+Install your agent CLI on `PATH`. Check the [harness catalog](../project/harness-adapters.md)
+for supported versions and providers. For OpenCode Go, follow the
+[local setup](../concepts/runtimes-and-connections.md#opencode-go).
 
-Local runs can reuse supported native logins. Other providers and contained targets need
+For a local run using a native login, sign in with the agent CLI. Other providers and contained targets need
 [connections](../concepts/runtimes-and-connections.md). For a local Codex run using OpenRouter,
 store the key with:
 
@@ -35,6 +36,7 @@ repository. Opening a PR also requires a clean checkout, a remote and
 [forge access](../guides/forge-delivery.md).
 
 [Run a first task](first-run.md) walks through the input, agent configuration and run command.
+If setup or a run fails, tell us in [Discord](https://theopenengine.com/discord).
 
 ### Windows
 
@@ -107,7 +109,7 @@ Updates preserve [Active Memory storage](../guides/active-memory.md#persistence-
 ## Agent skills
 
 The installer adds `zeroshot`, `zeroshot-plan`, `zeroshot-graph-design` and `zeroshot-memory-init`
-for Codex, Claude Code, GitHub Copilot and Pi. No per-project setup is needed.
+for Codex, Claude Code, GitHub Copilot, Pi and Antigravity. No per-project setup is needed.
 
 To install or update only the executables:
 

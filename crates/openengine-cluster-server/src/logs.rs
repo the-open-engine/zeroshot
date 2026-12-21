@@ -52,6 +52,7 @@ where
         &self,
         params: LogsParams,
     ) -> Result<(LogsResult, LogEventStream, LogsHandle), BackendError> {
+        self.require_initialized()?;
         self.backend()
             .logs(self.context(), params, DEFAULT_SUBSCRIPTION_QUEUE_CAPACITY)
             .await

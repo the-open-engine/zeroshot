@@ -36,6 +36,7 @@ const LOG_TARGET: &str = "agent";
 mod follow;
 pub mod history;
 pub(crate) mod lineage;
+pub use lineage::{run_position, valid_run_position};
 use follow::RunFollow;
 
 mod runtime;
@@ -94,6 +95,22 @@ impl NativeV2Observability {
         )
     }
 
+    pub(crate) async fn history_timeline(
+        &self,
+        family: &lineage::RunLineage,
+        unrecorded: lineage::UnrecordedCut,
+    ) -> Result<history::timeline::RunHistoryTimeline, RunLedgerError> {
+        family
+            .timeline(unrecorded, |id| {
+                lineage::timeline_part(self.ledger.as_ref(), id, family.root(), unrecorded)
+            })
+            .await
+            .map_err(|error| match error {
+                lineage::LineageError::Read(error) => error,
+                lineage::LineageError::Cycle => RunLedgerError::Corrupt,
+            })
+    }
+
     pub async fn status(
         &self,
         params: RunStatusParams,
@@ -125,14 +142,16 @@ impl NativeV2Observability {
         Ok(result)
     }
 
-    async fn watch_part(
+    pub(crate) async fn watch_part(
         &self,
         params: RunWatchParams,
         previous_usage: Option<TokenUsage>,
+        follow: Option<RunFollow>,
     ) -> Result<(RunWatchResult, RunWatchSubscription), NativeV2ObservationError> {
         let start = params.from_cursor.unwrap_or_else(initial_cursor);
         let subscription_id = self.subscription_id("watch");
-        let complete = self.ledger.snapshot_and_tail(&params.run_id, None).await?;
+        let mut complete = self.ledger.snapshot_and_tail(&params.run_id, None).await?;
+        subscriptions::clip_tail(follow.as_ref(), &params.run_id, &mut complete)?;
         self.runtime.observe(&complete.snapshot)?;
         let start_sequence = cursor_sequence(&start)?;
         if start_sequence > cursor_sequence(&complete.snapshot.cursor)? {
@@ -148,7 +167,7 @@ impl NativeV2Observability {
             at_cursor: start.clone(),
         };
         let mut subscription = RunWatchSubscription {
-            follow: None,
+            follow,
             ledger: self.ledger.clone(),
             runtime: self.runtime.clone(),
             subscription_id,
@@ -163,15 +182,17 @@ impl NativeV2Observability {
         Ok((result, subscription))
     }
 
-    async fn logs_part(
+    pub(crate) async fn logs_part(
         &self,
         params: RunLogsParams,
+        follow: Option<RunFollow>,
     ) -> Result<(RunLogsResult, RunLogsSubscription), NativeV2ObservationError> {
         let start = params.from_cursor.unwrap_or_else(initial_cursor);
-        let tail = self
+        let mut tail = self
             .ledger
             .snapshot_and_tail(&params.run_id, Some(&start))
             .await?;
+        subscriptions::clip_tail(follow.as_ref(), &params.run_id, &mut tail)?;
         self.runtime.observe(&tail.snapshot)?;
         let execution = params
             .execution
@@ -196,7 +217,7 @@ impl NativeV2Observability {
             .last()
             .map_or_else(|| start.clone(), |event| event.cursor.clone());
         let subscription = RunLogsSubscription {
-            follow: None,
+            follow,
             ledger: self.ledger.clone(),
             runtime: self.runtime.clone(),
             subscription_id,
@@ -280,8 +301,16 @@ impl NativeV2Observability {
     pub(crate) fn track_runtime(
         &self,
         snapshot: &RunSnapshot,
+        admitted: Option<&crate::native_v2_contract::AdmittedRun>,
     ) -> Result<(), NativeV2ObservationError> {
-        self.runtime.track(snapshot)
+        self.runtime.track(snapshot, admitted)
+    }
+
+    pub(crate) fn public_runtime_failures(
+        &self,
+        root: &RunId,
+    ) -> Vec<(RunStatusResult, runtime::PublicRuntime)> {
+        self.runtime.public_failures(root)
     }
 
     pub(crate) fn runtime_failed(&self, run_id: &RunId) {
@@ -329,6 +358,8 @@ pub enum NativeV2ObservationError {
     AttachClosed,
     #[error("durable run state is inconsistent")]
     InvalidState,
+    #[error("run history was rewound; reload the run without the previous cursor")]
+    HistoryReset,
     #[error(transparent)]
     Ledger(#[from] RunLedgerError),
 }
@@ -458,6 +489,7 @@ impl RunWatchSubscription {
                     context_sources: self.projection.context_sources.clone(),
                     size: self.projection.size.clone(),
                     cursor: stored.cursor.clone(),
+                    delivery_status: self.projection.delivery_status(),
                     status,
                 });
             }

@@ -24,9 +24,8 @@ repository's required CI and merge policy.
 ## Before you start
 
 - zeroshot is [installed](install.md).
-- One agent CLI is installed and signed in: Codex, Claude Code, GitHub Copilot or Pi. zeroshot uses
-  its login. Check it with `codex --version`, `claude --version`, `copilot --version` or
-  `pi --version`.
+- Your agent CLI is installed. Check its `--version` against the
+  [supported versions](../project/harness-adapters.md).
 - You are in the project folder. Git is optional; add `--cwd FOLDER` to the commands to work on
   another folder.
 
@@ -53,8 +52,9 @@ node inputs; the whole submission must still fit within 2 MiB.
 
 ## 2. Pick the agent
 
-Save the one for your CLI as `runtime.json`, and replace `YOUR_MODEL_ID` with a model your
-provider accepts. zeroshot passes it on unchanged.
+For OpenCode Go, use the [Go runtime example](../concepts/runtimes-and-connections.md#opencode-go).
+For the CLIs below, save the matching example as `runtime.json`. Each example uses a current
+model ID for that harness; replace it with any model your installed CLI and provider accept.
 
 === "Codex"
 
@@ -62,7 +62,7 @@ provider accepts. zeroshot passes it on unchanged.
     {
       "harness": "codex",
       "provider": "openai",
-      "model": "YOUR_MODEL_ID",
+      "model": "gpt-6.1-sol",
       "effort": "high"
     }
     ```
@@ -73,7 +73,7 @@ provider accepts. zeroshot passes it on unchanged.
     {
       "harness": "claude",
       "provider": "anthropic",
-      "model": "YOUR_MODEL_ID",
+      "model": "claude-sonnet-5-5",
       "effort": "high"
     }
     ```
@@ -84,7 +84,7 @@ provider accepts. zeroshot passes it on unchanged.
     {
       "harness": "copilot",
       "provider": "github",
-      "model": "YOUR_MODEL_ID"
+      "model": "auto"
     }
     ```
 
@@ -94,14 +94,26 @@ provider accepts. zeroshot passes it on unchanged.
     {
       "harness": "pi",
       "provider": "anthropic",
-      "model": "YOUR_MODEL_ID",
+      "model": "claude-sonnet-5-5",
+      "effort": "high"
+    }
+    ```
+
+=== "Antigravity"
+
+    ```json title="runtime.json"
+    {
+      "harness": "antigravity",
+      "provider": "google",
+      "model": "gemini-3.8-flash",
       "effort": "high"
     }
     ```
 
 The local configurations above reuse your agent CLI's native login. Docker, Kubernetes and
 Platform targets use provider credentials such as `OPENAI_API_KEY` from your environment or the
-target's connection store.
+target's connection store. On Docker or Kubernetes you can also
+[sign in with one ChatGPT account](../concepts/targets.md#direct-chatgpt) for Codex/OpenAI.
 [Runtimes and connections](../concepts/runtimes-and-connections.md) explains both.
 [Harness adapters](../project/harness-adapters.md) lists every agent and provider pair.
 
@@ -143,6 +155,7 @@ A run ends when the graph reaches a terminal node, when you run `zeroshot force-
 when the engine or target fails. A failed foreground run exits with status 1 and prints its latest
 error records, then the `zeroshot logs` command that shows the rest.
 [Observe and control runs](../guides/observe-and-control.md) covers resuming a failed run.
+If setup or a run fails, tell us in [Discord](https://theopenengine.com/discord).
 
 ## Next
 
@@ -158,4 +171,7 @@ error records, then the `zeroshot logs` command that shows the rest.
 - **Research instead of change.** Select `--template auto-research` on `zeroshot run` for a default
   limit of ten iterations. Set `options.iterations` in the input to change the limit. Results stay under
   `.zeroshot/research`; add `--push` to publish each finalized iteration.
-- **Write your own graph.** [Build a review loop](../guides/review-loop.md) goes step by step.
+- **Customize reviewers or add human gates.** [Build a review loop](../guides/review-loop.md) walks
+  through custom reviewer instructions (for example permissions, billing or security checks) and
+  cross-vendor review; [Ask a person](../guides/ask-a-person.md) pauses a graph for human approval
+  or input.

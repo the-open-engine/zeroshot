@@ -7,6 +7,7 @@ import { InspectorPanel } from './InspectorPanel';
 import { InspectorHeader } from './InspectorHeader';
 import { NodeTrail } from './NodeTrail';
 import { RunFailureDetails } from './RunFailureDetails';
+import type { FailureContext } from './failure-context';
 import { RunTimeline } from './RunTimeline';
 import {
   useRunView,
@@ -22,7 +23,7 @@ import { Transcript } from './Transcript';
 import { InvocationView, ValueSection } from './InvocationDetail';
 import { WorkflowCanvas } from './WorkflowCanvas';
 import { RunStory } from './RunStory';
-import type { RunContext } from './RunViewParts';
+import { RunLaunchNames, type RunContext } from './RunViewParts';
 import { PublishedFiles, RunFilesProvider } from './PublishedFiles';
 import { findNode, labels, type Document, type GraphNode, type Positions } from './domain';
 import type { WorkerOption } from './workers';
@@ -62,12 +63,11 @@ type RunHistoryViewProps = {
   source: RunHistoryReader;
   listedPartId?: string;
   listedPhase?: string;
+  listedHistoryRevision?: number;
   onOpenRun?: (run: RunDetail) => void;
   workers: WorkerOption[];
   emptyAction?: ReactNode;
   viewKey?: string;
-  /** Link to an exact part in this run. */
-  partHref?: (partId: string) => string;
   /** Set when a host page already shows the run's title and status above this view. */
   embedded?: boolean;
 };
@@ -102,11 +102,21 @@ function useHistoryProjection(history: HistoryFeed, source: RunHistoryReader) {
   const { run, events, cursorIndex, control } = history;
   const moments = useMemo(() => historyMoments(events, cursorIndex), [events, cursorIndex]);
   const { safePosition, moment, current } = replayPosition(history, moments);
-  const replayPart = events[moment.index]?.partId ?? events[0]?.partId;
+  const replayPart =
+    events[moment.index]?.definitionPosition ??
+    events[moment.index]?.partId ??
+    events[0]?.definitionPosition ??
+    events[0]?.partId;
   const definition = useReplayDefinition(run, replayPart, source);
   const { document } = definition;
   const projection = useProjection(document, events, moment.index, control, run, current);
   return { moments, safePosition, moment, current, definition, document, projection };
+}
+
+function useHistoryTitle(title?: string) {
+  useEffect(() => {
+    window.document.title = `${title ?? 'Runs'} · Zeroshot`;
+  }, [title]);
 }
 
 export function RunHistoryView(props: RunHistoryViewProps) {
@@ -117,17 +127,24 @@ export function RunHistoryView(props: RunHistoryViewProps) {
   );
 }
 
+/** A failure's recorded evidence, read against the run's graph, with links into its log. */
+const failureEvidence =
+  (root: GraphNode, openLog: (cursor: string) => void, hasLog: (cursor: string) => boolean) =>
+  (context: FailureContext) => (
+    <RunFailureDetails context={context} root={root} openLog={openLog} hasLog={hasLog} />
+  );
+
 function RunHistoryContent({
   runId,
   source,
   workers,
   emptyAction,
   viewKey,
-  partHref,
   embedded = false,
   onOpenRun,
   listedPartId,
   listedPhase,
+  listedHistoryRevision,
 }: RunHistoryViewProps) {
   const { saved: savedView, canvas, setCanvas, layout, setLayout } = useRunView(viewKey);
   const [playing, setPlaying] = useState(false);
@@ -150,23 +167,26 @@ function RunHistoryContent({
         setPlaying(false);
         setPlaybackNode(undefined);
       },
-      onReset: () => {
+      onReset: (invalidated) => {
         failureView.reset();
         setCanvas(savedView.canvas);
-        setInspector(Boolean(savedView.inspector));
-        setExecution(savedView.execution ?? '');
+        setInspector(!invalidated && Boolean(savedView.inspector));
+        setExecution(invalidated ? '' : (savedView.execution ?? ''));
         setReadingExecution('');
         setFocus(undefined);
         setPositions({});
+        setRevealStep(undefined);
+        setRevealStart(0);
       },
-      onOpen: (detail) => {
+      onOpen: (detail, invalidated) => {
         onOpenRun?.(detail);
-        setSelected(restoredRunNode(detail.graph.root, savedView));
+        setSelected(restoredRunNode(detail.graph.root, invalidated ? undefined : savedView));
         setInspector(failureView.open(detail));
       },
       onMissing: () => setPlaying(false),
     },
-    listedPartId
+    listedPartId,
+    listedHistoryRevision
   );
   const { run, events, cursorIndex, setCursorIndex, following, loading, follow } = history;
   useRunViewPersistence(viewKey, run, loading, {
@@ -176,13 +196,12 @@ function RunHistoryContent({
     following,
     canvas,
     layout,
+    historyRevision: run?.historyRevision,
     cursor: historyViewCursor(history.restoreCursor.current, events, cursorIndex),
   });
   const { moments, safePosition, moment, current, definition, document, projection } =
     useHistoryProjection(history, source);
-  useEffect(() => {
-    window.document.title = `${run?.title ?? 'Runs'} · Zeroshot`;
-  }, [run?.title]);
+  useHistoryTitle(run?.title);
   const clearExecution = () => {
     setExecution('');
     setReadingExecution('');
@@ -278,8 +297,7 @@ function RunHistoryContent({
     open: !displayedTerminal && (history.isLiveRun || !latest || !history.loadedHead),
     following,
     pendingHandoff,
-    answerable: current && run?.phase === 'suspended',
-    partHref,
+    answerable: current && (run?.phase === 'suspended' || run?.phase === 'running'),
   });
   return (
     <main className="workspace history-workspace">
@@ -317,9 +335,7 @@ function RunHistoryContent({
                 toolbarStart={toggle}
                 revealStart={revealStart}
                 revealStep={revealStep}
-                failureDetails={(context) => (
-                  <RunFailureDetails context={context} openLog={storyDiagnostic} hasLog={hasLog} />
-                )}
+                failureDetails={failureEvidence(document.graph.root, storyDiagnostic, hasLog)}
               />
             ) : (
               <ReactFlowProvider>
@@ -455,7 +471,6 @@ function runContext(
     | 'open'
     | 'following'
     | 'answerable'
-    | 'partHref'
     | 'pendingHandoff'
   >
 ): RunContext | undefined {
@@ -466,6 +481,8 @@ function runContext(
     document,
     runId: run.runId,
     input: run.initialInput,
+    profileName: run.profileName,
+    environmentName: run.environmentName,
     invocations: projection.invocations,
     handoffs: projection.handoffs,
     controls: projection.allControls,
@@ -1021,7 +1038,6 @@ function RunInspector({
   terminal,
   currentFailure,
   node,
-  moment,
   nodeControls,
   nodeInvocations,
   activeInvocation,
@@ -1054,6 +1070,7 @@ function RunInspector({
       <div className="run-inspector-content">
         {node.name === document.graph.root.name && (
           <>
+            <RunLaunchNames run={run} />
             <dl className="run-facts">
               <dt>Run</dt>
               <dd className="mono">{run.runId}</dd>
@@ -1067,8 +1084,6 @@ function RunInspector({
               <dd>
                 {document.runtime.harness} / {document.runtime.provider}
               </dd>
-              <dt>At cursor</dt>
-              <dd className="mono">{moment.cursor}</dd>
             </dl>
             {currentFailure && (
               <section aria-label="Current run status">
@@ -1080,6 +1095,7 @@ function RunInspector({
                 {currentFailure.context && (
                   <RunFailureDetails
                     context={currentFailure.context}
+                    root={document.graph.root}
                     openLog={inspectDiagnostic}
                     hasLog={hasLog}
                   />
@@ -1097,6 +1113,7 @@ function RunInspector({
             {terminal?.status === 'failed' && terminal.context && (
               <RunFailureDetails
                 context={terminal.context}
+                root={document.graph.root}
                 openLog={inspectDiagnostic}
                 hasLog={hasLog}
               />

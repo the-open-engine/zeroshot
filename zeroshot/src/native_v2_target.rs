@@ -2,7 +2,8 @@
 //!
 //! The CLI owns the local name/origin/access profile. A target control authority owns
 //! discovery, explicit hosted/direct access, submission, and run-scoped OECP sessions. Runtime
-//! values cross only in the ephemeral per-run request and are never stored locally.
+//! credentials cross only in the ephemeral per-run request. Keyed standalone profile retries
+//! retain a private graph/runtime snapshot, bound to the complete target record.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -48,6 +49,16 @@ pub use registry::{
     default_target_registry_path,
 };
 pub use controller_authority::TargetHttpControlAuthority;
+#[cfg(feature = "world")]
+pub use controller_authority::{
+    HostedFactoriesSnapshot, HostedFactoryExecution, HostedFactoryRecord, HostedFactoryWorkspace,
+    HostedRepositoryWorkspace,
+};
+#[cfg(all(feature = "world", test))]
+pub use controller_authority::{
+    HostedFactoryConfiguration, HostedFactoryProfileRef, HostedRepositoryRef,
+    HostedRepositorySelection,
+};
 #[cfg(feature = "ui")]
 pub use controller_authority::TargetRunHistoryTransport;
 pub use serve::{TargetServeError, serve_direct_target};
@@ -207,6 +218,20 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn profile_retry_namespace(
+        &self,
+        name: &str,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        use sha2::{Digest, Sha256};
+        let target = self.target(name)?;
+        if !matches!(target.access, TargetAccess::Direct) {
+            return Ok(None);
+        }
+        let bytes = serde_json::to_vec(&target)
+            .map_err(|_| NativeV2CliError::Target("profile retry authority is invalid".into()))?;
+        Ok(Some(format!("{:x}", Sha256::digest(bytes))))
+    }
+
     async fn review_cache_namespace(
         &self,
         name: &str,
@@ -215,6 +240,19 @@ where
         let target = self.target(name)?;
         self.authority
             .review_cache_namespace(&target, github_token)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
+    async fn resolve_resource(
+        &self,
+        name: &str,
+        request: openengine_cluster_protocol::ResourceRequest,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .resolve_resource(&target, request, runtime)
             .await
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
@@ -365,6 +403,18 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn memory_export(
+        &self,
+        name: &str,
+        request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .memory_export(&target, request)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn profile_list(
         &self,
         name: &str,
@@ -500,6 +550,8 @@ where
             self.record_initial_recovery_authorization(&target, &request)?;
         let receipt = if let Some(profile) = request.profile {
             let request = RunProfileRunRequest {
+                profile_name: request.intent.profile_name,
+                environment_name: request.intent.environment_name,
                 run_id: request.run_id,
                 profile,
                 environment: request.intent.environment,
@@ -521,6 +573,8 @@ where
             let request = TargetRunRequest {
                 run_id: request.run_id,
                 submission: RunSubmission {
+                    profile_name: request.intent.profile_name.clone(),
+                    environment_name: request.intent.environment_name.clone(),
                     title: request.intent.title,
                     graph: request.intent.graph,
                     initial_input: request.intent.initial_input,
@@ -645,16 +699,9 @@ where
             // Platform resolves the admitted connection references with fresh hosted credentials.
             return Ok(RunConnectionRequirements::new());
         }
-        let trusted = self
-            .registry
-            .recovery_authorization(&target.id, run_id)
-            .map_err(cli_target_error)?;
-        if trusted != requirements {
-            return Err(cli_target_error(
-                TargetConnectorError::RecoveryAuthorizationMismatch,
-            ));
-        }
-        Ok(trusted)
+        self.registry
+            .reconcile_recovery_connections(&target.id, run_id, &requirements)
+            .map_err(cli_target_error)
     }
 
     async fn validate_resume_runtime(
@@ -706,7 +753,11 @@ where
         // Uniform plans restore canonical forge connection names. A renamed connection may
         // forward only a token field already authorized for this target, never a new secret.
         use zeroshot_engine::source_code_provider::adapters::core;
-        for provider in [core::GITHUB_PROVIDER_ID, core::GITLAB_PROVIDER_ID] {
+        for provider in [
+            core::GITHUB_PROVIDER_ID,
+            core::GITLAB_PROVIDER_ID,
+            core::AZURE_DEVOPS_PROVIDER_ID,
+        ] {
             let Some((key, field)) =
                 core::forge_connection_requirement(provider).map_err(|_| {
                     cli_target_error(TargetConnectorError::RecoveryAuthorizationMismatch)
@@ -749,15 +800,27 @@ where
         &self,
         name: &str,
         params: &RunResumeParams,
-    ) -> Result<(), NativeV2CliError> {
+    ) -> Result<Option<RunConnectionRequirements>, NativeV2CliError> {
         let target = self.direct_recovery_target(name)?;
+        // An addressed answer without new credentials uses the existing authority. A parked
+        // answer may need fresh authorized credentials; the server decides its live state.
+        if params
+            .from
+            .as_ref()
+            .and_then(openengine_cluster_protocol::RunResumeFrom::request_id)
+            .is_some()
+            && !params.has_successor_configuration()
+        {
+            return Ok(None);
+        }
         let mut trusted = self
             .registry
-            .recovery_authorization_with_source(&target.id, &params.part_id)
+            .recovery_authorization_with_source(&target.id, &params.run_id)
             .map_err(cli_target_error)?;
+        let previous_connections = params.runtime.as_ref().map(|_| trusted.connections.clone());
         if let Some(runtime) = &params.runtime {
             trusted.connections = self
-                .replacement_workspace_recovery_requirements(name, &params.part_id, runtime)
+                .replacement_workspace_recovery_requirements(name, &params.run_id, runtime)
                 .await?;
         }
         if params.connection_resolver.is_some()
@@ -772,12 +835,35 @@ where
                 TargetConnectorError::RecoveryAuthorizationMismatch,
             ));
         }
+        if let Some(previous) = &previous_connections {
+            self.registry
+                .stage_recovery_connections(
+                    &target.id,
+                    &params.run_id,
+                    (previous, &trusted.connections),
+                )
+                .map_err(cli_target_error)?;
+        }
+        Ok(previous_connections)
+    }
+
+    async fn workspace_recovery_resumed(
+        &self,
+        name: &str,
+        params: &RunResumeParams,
+        previous_connections: Option<RunConnectionRequirements>,
+    ) -> Result<(), NativeV2CliError> {
+        let Some(previous) = previous_connections else {
+            return Ok(());
+        };
+        let target = self.direct_recovery_target(name)?;
+        let replacement = params
+            .connections
+            .iter()
+            .map(|(key, values)| (key.clone(), values.field_names()))
+            .collect();
         self.registry
-            .record_recovery_authorization_with_source(
-                &target.id,
-                &params.successor_run_id,
-                &trusted,
-            )
+            .replace_recovery_connections(&target.id, &params.run_id, (&previous, &replacement))
             .map_err(cli_target_error)
     }
 
@@ -795,6 +881,49 @@ where
             .map_err(cli_target_error)
     }
 
+    async fn workspace_preservation(&self, name: &str) -> Result<bool, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .workspace_preservation(&target)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
+    async fn hosted_recovery_version(
+        &self,
+        name: &str,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, NativeV2CliError> {
+        let target = self.target(name)?;
+        if matches!(target.access, TargetAccess::Direct) {
+            return Ok(None);
+        }
+        self.authority
+            .hosted_recovery_version(&target)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+    async fn hosted_resume_v2(
+        &self,
+        name: &str,
+        params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .hosted_resume_v2(&target, params)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        name: &str,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .hosted_checkpoints_v2(&target, params)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
     async fn hosted_run_resume(
         &self,
         name: &str,

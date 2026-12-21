@@ -20,6 +20,16 @@ use crate::native_v2_cli::{
 /// Named-target authority. The CLI does not interpret login credentials or runtime configuration.
 #[async_trait]
 pub trait TargetConnector: Send + Sync {
+    async fn memory_export(
+        &self,
+        _target: &str,
+        _request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise openengine.memory-export/v1".into(),
+        ))
+    }
+
     type Transport: SubscriptionTransport + Send + Sync + 'static;
 
     async fn release_staged_uploads(
@@ -32,11 +42,27 @@ pub trait TargetConnector: Send + Sync {
         ))
     }
 
+    async fn profile_retry_namespace(
+        &self,
+        _name: &str,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        Ok(None)
+    }
+
     async fn review_cache_namespace(
         &self,
         _name: &str,
         _github_token: Option<&str>,
     ) -> Result<Option<String>, NativeV2CliError> {
+        Ok(None)
+    }
+
+    async fn resolve_resource(
+        &self,
+        _name: &str,
+        _request: openengine_cluster_protocol::ResourceRequest,
+        _runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
         Ok(None)
     }
 
@@ -270,10 +296,18 @@ pub trait TargetConnector: Send + Sync {
         &self,
         _name: &str,
         _params: &RunResumeParams,
-    ) -> Result<(), NativeV2CliError> {
+    ) -> Result<Option<RunConnectionRequirements>, NativeV2CliError> {
         Err(NativeV2CliError::Target(
             "local authorization for workspace recovery is unavailable".to_owned(),
         ))
+    }
+    async fn workspace_recovery_resumed(
+        &self,
+        _name: &str,
+        _params: &RunResumeParams,
+        _previous_connections: Option<RunConnectionRequirements>,
+    ) -> Result<(), NativeV2CliError> {
+        Ok(())
     }
     fn revoke_workspace_recovery(
         &self,
@@ -282,6 +316,34 @@ pub trait TargetConnector: Send + Sync {
     ) -> Result<(), NativeV2CliError> {
         Err(NativeV2CliError::Target(
             "local authorization for workspace recovery is unavailable".to_owned(),
+        ))
+    }
+    async fn workspace_preservation(&self, _name: &str) -> Result<bool, NativeV2CliError> {
+        Ok(false)
+    }
+
+    async fn hosted_recovery_version(
+        &self,
+        _name: &str,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, NativeV2CliError> {
+        Ok(None)
+    }
+    async fn hosted_resume_v2(
+        &self,
+        _name: &str,
+        _params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise hosted recovery v2".into(),
+        ))
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        _name: &str,
+        _params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise hosted recovery v2".into(),
         ))
     }
     async fn hosted_run_resume(

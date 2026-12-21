@@ -113,7 +113,7 @@ async fn malformed_memory_records_report_safe_causes_without_exposing_stored_val
         let body = body.to_string();
         let database = rusqlite::Connection::open(&store).unwrap();
         database.execute(
-            "INSERT OR REPLACE INTO active_memory_records(id,revision,deleted,kind,graph_hash,body) VALUES('malformed',1,0,'graph',?1,?2)",
+            "INSERT OR REPLACE INTO active_memory_records(id,revision,deleted,kind,graph_hash,body,timestamp_revision) VALUES('malformed',1,0,'graph',?1,?2,1)",
             rusqlite::params![graph_hash, body],
         ).unwrap();
         drop(database);
@@ -167,9 +167,14 @@ async fn postmortem_provider_without_answer_reports_redacted_cause_and_one_summa
     let fixture = LocalFixture::new().without_checkpoints();
     memory_runtime(&fixture, true, true);
     let codex = fixture.repository.parent().unwrap().join("bin/codex");
-    let original = fs::read_to_string(&codex).unwrap();
-    let (_, rest) = original.split_once('\n').unwrap();
-    fs::write(&codex, format!("#!/bin/sh\ncase \"${{ZEROSHOT_NODE_NAME-}}\" in active_memory_*) echo 'MODEL-CAUSE: unavailable account local-declared-key' >&2; exit 1;; esac\n{rest}")).unwrap();
+    let original = codex.with_file_name("codex-memory-protocol");
+    fs::rename(&codex, &original).unwrap();
+    let original = original.to_str().unwrap().replace('\'', "'\\''");
+    openengine_cluster_testkit::fixture::write_executable(
+        &codex,
+        format!("#!/bin/sh\ncase \"${{ZEROSHOT_NODE_NAME-}}\" in active_memory_*) echo 'MODEL-CAUSE: unavailable account local-declared-key' >&2; exit 1;; esac\nexec '{original}' \"$@\"\n"),
+        0o755,
+    ).unwrap();
     let result = fixture.run("Role diagnostics", "finish", false).await;
     assert_success(&result, "postmortem failure must preserve graph success");
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -193,10 +198,17 @@ async fn postmortem_provider_without_answer_reports_redacted_cause_and_one_summa
         "active_memory_graph",
         "active_memory_repository",
         "active_memory_graph_maintenance",
-        "active_memory_repository_maintenance",
     ] {
         assert!(logs.contains(&format!("{role} failed:")), "{logs}");
     }
+    assert!(
+        logs.contains("Active Memory active_memory_repository_maintenance completed"),
+        "{logs}"
+    );
+    assert!(
+        !logs.contains("active_memory_repository_maintenance started"),
+        "an empty repository batch must not invoke the failed provider: {logs}"
+    );
     let status = fixture.json(&["status", run_id], "finish").await;
     assert_eq!(status["status"]["terminalResult"]["status"], "succeeded");
 }

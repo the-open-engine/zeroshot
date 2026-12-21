@@ -21,6 +21,7 @@ pub fn grouped_summary(root: &RunId, count: usize, entry: RunHistorySummary) -> 
         row["cursor"] = json!(part_cursor(current, &cursor));
     }
     qualify_state(&mut row, current);
+    super::public::summary(root, current, &mut row);
     row
 }
 
@@ -88,6 +89,7 @@ fn qualify_state(body: &mut Value, part: &RunId) {
 
 /// A page from one execution, with positions suitable for replay across the whole run.
 pub struct RunPartsPage {
+    projected: Option<Value>,
     run_id: RunId,
     current_part_id: RunId,
     part_id: RunId,
@@ -138,6 +140,7 @@ impl RunPartsPage {
             page.observation.state = ObservationState::Collecting;
         }
         Some(Self {
+            projected: None,
             run_id: parts.first()?.clone(),
             current_part_id: current.clone(),
             part_id: part.clone(),
@@ -148,6 +151,23 @@ impl RunPartsPage {
         })
     }
 
+    #[cfg(feature = "ui")]
+    pub(super) fn with_projection(mut self, value: Value) -> Option<Self> {
+        let mut native = json!(self.page);
+        let fields = native.as_object_mut()?;
+        fields.retain(|key, field| {
+            if let Some(projected) = value.get(key) {
+                *field = projected.clone();
+                true
+            } else {
+                false
+            }
+        });
+        self.page = serde_json::from_value(native).ok()?;
+        self.projected = Some(value);
+        Some(self)
+    }
+
     /// Lifecycle and qualified positions for a host following this page over SSE.
     pub fn history(&self) -> &HistoryPage {
         &self.page
@@ -155,6 +175,9 @@ impl RunPartsPage {
 
     /// Render the viewer wire contract, preserving execution seeds and exact evidence positions.
     pub fn value(&self) -> Value {
+        if let Some(value) = &self.projected {
+            return value.clone();
+        }
         let mut body = json!(self.page);
         body["runId"] = json!(self.run_id);
         body["currentPartId"] = json!(self.current_part_id);

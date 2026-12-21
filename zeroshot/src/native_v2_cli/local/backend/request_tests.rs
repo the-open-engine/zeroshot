@@ -18,6 +18,10 @@ fn suspension() -> RunSuspension {
 
 fn resume(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResumeParams {
     openengine_cluster_protocol::RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
+        discard_workspace_changes: None,
         runtime: None,
         part_id: RunId::new("0199f33f-3b44-7d21-9000-000000000001"),
         run_id: RunId::new("0199f33f-3b44-7d21-9000-000000000001"),
@@ -28,17 +32,19 @@ fn resume(from: Option<RunResumeFrom>) -> openengine_cluster_protocol::RunResume
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     }
 }
 
 #[test]
-fn suspended_selection_refuses_rollback_and_preserves_answer_and_wait_rules() {
+fn suspended_selection_preserves_answer_and_wait_rules() {
     let request = openengine_cluster_protocol::RunStatus::Suspended {
         suspension: suspension(),
         metadata: Default::default(),
     };
     let valid = RunResumeFrom::Answer {
+        request_id: None,
         signals: Default::default(),
         output: json!({"feedback":"ok"}),
     };
@@ -49,20 +55,20 @@ fn suspended_selection_refuses_rollback_and_preserves_answer_and_wait_rules() {
             .to_string()
             .contains("cannot discard")
     );
+    assert!(
+        reject_suspended_selection(&request, None, false)
+            .assert_error()
+            .to_string()
+            .contains("zeroshot answer")
+    );
     for from in [
-        None,
-        Some(RunResumeFrom::Restart {}),
-        Some(RunResumeFrom::Checkpoint {
+        RunResumeFrom::Restart {},
+        RunResumeFrom::Checkpoint {
             checkpoint_id: openengine_cluster_protocol::CheckpointId::new("checkpoint")
                 .assert_value(),
-        }),
+        },
     ] {
-        assert!(
-            reject_suspended_selection(&request, from.as_ref(), false)
-                .assert_error()
-                .to_string()
-                .contains("zeroshot answer")
-        );
+        reject_suspended_selection(&request, Some(&from), false).assert_value();
     }
     for status in [
         openengine_cluster_protocol::RunStatus::Admitted {},
@@ -92,12 +98,7 @@ fn suspended_selection_refuses_rollback_and_preserves_answer_and_wait_rules() {
                 .to_string()
                 .contains("request suspension")
         );
-        assert!(
-            reject_suspended_selection(&status, Some(&RunResumeFrom::Restart {}), false)
-                .assert_error()
-                .to_string()
-                .contains("only default resume")
-        );
+        reject_suspended_selection(&status, Some(&RunResumeFrom::Restart {}), false).assert_value();
         let result = reject_suspended_selection(&status, None, false);
         if due == Some(openengine_cluster_protocol::MAX_SAFE_GENERATION) {
             assert!(result.assert_error().to_string().contains("wait is due at"));
@@ -160,6 +161,8 @@ async fn suspended_run_with_output(
     let run = resume(None).run_id;
     let ledger = create_contract_run(backend, &run, &submission).await;
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run.clone(),
         node: node.clone(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -187,6 +190,7 @@ async fn suspended_run_with_output(
                         created_at,
                         content: RunVectorContent::Request {
                             artifacts: Default::default(),
+                            values: Default::default(),
                             node: node.clone(),
                             text: request.text.clone(),
                             signals: request.signals.clone(),
@@ -207,6 +211,7 @@ async fn suspended_run_with_output(
         .await
         .assert_value();
     let recovery = LocalRecoveryDocument {
+        original_input: None,
         submission,
         workspace: backend.current_directory.clone(),
         delivery_receipt: None,
@@ -229,14 +234,7 @@ async fn suspended_run_with_output(
 #[tokio::test]
 async fn force_stopped_suspension_explains_why_resume_is_unavailable() {
     let root = TestDirectory::new("stopped-resume");
-    let workspace = root.child("workspace");
-    std::fs::create_dir(&workspace).assert_value();
-    let backend = LocalCliBackend::new(
-        root.child("state"),
-        "unused".into(),
-        workspace,
-        "git".into(),
-    );
+    let backend = request_backend(&root);
     let (_, ledger) = suspended_run(&backend, false).await;
     let run = resume(None).run_id;
     ledger
@@ -300,6 +298,7 @@ async fn answer_preflight_errors_leave_no_successor_or_recovery_mutation() {
         json!({"feedback":"x".repeat(crate::v2_run_ledger::MAX_EVENT_BYTES)}),
     ] {
         let params = resume(Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: Default::default(),
             output,
         }));
@@ -363,6 +362,7 @@ async fn refused_local_answer_preserves_files_owned_by_another_attempt() {
     );
     let (_, _ledger) = suspended_run(&backend, false).await;
     let params = resume(Some(RunResumeFrom::Answer {
+        request_id: None,
         signals: Default::default(),
         output: json!({"feedback": false}),
     }));
@@ -424,22 +424,27 @@ pub(in crate::native_v2_cli::local) async fn assert_local_inbox_reads_do_not_con
             .inbox_list(None, InboxListParams::default())
             .await
             .assert_value();
-        assert_eq!(page.requests.len(), 1);
-        assert_eq!(page.requests[0].run_id, run);
+        assert_eq!(page.requests.len(), usize::from(!expired));
+        if !expired {
+            assert_eq!(page.requests[0].run_id, run);
+            assert_eq!(page.requests[0].state, RequestState::Pending);
+        }
+        assert!(page.next_after.is_none());
+        let show = backend
+            .inbox_show(
+                None,
+                openengine_cluster_protocol::InboxShowParams::new(run.clone()),
+            )
+            .await
+            .assert_value();
         assert_eq!(
-            page.requests[0].state,
+            show.state,
             if expired {
                 RequestState::Expired
             } else {
                 RequestState::Pending
             }
         );
-        assert!(page.next_after.is_none());
-        let show = backend
-            .inbox_show(None, RunStatusParams::new(run.clone()))
-            .await
-            .assert_value();
-        assert_eq!(show.state, page.requests[0].state);
         assert!(show.successor_run_id.is_none());
         for limit in [0, 101] {
             assert!(matches!(
@@ -550,6 +555,7 @@ async fn file_answer_claims_freeze_replays_and_release_only_before_admission() {
         let original = workspace.join("answer.csv");
         std::fs::write(&original, "accepted answer").assert_value();
         let params = resume(Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: Default::default(),
             output: json!({"file":original}),
         }));
@@ -565,7 +571,7 @@ async fn file_answer_claims_freeze_replays_and_release_only_before_admission() {
             .await
             .assert_value()
             .assert_value();
-        let Some(RequestResolution::Answer { answer }) = &resolution else {
+        let Some(RequestResolution::Answer { answer, .. }) = &resolution else {
             panic!("expected answer")
         };
         let accepted = PathBuf::from(answer.output["file"].as_str().assert_value());
@@ -579,7 +585,28 @@ async fn file_answer_claims_freeze_replays_and_release_only_before_admission() {
                 .assert_value()
                 .is_none()
         );
-        assert_eq!(replay, resolution);
+        // File preparation is provisional. Only the winning ledger append fixes acceptance
+        // time; a repeated preparation must preserve the selected value and frozen bytes.
+        match (&replay, &resolution) {
+            (
+                Some(RequestResolution::Answer {
+                    answer: left,
+                    accepted: Some(a),
+                    ..
+                }),
+                Some(RequestResolution::Answer {
+                    answer: right,
+                    accepted: Some(b),
+                    ..
+                }),
+            ) => {
+                assert_eq!(left, right);
+                assert_eq!(a.answer, b.answer);
+                assert_eq!(a.answered_by, b.answered_by);
+                assert_eq!(a.subject, b.subject);
+            }
+            _ => panic!("prepared answer missing receipt"),
+        }
         let files =
             crate::native_v2_cli::files::workspace_files(&backend.state_root).assert_value();
         assert_eq!(
@@ -642,6 +669,9 @@ async fn file_answer_validation_rolls_back_its_own_pin_without_dispatching() {
     std::fs::write(&original, "keep original").assert_value();
     // Exercise the adapter's final validation after it has acquired a file claim.
     let mut resolution = Some(RequestResolution::Answer {
+        accepted: None,
+        request_id: None,
+        answer_vector_id: None,
         answer: RequestAnswer {
             signals: Default::default(),
             output: json!({"file":original,"feedback":"x".repeat(crate::v2_run_ledger::MAX_EVENT_BYTES)}),
@@ -702,6 +732,7 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
             "git".into(),
         );
         let params = resume(Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: Default::default(),
             output: json!({"file":{"kind":"staged","runId":"missing-upload","operation":"answer"}}),
         }));
@@ -733,10 +764,16 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
             let error = resolved.assert_error().to_string();
             assert!(error.contains("suspended"), "{state}: {error}");
         }
-        let RunResumeFrom::Answer { signals, output } = params.from.clone().assert_value() else {
+        let RunResumeFrom::Answer {
+            signals, output, ..
+        } = params.from.clone().assert_value()
+        else {
             unreachable!()
         };
         let mut resolution = Some(RequestResolution::Answer {
+            accepted: None,
+            request_id: None,
+            answer_vector_id: None,
             answer: RequestAnswer { signals, output },
         });
         let error = backend
@@ -750,10 +787,19 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
             _ => "$.output:",
         };
         assert!(error.contains(expected), "{state}: {error}");
-        backend
-            .release_answer_uploads(&params.run_id, &json!({}))
-            .await
-            .assert_value();
+        let cleanup = backend
+            .release_selected_answer_uploads(
+                &RunSelector {
+                    target: None,
+                    run_id: params.run_id.clone(),
+                    part_id: None,
+                    controller: Default::default(),
+                },
+                None,
+                &json!({}),
+            )
+            .await;
+        assert_eq!(cleanup.is_ok(), state == "upload-unavailable");
         assert_eq!(ledger.get(&params.run_id).await.assert_value(), before);
         assert!(
             !backend
@@ -774,4 +820,49 @@ async fn file_answer_refusals_preserve_history_and_create_no_successor() {
         }
         assert_eq!(std::fs::read(original).assert_value(), b"preserve original");
     }
+}
+
+#[tokio::test]
+async fn suspended_rewinds_require_the_retained_workspace() {
+    let root = TestDirectory::new("suspended-rewind-ownership");
+    let backend = request_backend(&root);
+    let workspace = backend.current_directory.clone();
+    suspended_run(&backend, false).await;
+    let request = backend
+        .status_local(RunStatusParams::new(resume(None).run_id))
+        .await
+        .assert_value();
+    for wait in [false, true] {
+        let mut status = request.clone();
+        if wait {
+            status.status = crate::native_v2_cli::tests::support::future_wait_status();
+        }
+        backend
+            .claimable_recovery_document(&status, false, true)
+            .await
+            .assert_value();
+        backend
+            .claimable_recovery_document(&status, false, false)
+            .await
+            .assert_error();
+        std::fs::remove_dir(&workspace).assert_value();
+        let error = backend
+            .claimable_recovery_document(&status, false, true)
+            .await
+            .assert_error()
+            .to_string();
+        assert!(error.contains("no longer exists"), "{error}");
+        std::fs::create_dir(&workspace).assert_value();
+    }
+}
+
+fn request_backend(root: &TestDirectory) -> LocalCliBackend {
+    let workspace = root.child("workspace");
+    std::fs::create_dir(&workspace).assert_value();
+    LocalCliBackend::new(
+        root.child("state"),
+        "unused".into(),
+        workspace,
+        "git".into(),
+    )
 }

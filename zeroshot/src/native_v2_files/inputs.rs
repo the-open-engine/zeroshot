@@ -11,6 +11,9 @@ use sha2::{Digest, Sha256};
 
 use super::{FileAccess, FilePin, FilePinRequest, WorkspaceFiles, invalid, paths};
 
+mod staged;
+pub use staged::StagedInputBinding;
+
 /// Only local callers supply a local root. Remote strings never grant host filesystem authority.
 pub struct InputAdmission<'a> {
     pub run_id: &'a RunId,
@@ -105,7 +108,7 @@ fn released(directory: &paths::Directory, run_id: &RunId) -> io::Result<bool> {
 
 /// Pin the complete parent ancestry before deleting an input tree. The final name is
 /// removed relative to that capability, so a redirected lineage cannot select another tree.
-pub(crate) fn remove_input_tree(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_input_tree(path: &Path) -> io::Result<bool> {
     let result = (|| {
         let parent = path
             .parent()
@@ -116,25 +119,34 @@ pub(crate) fn remove_input_tree(path: &Path) -> io::Result<()> {
         paths::Directory::open(parent)?.remove_tree(name)
     })();
     match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        result => result.map(|()| true),
+    }
+}
+
+impl Manifest {
+    fn new(
+        run_id: &RunId,
+        owner: &RunId,
+        key: &IdempotencyKey,
+        sources: BTreeMap<String, Source>,
+    ) -> Self {
+        Self {
+            run_id: run_id.clone(),
+            owner: owner.clone(),
+            key: key.clone(),
+            sources,
+            pin_nonce: uuid::Uuid::now_v7().to_string(),
+        }
     }
 }
 
 fn bind_file_inputs(
     directory: &paths::Directory,
-    request: &InputAdmission<'_>,
-    sources: BTreeMap<String, Source>,
+    expected: Manifest,
     answer: bool,
 ) -> io::Result<(Manifest, bool)> {
-    let name = format!("submission-{}.json", hash(request.key)?);
-    let expected = Manifest {
-        run_id: request.run_id.clone(),
-        owner: request.owner.clone(),
-        key: request.key.clone(),
-        sources,
-        pin_nonce: uuid::Uuid::now_v7().to_string(),
-    };
+    let name = format!("submission-{}.json", hash(&expected.key)?);
     let mut manifest = match directory.read_file(std::ffi::OsStr::new(&name)) {
         Ok(file) => {
             let manifest: Manifest = serde_json::from_reader(file)?;
@@ -178,6 +190,18 @@ fn bind_file_inputs(
         ));
     }
     Ok((manifest, created))
+}
+
+fn active_manifest(
+    directory: &paths::Directory,
+    name: &std::ffi::OsStr,
+    owner: &RunId,
+) -> io::Result<Option<Manifest>> {
+    if !name.to_string_lossy().starts_with("run-") {
+        return Ok(None);
+    }
+    let manifest: Manifest = serde_json::from_reader(directory.read_file(name)?)?;
+    Ok((manifest.owner == *owner && !released(directory, &manifest.run_id)?).then_some(manifest))
 }
 
 /// Validate the ordinary value after replacing only filepath selectors with a path placeholder.
@@ -249,6 +273,13 @@ impl WorkspaceFiles {
         directory.validate_private()?;
         Ok(directory)
     }
+    fn lock_input_directory(&self) -> io::Result<(paths::Directory, std::fs::File)> {
+        let directory = self.input_directory()?;
+        let lock = directory.writable_file(std::ffi::OsStr::new("admission.lock"))?;
+        lock.lock_exclusive()?;
+        Ok((directory, lock))
+    }
+
     fn input_access(&self) -> FileAccess<'_> {
         FileAccess {
             target: &self.target,
@@ -396,10 +427,9 @@ impl WorkspaceFiles {
                 claim: None,
             });
         }
-        let directory = self.input_directory()?;
-        let lock = directory.writable_file(std::ffi::OsStr::new("admission.lock"))?;
-        lock.lock_exclusive()?;
-        let (manifest, created) = bind_file_inputs(&directory, &request, sources, answer)?;
+        let (directory, _lock) = self.lock_input_directory()?;
+        let expected = Manifest::new(request.run_id, request.owner, request.key, sources);
+        let (manifest, created) = bind_file_inputs(&directory, expected, answer)?;
         let result = self.pin_file_inputs(&manifest);
         if result.is_err() && created {
             self.release_input_manifest(&directory, &manifest)?;
@@ -472,21 +502,36 @@ impl WorkspaceFiles {
         let directory = self.input_directory()?;
         let mut roots = BTreeSet::new();
         for name in directory.entries()? {
-            let name = name?;
-            if !name.to_string_lossy().starts_with("run-") {
-                continue;
-            }
-            let manifest: Manifest = serde_json::from_reader(directory.read_file(&name)?)?;
-            if manifest.owner == *owner && !released(&directory, &manifest.run_id)? {
-                roots.insert(self.input_root(&manifest.owner, &manifest.key)?);
+            if let Some(manifest) = active_manifest(&directory, &name?, owner)? {
+                roots.insert(self.input_root(owner, &manifest.key)?);
             }
         }
         Ok(roots.into_iter().collect())
     }
 
+    /// A checkpoint's inputs use stable indices. Live answers add keys inside one host-owned
+    /// lineage directory, so an earlier snapshot never shifts an existing key to another index.
+    pub(crate) fn checkpoint_input_roots(
+        &self,
+        owner: &RunId,
+        live: bool,
+    ) -> io::Result<Vec<PathBuf>> {
+        if !live {
+            return self.file_input_roots(owner);
+        }
+        Self::prepare_input_directory(&self.input_data_directory())?;
+        let location = self.input_location(owner)?;
+        Self::prepare_input_directory(&location)?;
+        Ok(vec![location])
+    }
+
     /// Record canonical response authority without changing controller-state path identity.
     pub fn file_input_authority_roots(&self, owner: &RunId) -> io::Result<Vec<PathBuf>> {
-        self.file_input_roots(owner)?
+        Self::canonical_input_roots(self.file_input_roots(owner)?)
+    }
+
+    pub(crate) fn canonical_input_roots(roots: Vec<PathBuf>) -> io::Result<Vec<PathBuf>> {
+        roots
             .into_iter()
             .map(|root| {
                 // Refuse redirected ancestry before canonicalization can hide it. Windows guards
@@ -517,19 +562,12 @@ impl WorkspaceFiles {
         owner: &RunId,
         restart: bool,
     ) -> io::Result<Vec<PathBuf>> {
-        let directory = self.input_directory()?;
-        let lock = directory.writable_file(std::ffi::OsStr::new("admission.lock"))?;
-        lock.lock_exclusive()?;
+        let (directory, _lock) = self.lock_input_directory()?;
         let mut roots = Vec::new();
         for name in directory.entries()? {
-            let name = name?;
-            if !name.to_string_lossy().starts_with("run-") {
+            let Some(manifest) = active_manifest(&directory, &name?, owner)? else {
                 continue;
-            }
-            let manifest: Manifest = serde_json::from_reader(directory.read_file(&name)?)?;
-            if manifest.owner != *owner || released(&directory, &manifest.run_id)? {
-                continue;
-            }
+            };
             let root = self.input_root(&manifest.owner, &manifest.key)?;
             paths::reject_links(&root)?;
             if restart || !root.exists() {
@@ -562,7 +600,7 @@ impl WorkspaceFiles {
         &self,
         directory: &paths::Directory,
         manifest: &Manifest,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<PathBuf>> {
         write(
             directory,
             &format!("released-{}", hash(&manifest.run_id)?),
@@ -572,7 +610,8 @@ impl WorkspaceFiles {
             self.host
                 .release(&self.input_access(), &pin(manifest, pointer)?)?;
         }
-        remove_input_tree(&self.input_root(&manifest.owner, &manifest.key)?)
+        let root = self.input_root(&manifest.owner, &manifest.key)?;
+        Ok(remove_input_tree(&root)?.then_some(root))
     }
 
     /// Upload handles are temporary. Accepted inputs have their own immutable private pins.
@@ -584,18 +623,25 @@ impl WorkspaceFiles {
     }
 
     pub fn release_file_input_part(&self, run_id: &RunId) -> io::Result<()> {
-        self.release_input_part(run_id, None)
+        self.release_input_part(run_id, None).map(drop)
     }
 
     /// Rollback never selects another attempt's manifest, including an idempotent replay.
     pub fn release_file_input_claim(&self, claim: &FileInputClaim) -> io::Result<()> {
+        self.release_claim_root(claim).map(drop)
+    }
+
+    /// Return a root only when this exact claim removed the directory.
+    pub(crate) fn release_claim_root(&self, claim: &FileInputClaim) -> io::Result<Option<PathBuf>> {
         self.release_input_part(&claim.run_id, Some(&claim.pin_nonce))
     }
 
-    fn release_input_part(&self, run_id: &RunId, pin_nonce: Option<&str>) -> io::Result<()> {
-        let directory = self.input_directory()?;
-        let lock = directory.writable_file(std::ffi::OsStr::new("admission.lock"))?;
-        lock.lock_exclusive()?;
+    fn release_input_part(
+        &self,
+        run_id: &RunId,
+        pin_nonce: Option<&str>,
+    ) -> io::Result<Option<PathBuf>> {
+        let (directory, _lock) = self.lock_input_directory()?;
         let name = format!("run-{}.json", hash(run_id)?);
         match directory.read_file(std::ffi::OsStr::new(&name)) {
             Ok(file) => {
@@ -604,20 +650,18 @@ impl WorkspaceFiles {
                     return Err(invalid("input run identity mismatch"));
                 }
                 if pin_nonce.is_some_and(|nonce| nonce != manifest.pin_nonce) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 self.release_input_manifest(&directory, &manifest)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
     }
 
     /// Release one recovery lineage; independent library files and publications keep their owners.
     pub fn release_file_inputs(&self, owner: &RunId) -> io::Result<()> {
-        let directory = self.input_directory()?;
-        let lock = directory.writable_file(std::ffi::OsStr::new("admission.lock"))?;
-        lock.lock_exclusive()?;
+        let (directory, _lock) = self.lock_input_directory()?;
         for name in directory.entries()? {
             let name = name?;
             if !name.to_string_lossy().starts_with("run-") {

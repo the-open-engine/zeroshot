@@ -60,13 +60,16 @@ async fn graph(delivery: TemplateDelivery) -> VerifiedGraph {
             );
         }
     }
+    let graph = code_review_graph(&STANDARD, delivery).assert_value();
     let admitted = NativeV2Admission
         .admit_with_policy(
             RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 title: RunTitle::new("Code review").assert_value(),
-                graph: code_review_graph(delivery).assert_value(),
+                graph,
                 initial_input: input(),
                 runtime,
                 source: Some(
@@ -123,10 +126,11 @@ fn reviewed(node: &str, input: &Value) -> WorkerOutcome {
 }
 
 fn discovery() -> Vec<&'static str> {
-    UNIT_REVIEWERS
+    STANDARD
+        .units()
         .iter()
         .map(|(node, _)| *node)
-        .chain(HUNTERS.map(|(node, _)| node))
+        .chain(STANDARD.hunters().map(|(node, _)| node))
         .collect()
 }
 
@@ -257,7 +261,7 @@ async fn reviewers_finalizers_and_report_receive_their_exact_inputs() {
         );
 
         let mut expected = discovery();
-        expected.extend(UNIT_REVIEWERS.iter().map(|(node, _)| *node));
+        expected.extend(STANDARD.units().iter().map(|(node, _)| *node));
         expected.sort_unstable();
         assert_eq!(dispatched(&run.reduce()), expected);
         let reviews = run.settle_stage(&discovery(), reviewed);
@@ -266,7 +270,7 @@ async fn reviewers_finalizers_and_report_receive_their_exact_inputs() {
             assert_eq!(review["context"], context, "{node}");
             assert_eq!(review["instructions"], INSTRUCTIONS, "{node}");
             assert_eq!(review[SUMMARY], "Rejects stale writes.", "{node}");
-            if HUNTERS.iter().any(|(hunter, _)| *hunter == node) {
+            if STANDARD.hunters().iter().any(|(hunter, _)| *hunter == node) {
                 assert_eq!(review[UNITS], units(2), "{node}");
             } else {
                 let index = review["unitName"]
@@ -286,7 +290,7 @@ async fn reviewers_finalizers_and_report_receive_their_exact_inputs() {
             reviewed("final", input)
         });
         for (node, finalizer) in &finalized {
-            for (reviewer, _) in UNIT_REVIEWERS {
+            for (reviewer, _) in STANDARD.units() {
                 assert_eq!(
                     finalizer[findings_field(reviewer)],
                     json!([
@@ -296,7 +300,7 @@ async fn reviewers_finalizers_and_report_receive_their_exact_inputs() {
                     "{node}"
                 );
             }
-            for (hunter, _) in HUNTERS {
+            for (hunter, _) in STANDARD.hunters() {
                 assert_eq!(
                     finalizer[findings_field(hunter)],
                     json!([finding(SHARED_FILE, hunter)]),
@@ -357,7 +361,7 @@ async fn a_change_without_units_still_gets_the_whole_change_review() {
     let mut run = Run::new(&graph, initial);
     let triage_input = run.advance(TRIAGE, triaged(0));
     assert_eq!(triage_input["instructions"], "");
-    let mut hunters = HUNTERS.map(|(node, _)| node).to_vec();
+    let mut hunters = STANDARD.hunters().map(|(node, _)| node).to_vec();
     hunters.sort_unstable();
     assert_eq!(dispatched(&run.reduce()), hunters);
     run.settle_stage(&discovery(), reviewed);
@@ -377,7 +381,7 @@ async fn the_maximum_unit_count_reaches_delivery_without_losing_findings() {
     let reviews = run.review(MAX_UNITS as usize);
     assert_eq!(
         reviews.len(),
-        MAX_UNITS as usize * UNIT_REVIEWERS.len() + HUNTERS.len()
+        MAX_UNITS as usize * STANDARD.units().len() + STANDARD.hunters().len()
     );
     run.finalize();
     let report = run.advance(REPORT, verified(json!({"body":"Review complete."})));
@@ -409,7 +413,11 @@ async fn a_failure_before_the_report_publishes_nothing() {
             1 => WorkerErrorCode::Timeout,
             _ => WorkerErrorCode::Malformed,
         };
-        let name = if HUNTERS.iter().any(|(hunter, _)| *hunter == failing) {
+        let name = if STANDARD
+            .hunters()
+            .iter()
+            .any(|(hunter, _)| *hunter == failing)
+        {
             failing.to_owned()
         } else {
             map_name(failing)
@@ -484,7 +492,7 @@ async fn a_crashed_reviewer_gets_one_retry() {
 
 #[test]
 fn code_review_takes_exactly_the_pr_review_input() {
-    let code = code_review_graph(TemplateDelivery::Comment).assert_value();
+    let code = code_review_graph(&STANDARD, TemplateDelivery::Comment).assert_value();
     let pr = super::super::pr_review::pr_review_graph(TemplateDelivery::Comment).assert_value();
     assert_eq!(code.initial_input, pr.initial_input);
     code.initial_input.validate_value(&input()).assert_value();
@@ -496,8 +504,15 @@ fn code_review_takes_exactly_the_pr_review_input() {
 
 #[test]
 fn every_agent_has_complete_instructions_for_the_pr_review_input() {
-    let graph = serde_json::to_value(code_review_graph(TemplateDelivery::Comment).assert_value())
-        .assert_value();
+    for review in [&STANDARD, &FOCUSED] {
+        check_instructions(review);
+    }
+}
+
+fn check_instructions(review: &Review) {
+    let graph =
+        serde_json::to_value(code_review_graph(review, TemplateDelivery::Comment).assert_value())
+            .assert_value();
     let mut agents = BTreeMap::new();
     let mut pending = vec![&graph];
     while let Some(value) = pending.pop() {
@@ -522,6 +537,8 @@ fn every_agent_has_complete_instructions_for_the_pr_review_input() {
         agents.keys().map(String::as_str).collect::<Vec<_>>(),
         expected
     );
+    assert!(agents["hunt_claims"].contains("For a performance claim, trace the optimized path through common user modes and check which conditions can bypass it."));
+    assert!(agents[REPORT].contains("## Review complete"));
     for (name, text) in &agents {
         assert!(!text.contains("{{") && !text.contains("}}"), "{name}");
         for retired in ["diffPath", "changedFiles", "network access"] {
@@ -539,7 +556,7 @@ fn every_agent_has_complete_instructions_for_the_pr_review_input() {
         }
     }
     for finalizer in [FINALIZE_UNIT, FINALIZE_REST] {
-        for (reviewer, _) in UNIT_REVIEWERS {
+        for (reviewer, _) in STANDARD.units() {
             let field = format!("`{}`", findings_field(reviewer));
             assert!(
                 agents[finalizer].contains(&field),
@@ -554,7 +571,7 @@ async fn review_maps_process_more_units_than_their_item_concurrency() {
     let graph = graph(TemplateDelivery::Comment).await;
     let mut run = Run::new(&graph, input());
     let reviews = run.review(9);
-    for (reviewer, _) in UNIT_REVIEWERS {
+    for (reviewer, _) in STANDARD.units() {
         assert_eq!(
             reviews.iter().filter(|(node, _)| node == reviewer).count(),
             9
@@ -578,4 +595,30 @@ async fn review_maps_process_more_units_than_their_item_concurrency() {
         1
     );
     assert_eq!(dispatched(&run.reduce()), [REPORT]);
+}
+
+#[test]
+fn focused_review_accepts_critical_findings_and_excludes_low_advice() {
+    let mut item = finding(SHARED_FILE, "Lost data");
+    for severity in ["low", "medium", "high", "critical"] {
+        item["severity"] = json!(severity);
+        let findings = json!([item]);
+        assert_eq!(
+            findings_type(&FOCUSED)
+                .assert_value()
+                .validate_value(&findings)
+                .is_ok(),
+            severity != "low"
+        );
+        assert_eq!(
+            findings_type(&STANDARD)
+                .assert_value()
+                .validate_value(&findings)
+                .is_ok(),
+            severity != "critical"
+        );
+    }
+    assert!(FOCUSED.report.contains("### 🔴 Critical"));
+    assert!(!FOCUSED.report.contains("### 🔵 Low"));
+    assert!(STANDARD.report.contains("### 🔵 Low"));
 }

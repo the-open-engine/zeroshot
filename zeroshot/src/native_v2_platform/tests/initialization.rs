@@ -38,6 +38,7 @@ async fn allocated_start(harness: &Harness) -> AllocatedRunStart {
         environment: Arc::new(exact_test_environment(&request(Value::Null)).assert_value()),
         controller_claim,
         capsule,
+        wake_preparation: None,
     }
 }
 
@@ -50,6 +51,8 @@ async fn oversized_seed_start(harness: &Harness) -> AllocatedRunStart {
 
 fn oversized_seed() -> Vec<DurableExecution> {
     vec![DurableExecution {
+        origin_run_id: None,
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(1).assert_value(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -255,7 +258,7 @@ async fn seeded_expiry_logs_before_settlement_and_later_continuations_do_not_rep
     let vectors = vec![request, expiry];
     harness
         .controller
-        .initialize_allocated(&mut stored, history.clone(), vectors.clone())
+        .initialize_allocated(&mut stored, history.clone(), (vectors.clone(), None))
         .await
         .assert_value();
     let tail = harness
@@ -323,7 +326,7 @@ async fn seeded_expiry_logs_before_settlement_and_later_continuations_do_not_rep
         .assert_value();
     harness
         .controller
-        .initialize_allocated(&mut stored, history, vectors)
+        .initialize_allocated(&mut stored, history, (vectors, None))
         .await
         .assert_value();
     let tail = harness

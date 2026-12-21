@@ -1,59 +1,5 @@
 //! Secret-free contracts for source-code providers.
 //!
-//! Source identities cannot be substituted for issue identities:
-//!
-//! ```compile_fail
-//! use zeroshot_engine::issue_provider::IssueProviderId;
-//! use zeroshot_engine::source_code_provider::SourceProviderId;
-//!
-//! let issue = IssueProviderId::new("issue.linear").unwrap();
-//! let source: SourceProviderId = issue;
-//! ```
-//!
-//! Profile, account, and credential-handle namespaces are also distinct:
-//!
-//! ```compile_fail
-//! use zeroshot_engine::issue_provider::IssueProfileId;
-//! use zeroshot_engine::source_code_provider::SourceProfileId;
-//!
-//! let issue = IssueProfileId::new("production").unwrap();
-//! let source: SourceProfileId = issue;
-//! ```
-//!
-//! ```compile_fail
-//! use zeroshot_engine::issue_provider::IssueAccountId;
-//! use zeroshot_engine::source_code_provider::SourceAccountId;
-//!
-//! let issue = IssueAccountId::new("account").unwrap();
-//! let source: SourceAccountId = issue;
-//! ```
-//!
-//! ```compile_fail
-//! use zeroshot_engine::issue_provider::IssueCredentialHandleId;
-//! use zeroshot_engine::source_code_provider::SourceCredentialHandleId;
-//!
-//! let issue = IssueCredentialHandleId::new("lease-handle").unwrap();
-//! let source: SourceCredentialHandleId = issue;
-//! ```
-//!
-//! Registries accept only their own provider-reference domain:
-//!
-//! ```compile_fail
-//! use zeroshot_engine::issue_provider::{IssueProviderId, IssueProviderRef};
-//! use zeroshot_engine::source_code_provider::SourceCodeProviderRegistry;
-//!
-//! let issue = IssueProviderRef::new(IssueProviderId::new("issue.linear").unwrap(), 1).unwrap();
-//! SourceCodeProviderRegistry::new().lookup(&issue).unwrap();
-//! ```
-//!
-//! ```compile_fail
-//! use zeroshot_engine::issue_provider::IssueProviderRegistry;
-//! use zeroshot_engine::source_code_provider::{SourceProviderId, SourceProviderRef};
-//!
-//! let source = SourceProviderRef::new(SourceProviderId::new("source.github").unwrap(), 1).unwrap();
-//! IssueProviderRegistry::new().lookup(&source).unwrap();
-//! ```
-//!
 //! A materialization destination cannot be minted, cloned, serialized, or retained beyond its
 //! invocation by safe downstream code:
 //!

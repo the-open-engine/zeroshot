@@ -537,10 +537,12 @@ async fn cleanup_cli_retains_libraries_and_live_outputs_on_local_and_direct_disk
                 },
                 fixture.root.path(),
                 &FilePublication {
+                    public_run_id: None,
                     owner: FilePublicationOwner::Final {
                         run_id: RunId::new("retained-publication"),
                     },
                     paths: selected,
+                    inputs: Vec::new(),
                     now: UnixTimestampMillis::new(1).unwrap(),
                     cancellation: DriverCancellation::new(cancellation),
                     preflight: Arc::new(|_| Ok(())),

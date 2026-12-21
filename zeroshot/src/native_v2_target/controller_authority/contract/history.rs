@@ -1,4 +1,4 @@
-use openengine_cluster_protocol::{Cursor, RUN_HISTORY_KIND, RunId, TargetDiscoveryExtensions};
+use openengine_cluster_protocol::{Cursor, RunId, TargetDiscoveryExtensions};
 use reqwest::Url;
 
 use super::{
@@ -9,6 +9,8 @@ use crate::native_v2_target::TargetAuthorityError;
 
 #[derive(Clone)]
 pub(crate) struct RunHistoryDescriptor {
+    pub(crate) canonical: bool,
+    pub(crate) run_launch_names: bool,
     base_url: Url,
     list: HistoryRoute,
     detail: HistoryRoute,
@@ -22,6 +24,18 @@ struct HistoryRoute {
 }
 
 impl RunHistoryDescriptor {
+    pub(crate) fn timeline_page_url(
+        &self,
+        run_id: &RunId,
+        after: Option<&Cursor>,
+    ) -> Result<Url, TargetAuthorityError> {
+        if !self.canonical {
+            return Err(incompatible("timeline capability"));
+        }
+        self.page
+            .expand(&self.base_url, Some(run_id), after.map(Cursor::as_str))
+    }
+
     pub(crate) fn list_url(&self, after: Option<&RunId>) -> Result<Url, TargetAuthorityError> {
         self.list
             .expand(&self.base_url, None, after.map(RunId::as_str))
@@ -29,15 +43,6 @@ impl RunHistoryDescriptor {
 
     pub(crate) fn detail_url(&self, run_id: &RunId) -> Result<Url, TargetAuthorityError> {
         self.detail.expand(&self.base_url, Some(run_id), None)
-    }
-
-    pub(crate) fn page_url(
-        &self,
-        run_id: &RunId,
-        after: &Cursor,
-    ) -> Result<Url, TargetAuthorityError> {
-        self.page
-            .expand(&self.base_url, Some(run_id), Some(after.as_str()))
     }
 }
 
@@ -80,14 +85,21 @@ pub(crate) fn build_run_history_descriptor(
     extensions: &TargetDiscoveryExtensions,
 ) -> Result<RunHistoryDescriptor, TargetAuthorityError> {
     let wire = extensions
-        .run_history
+        .run_history_timeline
         .as_ref()
         .ok_or_else(|| incompatible("capability"))?;
-    if wire.kind != RUN_HISTORY_KIND {
+    if wire.kind != openengine_cluster_protocol::RUN_HISTORY_TIMELINE_KIND {
         return Err(incompatible("capability kind"));
     }
     let base_url = capability_base_url(origin, &wire.base_url)?;
     Ok(RunHistoryDescriptor {
+        canonical: true,
+        run_launch_names: extensions
+            .run_launch_names
+            .as_ref()
+            .is_some_and(|capability| {
+                capability.kind == openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND
+            }),
         base_url,
         list: compile_route(&wire.route_templates.list, false, true)?,
         detail: compile_route(&wire.route_templates.detail, true, false)?,

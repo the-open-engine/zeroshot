@@ -52,14 +52,28 @@ pub async fn read_json_line(reader: &mut BufReader<DuplexStream>) -> Value {
     serde_json::from_slice(&line).assert_value()
 }
 
+pub async fn read_operation(
+    reader: &mut BufReader<DuplexStream>,
+    writer: &mut DuplexStream,
+) -> Value {
+    loop {
+        let request = read_json_line(reader).await;
+        if let Some(reply) = crate::support::initialize_reply(&request) {
+            write_json_line(writer, serde_json::from_str(&reply).assert_value()).await;
+        } else {
+            return request;
+        }
+    }
+}
+
 pub async fn serve_distinct_subscription_ids(
     server_read: DuplexStream,
     mut server_write: DuplexStream,
     result: impl Fn(&str) -> Value,
 ) {
     let mut server_read = BufReader::new(server_read);
-    let first = read_json_line(&mut server_read).await;
-    let second = read_json_line(&mut server_read).await;
+    let first = read_operation(&mut server_read, &mut server_write).await;
+    let second = read_operation(&mut server_read, &mut server_write).await;
     let first_id = first.assert_key("id").clone();
     let second_id = second.assert_key("id").clone();
     assert_ne!(first_id, second_id);
@@ -84,7 +98,7 @@ pub async fn serve_overflow_then_unary(
 ) {
     let (server_read, mut server_write) = connection;
     let mut server_read = BufReader::new(server_read);
-    let subscribe = read_json_line(&mut server_read).await;
+    let subscribe = read_operation(&mut server_read, &mut server_write).await;
     write_json_line(
         &mut server_write,
         json!({

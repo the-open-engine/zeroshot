@@ -272,9 +272,11 @@ impl ControlReplay {
 
     fn project_event(&mut self, event: RunEvent) -> Result<(), &'static str> {
         match event {
-            RunEvent::RequestPrepared { .. }
+            RunEvent::BranchParked { .. }
+            | RunEvent::RequestPrepared { .. }
             | RunEvent::FinalArtifactsPublished { .. }
             | RunEvent::DeliveryState { .. }
+            | RunEvent::DeliveryProgress { .. }
             | RunEvent::SafeLog { .. }
             | RunEvent::TokenUsageObserved { .. }
             | RunEvent::RunTokenUsageObserved { .. }

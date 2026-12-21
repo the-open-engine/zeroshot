@@ -2,14 +2,14 @@
 
 //! A local run that fails before any node starts must tell the user why through the CLI.
 //!
-//! The first workspace checkpoint cannot capture a leftover Unix socket, so the supervisor fails the
+//! The first workspace checkpoint rejects a FIFO, so the supervisor fails the
 //! run before dispatch: usually `runtime_failed`, occasionally `runtime_lost` when controller exit
 //! wins the race. The user's surfaces are the foreground `zeroshot run` output and the durable
 //! `zeroshot logs RUN_ID` replay, which the UI history shares. Status, foreground output and replay
 //! must name the workspace entry that stopped the run instead of only the bare terminal reason.
 
 use std::fs;
-use std::os::unix::net::UnixListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Output;
 use std::time::Duration;
@@ -27,21 +27,23 @@ use tokio::time::{Instant, sleep, timeout};
 mod fixture;
 use fixture::*;
 
-const SOCKET: &str = "dev-server.sock";
+const FIFO: &str = "dev-server.pipe";
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn local_run_failing_its_first_checkpoint_preserves_the_cause_across_cli_surfaces() {
     let fixture = LocalFixture::new();
-    fs::write(fixture.repository.join(".gitignore"), format!("{SOCKET}\n"))
+    fs::write(fixture.repository.join(".gitignore"), format!("{FIFO}\n"))
         .assert_value_with("write ignore rules");
     git(&fixture.repository, &["add", ".gitignore"]);
     git(
         &fixture.repository,
-        &["commit", "-m", "ignore the development server socket"],
+        &["commit", "-m", "ignore the unsupported checkpoint entry"],
     );
-    let _socket = UnixListener::bind(fixture.repository.join(SOCKET))
-        .assert_value_with("bind leftover development server socket");
+    let fifo =
+        std::ffi::CString::new(fixture.repository.join(FIFO).as_os_str().as_bytes()).assert_value();
+    // SAFETY: fifo is a live NUL-terminated filename in this test's private directory.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
 
     let run = fixture
         .run("Runtime failure diagnostics", "finish", false)
@@ -60,14 +62,14 @@ async fn local_run_failing_its_first_checkpoint_preserves_the_cause_across_cli_s
             .assert_key("terminalResult")
             .assert_key("status"),
         "failed",
-        "a workspace with a socket must fail its first checkpoint: {status}"
+        "a workspace with a FIFO must fail its first checkpoint: {status}"
     );
     let context = status
         .assert_key("status")
         .assert_key("terminalResult")
         .assert_key("context");
     assert!(
-        context.to_string().contains(SOCKET),
+        context.to_string().contains(FIFO),
         "status lost the checkpoint failure detail: {status}"
     );
     let foreground = format!(
@@ -76,14 +78,14 @@ async fn local_run_failing_its_first_checkpoint_preserves_the_cause_across_cli_s
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(
-        foreground.contains(SOCKET),
+        foreground.contains(FIFO),
         "foreground output lost the checkpoint failure detail: {foreground}"
     );
 
     let logs = replay_logs(&fixture, &run_id).await;
     assert_success(&logs, "local logs replay");
     assert!(
-        String::from_utf8_lossy(&logs.stdout).contains(SOCKET),
+        String::from_utf8_lossy(&logs.stdout).contains(FIFO),
         "durable logs lost the checkpoint failure detail: {logs:?}"
     );
     let surfaces = [
@@ -95,8 +97,8 @@ async fn local_run_failing_its_first_checkpoint_preserves_the_cause_across_cli_s
     .map(|(name, bytes)| format!("--- {name} ---\n{}", String::from_utf8_lossy(bytes)))
     .join("\n");
     assert!(
-        surfaces.contains(SOCKET),
-        "the run failed without a cause: no CLI surface names {SOCKET:?}, the workspace entry \
+        surfaces.contains(FIFO),
+        "the run failed without a cause: no CLI surface names {FIFO:?}, the workspace entry \
          the checkpoint could not capture\n--- zeroshot run exit ---\n{}\n--- final status ---\n\
          {status}\n{surfaces}",
         run.status

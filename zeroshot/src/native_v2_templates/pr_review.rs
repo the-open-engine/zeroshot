@@ -25,12 +25,21 @@ pub(super) fn input_type() -> Result<PayloadType, BuiltinTemplateError> {
         ("url", PayloadType::String, true),
         ("title", PayloadType::String, true),
         ("body", PayloadType::String, true),
+        ("relation", PayloadType::String, false),
     ])?;
     let context = record_type(vec![
         ("title", PayloadType::String, true),
         ("body", PayloadType::String, true),
         ("reviewScope", scope, true),
         ("linkedIssues", array(issue), true),
+        (
+            "linkedIssuesStatus",
+            record_type(vec![
+                ("status", PayloadType::String, true),
+                ("reason", PayloadType::String, false),
+            ])?,
+            false,
+        ),
     ])?;
     record_type(vec![
         ("url", PayloadType::String, true),

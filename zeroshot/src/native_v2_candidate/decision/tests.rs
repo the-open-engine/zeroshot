@@ -106,6 +106,8 @@ async fn invocation(endpoint: &str, key: &str) -> DriverInvocation {
     .unwrap();
     let node = NodeInvocation {
         reference: ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: openengine_cluster_protocol::RunId::new("decision-test"),
             node: NodeName::new("triage").unwrap(),
             node_instance: NodeInstanceId::new(1).unwrap(),

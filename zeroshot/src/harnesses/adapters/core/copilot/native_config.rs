@@ -9,6 +9,7 @@ pub(crate) fn validate(config: &HarnessConfiguration) -> Result<(), String> {
             "sessionId",
             "model",
             "reasoningEffort",
+            "inference",
             "provider",
             "providers",
             "githubToken",

@@ -196,7 +196,7 @@ async fn authoritative_reads_reject_malformed_lifecycle_snapshots() {
 
 async fn assert_authoritative_reads_reject(
     client: &FixtureClient,
-    store: &openengine_cluster_testkit::admission::InMemoryAdmissionStore,
+    store: &Arc<openengine_cluster_testkit::admission::InMemoryAdmissionStore>,
     snapshot: openengine_cluster_server::lifecycle::LifecycleSnapshot,
     case: &str,
 ) {
@@ -213,8 +213,24 @@ async fn assert_authoritative_reads_reject(
                 .await
                 .assert_error()
         ),
+        openengine_cluster_protocol::UNSUPPORTED_PROTOCOL_VERSION,
+        "get bypassed failed initialization for {case}"
+    );
+    let backend = AdmissionCoordinator::from_shared(
+        Arc::new(ScriptedVerifier::new(vec![])),
+        Arc::clone(store),
+    );
+    assert_eq!(
+        ClusterBackend::get(
+            &backend,
+            &ConnectionContext::default(),
+            openengine_cluster_protocol::GetParams::default(),
+        )
+        .await
+        .assert_error()
+        .code,
         INTERNAL_ERROR_CODE,
-        "get accepted {case}"
+        "backend get accepted {case}"
     );
 }
 

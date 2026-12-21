@@ -234,6 +234,7 @@ fn request() -> SourceReviewRequest {
         title: "Fix the behavior".into(),
         description: "Preserve behavior.".into(),
         source_issue: None,
+        issue_link: None,
     }
 }
 
@@ -571,11 +572,12 @@ async fn merges_only_the_exact_reviewed_head_and_confirms_integrated_revision() 
             .unwrap(),
         SourceMergeRequestOutcome::Accepted
     );
-    let result = fixture
+    let (result, membership) = fixture
         .authority
-        .inspect_review(&receipt(), credential())
+        .inspect_review_with_queue(&receipt(), credential())
         .await
         .unwrap();
+    assert_eq!(membership, None);
     assert_eq!(
         result.state,
         SourceReviewState::Merged {

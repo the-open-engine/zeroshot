@@ -15,8 +15,9 @@ pub use trace::{StructuralTrace, StructuralTraceState, TracedReduction};
 use trace::TraceCollector;
 
 pub use history::{
-    DurableExecution, DurableExecutionState, ExecutionId, ExecutionVoidReason, HistoryPosition,
-    HistoryPositionError, NodeInstanceId, StructuralOccurrence,
+    BranchCheckpoint, DeliveryHistory, DurableExecution, DurableExecutionState, ExecutionId,
+    ExecutionVoidReason, HistoryPosition, HistoryPositionError, NodeInstanceId,
+    StructuralOccurrence,
 };
 
 use openengine_cluster_protocol::{
@@ -58,7 +59,7 @@ pub enum Decision {
         input: Value,
     },
     RequestArtifacts {
-        node: NodeName,
+        execution: ExecutionId,
         paths: BTreeMap<FieldName, String>,
     },
     VoidLoser {
@@ -611,4 +612,5 @@ mod control;
 mod evaluation;
 mod groups;
 mod values;
+pub(crate) use values::bind_payload;
 use values::*;

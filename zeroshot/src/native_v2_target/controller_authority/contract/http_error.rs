@@ -49,6 +49,16 @@ pub(in crate::native_v2_target::controller_authority) async fn http_error(
         Err(_) => return fallback(),
     };
     let (code, message, details) = problem.into_parts();
+    let mut details = http_error_details(status_code, details);
+    // Older hosted controllers sent this exact phase conflict before they supplied its reason.
+    if operation == "hosted workspace resume"
+        && status == StatusCode::CONFLICT
+        && code.eq_ignore_ascii_case(openengine_cluster_protocol::RUN_CONFLICT)
+        && message == "request needs a suspended continuation"
+        && details.get("reason").is_none()
+    {
+        details["reason"] = json!(openengine_cluster_protocol::SUSPENDED_CONTINUATION_REQUIRED);
+    }
     let disposition = if status.is_client_error() {
         "was rejected"
     } else {
@@ -57,7 +67,7 @@ pub(in crate::native_v2_target::controller_authority) async fn http_error(
     TargetAuthorityError::remote(
         code,
         format!("{operation} request {disposition}: {message}"),
-        Some(http_error_details(status_code, details)),
+        Some(details),
     )
 }
 

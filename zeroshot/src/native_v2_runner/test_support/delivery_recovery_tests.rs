@@ -41,6 +41,8 @@ pub(crate) async fn interrupted_delivery_state(
         runtime.workspace_checkpoints = false;
         let admitted = NativeV2Admission
             .admit(crate::native_v2_contract::RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 environment: None,
@@ -67,6 +69,8 @@ pub(crate) async fn interrupted_delivery_state(
             .await
             .assert_value();
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: run_id.clone(),
             node: NodeName::new("deliver").assert_value(),
             node_instance: NodeInstanceId::new(1).assert_value(),

@@ -676,6 +676,10 @@ pub(super) async fn steer_record() -> (
             submission_digest: openengine_cluster_protocol::Sha256Digest::new("a".repeat(64))
                 .assert_value(),
             admitted: crate::native_v2_contract::AdmittedRun {
+                original_input: None,
+                public_run_id: None,
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 title: openengine_cluster_protocol::RunTitle::new("Steer hook").assert_value(),
@@ -1003,6 +1007,7 @@ async fn steer_failed_prompt_lookup_retries_at_next_tool_callback() {
 }
 
 mod network;
+mod next_call;
 mod node_steering;
 
 /// An unacknowledged delivery records no receipt; it waits until the record holds `text`.

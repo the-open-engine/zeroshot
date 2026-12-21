@@ -54,6 +54,7 @@ pub(super) struct FakeAuthority {
     endpoint: String,
     receipt_run_id: Option<RunId>,
     workspace_recovery: bool,
+    resume_runtime: bool,
 }
 
 pub(super) struct StubTransport {
@@ -164,6 +165,39 @@ impl TargetRegistry for MemoryRegistry {
             .ok_or(TargetConnectorError::RecoveryAuthorizationUnavailable)
     }
 
+    fn replace_recovery_connections(
+        &self,
+        target_id: &str,
+        run_id: &RunId,
+        (previous, replacement): (&RunConnectionRequirements, &RunConnectionRequirements),
+    ) -> Result<(), TargetConnectorError> {
+        let targets = self.targets.lock().assert_value();
+        if !targets.values().any(|target| target.id == target_id) {
+            return Err(TargetConnectorError::RegistrationChanged);
+        }
+        let mut authorizations = self.recovery_authorizations.lock().assert_value();
+        let stored = authorizations
+            .get_mut(&(target_id.to_owned(), run_id.as_str().to_owned()))
+            .ok_or(TargetConnectorError::RecoveryAuthorizationUnavailable)?;
+        if stored != previous && stored != replacement {
+            return Err(TargetConnectorError::RecoveryAuthorizationMismatch);
+        }
+        *stored = replacement.clone();
+        Ok(())
+    }
+
+    fn stage_recovery_connections(
+        &self,
+        target_id: &str,
+        run_id: &RunId,
+        (previous, _): (&RunConnectionRequirements, &RunConnectionRequirements),
+    ) -> Result<(), TargetConnectorError> {
+        if self.recovery_authorization(target_id, run_id)? != *previous {
+            return Err(TargetConnectorError::RecoveryAuthorizationMismatch);
+        }
+        Ok(())
+    }
+
     fn remove_recovery_authorization(
         &self,
         target_id: &str,
@@ -184,6 +218,7 @@ impl FakeAuthority {
             endpoint: endpoint.into(),
             receipt_run_id: None,
             workspace_recovery: false,
+            resume_runtime: false,
         }
     }
 
@@ -193,11 +228,17 @@ impl FakeAuthority {
             endpoint: endpoint.into(),
             receipt_run_id: Some(receipt_run_id),
             workspace_recovery: false,
+            resume_runtime: false,
         }
     }
 
     pub(super) fn with_workspace_recovery(mut self) -> Self {
         self.workspace_recovery = true;
+        self
+    }
+
+    pub(super) fn with_resume_runtime(mut self) -> Self {
+        self.resume_runtime = true;
         self
     }
 
@@ -208,6 +249,20 @@ impl FakeAuthority {
 
 #[async_trait]
 impl TargetControlAuthority for FakeAuthority {
+    async fn validate_resume_runtime(
+        &self,
+        _target: &TargetRecord,
+        _runtime: &openengine_cluster_protocol::RunResumeRuntime,
+    ) -> Result<(), TargetAuthorityError> {
+        if self.resume_runtime {
+            Ok(())
+        } else {
+            Err(TargetAuthorityError::new(
+                "target does not advertise runtime replacement",
+            ))
+        }
+    }
+
     async fn workspace_recovery_session(
         &self,
         target: &TargetRecord,
@@ -362,6 +417,19 @@ impl TargetControlAuthority for FakeAuthority {
 impl JsonRpcTransport for StubTransport {
     async fn request(&self, request: String) -> Result<String, TransportError> {
         let request: Value = serde_json::from_str(&request).assert_value();
+        if request["method"] == "initialize" {
+            assert_eq!(
+                request["params"]["protocolVersion"],
+                openengine_cluster_protocol::PROTOCOL_VERSION
+            );
+            let result = openengine_cluster_protocol::InitializeResult::new(
+                Default::default(),
+                openengine_cluster_protocol::ClusterStatus::empty(),
+            );
+            return Ok(
+                serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":result}).to_string(),
+            );
+        }
         self.requests.lock().assert_value().push(request.clone());
         if request["method"] == openengine_cluster_protocol::RUN_RESUME_REQUIREMENTS_METHOD {
             let connections = self
@@ -487,6 +555,7 @@ pub(super) fn run_request() -> PreparedRunRequest {
         github_token: None,
         source: Some(zeroshot_engine::native_v2_cli::NamedRunSource {
             resolved: ResolvedSource {
+                comparison: None,
                 remote: None,
                 repository: SourceRepositoryId::new("open-engine/zeroshot").assert_value(),
                 branch: SourceBranchId::new("feature").assert_value(),
@@ -504,6 +573,8 @@ pub(super) fn exact_run_request() -> TargetRunRequest {
     TargetRunRequest {
         run_id: request.run_id,
         submission: openengine_cluster_protocol::RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -512,6 +583,7 @@ pub(super) fn exact_run_request() -> TargetRunRequest {
             initial_input: request.intent.initial_input,
             runtime: request.intent.runtime,
             source: Some(ResolvedSource {
+                comparison: None,
                 repository: SourceRepositoryId::new("open-engine/zeroshot").assert_value(),
                 branch: SourceBranchId::new("feature").assert_value(),
                 revision: SourceRevisionId::new("0123456789abcdef0123456789abcdef01234567")

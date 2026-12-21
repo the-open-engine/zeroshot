@@ -129,7 +129,11 @@ pub(super) fn void_decisions(decisions: &[Decision]) -> Vec<(ExecutionId, Execut
         .collect()
 }
 
-pub(super) fn dispatch_decisions(run_id: &RunId, decisions: Vec<Decision>) -> Vec<Dispatch> {
+pub(super) fn dispatch_decisions(
+    run_id: &RunId,
+    decisions: Vec<Decision>,
+    artifacts: &mut BTreeMap<ExecutionId, BTreeMap<openengine_cluster_protocol::FieldName, String>>,
+) -> Vec<Dispatch> {
     decisions
         .into_iter()
         .filter_map(|decision| match decision {
@@ -143,6 +147,8 @@ pub(super) fn dispatch_decisions(run_id: &RunId, decisions: Vec<Decision>) -> Ve
                 input,
             } => Some(Dispatch {
                 reference: ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: run_id.clone(),
                     node: occurrence.node.clone(),
                     node_instance,
@@ -154,8 +160,11 @@ pub(super) fn dispatch_decisions(run_id: &RunId, decisions: Vec<Decision>) -> Ve
                 worker,
                 input,
             }),
+            Decision::RequestArtifacts { execution, paths } => {
+                artifacts.insert(execution, paths);
+                None
+            }
             Decision::VoidLoser { .. }
-            | Decision::RequestArtifacts { .. }
             | Decision::Continue { .. }
             | Decision::Promote { .. }
             | Decision::Terminal { .. } => None,
@@ -277,6 +286,91 @@ async fn observe_dispatch(
     }
 }
 
+/// Only observations from the admitted delivery binding may enter the public projection.
+/// The capsule is a transport. It cannot select a different repository or review URL.
+fn validate_delivery_status(
+    source: Option<&crate::native_v2_contract::ResolvedSource>,
+    status: &openengine_cluster_protocol::DeliveryStatus,
+) -> bool {
+    use crate::source_code_provider::{SourceDiscussionKind, adapters::core};
+    let Some(source) = source else { return false };
+    if !status.is_valid() {
+        return false;
+    }
+    let Some(provider) = status.provider.as_deref() else {
+        return status.repository
+            == crate::native_v2_delivery::progress_repository(source.repository.as_str());
+    };
+    let Some(forge) = core::source_forge(source) else {
+        return false;
+    };
+    if provider != forge.provider.as_str() || status.repository != forge.repository.as_str() {
+        return false;
+    }
+    status.url.as_deref().is_none_or(|url| {
+        core::comment_destination_for(url, &forge).is_ok_and(|destination| {
+            destination.kind == SourceDiscussionKind::PullRequest
+                && destination.repository == status.repository
+                && Some(destination.discussion_id.as_str()) == status.pull_request_id.as_deref()
+        })
+    })
+}
+
+// A retry can confirm the same push again before it reaches the forge. That says
+// nothing new about an already observed PR, including a failure being repaired.
+fn redundant_progress(
+    previous: &mut openengine_cluster_protocol::DeliveryStatus,
+    next: &openengine_cluster_protocol::DeliveryStatus,
+) -> bool {
+    use openengine_cluster_protocol::DeliveryReviewState;
+    if previous.repository != next.repository
+        || previous.head_branch != next.head_branch
+        || previous.head_revision != next.head_revision
+    {
+        return false;
+    }
+    if previous.pull_request_id.is_some() && next.state == DeliveryReviewState::Pushed {
+        return true;
+    }
+    if previous.state == DeliveryReviewState::Open
+        && next.state == DeliveryReviewState::Open
+        && previous.pull_request_id == next.pull_request_id
+        && next.checks.is_none()
+        && next.merge_queue.is_none()
+        && (previous.checks.is_some() || previous.merge_queue.is_some())
+    {
+        return true;
+    }
+    // The cached value is local to the bridge. Keep the original timestamp in the ledger.
+    previous.observed_at = next.observed_at;
+    previous == next
+}
+
+async fn delivery_owner(
+    ledger: &dyn RunLedger,
+    run_id: &RunId,
+    execution: ExecutionId,
+) -> Result<StoredRun, RunLedgerError> {
+    let stored = ledger
+        .get(run_id)
+        .await?
+        .ok_or(RunLedgerError::InvalidEvent("missing delivery run"))?;
+    let node = stored
+        .snapshot
+        .executions
+        .get(&execution)
+        .ok_or(RunLedgerError::InvalidEvent("missing delivery execution"))?;
+    if !matches!(
+        stored.admitted.runtime.nodes().get(&node.reference.node),
+        Some(crate::native_v2_contract::NodeRuntimeBinding::GitDelivery { .. })
+    ) {
+        return Err(RunLedgerError::InvalidEvent(
+            "delivery state requires a Git delivery node",
+        ));
+    }
+    Ok(stored)
+}
+
 pub(super) async fn bridge_durable_events(
     ledger: Arc<dyn RunLedger>,
     run_id: RunId,
@@ -286,6 +380,7 @@ pub(super) async fn bridge_durable_events(
     const BATCH_SIZE: usize = 64;
 
     let mut queued = Vec::with_capacity(BATCH_SIZE);
+    let mut progress = None;
     loop {
         queued.clear();
         if output.recv_many(&mut queued, BATCH_SIZE).await == 0 {
@@ -298,33 +393,40 @@ pub(super) async fn bridge_durable_events(
                 DurableNodeEvent::Output { output, timestamp } => RunEvent::SafeLog {
                     execution: Some(execution),
                     timestamp,
-                    stream: safe_log_stream(output.stream),
+                    stream: output.stream.into(),
                     line: SafeLogLine::new(output.text)?,
                     diagnostic: output.diagnostic,
                 },
+                DurableNodeEvent::DeliveryProgress(status) => {
+                    // Delivery has exclusive writer access. Cache only this invocation's source
+                    // and last published facts, never a full ledger or the private checkpoint.
+                    if progress.is_none() {
+                        let stored = delivery_owner(ledger.as_ref(), &run_id, execution).await?;
+                        progress =
+                            Some((stored.admitted.source, stored.snapshot.delivery_status()));
+                    }
+                    let (source, previous) = progress
+                        .as_mut()
+                        .ok_or(RunLedgerError::InvalidEvent("missing delivery owner"))?;
+                    if !validate_delivery_status(source.as_ref(), &status) {
+                        return Err(RunLedgerError::InvalidEvent("invalid delivery observation"));
+                    }
+                    if previous
+                        .as_mut()
+                        .is_some_and(|last| redundant_progress(last, &status))
+                    {
+                        continue;
+                    }
+                    *previous = Some(status.clone());
+                    RunEvent::DeliveryProgress { execution, status }
+                }
                 DurableNodeEvent::DeliveryState(state) => {
                     delivery_generation = Some(
                         delivery_generation.map_or(state.generation.get(), |previous: u64| {
                             previous.max(state.generation.get())
                         }),
                     );
-                    let stored = ledger
-                        .get(&run_id)
-                        .await?
-                        .ok_or(RunLedgerError::InvalidEvent("missing delivery run"))?;
-                    let node = stored
-                        .snapshot
-                        .executions
-                        .get(&execution)
-                        .ok_or(RunLedgerError::InvalidEvent("missing delivery execution"))?;
-                    if !matches!(
-                        stored.admitted.runtime.nodes().get(&node.reference.node),
-                        Some(crate::native_v2_contract::NodeRuntimeBinding::GitDelivery { .. })
-                    ) {
-                        return Err(RunLedgerError::InvalidEvent(
-                            "delivery state requires a Git delivery node",
-                        ));
-                    }
+                    delivery_owner(ledger.as_ref(), &run_id, execution).await?;
                     RunEvent::DeliveryState { execution, state }
                 }
                 DurableNodeEvent::TokenUsage(usage) => {
@@ -332,7 +434,9 @@ pub(super) async fn bridge_durable_events(
                 }
             });
         }
-        ledger.append(&run_id, events).await?;
+        if !events.is_empty() {
+            ledger.append(&run_id, events).await?;
+        }
         if let Some(generation) = delivery_generation {
             output
                 .acknowledge_delivery_state(generation)
@@ -342,12 +446,28 @@ pub(super) async fn bridge_durable_events(
     Ok(())
 }
 
-pub(super) const fn safe_log_stream(stream: LiveOutputStream) -> SafeLogStream {
-    match stream {
-        LiveOutputStream::Output => SafeLogStream::Output,
-        LiveOutputStream::Error => SafeLogStream::Error,
-        LiveOutputStream::System => SafeLogStream::System,
+impl From<LiveOutputStream> for SafeLogStream {
+    fn from(stream: LiveOutputStream) -> Self {
+        match stream {
+            LiveOutputStream::Output => SafeLogStream::Output,
+            LiveOutputStream::Error => SafeLogStream::Error,
+            LiveOutputStream::System => SafeLogStream::System,
+            LiveOutputStream::ProviderRetry(at) => SafeLogStream::ProviderRetry(at),
+        }
     }
+}
+
+pub(super) fn continues_group(
+    snapshot: &RunSnapshot,
+    boundary: &crate::full_v1_reducer::ExecutionBoundary,
+) -> bool {
+    snapshot.branches.values().any(|b| &b.boundary == boundary)
+        || snapshot.execution_seed.iter().any(|prior| {
+            prior
+                .branch
+                .as_ref()
+                .is_some_and(|b| &b.boundary == boundary)
+        })
 }
 
 pub(crate) fn reduce(
@@ -387,12 +507,21 @@ pub(crate) fn durable_history(
             };
             maximum.max(end).max(execution.dispatch_position.get())
         });
+    let seeds: BTreeMap<_, _> = snapshot
+        .execution_seed
+        .iter()
+        .map(|prior| (prior.execution, prior))
+        .collect();
     let mut executions = snapshot
         .executions
         .values()
         .map(|node| {
             let mut execution = durable_execution(node)?;
-            execution.dispatch_position = offset_position(execution.dispatch_position, offset)?;
+            execution.branch = snapshot.branches.get(&execution.execution).cloned();
+            execution.dispatch_position = match seeds.get(&execution.execution) {
+                Some(prior) => prior.dispatch_position,
+                None => offset_position(execution.dispatch_position, offset)?,
+            };
             match &mut execution.state {
                 DurableExecutionState::Settled { position, .. }
                 | DurableExecutionState::Voided { position, .. } => {
@@ -403,7 +532,13 @@ pub(crate) fn durable_history(
             Ok(execution)
         })
         .collect::<Result<Vec<_>, NativeV2SupervisorError>>()?;
-    executions.extend(snapshot.execution_seed.iter().cloned());
+    executions.extend(
+        snapshot
+            .execution_seed
+            .iter()
+            .filter(|prior| !snapshot.executions.contains_key(&prior.execution))
+            .cloned(),
+    );
     executions.sort_by_key(|execution| (execution.dispatch_position, execution.execution));
     Ok(executions)
 }
@@ -415,7 +550,9 @@ pub(crate) fn continuation_history(
 ) -> Result<Vec<DurableExecution>, NativeV2SupervisorError> {
     let mut continuation = snapshot.clone();
     for node in continuation.executions.values_mut() {
-        if let NodeState::SuspendedWait { at } = &node.state {
+        if !snapshot.branches.contains_key(&node.reference.execution)
+            && let NodeState::SuspendedWait { at } = &node.state
+        {
             node.state = NodeState::Completed {
                 at: at.clone(),
                 outcome: crate::native_v2_wait::elapsed()
@@ -424,14 +561,6 @@ pub(crate) fn continuation_history(
         }
     }
     durable_history(&continuation)
-}
-
-/// The seed for restarting a failed run: a failed run restarts where it started. A successor that
-/// began at a held node, after an answer or at a selected checkpoint recorded those results as its
-/// starting point, so its restart begins there and an answered request stays answered. A run that
-/// was submitted has no such record and restarts at the root.
-pub(crate) fn restart_history(snapshot: &RunSnapshot) -> Vec<DurableExecution> {
-    snapshot.execution_seed.clone()
 }
 
 fn offset_position(
@@ -462,7 +591,24 @@ pub(super) fn durable_execution(
         },
     };
     Ok(DurableExecution {
-        delivery_state: node.delivery_state.clone(),
+        origin_run_id: Some(
+            node.reference
+                .origin_run_id
+                .as_ref()
+                .unwrap_or(&node.reference.run_id)
+                .clone(),
+        ),
+        branch: None,
+        delivery_state: match &node.delivery_progress {
+            Some(status) => Some(crate::full_v1_reducer::DeliveryHistory::Observed {
+                checkpoint: node.delivery_state.clone(),
+                status: status.clone(),
+            }),
+            None => node
+                .delivery_state
+                .clone()
+                .map(crate::full_v1_reducer::DeliveryHistory::Acknowledged),
+        },
         dispatch_position: history_position(&node.started_at)?,
         node_instance: node.reference.node_instance,
         execution: node.reference.execution,
@@ -571,7 +717,8 @@ pub(super) fn runner_failure(error: &NodeRunnerError) -> WorkerOutcome {
             return WorkerOutcome::authentication_refusal();
         }
         NodeRunnerError::ModelUnavailable(_) => return WorkerOutcome::model_refusal(),
-        NodeRunnerError::QuotaExhausted(_)
+        NodeRunnerError::ProviderFailure(..)
+        | NodeRunnerError::QuotaExhausted(_)
         | NodeRunnerError::Cancelled
         | NodeRunnerError::RunClosed => WorkerErrorCode::Refusal,
         NodeRunnerError::InvalidRole
@@ -625,22 +772,30 @@ pub(crate) fn request_history(
     resolution: &openengine_cluster_protocol::RequestResolution,
 ) -> Result<Vec<DurableExecution>, NativeV2SupervisorError> {
     use crate::native_v2_request::RequestOutcome;
-    let mut continuation = snapshot.clone();
-    let mut found = false;
-    for node in continuation.executions.values_mut() {
-        if let NodeState::SuspendedRequest { at } = &node.state {
-            if found {
-                return Err(NativeV2SupervisorError::InvalidState);
-            }
-            found = true;
-            node.state = NodeState::Completed {
-                at: at.clone(),
-                outcome: resolution.outcome(),
-            };
-        }
+    let hold = crate::native_v2_request::selected(snapshot, resolution.request_id())
+        .map_err(|_| NativeV2SupervisorError::InvalidState)?;
+    let node = crate::native_v2_request::pending_execution(snapshot, hold)
+        .ok_or(NativeV2SupervisorError::InvalidState)?;
+    let mut history = durable_history(snapshot)?;
+    let position = history
+        .iter()
+        .map(|execution| match execution.state {
+            DurableExecutionState::Settled { position, .. }
+            | DurableExecutionState::Voided { position, .. } => position,
+            DurableExecutionState::Active => execution.dispatch_position,
+        })
+        .max()
+        .unwrap_or_default();
+    let entry = history
+        .iter_mut()
+        .find(|entry| entry.execution == node.reference.execution)
+        .ok_or(NativeV2SupervisorError::InvalidState)?;
+    if let Some(branch) = &mut entry.branch {
+        crate::native_v2_request::settle_branch(branch, Some(&resolution.outcome()));
     }
-    if !found {
-        return Err(NativeV2SupervisorError::InvalidState);
-    }
-    durable_history(&continuation)
+    entry.state = DurableExecutionState::Settled {
+        position: offset_position(position, 1)?,
+        outcome: resolution.outcome(),
+    };
+    Ok(history)
 }

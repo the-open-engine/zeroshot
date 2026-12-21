@@ -179,6 +179,8 @@ impl PortableRunController {
             prepared.lease.clone(),
             prepared.paths.storage().join("checkpoints"),
         );
+        allocator.input_owner = bootstrap.delivery_run_id.clone();
+        allocator.wait_in_place_threshold = bootstrap.wait_in_place_threshold;
         allocator.stopping = prepared.stopping.clone();
         allocator.workspace_lease = prepared_runtime.workspace_lease.clone();
         allocator.managed_workspace = prepared
@@ -213,10 +215,20 @@ impl PortableRunController {
         require_preparing(&prepared, preparation_deadline)?;
         let receipt = inner
             .submit_with_exact_environment_until(
-                RunSubmitParams {
-                    run_id: bootstrap.run_id.clone(),
-                    submission: bootstrap.submission,
-                },
+                (
+                    RunSubmitParams {
+                        run_id: bootstrap.run_id.clone(),
+                        submission: bootstrap.submission,
+                    },
+                    Some(crate::native_v2_platform::RunAdmissionOrigin {
+                        run_id: prepared
+                            .admitted
+                            .public_run_id
+                            .clone()
+                            .ok_or(PortableControllerError::DurableIdentity)?,
+                        original_input: prepared.admitted.original_input.clone(),
+                    }),
+                ),
                 prepared.environment,
                 preparation_deadline,
             )
@@ -274,6 +286,19 @@ impl PortableRunController {
     #[must_use]
     pub fn run_id(&self) -> &RunId {
         &self.run_id
+    }
+
+    /// Version-gated private socket stop; its frame may queue while this process is stalled.
+    pub(super) async fn queued_force(
+        &self,
+        params: openengine_cluster_protocol::RunForceParams,
+    ) -> Result<openengine_cluster_protocol::RunForceResult, openengine_cluster_server::BackendError>
+    {
+        self.require_run(&params.run_id)?;
+        self.inner
+            .force(params)
+            .await
+            .map_err(crate::native_v2_platform::platform_backend_error)
     }
 
     #[must_use]
@@ -403,9 +428,11 @@ async fn prepare_controller_start(
     )
     .with_run_sizes(&sizes);
     admission.checkpointless_requests = bootstrap.predecessor.is_some();
-    let admitted = NativeV2Admission
+    let mut admitted = NativeV2Admission
         .admit_with_context(bootstrap.submission.clone(), admission)
         .await?;
+    admitted.public_run_id = Some(original_run_id(bootstrap).await?);
+    admitted.original_input = bootstrap.original_input.clone();
     let environment = bootstrap
         .environment
         .for_runtime(&admitted.runtime, admitted.environment.as_ref())?;
@@ -422,6 +449,34 @@ async fn prepare_controller_start(
         ledger,
         existing,
     })
+}
+
+async fn original_run_id(
+    bootstrap: &PortableControllerBootstrap,
+) -> Result<RunId, PortableControllerError> {
+    if let Some(id) = &bootstrap.public_run_id {
+        return Ok(id.clone());
+    }
+    let Some(predecessor) = &bootstrap.predecessor else {
+        return Ok(bootstrap.run_id.clone());
+    };
+    let root = bootstrap
+        .storage
+        .parent()
+        .ok_or(PortableControllerError::Bootstrap)?;
+    let source =
+        SqliteRunLedger::open_read_only(root.join(predecessor.as_str()).join("runs.sqlite3"))?;
+    let stored = source
+        .get(predecessor)
+        .await?
+        .ok_or(PortableControllerError::DurableIdentity)?;
+    if let Some(id) = stored.admitted.public_run_id {
+        return Ok(id);
+    }
+    if source.owned_continuation(predecessor).await?.is_some() {
+        return Err(PortableControllerError::DurableIdentity);
+    }
+    Ok(predecessor.clone())
 }
 
 fn open_controller_storage(
@@ -461,9 +516,10 @@ where
         });
     }
     let workspace_identity = WorkspaceIdentity::capture(&bootstrap.workspace)?;
-    let workspace_lease = Arc::new(ControllerLease::acquire_workspace(
+    let workspace_lease = Arc::new(ControllerLease::acquire_workspace_for_run(
         &bootstrap.workspace_lease,
         &bootstrap.workspace,
+        &bootstrap.run_id,
     )?);
     if !workspace_identity.is_current(&bootstrap.workspace) {
         return Err(PortableControllerError::Workspace);
@@ -513,10 +569,7 @@ where
             input_files
                 .materialize_file_inputs(
                     &bootstrap.delivery_run_id,
-                    bootstrap.checkpoint.is_none()
-                        && source.as_ref().is_none_or(|restore| {
-                            !matches!(restore.selection, CheckpointRestoreSelection::Continue)
-                        }),
+                    bootstrap.predecessor.is_none() && bootstrap.checkpoint.is_none(),
                 )
                 .map_err(PortableControllerError::Io)?;
         }
@@ -591,10 +644,8 @@ async fn seed_predecessor_history(
         .node_instance_floor
         .max(stored.snapshot.reserved_node_instance());
     let conversation_restore = if stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
+        && bootstrap.checkpoint.is_none()
     {
-        if bootstrap.checkpoint.is_some() {
-            return Err(PortableControllerError::Bootstrap);
-        }
         runtime.execution_seed = match &bootstrap.request_resolution {
             Some(resolution) => {
                 crate::native_v2_supervisor::request_history(&stored.snapshot, resolution)
@@ -610,6 +661,7 @@ async fn seed_predecessor_history(
         }
         .map_err(crate::native_v2_platform::NativeV2PlatformError::from)?;
         CheckpointRestore {
+            restore_workspace: true,
             directory: root.join(predecessor.as_str()).join("checkpoints"),
             selection: CheckpointRestoreSelection::Continue,
         }
@@ -621,12 +673,13 @@ async fn seed_predecessor_history(
                 ..
             })
         ) {
-            runtime.execution_seed = crate::native_v2_supervisor::restart_history(&stored.snapshot);
+            runtime.execution_seed.clear();
         }
         bootstrap
             .checkpoint
             .clone()
             .unwrap_or_else(|| CheckpointRestore {
+                restore_workspace: true,
                 directory: root.join(predecessor.as_str()).join("checkpoints"),
                 selection: CheckpointRestoreSelection::Latest,
             })
@@ -653,8 +706,12 @@ async fn seed_predecessor_history(
     if let (
         Some(resolution),
         Some(openengine_cluster_protocol::RunSuspension::Request { request, .. }),
-    ) = (&bootstrap.request_resolution, &stored.snapshot.suspension)
-    {
+    ) = (
+        &bootstrap.request_resolution,
+        bootstrap.request_resolution.as_ref().and_then(|r| {
+            crate::native_v2_request::selected(&stored.snapshot, r.request_id()).ok()
+        }),
+    ) {
         if let crate::v2_run_ledger::RunEvent::Vector { vector } =
             crate::v2_run_ledger::vector_event(
                 &bootstrap.run_id,
@@ -667,6 +724,29 @@ async fn seed_predecessor_history(
     if let crate::v2_run_ledger::RunEvent::Vector { vector } = crate::v2_run_ledger::vector_event(
         &bootstrap.run_id,
         openengine_cluster_protocol::RunVectorContent::Continuation {
+            history_through: if stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
+                && bootstrap.checkpoint.is_none()
+            {
+                None
+            } else if let Some(restore) = bootstrap
+                .checkpoint
+                .as_ref()
+                .filter(|restore| restore.selection.checkpoint_id().is_some())
+            {
+                Some(
+                    crate::native_v2_supervisor::checkpoints::checkpoint_history_through(restore)
+                        .map_err(|error| PortableControllerError::Restore(error.0))?,
+                )
+            } else {
+                Some(crate::native_v2_observability::lineage::part_cursor(
+                    prepared
+                        .admitted
+                        .public_run_id
+                        .as_ref()
+                        .ok_or(PortableControllerError::DurableIdentity)?,
+                    &crate::v2_run_ledger::initial_cursor(),
+                ))
+            },
             checkpoint_id: bootstrap
                 .checkpoint
                 .as_ref()
@@ -731,17 +811,25 @@ fn configure_workspace_checkpoints(
             ResticCheckpointStore, ResticCheckpointStoreRequest,
         };
 
-        let fallback = match &bootstrap.predecessor {
+        let predecessor = match &bootstrap.predecessor {
             Some(predecessor) => Some(
                 bootstrap
                     .storage
                     .parent()
                     .ok_or(PortableControllerError::DurableIdentity)?
-                    .join(predecessor.as_str())
-                    .join("checkpoints"),
+                    .join(predecessor.as_str()),
             ),
             None => None,
         };
+        let fallback = predecessor.as_ref().map(|part| part.join("checkpoints"));
+        // The first part to save the root captures it: the first part of the run, or a
+        // successor of parts that all ended before they saved one, so before any node ran.
+        let capture_root = crate::native_v2_supervisor::checkpoints::owe_prepared_root(
+            prepared.paths.storage(),
+            predecessor.as_deref(),
+            &bootstrap.checkpoint_repository,
+        )
+        .map_err(|error| PortableControllerError::Io(error.0))?;
         runtime.checkpoints = Some(Arc::new(
             ResticCheckpointStore::new_with_fallback(
                 ResticCheckpointStoreRequest {
@@ -755,11 +843,14 @@ fn configure_workspace_checkpoints(
             .map_err(|error| PortableControllerError::Io(error.0))?
             .with_file_inputs({
                 if let Some(state) = bootstrap.storage.parent().and_then(Path::parent) {
-                    match crate::native_v2_cli::files::input_files_if_present(state)
+                    let live = crate::native_v2_request::has_live_file_answers(
+                        &prepared.admitted.graph.root,
+                    );
+                    match crate::native_v2_cli::files::run_input_files(state, live)
                         .map_err(|_| PortableControllerError::Bootstrap)?
                     {
                         Some(files) => files
-                            .file_input_roots(&bootstrap.delivery_run_id)
+                            .checkpoint_input_roots(&bootstrap.delivery_run_id, live)
                             .map_err(PortableControllerError::Io)?,
                         None => Vec::new(),
                     }
@@ -767,6 +858,9 @@ fn configure_workspace_checkpoints(
                     Vec::new()
                 }
             })
+            .with_root_capture_on_start(capture_root)
+            // Composition extracts this successor's conversations itself, exactly once.
+            .with_selected_entry(bootstrap.checkpoint.as_ref())
             .with_redactions(super::process::startup_redactions(bootstrap))
             .with_stop_request(prepared.stopping.clone()),
         ));
@@ -791,11 +885,12 @@ async fn restore_execution_seed(
     use crate::native_v2_supervisor::checkpoints::{RestoreAttempt, RestoreOptions, restore_with};
     match &bootstrap.checkpoint {
         Some(selection) => {
-            if bootstrap
-                .submission
-                .workspace
-                .as_ref()
-                .is_some_and(|workspace| workspace.is_in_place())
+            if selection.restore_workspace
+                && bootstrap
+                    .submission
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|workspace| workspace.is_in_place())
             {
                 return Err(PortableControllerError::Restore(std::io::Error::other(
                     "in-place workspaces cannot be restored; resume with the current folder contents",
@@ -818,33 +913,7 @@ async fn restore_execution_seed(
             .await
             .map_err(|error| PortableControllerError::Restore(error.0))
         }
-        None => {
-            if bootstrap.managed_restart {
-                if !bootstrap
-                    .submission
-                    .workspace
-                    .as_ref()
-                    .is_some_and(|workspace| !workspace.is_in_place())
-                {
-                    return Err(PortableControllerError::Bootstrap);
-                }
-                let state = bootstrap
-                    .storage
-                    .parent()
-                    .and_then(Path::parent)
-                    .ok_or(PortableControllerError::Bootstrap)?;
-                let files = crate::native_v2_cli::files::workspace_files(state)
-                    .map_err(|_| PortableControllerError::Bootstrap)?;
-                let origin = bootstrap.delivery_run_id.clone();
-                let workspace = bootstrap.workspace.clone();
-                // Hold both leases until an admitted replacement finishes, even if startup is
-                // cancelled. No background writer may outlive this preparation future.
-                files
-                    .restart(&origin, &workspace)
-                    .map_err(PortableControllerError::Restore)?;
-            }
-            Ok(Vec::new())
-        }
+        None => Ok(Vec::new()),
     }
 }
 
@@ -899,6 +968,8 @@ fn explicit_force_stop(exit: RunRuntimeExit, stopping: Option<&watch::Receiver<b
 }
 
 struct SingleRunAllocator {
+    wait_in_place_threshold: Option<Duration>,
+    input_owner: RunId,
     checkpoint_directory: PathBuf,
     managed_workspace: Option<PathBuf>,
     workspace_lease: Option<Arc<ControllerLease>>,
@@ -920,6 +991,8 @@ impl SingleRunAllocator {
     ) -> Self {
         let (loss_sender, loss_receiver) = watch::channel(false);
         Self {
+            wait_in_place_threshold: None,
+            input_owner: run_id.clone(),
             checkpoint_directory,
             managed_workspace: None,
             workspace_lease: None,
@@ -931,6 +1004,15 @@ impl SingleRunAllocator {
             loss_sender,
             loss_receiver,
         }
+    }
+
+    fn answer_files(&self) -> Result<crate::native_v2_files::WorkspaceFiles, String> {
+        let root = self
+            .checkpoint_directory
+            .ancestors()
+            .nth(3)
+            .ok_or("missing local storage root")?;
+        crate::native_v2_cli::files::workspace_files(root).map_err(|e| e.to_string())
     }
 
     fn loss_sender(&self) -> watch::Sender<bool> {
@@ -946,6 +1028,92 @@ impl SingleRunAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for SingleRunAllocator {
+    async fn accept_answer_files(
+        &self,
+        request: crate::native_v2_files::inputs::InputAdmission<'_>,
+    ) -> Result<crate::native_v2_files::inputs::FrozenFileInputs, String> {
+        if !crate::native_v2_files::inputs::has_file_inputs(request.schema, request.value) {
+            return Ok(crate::native_v2_files::inputs::FrozenFileInputs {
+                run_id: request.run_id.clone(),
+                value: request.value.clone(),
+                claim: None,
+            });
+        }
+        let files = self.answer_files()?;
+        files
+            .freeze_answer_inputs(crate::native_v2_files::inputs::InputAdmission {
+                owner: &self.input_owner,
+                local_root: Some(std::path::Path::new("/")),
+                ..request
+            })
+            .map_err(|e| e.to_string())
+    }
+    async fn materialize_answer_files(&self, _run_id: &RunId) -> Result<Vec<PathBuf>, String> {
+        self.answer_files()?
+            .materialize_file_inputs(&self.input_owner, false)
+            .and_then(crate::native_v2_files::WorkspaceFiles::canonical_input_roots)
+            .map_err(|e| e.to_string())
+    }
+    async fn release_unadmitted_answer(
+        &self,
+        claim: &crate::native_v2_files::inputs::FileInputClaim,
+    ) {
+        if let Ok(files) = self.answer_files() {
+            let _ = files.release_file_input_claim(claim);
+        }
+    }
+
+    async fn recover_parked_checkpoints(
+        &self,
+        stored: &crate::v2_run_ledger::StoredRun,
+    ) -> Result<
+        Option<crate::native_v2_platform::RecoveredBranchCheckpoints>,
+        CapsuleAllocationUnavailable,
+    > {
+        use crate::native_v2_supervisor::checkpoints::{DeliveryCheckpointStore, ResticCheckpointStore};
+        use crate::native_v2_platform::RecoveredBranchCheckpoints;
+        self.require_run(&stored.snapshot.run_id)?;
+        if !stored.admitted.runtime.workspace_checkpoints
+            || stored
+                .admitted
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.is_in_place())
+        {
+            // This mode's forward continuation is entirely in the durable ledger and current workspace.
+            return Ok(Some(RecoveredBranchCheckpoints {
+                checkpoints: Arc::new(DeliveryCheckpointStore::new(
+                    self.checkpoint_directory.clone(),
+                )),
+                workspace_claim: None,
+            }));
+        }
+        let storage = self
+            .checkpoint_directory
+            .parent()
+            .ok_or(CapsuleAllocationUnavailable::Runtime)?;
+        let state = storage
+            .parent()
+            .and_then(Path::parent)
+            .ok_or(CapsuleAllocationUnavailable::Runtime)?;
+        let workspace = crate::native_v2_cli::local::recorded_workspace(storage)
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let path = crate::native_v2_cli::local::local_workspace_lease_path(state, &workspace)
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let lease = ControllerLease::acquire_workspace(&path, &workspace)
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let store = ResticCheckpointStore::reopen(
+            &self.checkpoint_directory,
+            workspace,
+            crate::native_v2_admission::writer_nodes(&stored.admitted),
+        )
+        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        Ok(Some(RecoveredBranchCheckpoints {
+            checkpoints: Arc::new(store),
+            workspace_claim: Some(Box::new(PortableControllerClaim(Arc::new(lease)))),
+        }))
+    }
+
     fn retains_suspended_ledger(&self) -> bool {
         true
     }
@@ -959,7 +1127,10 @@ impl CapsuleAllocator for SingleRunAllocator {
     }
 
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
-        Some(Default::default())
+        Some(crate::native_v2_wait::WaitPolicy {
+            in_place_threshold: self.wait_in_place_threshold,
+            ..Default::default()
+        })
     }
     async fn claim_controller(
         &self,
@@ -993,6 +1164,7 @@ impl CapsuleAllocator for SingleRunAllocator {
             None => runtime.cleanup,
         };
         Ok(AllocatedCapsule {
+            request_continuation: None,
             file_publisher: runtime.file_publisher,
             node_instance_floor: runtime.node_instance_floor,
             checkpoints: runtime.checkpoints,

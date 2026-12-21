@@ -10,7 +10,14 @@ use crate::native_v2_cli::{
     ProfileQualifier, ProfileReference, RunCommand, RunGraph, RunRuntime, RunSelection,
 };
 
+#[path = "profiles/retry.rs"]
+mod retry;
+pub(super) use retry::ProfileRetry;
+
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct ResolvedRunProfile {
+    pub(super) profile_name: Option<openengine_cluster_protocol::RunLaunchName>,
     pub(super) graph: GraphSpec,
     pub(super) runtime: RuntimePlan,
     pub(super) remote_selector: Option<RunProfileSelector>,
@@ -33,6 +40,7 @@ where
             let (graph, runtime) =
                 materialize_profile(graph, runtime, run.target.as_deref()).await?;
             Ok(ResolvedRunProfile {
+                profile_name: None,
                 graph,
                 runtime,
                 remote_selector: None,
@@ -84,22 +92,37 @@ impl<B: NativeV2CliBackend> StoredProfileLookup<'_, B> {
         scope: RunProfileScope,
         reference: Option<&ProfileReference>,
     ) -> Result<Option<ResolvedRunProfile>, NativeV2CliError> {
-        let list = self
-            .backend
-            .profile_list(self.target, RunProfileListRequest { scope })
-            .await?
-            .into();
-        let Some(selected) = select_profile(list, reference)? else {
-            return Ok(None);
+        // A qualified name identifies the profile without downloading the catalog. Defaults
+        // and unqualified fallback still need the existing scoped selection rules.
+        let selector = if let Some(reference) = reference.filter(|reference| {
+            matches!(
+                reference.qualifier,
+                Some(ProfileQualifier::User | ProfileQualifier::Org)
+            )
+        }) {
+            RunProfileSelector {
+                scope,
+                name: reference.name.clone(),
+            }
+        } else {
+            let list = self
+                .backend
+                .profile_list(self.target, RunProfileListRequest { scope })
+                .await?
+                .into();
+            let Some(selected) = select_profile(list, reference)? else {
+                return Ok(None);
+            };
+            RunProfileSelector {
+                scope: selected.scope,
+                name: selected.name,
+            }
         };
+        let profile = self.backend.profile_show(self.target, selector).await?;
         let selector = RunProfileSelector {
-            scope: selected.scope,
-            name: selected.name,
+            scope: profile.scope,
+            name: profile.name.clone(),
         };
-        let profile = self
-            .backend
-            .profile_show(self.target, selector.clone())
-            .await?;
         if LocalRunProfileStore::has_imports(&profile.graph) {
             self.backend
                 .validate_profile_imports(self.target.ok_or_else(|| {
@@ -175,6 +198,10 @@ fn from_profile(
     remote_selector: Option<RunProfileSelector>,
 ) -> ResolvedRunProfile {
     ResolvedRunProfile {
+        profile_name: Some(
+            openengine_cluster_protocol::RunLaunchName::new(profile.name.as_str())
+                .expect("validated profile names fit launch names"),
+        ),
         graph: profile.graph,
         runtime: profile.runtime,
         remote_selector,
@@ -199,10 +226,33 @@ pub(in crate::native_v2_cli::execution) fn load_profile(
     selection: &RunGraph,
     runtime_source: &RunRuntime,
 ) -> Result<(GraphSpec, RuntimePlan), NativeV2CliError> {
-    let graph = materialize_graph(selection)?;
+    let (graph, runtime) = read_profile_files(selection, runtime_source)?;
     validate_graph_profile(&graph)?;
-    let runtime = materialize_runtime(selection, &graph, runtime_source)?;
+    let runtime = materialize_runtime(selection, &graph, runtime)?;
     Ok((graph, runtime))
+}
+
+pub(super) fn read_profile_files(
+    selection: &RunGraph,
+    runtime: &RunRuntime,
+) -> Result<(GraphSpec, openengine_cluster_protocol::RunResumeRuntime), NativeV2CliError> {
+    super::super::super::definition::pair(
+        materialize_graph(selection),
+        super::read_runtime(runtime),
+    )
+}
+
+pub(super) fn retain_profile_files(
+    graph: &mut RunGraph,
+    runtime: &mut RunRuntime,
+) -> Result<(), NativeV2CliError> {
+    let (parsed_graph, parsed_runtime) = read_profile_files(graph, runtime)?;
+    // Templates retain their identity for runtime expansion and feedback policy.
+    if matches!(graph, RunGraph::File(_)) {
+        *graph = RunGraph::Parsed(Box::new(parsed_graph));
+    }
+    *runtime = RunRuntime::Parsed(Box::new(parsed_runtime));
+    Ok(())
 }
 
 pub(in crate::native_v2_cli::execution) async fn validate_profile(

@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::extract::{Path, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::Router;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
@@ -54,6 +54,8 @@ pub struct UiService {
     router: Router,
     shutdown: Shutdown,
     history_discovery: Option<TargetRunHistoryDiscovery>,
+    pub(crate) target_profiles: Option<LocalRunProfileStore>,
+    origin: BrowserOrigin,
 }
 
 /// A configured target whose run history is read by the local UI server. Target coordinates and
@@ -83,6 +85,8 @@ impl UiService {
             },
         });
         Self {
+            target_profiles: target_history.then(|| state.store.clone()),
+            origin: state.origin.clone(),
             shutdown: state.shutdown.clone(),
             router: router(state, target_history),
             history_discovery,
@@ -97,6 +101,32 @@ impl UiService {
         observations: crate::native_v2_observability::NativeV2Observability,
         run_sizes: openengine_cluster_protocol::TargetRunSizesDiscovery,
     ) -> Result<Self, NativeV2CliError> {
+        Self::target_state(storage, public_origin, observations, run_sizes)
+            .map(|state| Self::new(state, true))
+    }
+
+    /// Mount the standalone editor with the running target's admission policy.
+    pub fn for_direct_target(
+        storage: PathBuf,
+        public_origin: &str,
+        controller: &crate::native_v2_platform::NativeV2PlatformController,
+    ) -> Result<Self, NativeV2CliError> {
+        let mut state = Self::target_state(
+            storage,
+            public_origin,
+            controller.observations(),
+            crate::native_v2_hosting::host_run_sizes(),
+        )?;
+        state.chatgpt = controller.harnesses.chatgpt;
+        Ok(Self::new(state, true))
+    }
+
+    fn target_state(
+        storage: PathBuf,
+        public_origin: &str,
+        observations: crate::native_v2_observability::NativeV2Observability,
+        run_sizes: openengine_cluster_protocol::TargetRunSizesDiscovery,
+    ) -> Result<UiState, NativeV2CliError> {
         if !storage.is_absolute() {
             return Err(NativeV2CliError::Local(
                 "target UI storage must be absolute".into(),
@@ -112,11 +142,29 @@ impl UiService {
             "target",
         )?;
         state.run_sizes = run_sizes;
-        Ok(Self::new(state, true))
+        Ok(state)
     }
 
     pub(crate) fn run_history_discovery(&self) -> Option<TargetRunHistoryDiscovery> {
         self.history_discovery.clone()
+    }
+
+    pub(crate) fn run_history_timeline_discovery(&self) -> Option<TargetRunHistoryDiscovery> {
+        self.history_discovery
+            .as_ref()
+            .map(|physical| TargetRunHistoryDiscovery {
+                kind: openengine_cluster_protocol::RUN_HISTORY_TIMELINE_KIND.into(),
+                base_url: physical.base_url.clone(),
+                route_templates: TargetRunHistoryRoutes {
+                    list: "/native-v2/run-timeline{?after}".into(),
+                    detail: "/native-v2/run-timeline/{run_id}".into(),
+                    page: "/native-v2/run-timeline/{run_id}/page{?after}".into(),
+                },
+            })
+    }
+
+    pub(crate) fn accepts_profile_headers(&self, headers: &HeaderMap) -> bool {
+        self.origin.accepts(headers)
     }
 
     /// Serves only UI routes on an already-routed target connection, including its keepalive
@@ -251,12 +299,11 @@ impl BrowserOrigin {
     }
 
     fn accepts(&self, headers: &HeaderMap) -> bool {
-        let host = exact_header(headers, header::HOST.as_str());
-        let origin = exact_header(headers, header::ORIGIN.as_str());
-        let site = exact_header(headers, "sec-fetch-site");
-        host == Ok(Some(self.authority.as_str()))
-            && origin.is_ok_and(|value| value.is_none_or(|value| value == self.origin))
-            && site.is_ok_and(|value| matches!(value, None | Some("same-origin" | "none")))
+        crate::native_v2_target_authority::browser::accepts_same_origin_headers(
+            &self.origin,
+            &self.authority,
+            |name| exact_header(headers, name),
+        )
     }
 }
 
@@ -281,7 +328,7 @@ fn valid_http_origin(url: &url::Url) -> bool {
         && url.fragment().is_none()
 }
 
-fn exact_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, ()> {
+pub(super) fn exact_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, ()> {
     let mut values = headers.get_all(name).iter();
     let value = values
         .next()
@@ -293,13 +340,36 @@ fn exact_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str
     Ok(value)
 }
 
+fn is_entry_navigation(request: &Request) -> bool {
+    let headers = request.headers();
+    request.method() == Method::GET
+        && matches!(request.uri().path(), "/" | "/ui" | "/ui/")
+        && exact_header(headers, "origin") == Ok(None)
+        && exact_header(headers, "sec-fetch-mode") == Ok(Some("navigate"))
+        && exact_header(headers, "sec-fetch-dest") == Ok(Some("document"))
+        && exact_header(headers, "sec-fetch-site").is_ok_and(|value| {
+            matches!(
+                value,
+                None | Some("none" | "same-origin" | "same-site" | "cross-site")
+            )
+        })
+        && exact_header(headers, "host").is_ok_and(|value| {
+            value.is_some_and(|value| {
+                value.parse::<axum::http::uri::Authority>().is_ok()
+                    && parse_http_origin(&format!("http://{value}")).is_ok()
+            })
+        })
+}
+
 pub(super) async fn browser_boundary(
     State(state): State<UiState>,
     request: Request,
     next: Next,
 ) -> Response {
     let headers = request.headers();
-    if !state.origin.accepts(headers) {
+    // Only static entry documents may bypass the shared API/profile origin fence.
+    let entry_navigation = is_entry_navigation(&request);
+    if !state.origin.accepts(headers) && !entry_navigation {
         return secured(problem(
             StatusCode::FORBIDDEN,
             "origin_rejected",
@@ -313,7 +383,14 @@ pub(super) async fn browser_boundary(
             "The UI server is stopping.",
         ));
     }
-    if request.method() == axum::http::Method::POST
+    if entry_navigation
+        && exact_header(headers, "host") != Ok(Some(state.origin.authority.as_str()))
+    {
+        return secured(
+            Redirect::temporary(&format!("{}/ui/", state.origin.origin)).into_response(),
+        );
+    }
+    if request.method() == Method::POST
         && exact_header(headers, header::CONTENT_TYPE.as_str())
             .ok()
             .flatten()

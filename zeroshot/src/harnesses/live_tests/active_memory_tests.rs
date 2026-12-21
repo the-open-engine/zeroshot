@@ -165,6 +165,8 @@ async fn admit_fixture(
     runtime["globalAgents"] = json!({"postmortem":{"enabled":enabled,"sourceNode":"worker"}});
     NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             title: RunTitle::new("Production memory live control").assert_value(),

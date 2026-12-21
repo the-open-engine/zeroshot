@@ -48,6 +48,8 @@ fn adapter(root: &Path, executable: &Path, harness: &str, local: bool) -> Harnes
         "anthropic"
     } else if harness == "copilot" {
         "github"
+    } else if harness == "antigravity" {
+        "google"
     } else {
         "openai"
     };
@@ -72,7 +74,7 @@ fn adapter(root: &Path, executable: &Path, harness: &str, local: bool) -> Harnes
 
 fn invocation(session: Arc<dyn NodeSession>, successor: bool, harness: &str) -> DriverInvocation {
     let key = match harness {
-        "codex" => Some("OPENAI_API_KEY"),
+        "codex" | "opencode" => Some("OPENAI_API_KEY"),
         "copilot" => Some("COPILOT_GITHUB_TOKEN"),
         _ => None,
     };
@@ -123,7 +125,8 @@ fn invocation(session: Arc<dyn NodeSession>, successor: bool, harness: &str) -> 
 }
 
 async fn turn(adapter: &HarnessAdapter, invocation: DriverInvocation) -> Vec<DurableNodeEvent> {
-    let (_cancel, control, mut durable) = crate::native_v2_runner::test_support::control();
+    let (_cancel, control, mut durable) =
+        crate::native_v2_runner::test_support::checkpoint_control();
     let drain = tokio::spawn(async move {
         let mut events = Vec::new();
         while let Ok(event) = durable.recv().await {
@@ -163,14 +166,6 @@ pub(crate) async fn exercise(harness: &str) {
             .assert_value();
         turn(&adapter_one, invocation(session.clone(), false, harness)).await;
         let source = session.conversation().await;
-        if harness == "opencode" && local {
-            assert!(
-                source.is_err(),
-                "a local shared OpenCode database must not be copied"
-            );
-            session.close().await;
-            continue;
-        }
         let source = source.unwrap_or_else(|reason| panic!("{harness} capture: {reason}"));
         let id = source.metadata.id.clone();
         assert!(!id.is_empty());
@@ -292,7 +287,7 @@ impl NodeSession for Unopened {
 
 #[tokio::test]
 async fn core_checkpoint_conversations_move_between_empty_homes_and_workspaces() {
-    for harness in ["codex", "claude", "pi", "copilot"] {
+    for harness in ["codex", "claude", "pi", "copilot", "antigravity"] {
         exercise(harness).await;
     }
 }

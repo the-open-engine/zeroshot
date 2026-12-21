@@ -69,6 +69,8 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
             .collect(),
     );
     let admitted = admit(RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,

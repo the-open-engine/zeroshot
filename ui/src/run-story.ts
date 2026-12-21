@@ -1,5 +1,7 @@
+import { lastMessage, latestActivity } from './transcript-model';
 import type { ControlVisit } from './control-history';
-import { pathTo, type Document, type GraphNode } from './domain';
+import { findNode, pathTo, type Document, type GraphNode } from './domain';
+import { endsEarly } from './guards';
 import {
   executionDecision,
   humanize,
@@ -11,6 +13,7 @@ import {
   type RunTerminal,
   type RunSummary,
 } from './run-history';
+import { firstProse, plainLine, readRecordedResult } from './Prose';
 
 /**
  * The story view reads a run in recorded order: what each step did and decided, with steps that
@@ -26,7 +29,10 @@ export type StoryStep = {
   invocation: string;
   state: NodeState;
   decision?: string;
-  /** The step's latest recorded output line, which usually says what it did. */
+  /**
+   * What the step said it did or found: its own recorded explanation, then its result, and only
+   * then its last printed line, which is often a tool's bookkeeping.
+   */
   line?: string;
   /** Recorded attempts in history order, available for inspection within this row. */
   attempts: Invocation[];
@@ -40,7 +46,19 @@ export type StoryStep = {
   /** Carried over from an earlier run; its transcript and recorded times stay with that run. */
   imported?: boolean;
 };
-type RoundEntry = { kind: 'round'; id: string; round: number; loop: string };
+type RoundEntry = {
+  kind: 'round';
+  id: string;
+  round: number;
+  loop: string;
+  /** The map item the loop ran for, when each item repeats on its own. */
+  item?: string;
+  /**
+   * The same round in every part of the run, which a handoff can interrupt and resume. Only a
+   * round the engine numbered has one: a step's own visits count afresh in each part.
+   */
+  place?: string;
+};
 export type StoryEntry =
   | RoundEntry
   /** This run picked up where an earlier one paused. */
@@ -51,6 +69,8 @@ export type StoryEntry =
       state: NodeState;
       /** What kept several steps together: a parallel group or one pass over a map. */
       group?: string;
+      /** The round heading this work ran under, when it ran inside a loop. */
+      round?: string;
       steps: StoryStep[];
     };
 export type PendingHandoff = 'Queued' | 'Continuing';
@@ -61,8 +81,14 @@ type Execution = StoryStep & {
   /**
    * Innermost enclosing loop and its round, which places round dividers. `scope` is the loop's own
    * map position and outer rounds: each map item and each outer round counts its rounds afresh.
+   * `item` names the map item the loop itself ran for; items of a map inside the loop are not it.
    */
-  round?: { loop: string; number: number; scope: string };
+  round?: {
+    loop: string;
+    number: number;
+    scope: string;
+    item?: string;
+  };
   /**
    * Innermost par or map whose members run side by side, keyed by its map position and pass;
    * `lane` is the member's item of that map.
@@ -76,7 +102,7 @@ export function projectStory(
   handoffs: readonly RunHandoff[] = [],
   /** The latest ledger time at the replay position, which bounds a running step. */
   at?: number,
-  /** Structural visits, whose identities record each loop round. */
+  /** Reducer visits with explicit enclosing loop iterations. */
   controls: readonly ControlVisit[] = []
 ): StoryEntry[] {
   const executions = foldAttempts(document, invocations, controls, at);
@@ -99,6 +125,7 @@ export function projectStory(
       kind: 'work',
       id,
       state: worst(steps.map((step) => step.state)),
+      ...(round ? { round: round.id } : {}),
       group:
         steps.length > 1 && container
           ? container.kind === 'map'
@@ -121,6 +148,8 @@ export function projectStory(
         id: `round:${key}:${entries.length}`,
         round: execution.round.number,
         loop: humanize(execution.round.loop),
+        item: execution.round.item,
+        place: key,
       };
       if (round) entries.push(round);
     }
@@ -180,54 +209,87 @@ function foldAttempts(
   controls: readonly ControlVisit[],
   at?: number
 ): Execution[] {
-  return loopRounds(collectAttempts(document, invocations, controls, at));
-}
-
-/**
- * Without a recorded round, a node's visit count stands in, and it is the node's own: a step that
- * skips round 1 is still in round 2. A loop only moves forward, so each execution's round is at
- * least the round of the same loop's work recorded before it, in the same item and outer round.
- */
-function loopRounds(executions: Execution[]): Execution[] {
-  const current = new Map<string, number>();
-  for (const execution of executions) {
-    if (!execution.round) continue;
-    const { loop, number, scope } = execution.round;
-    const round = Math.max(number, current.get(loop + scope) ?? 1);
-    current.set(loop + scope, round);
-    execution.round = { ...execution.round, number: round };
+  const scopes = new Map<string, string>();
+  const canonical = (key: string): string => {
+    const parent = scopes.get(key);
+    return parent === undefined ? key : canonical(parent);
+  };
+  // A definition boundary resets lifecycle state. Only an explicitly restored execution proves
+  // that its enclosing loop instances continued across it; a restart has no such link.
+  for (const invocation of invocations) {
+    if (!invocation.restoredIn?.length) continue;
+    const ancestors = pathTo(document.graph.root, invocation.node).slice(0, -1);
+    const rounds = recordedRounds(ancestors, invocation, controls);
+    if (!rounds) continue;
+    ancestors
+      .filter((node) => node.kind === 'loop')
+      .forEach((loop, position) => {
+        const key = roundScope(ancestors, loop, invocation, rounds.slice(0, position));
+        for (const partId of invocation.restoredIn!) {
+          const restored = roundScope(
+            ancestors,
+            loop,
+            { ...invocation, partId },
+            rounds.slice(0, position)
+          );
+          if (canonical(restored) !== canonical(key))
+            scopes.set(canonical(restored), canonical(key));
+        }
+      });
   }
-  return executions;
+  return collectAttempts(document, invocations, controls, canonical, at);
 }
 
-/**
- * The loop round an execution ran in, as recorded: every structural visit's identity carries the
- * rounds of its enclosing loops, so the nearest structural ancestor's latest visit before the
- * execution names them. A step that is the loop's whole body has none, and falls back to its visit.
- */
+/** The recorded path covering entry, including the leaf when it is the whole loop body. */
+function recordedRounds(
+  ancestors: GraphNode[],
+  invocation: Invocation,
+  controls: readonly ControlVisit[]
+): number[] | undefined {
+  const depth = ancestors.filter((node) => node.kind === 'loop').length;
+  const candidates = [...ancestors, { kind: 'step', name: invocation.node }];
+  const visits = candidates.flatMap((node) => {
+    const visit = latestVisit(candidates, node, invocation, controls);
+    // An open visit may just be the last record before control projection stopped. The leaf's
+    // queue/completion or an enclosing visit must actually cover this execution's entry.
+    return visit?.loopIterations?.length === depth && visit.updated >= invocation.start
+      ? [visit]
+      : [];
+  });
+  return visits.reduce<ControlVisit | undefined>(
+    (a, b) => (a && a.start > b.start ? a : b),
+    undefined
+  )?.loopIterations;
+}
+
+function roundScope(
+  ancestors: GraphNode[],
+  loop: GraphNode,
+  invocation: Invocation,
+  outer: number[]
+): string {
+  return JSON.stringify([
+    invocation.partId,
+    loop.name,
+    mapPrefix(ancestors, loop, invocation),
+    outer,
+  ]);
+}
+
+/** Round identity comes only from reducer facts, never a node's visit or attempt count. */
 function recordedRound(
   ancestors: GraphNode[],
   loop: GraphNode,
   invocation: Invocation,
-  controls: readonly ControlVisit[]
+  controls: readonly ControlVisit[],
+  canonical: (key: string) => string
 ): Execution['round'] {
   const loops = ancestors.filter((node) => node.kind === 'loop');
   const position = loops.indexOf(loop);
-  const fallback = {
-    loop: loop.name,
-    number: invocation.visit,
-    scope: JSON.stringify([invocation.partId, mapPrefix(ancestors, loop, invocation)]),
-  };
-  const nearest = ancestors.at(-1);
-  if (!nearest || ancestors.indexOf(nearest) <= ancestors.indexOf(loop)) return fallback;
-  const visit = latestVisit(ancestors, nearest, invocation, controls);
-  const rounds = visit && loopIterations(visit.visitId);
-  if (!rounds || rounds.length !== loops.length) return fallback;
-  return {
-    loop: loop.name,
-    number: rounds[position],
-    scope: JSON.stringify([fallback.scope, rounds.slice(0, position)]),
-  };
+  const rounds = recordedRounds(ancestors, invocation, controls);
+  if (!rounds) return undefined;
+  const scope = canonical(roundScope(ancestors, loop, invocation, rounds.slice(0, position)));
+  return { loop: loop.name, number: rounds[position], scope };
 }
 
 /** The latest structural visit of `group` in the execution's map item before it started. */
@@ -262,37 +324,30 @@ function recordedPass(
   return latestVisit(ancestors, group, invocation, controls)?.visitId;
 }
 
-/** A structural visit's identity is `[node, mapIndices, loopIterations]`. */
-function loopIterations(visitId: string): number[] | undefined {
-  try {
-    const rounds: unknown = JSON.parse(visitId)?.[2];
-    return Array.isArray(rounds) && rounds.every((round) => Number.isInteger(round) && round > 0)
-      ? rounds
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function collectAttempts(
   document: Document,
   invocations: readonly Invocation[],
   controls: readonly ControlVisit[],
+  canonical: (key: string) => string,
   at?: number
 ): Execution[] {
   const executions = new Map<string, Invocation[]>();
+  // A retry is of the same step as the attempt it retries, also when the run continued in a new
+  // part between the two: the step then reads as one row with all its attempts.
+  const steps = new Map<string, string>();
   for (const invocation of invocations) {
-    const key = JSON.stringify([
-      invocation.partId,
-      invocation.node,
-      invocation.visit,
-      invocation.mapIndices,
-    ]);
+    const key =
+      (invocation.retries ? steps.get(invocation.retries) : undefined) ??
+      JSON.stringify([invocation.partId, invocation.node, invocation.visit, invocation.mapIndices]);
+    steps.set(invocation.id, key);
     executions.set(key, [...(executions.get(key) ?? []), invocation]);
   }
   return [...executions.values()]
     .map((attempts): Execution => {
-      const latest = attempts.reduce((a, b) => (b.attempt >= a.attempt ? b : a));
+      // The step stays where its first attempt ran; how it stands is its newest part's last attempt.
+      const first = attempts[0];
+      const newest = attempts.filter((attempt) => attempt.partId === attempts.at(-1)!.partId);
+      const latest = newest.reduce((a, b) => (b.attempt >= a.attempt ? b : a));
       const ancestors = pathTo(document.graph.root, latest.node).slice(0, -1);
       const loop = [...ancestors].reverse().find((node) => node.kind === 'loop');
       const concurrent = [...ancestors]
@@ -301,25 +356,30 @@ function collectAttempts(
       return {
         node: latest.node,
         label: humanize(latest.node),
-        item: itemLabel(ancestors, latest.mapIndices),
+        item: itemLabel(ancestors, latest.mapIndices, itemValue(document, latest)),
         invocation: attempts[0].id,
         state: latest.state,
         decision: executionDecision(latest),
         // A request's own words are its question, shown with the step rather than as output.
-        line: latest.request ? undefined : latest.logs.at(-1)?.text,
+        line: latest.request ? undefined : stepLine(latest),
         request: latest.request,
         imported: latest.imported,
         attempts,
         durationMs: duration(attempts, latest, at),
         start: Math.min(...attempts.map((invocation) => invocation.start)),
-        round: loop && recordedRound(ancestors, loop, latest, controls),
+        round:
+          loop &&
+          (() => {
+            const round = recordedRound(ancestors, loop, first, controls, canonical);
+            return round && { ...round, item: loopItem(document, ancestors, loop, first) };
+          })(),
         together: concurrent && {
           // One pass over the group, as recorded; a member's own visit count stands in without one.
           key: JSON.stringify([
-            latest.partId,
+            first.partId,
             concurrent.name,
-            mapPrefix(ancestors, concurrent, latest),
-            recordedPass(ancestors, concurrent, latest, controls) ?? latest.visit,
+            mapPrefix(ancestors, concurrent, first),
+            recordedPass(ancestors, concurrent, first, controls) ?? first.visit,
           ]),
           node: concurrent,
           lane:
@@ -332,15 +392,42 @@ function collectAttempts(
     .sort((a, b) => a.start - b.start);
 }
 
+function stepLine(invocation: Invocation): string | undefined {
+  const said = firstProse(invocation.outcome?.diagnostic) ?? firstProse(invocation.outcome?.output);
+  if (said) return plainLine(said);
+  // A step that has returned without words of its own is not summed up by its last command:
+  // only what it said last stands in. A step still working shows the latest thing it did or
+  // said, named as a reader would: "Running npm test".
+  if (invocation.outcome) {
+    const closing = lastMessage(invocation.logs);
+    return closing === undefined ? undefined : plainLine(closing);
+  }
+  const doing = latestActivity(invocation.logs);
+  if (doing) return plainLine(doing);
+  const printed = invocation.logs.at(-1)?.text;
+  return printed === undefined ? undefined : plainLine(readRecordedResult(printed).message);
+}
+
 function duration(attempts: readonly Invocation[], latest: Invocation, at?: number) {
-  const started = attempts[0].startedAt;
-  if (started === undefined || attempts.some((attempt) => attempt.imported)) return undefined;
+  if (attempts[0].startedAt === undefined || attempts.some((attempt) => attempt.imported))
+    return undefined;
   const ended =
     latest.endedAt ??
     (latest.state === 'running' || (latest.state === 'suspended' && latest.end === undefined)
       ? at
       : undefined);
-  return ended === undefined ? undefined : Math.max(0, ended - started);
+  if (ended === undefined) return undefined;
+  // From the first attempt to the end of the last. Attempts made before the run continued in a
+  // new part count the time each took: the pause between the parts is no work.
+  const current = attempts.find((attempt) => attempt.partId === latest.partId)!;
+  const earlier = attempts
+    .filter((attempt) => attempt.partId !== latest.partId)
+    .reduce(
+      (sum, { startedAt, endedAt }) =>
+        sum + (startedAt === undefined || endedAt === undefined ? 0 : endedAt - startedAt),
+      0
+    );
+  return Math.max(0, earlier + ended - (current.startedAt ?? ended));
 }
 
 /** A compact duration for a step or a run: "<1s", "45s", "2m 05s", "1h 05m". */
@@ -364,22 +451,91 @@ function mapPrefix(ancestors: GraphNode[], group: GraphNode, invocation: Invocat
   return invocation.mapIndices.slice(0, depth);
 }
 
-function itemLabel(ancestors: GraphNode[], mapIndices: number[]) {
+/** The map item a loop ran for: the step's own item when no map sits between the two. */
+function loopItem(
+  document: Document,
+  ancestors: GraphNode[],
+  loop: GraphNode,
+  invocation: Invocation
+): string | undefined {
+  const outer = mapPrefix(ancestors, loop, invocation);
+  return outer.length === invocation.mapIndices.length
+    ? itemLabel(ancestors, outer, itemValue(document, invocation))
+    : itemLabel(ancestors.slice(0, ancestors.indexOf(loop)), outer);
+}
+
+function itemLabel(ancestors: GraphNode[], mapIndices: number[], value?: string) {
   if (!mapIndices.length) return undefined;
   const maps = ancestors.filter((node) => node.kind === 'map');
-  return mapIndices
+  const position = mapIndices
     .map((index, level) =>
       maps.length > 1
         ? `${humanize(maps[level]?.name ?? 'item')} ${index + 1}`
         : `Item ${index + 1}`
     )
     .join(' · ');
+  return value ? `${position} · ${value}` : position;
+}
+
+/**
+ * What names the item a step worked on: the first short value the step read from its map item,
+ * so a row says "Item 2 · south" rather than only its position.
+ */
+function itemValue(document: Document, invocation: Invocation): string | undefined {
+  const node = pathTo(document.graph.root, invocation.node).at(-1);
+  const input = invocation.input;
+  if (!node || !input || typeof input !== 'object') return undefined;
+  for (const binding of Array.isArray(node.inputBindings) ? node.inputBindings : []) {
+    if (binding?.value?.source !== 'item' || !Array.isArray(binding.target)) continue;
+    const value = binding.target.reduce(
+      (current: unknown, key: string) =>
+        current && typeof current === 'object'
+          ? (current as Record<string, unknown>)[key]
+          : undefined,
+      input
+    );
+    if ((typeof value === 'string' || typeof value === 'number') && String(value).length <= 48)
+      return String(value);
+  }
+  return undefined;
 }
 
 function worst(states: NodeState[]): NodeState {
   for (const state of ['running', 'failed', 'suspended', 'skipped'] as const)
     if (states.includes(state)) return state;
   return states.length ? 'succeeded' : 'idle';
+}
+
+/**
+ * Loops that ran out of rounds although the graph gives them a way to end sooner, a condition to
+ * repeat until or a step inside that completes the run: what to say after their round count. A
+ * loop that simply repeats a set number of times always ends at its limit, so it says nothing.
+ */
+function loopLimits(root: GraphNode, controls: readonly ControlVisit[]): Map<string, string> {
+  const ended = new Map<string, { visits: Set<string>; atLimit: Set<string> }>();
+  for (const visit of controls) {
+    if (visit.detail !== 'converged' && visit.detail !== 'exhausted') continue;
+    const loop = findNode(root, visit.node);
+    if (loop?.kind !== 'loop') continue;
+    if (!endsEarly(loop)) continue;
+    const counts = ended.get(loop.name) ?? { visits: new Set(), atLimit: new Set() };
+    // A part that continues the run reports the loops that ended before it again, under the
+    // same visit ID; the visit number counts each report.
+    const key = JSON.stringify([visit.mapIndices, visit.visitId]);
+    counts.visits.add(key);
+    if (visit.detail === 'exhausted') counts.atLimit.add(key);
+    ended.set(loop.name, counts);
+  }
+  return new Map(
+    [...ended]
+      .filter(([, counts]) => counts.atLimit.size > 0)
+      .map(([loop, { visits, atLimit }]) => [
+        loop,
+        visits.size === 1
+          ? ', limit reached'
+          : `, limit reached ${atLimit.size} of ${visits.size} times`,
+      ])
+  );
 }
 
 /**
@@ -408,6 +564,8 @@ export function projectOutcome(
     if (round) rounds.set(round.loop, Math.max(rounds.get(round.loop) ?? 0, round.number));
   const retried = executions.filter((execution) => execution.attempts.length > 1).length;
   const failed = executions.filter((execution) => execution.state === 'failed').length;
+  // A run can complete although a loop never got what it was repeating for: say so beside it.
+  const limits = loopLimits(document.graph.root, controls);
   const running = executions.filter((execution) => execution.state === 'running');
   const asking = executions.find(
     (execution) =>
@@ -419,7 +577,7 @@ export function projectOutcome(
     executions.length ? `${executions.length} ${executions.length === 1 ? 'step' : 'steps'}` : '',
     ...[...rounds].map(
       ([loop, count]) =>
-        `${count} ${count === 1 ? 'round' : 'rounds'} of ${humanize(loop).toLowerCase()}`
+        `${count} ${count === 1 ? 'round' : 'rounds'} of ${humanize(loop).toLowerCase()}${limits.get(loop) ?? ''}`
     ),
     retried ? `${retried} retried` : '',
     failed ? `${failed} failed` : '',
@@ -433,13 +591,7 @@ export function projectOutcome(
       ? { text: 'Run completed', state: 'succeeded', facts }
       : { text: `Run failed · ${humanize(terminal.reason)}`, state: 'failed', facts };
   if (position.pendingHandoff) return { text: position.pendingHandoff, state: 'idle', facts };
-  if (handedOff) return { text: `Continued in part ${successor}`, state: 'suspended', facts };
-  if (asking?.request && position.now !== undefined && position.now >= asking.request.expiresAt)
-    return { text: `Request deadline passed · ${asking.request.text}`, state: 'suspended', facts };
-  if (asking?.request)
-    return { text: `Waiting for a person · ${asking.request.text}`, state: 'suspended', facts };
-  if (position.suspension)
-    return { text: suspensionStatus(position.suspension), state: 'suspended', facts };
+  if (handedOff) return { text: 'Continuing', state: 'suspended', facts };
   if (running.length)
     return {
       text: `Running ${running
@@ -448,6 +600,12 @@ export function projectOutcome(
       state: 'running',
       facts,
     };
+  if (asking?.request && position.now !== undefined && position.now >= asking.request.expiresAt)
+    return { text: `Request deadline passed · ${asking.request.text}`, state: 'suspended', facts };
+  if (asking?.request)
+    return { text: `Waiting for a person · ${asking.request.text}`, state: 'suspended', facts };
+  if (position.suspension)
+    return { text: suspensionStatus(position.suspension), state: 'suspended', facts };
   return open
     ? { text: 'Waiting for the next step', state: 'idle', facts }
     : { text: 'No further history recorded', state: 'idle', facts };
@@ -482,4 +640,59 @@ function tokens(document: Document, invocations: readonly Invocation[]) {
     maximumFractionDigits: 1,
   }).format(total);
   return `${partial ? '≥ ' : ''}${amount} tokens`;
+}
+
+export type StoryEntryOf<Kind extends StoryEntry['kind']> = Extract<StoryEntry, { kind: Kind }>;
+/** A titled part of the Steps list: the run's start, a round, or what followed a handoff. */
+export type Section = {
+  id: string;
+  handoff?: StoryEntryOf<'continued'>;
+  round?: StoryEntryOf<'round'>;
+  work: StoryEntryOf<'work'>[];
+};
+
+const isEmptyHandoff = (section: Section) =>
+  !!section.handoff && !section.round && !section.work.length;
+
+/**
+ * A round or a handoff titles a section; the steps after it share one frame. A round that starts
+ * right after a handoff shares its section; one the handoff interrupted goes on in the section it
+ * started in. The first section holds the run's start, so a list that opens with a round gets one
+ * without a title before it.
+ */
+export function frameSections(entries: readonly StoryEntry[]): Section[] {
+  const sections: Section[] = [{ id: 'start', work: [] }];
+  // The items of a map take turns, so one item's round is recorded in pieces between the others'.
+  // Its pieces share one section, which then reads as that item's round from start to end.
+  const itemRounds = new Map<string, Section>();
+  // A round a handoff interrupted goes on in its own row, whichever rounds come back first.
+  const placed = new Map<string, Section>();
+  const resumable = new Map<string, Section>();
+  let current = sections[0];
+  for (const entry of entries) {
+    const last = sections.at(-1)!;
+    if (entry.kind === 'work') {
+      // Work outside every loop is not part of the round before it: it gets a frame of its own.
+      if (!entry.round) {
+        if (last.round) sections.push({ id: `after:${entry.id}`, work: [] });
+        current = sections.at(-1)!;
+      }
+      current.work.push(entry);
+    } else if (entry.kind === 'continued') {
+      itemRounds.clear();
+      for (const [place, section] of placed) resumable.set(place, section);
+      sections.push((current = { id: entry.id, handoff: entry, work: [] }));
+    } else {
+      const key = entry.id.replace(/:\d+$/, '');
+      const resumed = entry.place ? resumable.get(entry.place) : undefined;
+      const known = (entry.item ? itemRounds.get(key) : undefined) ?? resumed;
+      if (resumed) while (isEmptyHandoff(sections.at(-1)!)) sections.pop();
+      if (known) current = known;
+      else if (isEmptyHandoff(last)) (current = last).round = entry;
+      else sections.push((current = { id: entry.id, round: entry, work: [] }));
+      if (entry.item) itemRounds.set(key, current);
+      if (entry.place) placed.set(entry.place, current);
+    }
+  }
+  return sections;
 }

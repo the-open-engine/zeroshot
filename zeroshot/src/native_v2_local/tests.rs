@@ -851,7 +851,24 @@ import json, os, pathlib, sys
 if '--version' in sys.argv:
     print('2.1.318 (Claude Code)' if pathlib.Path(sys.argv[0]).name == 'claude' else 'codex-cli 0.225.0')
     sys.exit(0)
-if '--help' in sys.argv or '--safe-mode' in sys.argv or 'app-server' in sys.argv: sys.exit(1)
+if 'app-server' in sys.argv:
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request['method']
+        if method == 'initialized': continue
+        if method in ('config/read', 'configRequirements/read'): sys.exit(1)
+        result = {}
+        if method == 'account/login/start': result = {'type':'apiKey'}
+        if method in ('thread/start', 'thread/resume'): result = {'thread':{'id':'memory-fixture'}}
+        if method == 'turn/start':
+            name = os.environ['ZEROSHOT_NODE_NAME']
+            pathlib.Path(name + '.launch').write_text(json.dumps(sys.argv[1:]))
+            with pathlib.Path(name + '.prompt').open('a') as capture:
+                capture.write(request['params']['input'][0]['text'] + '\n')
+            sys.exit(17)
+        print(json.dumps({'id':request['id'],'result':result}), flush=True)
+    sys.exit(0)
+if '--help' in sys.argv or '--safe-mode' in sys.argv: sys.exit(1)
 name = os.environ['ZEROSHOT_NODE_NAME']
 pathlib.Path(name + '.launch').write_text(json.dumps(sys.argv[1:]))
 # Claude Code reads its prompt as one stream-json line; its stdin stays open while the turn runs.

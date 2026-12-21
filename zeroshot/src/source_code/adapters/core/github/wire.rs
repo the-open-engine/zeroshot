@@ -71,17 +71,34 @@ pub(super) fn read_review_receipt(
         head_branch: wire.head.branch,
         head_revision: wire.head.sha,
     };
-    if receipt.repository != target.repository
-        || receipt.target_branch != target.target_branch
-        || receipt.head_branch != head_branch
-        || wire.head.repo.full_name != target.repository
-        || wire.number == 0
-        || !valid_revision(&receipt.head_revision)
-    {
-        return Err(SourceDeliveryError::identity(format!(
-            "expected repository {} base {} head {}; observed review {receipt:?}",
-            target.repository, target.target_branch, head_branch,
-        )));
+    for (valid, reason) in [
+        (
+            receipt.repository == target.repository,
+            "base repository differs from the delivery target",
+        ),
+        (
+            receipt.target_branch == target.target_branch,
+            "base branch differs from the delivery target",
+        ),
+        (
+            receipt.head_branch == head_branch,
+            "head branch differs from the run branch",
+        ),
+        (
+            wire.head.repo.full_name == target.repository,
+            "head repository differs from the delivery target",
+        ),
+        (wire.number != 0, "PR number is zero"),
+        (
+            valid_revision(&receipt.head_revision),
+            "head revision is invalid",
+        ),
+    ] {
+        if !valid {
+            return Err(SourceDeliveryError::identity(format!(
+                "GitHub read PR: {reason}"
+            )));
+        }
     }
     Ok(receipt)
 }
@@ -90,23 +107,52 @@ pub(super) fn require_review_identity(
     wire: &PullRequestWire,
     review: &SourceReviewReceipt,
 ) -> Result<(), SourceDeliveryError> {
-    let valid = wire.number.to_string() == review.review_id
-        && wire.base.repo.full_name == review.repository
-        && wire.base.branch == review.target_branch
-        && wire.head.repo.full_name == review.repository
-        && wire.head.branch == review.head_branch
-        && wire.head.sha == review.head_revision;
-    valid.then_some(()).ok_or(SourceDeliveryError::Rejected)
+    for (valid, reason) in [
+        (
+            wire.number.to_string() == review.review_id,
+            "PR number differs",
+        ),
+        (
+            wire.base.repo.full_name == review.repository,
+            "base repository differs",
+        ),
+        (
+            wire.base.branch == review.target_branch,
+            "base branch differs",
+        ),
+        (
+            wire.head.repo.full_name == review.repository,
+            "head repository differs",
+        ),
+        (
+            wire.head.branch == review.head_branch,
+            "head branch differs",
+        ),
+        (
+            wire.head.sha == review.head_revision,
+            "head revision differs",
+        ),
+    ] {
+        if !valid {
+            return Err(SourceDeliveryError::Rejected.with_context(format!(
+                "GitHub verify PR identity: {reason} from the reviewed PR"
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn require_review_head(
     wire: GitReferenceWire,
     request: &SourceReviewRequest,
 ) -> Result<(), SourceDeliveryError> {
-    let valid_identity = wire.reference == format!("refs/heads/{}", request.head_branch)
-        && wire.object.kind == "commit";
-    if !valid_identity {
-        return Err(SourceDeliveryError::Rejected);
+    if wire.reference != format!("refs/heads/{}", request.head_branch) {
+        return Err(SourceDeliveryError::Rejected
+            .with_context("GitHub confirm review head: ref name differs from the run branch"));
+    }
+    if wire.object.kind != "commit" {
+        return Err(SourceDeliveryError::Rejected
+            .with_context("GitHub confirm review head: ref object is not a commit"));
     }
     if wire.object.sha != request.head_revision {
         return Err(SourceDeliveryError::review_head_not_visible());
@@ -118,12 +164,21 @@ pub(super) fn reference_revision(
     wire: GitReferenceWire,
     branch: &str,
 ) -> Result<String, SourceDeliveryError> {
-    let valid_identity = wire.reference == format!("refs/heads/{branch}")
-        && wire.object.kind == "commit"
-        && valid_revision(&wire.object.sha);
-    valid_identity
-        .then_some(wire.object.sha)
-        .ok_or(SourceDeliveryError::Rejected)
+    for (valid, reason) in [
+        (
+            wire.reference == format!("refs/heads/{branch}"),
+            "ref name differs from the requested branch",
+        ),
+        (wire.object.kind == "commit", "ref object is not a commit"),
+        (valid_revision(&wire.object.sha), "ref revision is invalid"),
+    ] {
+        if !valid {
+            return Err(
+                SourceDeliveryError::Rejected.with_context(format!("GitHub read ref: {reason}"))
+            );
+        }
+    }
+    Ok(wire.object.sha)
 }
 
 #[cfg(test)]

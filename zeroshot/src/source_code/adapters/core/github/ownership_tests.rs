@@ -477,6 +477,8 @@ async fn start_delivery(fixture: &OwnershipFixture) -> crate::native_v2_runner::
     };
     let node = NodeName::new("deliver").assert_value();
     let admitted = admit(contract::RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,
@@ -493,6 +495,7 @@ async fn start_delivery(fixture: &OwnershipFixture) -> crate::native_v2_runner::
             BTreeMap::from([(node.clone(), binding.clone())]),
         ),
         source: Some(contract::ResolvedSource {
+            comparison: None,
             remote: None,
             repository: contract::SourceRepositoryId::new("acme/project").assert_value(),
             branch: contract::SourceBranchId::new("main").assert_value(),
@@ -528,6 +531,8 @@ async fn start_delivery(fixture: &OwnershipFixture) -> crate::native_v2_runner::
             dispatch: Default::default(),
             invocation: contract::NodeInvocation {
                 reference: contract::ExecutionRef {
+                    origin_run_id: None,
+                    public_run_id: None,
                     run_id: RunId::new("ownership-handoff"),
                     node,
                     node_instance: contract::NodeInstanceId::new(1).assert_value(),

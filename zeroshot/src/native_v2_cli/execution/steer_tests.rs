@@ -137,9 +137,14 @@ async fn steer_default_backend_refuses_without_output_and_validation_precedes_di
             mode: openengine_cluster_protocol::SteeringMode::Standing,
         };
         let mut output = Vec::new();
-        let error = execute_native_v2_cli(command, &backend, &mut NeverDetach, &mut output)
-            .await
-            .assert_error();
+        let error = execute_native_v2_cli_with_context(
+            command,
+            &CliExecutionContext::new(&backend, &|_| None),
+            &mut NeverDetach,
+            &mut output,
+        )
+        .await
+        .assert_error();
         assert!(error.to_string().contains(diagnostic), "{error}");
         assert!(output.is_empty());
         assert!(backend.calls().is_empty());
@@ -203,7 +208,7 @@ async fn network_publication_returns_the_originating_parts_receipt_without_human
         json!({"endpoint":address,"token":"fixture"}).to_string(),
     )
     .assert_value();
-    let receipt = json!({"runId":"worker-part","partId":"worker-part","steer":{
+    let receipt = json!({"runId":"root-run","steer":{
         "id":"peer-direction","mode":"once","createdAt":1,"textBytes":5,"excerpt":"pause",
         "receivedExecutions":0,"executions":[]}});
     let response = serde_json::to_vec(&json!({"Ok":receipt})).assert_value();
@@ -220,48 +225,22 @@ async fn network_publication_returns_the_originating_parts_receipt_without_human
         connection.write_all(&response).await.assert_value();
         serde_json::from_slice::<Value>(&body).assert_value()
     });
-    let command = |part: &str| {
-        crate::native_v2_cli::parse_native_v2_args(
-            [
-                "steer",
-                "worker-part",
-                "pause",
-                "--network",
-                "review",
-                "--part",
-                part,
-            ]
+    let command = crate::native_v2_cli::parse_native_v2_args(
+        ["steer", "root-run", "pause", "--network", "review"]
             .into_iter()
             .map(std::ffi::OsString::from),
-        )
-        .assert_value()
-    };
+    )
+    .assert_value();
     let backend = FakeBackend::default();
     let env = |name: &str| {
         (name == "ZEROSHOT_STEERING_CAPABILITY").then(|| capability.path().as_os_str().to_owned())
     };
     let context = CliExecutionContext::new(&backend, &env);
     let mut output = Vec::new();
-    let error = execute_native_v2_cli_with_context(
-        command("prior-part"),
-        &context,
-        &mut NeverDetach,
-        &mut output,
-    )
-    .await
-    .assert_error();
-    assert!(
-        matches!(error, NativeV2CliError::Usage(message) if message.contains("--part to match"))
-    );
-    assert!(output.is_empty());
-    let result = execute_native_v2_cli_with_context(
-        command("worker-part"),
-        &context,
-        &mut NeverDetach,
-        &mut output,
-    )
-    .await
-    .assert_value();
+    let result =
+        execute_native_v2_cli_with_context(command, &context, &mut NeverDetach, &mut output)
+            .await
+            .assert_value();
     assert_eq!(result, CliOutcome::Completed);
     assert_eq!(
         serde_json::from_slice::<Value>(&output).assert_value(),
@@ -270,7 +249,7 @@ async fn network_publication_returns_the_originating_parts_receipt_without_human
     assert_eq!(
         publication.await.assert_value(),
         json!({"token":"fixture","operation":"publish",
-        "params":{"runId":"worker-part","text":"pause","mode":"once","networks":["review"]}})
+        "params":{"runId":"root-run","text":"pause","mode":"once","networks":["review"]}})
     );
     assert!(backend.calls().is_empty());
 }

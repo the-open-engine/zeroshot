@@ -12,19 +12,25 @@ mod environment;
 mod repository;
 mod workspaces;
 
+pub use crate::active_memory::export_memory;
 pub use crate::active_memory::{
-    ActiveMemoryBackend, ActiveMemoryError, Lesson, LessonDraft, LessonMutation, LessonScope,
-    LessonVersion, MemorySnapshot, MemoryPublication, MemoryPublicationControl, ScopeQuery,
-    MAX_STORE_BYTES, MAX_LESSONS, MAX_RECORD_BYTES, MAX_TOMBSTONES,
+    ActiveMemoryBackend, ActiveMemoryError, ActiveMemoryStore, Lesson, LessonDraft, LessonEvidence,
+    LessonMutation, LessonScope, LessonVersion, MemorySnapshot, MemoryPublication,
+    MemoryPublicationControl, ScopeQuery, MAX_STORE_BYTES, MAX_LESSONS, MAX_RECORD_BYTES,
+    MAX_TOMBSTONES,
 };
-pub use crate::active_memory::runtime::{repository_key, authored_graph_hash};
+pub use crate::active_memory::runtime::{repository_key, authored_graph_hash, github_repository_keys};
 
 pub use workspaces::{
-    ConversationFiles, HostedRequestContinuation, HostedWorkspace, HostedWorkspaceRequest,
-    HostedWorkspaceStorage,
+    ConversationFiles, HostedRequestContinuation, HostedWakeAnswers, HostedWorkspace,
+    HostedWorkspaceRequest, HostedWorkspaceStorage,
 };
 pub use delivery_validation::{HostedDeliveryValidationFactory, HostedDeliveryValidationRequest};
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use allocator::test_workspace_paths;
+#[cfg(test)]
+mod authority_tests;
 #[cfg(test)]
 mod input_size_tests;
 #[cfg(test)]
@@ -92,16 +98,14 @@ pub async fn build_production_target_authority(
             .map_err(|_| ProductionHostingError::CapsuleConfiguration)?;
     }
     prepare_storage_root(&config.storage_root)?;
-    let factory = Arc::new(ProductionTargetControllerFactory::new(config));
-    Ok(NativeV2TargetAuthority::new_with_operator_diagnostics(
-        factory.clone(),
-        factory.operator_diagnostics.clone(),
-    ))
+    Ok(ProductionTargetControllerFactory::new(config).target_authority())
 }
 
 /// Host-owned non-secret capabilities used to compose one installed target.
 #[derive(Clone)]
 pub struct ProductionHostingConfig {
+    /// Allow in-place waits on verified subscription resets. Disabled for embedded hosts by default.
+    pub subscription_wait: bool,
     /// Authenticated store for both managed breakpoint capture and post-restart receipt lookup.
     pub file_store: Option<(
         Arc<dyn crate::native_v2_files::publication::ManagedPublicationStore>,
@@ -127,19 +131,27 @@ pub struct ProductionHostingConfig {
     /// Enables wait, suspension and vectors together for host-owned storage. The store must
     /// publish suspended history and vectors before returning its checkpoint acknowledgement.
     pub suspension: Option<crate::native_v2_wait::WaitPolicy>,
-    /// Enables human requests for host-owned storage, independently from wait suspension.
+    /// Enables human requests for host-owned storage. A configured wait threshold also
+    /// keeps newly issued questions answerable in place for that duration.
     pub request_ask: bool,
     /// Optional private delivery authority installed by the host, never selected by run input.
     pub delivery_validation: Option<Arc<dyn HostedDeliveryValidationFactory>>,
+    /// Proxy and CA settings (`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, ...) for the trusted
+    /// forge HTTP clients of delivery and comments. Empty means direct connections; the target's
+    /// own process environment is consulted only through [`process_forge_network`].
+    pub forge_network: std::collections::BTreeMap<String, String>,
     pub storage_root: PathBuf,
     pub copilot_executable: PathBuf,
     pub codex_executable: PathBuf,
+    /// The standalone target image provides one shared Codex login for direct runs.
+    pub direct_chatgpt: Option<Arc<crate::native_v2_codex::DirectChatGpt>>,
     pub claude_executable: String,
     pub claude_prefix_arguments: Vec<String>,
     pub claude_process_environment: ClaudeProcessEnvironment,
     pub pi_executable: String,
     pub pi_prefix_arguments: Vec<String>,
     pub pi_process_environment: PiProcessEnvironment,
+    pub antigravity_executable: PathBuf,
     pub executable_search_path: String,
     pub git_program: PathBuf,
     pub gh_program: PathBuf,
@@ -147,6 +159,24 @@ pub struct ProductionHostingConfig {
 }
 
 impl ProductionHostingConfig {
+    pub(crate) fn harnesses(&self) -> crate::harnesses::HarnessRegistry {
+        crate::harnesses::HarnessRegistry::direct(self.direct_chatgpt.is_some())
+    }
+
+    fn supports_request_ask(&self) -> bool {
+        self.workspace_storage.is_none() || (self.suspension.is_some() && self.request_ask)
+    }
+
+    fn request_grace(&self) -> std::time::Duration {
+        if self.workspace_storage.is_none() || !self.request_ask {
+            return std::time::Duration::ZERO;
+        }
+        self.suspension
+            .as_ref()
+            .and_then(|policy| policy.in_place_threshold)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn file_publisher(
         &self,
         workspace: &Path,
@@ -196,6 +226,38 @@ impl ProductionTargetControllerFactory {
         }
     }
 
+    /// Compose an authority sharing this factory's admission state and private diagnostic store.
+    ///
+    /// A trusted host can retain the factory for [`Self::submit_hosted_with_origin`] and obtain
+    /// its controller through [`NativeV2TargetAuthority::controller`]. Diagnostic reads still
+    /// require the private server's operator capability; this does not expose the store.
+    #[must_use]
+    pub fn target_authority(&self) -> NativeV2TargetAuthority {
+        NativeV2TargetAuthority::new(Arc::new(self.clone()))
+    }
+
+    /// Admit a private hosted task under its authenticated original public run ID.
+    ///
+    /// Pass `(request, profile_digest, original_run_id)`. Use `None` for an exact submission's
+    /// digest, or the host's frozen selector digest for a resolved profile. The host must prove
+    /// the original ID independently of submission JSON. `request.run_id` still owns task
+    /// routing, credentials and file pins; the returned receipt retains that private routing.
+    /// The factory captures author-facing input before hydration and uses the same credential,
+    /// validation, retry and cleanup path as [`TargetControllerFactory::submit`]. Identical keyed
+    /// retries keep the first admitted origin.
+    pub async fn submit_hosted_with_origin(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            RunId,
+        ),
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        self.submit_with_files(controller, (request.0, request.1, Some(request.2)))
+            .await
+    }
+
     pub async fn create_controller(
         &self,
     ) -> Result<Arc<NativeV2PlatformController>, ProductionHostingError> {
@@ -218,6 +280,7 @@ impl ProductionTargetControllerFactory {
         )
         .await
         .map_err(|_| ProductionHostingError::Controller)?
+        .with_harness_registry(self.config.harnesses())
         .with_operator_diagnostics(self.operator_diagnostics.clone())
         .with_hosted_workspace_checkpoint_opt_out(self.supports_workspace_checkpoint_opt_out());
         if let Some(catalog) = &self.config.run_sizes {
@@ -229,6 +292,13 @@ impl ProductionTargetControllerFactory {
 
 #[async_trait]
 impl TargetControllerFactory for ProductionTargetControllerFactory {
+    fn operator_diagnostics(
+        &self,
+        run_id: &RunId,
+    ) -> openengine_cluster_protocol::TargetOperatorDiagnostics {
+        self.operator_diagnostics.snapshot(run_id)
+    }
+
     fn run_sizes(&self) -> Option<TargetRunSizesDiscovery> {
         self.config.run_sizes.clone()
     }
@@ -245,16 +315,59 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_request_ask(&self) -> bool {
-        self.config.workspace_storage.is_none()
-            || (self.config.suspension.is_some() && self.config.request_ask)
+        self.config.supports_request_ask()
     }
 
     fn supports_run_suspension(&self) -> bool {
         self.config.workspace_storage.is_none() || self.config.suspension.is_some()
     }
 
+    fn supports_issue_delivery(&self) -> bool {
+        self.config
+            .workspace_storage
+            .as_ref()
+            .is_none_or(|storage| storage.supports_issue_delivery())
+    }
+
     fn supports_comment_delivery(&self) -> bool {
         true
+    }
+
+    fn supports_resource_delivery(&self) -> bool {
+        true
+    }
+
+    fn supports_resource_resolution(
+        &self,
+        authentication: openengine_cluster_protocol::TargetAuthentication,
+    ) -> bool {
+        !matches!(
+            authentication,
+            openengine_cluster_protocol::TargetAuthentication::HostedOauth
+        )
+    }
+
+    async fn resolve_resource(
+        &self,
+        identity: &openengine_cluster_server::identity::ConnectionIdentity,
+        request: openengine_cluster_protocol::ResourceRequest,
+    ) -> Result<openengine_cluster_protocol::PreparedResource, TargetAuthorityError> {
+        let key = request.connection.as_ref().ok_or_else(|| {
+            TargetAuthorityError::invalid("select a target read connection with --task-connection")
+        })?;
+        let values = crate::native_v2_cli::local::connections::read_named(
+            &self.config.storage_root.join("resource-connections"),
+            key,
+        )
+        .map_err(|_| TargetAuthorityError::invalid("resource connection is unavailable"))?;
+        crate::native_v2_cli::snapshot::resolve_named(
+            &self.config.storage_root,
+            (identity.tenant().as_str(), identity.principal().as_str()),
+            &request,
+            (&values, &self.config.forge_network),
+        )
+        .await
+        .map_err(|e| TargetAuthorityError::invalid(e.to_string()))
     }
 
     fn supports_task_resolution(
@@ -318,8 +431,61 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         controller: &NativeV2PlatformController,
         request: TargetRunRequest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        let uploads = request.submission.initial_input.clone();
-        let schema = request.submission.graph.initial_input.clone();
+        self.submit_with_files(controller, (request, None, None))
+            .await
+    }
+
+    fn supports_memory_export(&self) -> bool {
+        self.config.memory_storage.is_some() && self.config.memory_backend.is_none()
+    }
+
+    async fn export_memory(
+        &self,
+        request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<
+        openengine_cluster_protocol::MemoryExportResponse,
+        crate::active_memory::ActiveMemoryError,
+    > {
+        if self.config.memory_backend.is_some() {
+            return Err(crate::active_memory::ActiveMemoryError::Unavailable);
+        }
+        let path = self
+            .config
+            .memory_storage
+            .clone()
+            .ok_or(crate::active_memory::ActiveMemoryError::Unavailable)?;
+        tokio::task::spawn_blocking(move || export_memory(&path, &request))
+            .await
+            .map_err(|_| crate::active_memory::ActiveMemoryError::Unavailable)?
+    }
+
+    fn supports_profile_submissions(&self) -> bool {
+        true
+    }
+
+    async fn submit_profile(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: TargetRunRequest,
+        digest: openengine_cluster_protocol::Sha256Digest,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        self.submit_with_files(controller, (request, Some(digest), None))
+            .await
+    }
+}
+
+impl ProductionTargetControllerFactory {
+    async fn submit_with_files(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            Option<RunId>,
+        ),
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        let uploads = request.0.submission.initial_input.clone();
+        let schema = request.0.submission.graph.initial_input.clone();
         let result = self.submit_prepared_with_files(controller, request).await;
         if let Some(files) = &self.config.workspace_files {
             let _ = files.release_staged_inputs(&schema, &uploads);
@@ -333,6 +499,10 @@ impl ProductionTargetControllerFactory {
         &self,
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
+        crate::native_v2_target_authority::require_issue_records(
+            request,
+            self.supports_issue_delivery(),
+        )?;
         if request.submission.workspace.is_some()
             && (request.github_token.is_some()
                 || request.git_credentials.is_some()
@@ -350,6 +520,7 @@ impl ProductionTargetControllerFactory {
         prepare_contained_submission(
             &mut request.submission,
             self.supports_workspace_checkpoint_opt_out(),
+            &self.config.harnesses(),
         )?;
         Ok(())
     }
@@ -414,9 +585,13 @@ impl ProductionTargetControllerFactory {
     async fn submit_prepared_with_files(
         &self,
         controller: &NativeV2PlatformController,
-        request: TargetRunRequest,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            Option<RunId>,
+        ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        let mut request = request;
+        let (mut request, profile_digest, public_run_id) = request;
         self.prepare_submission_files(&mut request)?;
         let TargetRunRequest {
             run_id,
@@ -435,8 +610,11 @@ impl ProductionTargetControllerFactory {
             None
         };
         let original_input = self.project_submission_files(&run_id, &mut submission)?;
-        let digest = submission_digest(&submission)
-            .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
+        let digest = match &profile_digest {
+            Some(digest) => digest.clone(),
+            None => submission_digest(&submission)
+                .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?,
+        };
         if let Some(receipt) = controller
             .resolve_submission(&submission.submission_key, &digest)
             .await
@@ -452,6 +630,7 @@ impl ProductionTargetControllerFactory {
             .await
             .map_err(project_platform_error)?;
         let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
+        let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = if let Some(workspace) = &submission.workspace {
             if let Some(files) = &self.config.workspace_files {
                 let files = files.clone();
@@ -518,19 +697,28 @@ impl ProductionTargetControllerFactory {
                 return Err(error);
             }
         };
+        let params = RunSubmitParams {
+            run_id: run_id.clone(),
+            submission,
+        };
+        let credentials = crate::native_v2_platform::RunSourceCredentials {
+            github_token,
+            git_credentials,
+            commit_identity,
+            commit_co_author,
+        };
         let receipt = controller
-            .submit_with_exact_environment_and_source_credentials(
-                RunSubmitParams {
-                    run_id: run_id.clone(),
-                    submission,
-                },
+            .submit_hosted_with_exact_environment(
+                (
+                    params,
+                    profile_digest,
+                    crate::native_v2_platform::RunAdmissionOrigin {
+                        run_id: public_run_id.unwrap_or_else(|| run_id.clone()),
+                        original_input,
+                    },
+                ),
                 environment,
-                crate::native_v2_platform::RunSourceCredentials {
-                    github_token,
-                    git_credentials,
-                    commit_identity,
-                    commit_co_author,
-                },
+                credentials,
             )
             .await;
         // These refusals precede durable acceptance. Ambiguous storage/runtime failures retain
@@ -566,10 +754,9 @@ impl ProductionTargetControllerFactory {
 fn prepare_contained_submission(
     submission: &mut openengine_cluster_protocol::RunSubmission,
     workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), TargetAuthorityError> {
-    crate::native_v2_admission::validate_target_environment(submission.environment.as_ref())
-        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
-    validate_contained_runtime(&submission.runtime, workspace_checkpoint_opt_out)?;
+    validate_contained_runtime(&submission.runtime, workspace_checkpoint_opt_out, registry)?;
     crate::native_v2_admission::validate_workspace_mode(
         submission.workspace.as_ref(),
         &submission.graph,
@@ -595,13 +782,18 @@ fn prepare_contained_submission(
     }
     crate::native_v2_admission::materialize_delivery_access(submission)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
-    materialize_contained_provider_access(&mut submission.runtime)
-        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
+    materialize_provider_access_with_registry(
+        &mut submission.runtime,
+        ProviderAccessPlacement::Contained,
+        registry,
+    )
+    .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
 
 fn validate_contained_runtime(
     runtime: &RuntimePlan,
     workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), TargetAuthorityError> {
     if !runtime.workspace_checkpoints && !workspace_checkpoint_opt_out {
         return Err(TargetAuthorityError::invalid(
@@ -618,7 +810,7 @@ fn validate_contained_runtime(
             "script bindings currently require local execution",
         ));
     }
-    crate::harnesses::HarnessRegistry::core()
+    registry
         .validate_runtime(runtime)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
@@ -626,19 +818,23 @@ fn validate_contained_runtime(
 pub(crate) fn prepare_contained_resume_runtime(
     runtime: &mut openengine_cluster_protocol::RunResumeRuntime,
     workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), TargetAuthorityError> {
     let plan = match runtime {
         openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime.clone(),
         openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
-            runtime.clone().into_runtime_plan(Default::default())
+            let binding = crate::native_v2_runtime_config::agent(runtime);
+            let name =
+                openengine_cluster_protocol::NodeName::new("agent").expect("fixed node name");
+            runtime.clone().into_runtime_plan([(name, binding)].into())
         }
     };
-    validate_contained_runtime(&plan, workspace_checkpoint_opt_out)?;
+    validate_contained_runtime(&plan, workspace_checkpoint_opt_out, registry)?;
     crate::native_v2_runtime_config::materialize_access(runtime, ProviderAccessPlacement::Contained)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
 
-fn project_platform_error(error: NativeV2PlatformError) -> TargetAuthorityError {
+pub(crate) fn project_platform_error(error: NativeV2PlatformError) -> TargetAuthorityError {
     let message = error.to_string();
     match error {
         NativeV2PlatformError::Admission(_)
@@ -761,6 +957,7 @@ fn set_traversable_directory(_path: &std::path::Path) -> Result<(), std::io::Err
 impl Default for ProductionHostingConfig {
     fn default() -> Self {
         Self {
+            subscription_wait: false,
             file_store: None,
             run_sizes: None,
             agent_context: None,
@@ -773,8 +970,10 @@ impl Default for ProductionHostingConfig {
             suspension: None,
             request_ask: false,
             delivery_validation: None,
+            forge_network: std::collections::BTreeMap::new(),
             storage_root: PathBuf::from("/var/lib/zeroshot/native-v2"),
             copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
+            direct_chatgpt: None,
             codex_executable: PathBuf::from("/usr/local/bin/codex"),
             claude_executable: "/usr/local/bin/claude".to_owned(),
             claude_prefix_arguments: Vec::new(),
@@ -782,12 +981,23 @@ impl Default for ProductionHostingConfig {
             pi_executable: "/usr/local/bin/pi".to_owned(),
             pi_prefix_arguments: Vec::new(),
             pi_process_environment: PiProcessEnvironment::default(),
+            antigravity_executable: PathBuf::from("/usr/local/bin/agy"),
             executable_search_path: "/usr/local/bin:/usr/bin:/bin".to_owned(),
             git_program: PathBuf::from("/usr/bin/git"),
             gh_program: PathBuf::from("/usr/bin/gh"),
             process_pool: HostedProcessPool::hosted_default(),
         }
     }
+}
+
+/// This process's forge proxy and CA settings, for a host whose forge HTTP follows the same
+/// environment as its Git children.
+#[must_use]
+pub fn process_forge_network() -> std::collections::BTreeMap<String, String> {
+    crate::source_code_provider::adapters::core::network::NETWORK_FIELDS
+        .iter()
+        .filter_map(|name| Some(((*name).to_owned(), std::env::var(name).ok()?)))
+        .collect()
 }
 
 /// The local/direct host runs on its current resources rather than emulating machine shapes.

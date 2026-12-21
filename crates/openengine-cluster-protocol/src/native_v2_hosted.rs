@@ -5,8 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "native_v2_hosted/recovery.rs"]
+mod recovery;
 #[path = "native_v2_hosted/stack.rs"]
 mod stack;
+pub use recovery::*;
 pub use stack::*;
 
 #[path = "delegation.rs"]
@@ -59,11 +62,17 @@ impl From<RunStatus> for HostedRunStatus {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunStatusResult {
     pub run_id: RunId,
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
     pub part_id: RunId,
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
     pub current_part_id: RunId,
     pub title: RunTitle,
     #[serde(default)]
@@ -76,6 +85,9 @@ pub struct HostedRunStatusResult {
     pub size: RunSize,
     pub at_cursor: Cursor,
     pub status: HostedRunStatus,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_status: Option<Box<crate::DeliveryStatus>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controller: Option<crate::ControllerObservation>,
     #[serde(default, skip_serializing_if = "crate::WorkspaceRecovery::is_empty")]
@@ -99,6 +111,7 @@ macro_rules! hosted_status_from {
                     size: result.size,
                     at_cursor: result.at_cursor,
                     status: result.status.into(),
+                    delivery_status: result.delivery_status,
                     controller: result.controller,
                     workspace_recovery: result.workspace_recovery,
                     steering: result.steering,
@@ -128,7 +141,7 @@ impl From<RunListResult> for HostedRunListResult {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunWatchEventNotification {
     /// Same ledger recording time as the target notification; omitted when unknown.
@@ -136,6 +149,9 @@ pub struct HostedRunWatchEventNotification {
     pub recorded_at: Option<crate::UnixTimestampMillis>,
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
     pub part_id: RunId,
     pub title: RunTitle,
     #[serde(default)]
@@ -145,6 +161,8 @@ pub struct HostedRunWatchEventNotification {
     pub workspace: Option<crate::RunWorkspace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_sources: Vec<ResolvedSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_status: Option<Box<crate::DeliveryStatus>>,
     pub size: RunSize,
     pub cursor: Cursor,
     pub status: HostedRunStatus,
@@ -164,6 +182,7 @@ impl From<RunWatchEventNotification> for HostedRunWatchEventNotification {
             size: event.size,
             cursor: event.cursor,
             status: event.status.into(),
+            delivery_status: event.delivery_status,
         }
     }
 }

@@ -1,0 +1,50 @@
+.wl-profile {
+  border-radius: var(--r-md);
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+.wl-profile > span:first-child {
+  max-width: min(26ch, 47vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wl-profile.working {
+  display: grid;
+  /* The name keeps its width; a long run breakdown wraps under itself instead of cutting the name. */
+  grid-template-columns: auto minmax(0, max-content);
+  justify-content: center;
+  text-align: center;
+  padding: 7px 12px;
+  gap: 3px 8px;
+  width: max-content;
+  max-width: min(460px, 86vw);
+  border-radius: var(--r-lg);
+}
+
+.wl-profile.working > span:first-child {
+  font-family: var(--font);
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+.wl-profile.working > .sub { white-space: normal; }
+
+.wl-profile .job, .wl-profile .stage {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font-size: 13.5px;
+}
+
+.wl-profile .stage {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+  .wl-profile { min-height: 26px; }
+}

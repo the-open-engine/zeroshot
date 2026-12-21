@@ -1,0 +1,27 @@
+[package]
+name = "zeroshot-world-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CLI launcher for zeroshot-world"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "zeroshot-world"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+zeroshot-world-core.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+rusqlite.workspace = true
+time.workspace = true

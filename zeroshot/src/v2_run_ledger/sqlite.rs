@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS v2_run_events (
 CREATE INDEX IF NOT EXISTS v2_run_vector_ids
     ON v2_run_events (run_id, json_extract(event_json, '$.vector.id'), sequence)
     WHERE json_extract(event_json, '$.kind') = 'vector';
+CREATE INDEX IF NOT EXISTS v2_run_continuations
+    ON v2_run_events (run_id, sequence)
+    WHERE json_extract(event_json, '$.kind') = 'vector'
+        AND json_extract(event_json, '$.vector.kind') = 'continuation'
+        AND json_extract(event_json, '$.vector.runId') = run_id;
 CREATE INDEX IF NOT EXISTS v2_run_steering
     ON v2_run_events (run_id, sequence)
     WHERE json_extract(event_json, '$.kind') = 'vector'
@@ -52,6 +57,8 @@ const VECTOR_CURSOR_QUERY: &str = "SELECT sequence FROM v2_run_events
 const HAS_RECORDED_AT_QUERY: &str =
     "SELECT COUNT(*) FROM pragma_table_info('v2_run_events') WHERE name = 'recorded_at_ms'";
 
+#[path = "sqlite/continuation.rs"]
+mod continuation;
 #[path = "sqlite/readonly.rs"]
 mod readonly;
 #[path = "sqlite/steering.rs"]
@@ -63,6 +70,7 @@ struct LedgerConnection {
     connection: Connection,
     path: Option<PathBuf>,
     _snapshot: Option<tempfile::TempDir>,
+    _directory: Option<std::fs::File>,
 }
 
 #[derive(Clone)]
@@ -103,6 +111,15 @@ impl SqliteRunLedger {
         })
     }
 
+    /// Retain the validated directory through clones and cancelled blocking reads.
+    pub(crate) fn with_directory_guard(mut self, directory: std::fs::File) -> Self {
+        Arc::get_mut(&mut self.connection)
+            .expect("newly opened ledger has one owner")
+            .get_mut()
+            ._directory = Some(directory);
+        self
+    }
+
     pub fn open_in_memory() -> Result<Self, RunLedgerError> {
         let connection = Connection::open_in_memory().map_err(sqlite_error)?;
         Self::from_connection(connection, None)
@@ -126,6 +143,7 @@ impl SqliteRunLedger {
                 connection,
                 path,
                 _snapshot: None,
+                _directory: None,
             })),
             clock: system_clock(),
             recorded_at: true,
@@ -338,6 +356,15 @@ impl RunLedger for SqliteRunLedger {
             }
         })
         .await
+    }
+
+    async fn owned_continuation(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Option<openengine_cluster_protocol::RunVector>, RunLedgerError> {
+        let run_id = run_id.clone();
+        self.with_connection(move |connection| continuation::read(connection, &run_id))
+            .await
     }
 
     async fn snapshot_and_tail(
@@ -612,7 +639,9 @@ fn existing_submission(
         require_unused_run_id(transaction, &request.run_id)?;
         return Ok(None);
     };
-    if digest == request.submission_digest.as_str() && existing.admitted == request.admitted {
+    if digest == request.submission_digest.as_str()
+        && existing.admitted.same_submission(&request.admitted)
+    {
         Ok(Some(existing))
     } else {
         Err(RunLedgerError::SubmissionConflict {

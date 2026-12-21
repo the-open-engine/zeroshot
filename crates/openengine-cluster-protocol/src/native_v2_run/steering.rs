@@ -74,12 +74,14 @@ pub fn validate_steer(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSteerParams {
     pub run_id: RunId,
-    /// When supplied, the observed part must still be current.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<NodeName>,
@@ -87,6 +89,19 @@ pub struct RunSteerParams {
     pub mode: SteeringMode,
     #[schemars(with = "NodeInstructions")]
     pub text: String,
+}
+
+impl RunSteerParams {
+    /// Send a steering instruction to a run.
+    pub fn new(run_id: RunId, text: String) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            node: None,
+            mode: SteeringMode::default(),
+            text,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -108,11 +123,14 @@ pub struct RunSteer {
     pub executions_omitted: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSteerResult {
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     pub steer: RunSteer,
 }

@@ -64,6 +64,27 @@ fn projected_delivery_execution_ids_never_use_javascript_numbers() {
 }
 
 #[test]
+fn imported_parked_request_history_omits_private_branch_checkpoint() {
+    let mut event = json!({
+        "kind":"prior_execution", "execution":{
+            "execution":1, "node_instance":2, "state":"Active",
+            "occurrence":{"node":"review","mapIndices":[0]},
+            "branch":{"suspension":{"reason":"request","request":{"artifacts":{
+                "report":{"kind":"local","root":"/private/working","path":"report"}
+            }}}}
+        }
+    });
+    super::super::project_event(&mut event);
+    assert_eq!(
+        event["execution"],
+        json!({
+            "execution":"1","node_instance":"2","state":"Active",
+            "occurrence":{"node":"review","mapIndices":[0]}
+        })
+    );
+}
+
+#[test]
 fn projected_checkpoint_execution_ids_preserve_opaque_precision() {
     let execution = 9_007_199_254_740_993_u64;
     let node_instance = u64::MAX;

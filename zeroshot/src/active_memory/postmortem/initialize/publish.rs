@@ -117,7 +117,8 @@ fn prepare_publication(
         id,
         review_digest: files::digest(review)?,
         report: json!({"published_mutations":mutations.len(),
-        "deferred":deferred,"reviewed_lessons":review.snapshot.lessons.len(),"source_digest":review.source_digest}),
+        "deferred":deferred,"reviewed_lessons":review.snapshot.lessons.len(),"source_digest":review.source_digest,
+        "discovery_rejections":review.discovery_rejections}),
     };
     Ok(pending)
 }

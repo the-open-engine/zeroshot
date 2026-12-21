@@ -124,6 +124,10 @@ async fn run_role_batches(
     index: usize,
     cancellation: &mut watch::Receiver<bool>,
 ) -> Result<Vec<LessonMutation>, PostmortemError> {
+    if role == Role::RepositoryMaintenance {
+        let plan = super::repository_graph::build(execution.plan).await?;
+        return super::repository_graph::run(execution, &plan, cancellation.clone()).await;
+    }
     let inputs = execution.context.inputs(role).map_err(|()| {
         PostmortemError::Unavailable(
             "specialist input could not be prepared within the context bound",
@@ -150,20 +154,21 @@ async fn run_role_batches(
             input,
         };
         let output = run_role_inner(execution, &batch, cancellation).await?;
-        match execution.context.mutations(role, input, output) {
-            Ok(proposals) => {
-                // A specialist seals one transaction only after ALL batches validate before cutoff.
-                if *cancellation.borrow() || Instant::now() >= execution.deadline {
-                    return Err(PostmortemError::Cancelled);
-                }
-                mutations.extend(proposals);
+        let admitted = execution
+            .context
+            .mutations(role, input, output)
+            .map_err(|reason| PostmortemError::Detail(format!("findings rejected: {reason}")))?;
+        for rejection in admitted.rejections {
+            if *cancellation.borrow() || Instant::now() >= execution.deadline {
+                return Err(PostmortemError::Cancelled);
             }
-            Err(reason) => {
-                return Err(PostmortemError::Detail(format!(
-                    "findings rejected: {reason}"
-                )));
-            }
+            log_stream(execution.request, SafeLogStream::Error, rejection).await?;
         }
+        // Maintenance seals one transaction only after ALL batches validate before cutoff.
+        if *cancellation.borrow() || Instant::now() >= execution.deadline {
+            return Err(PostmortemError::Cancelled);
+        }
+        mutations.extend(admitted.mutations);
     }
     Ok(mutations)
 }
@@ -176,18 +181,27 @@ async fn run_role_inner(
     if *cancellation.borrow() || Instant::now() >= execution.deadline {
         return Err(PostmortemError::Cancelled);
     }
+    let invocation = invocation(execution, batch)?;
+    run_invocation(execution, batch.role, invocation, cancellation.clone()).await
+}
+
+pub(super) async fn run_invocation(
+    execution: &PostmortemExecution<'_>,
+    role: Role,
+    invocation: NodeInvocation,
+    mut cancellation: watch::Receiver<bool>,
+) -> Result<Value, PostmortemError> {
     log(
         execution.request,
-        format!("Active Memory {} started", batch.role.name()),
+        format!("Active Memory {} started", role.name()),
     )
     .await?;
-    let invocation = invocation(execution, batch)?;
-    let mut handle = start_role(execution, invocation, cancellation).await?;
+    let mut handle = start_role(execution, invocation, &mut cancellation).await?;
     let output = initial_output(&mut handle).await?;
     let completion = observe(
         &mut handle,
-        bridge(execution.request, batch.role, output),
-        cancellation,
+        bridge(execution.request, role, output),
+        &mut cancellation,
     )
     .await?;
     match completion.outcome {
@@ -241,7 +255,7 @@ async fn start_role(
     }
 }
 
-fn role_slot(attempt: u64, index: usize) -> Result<u64, PostmortemError> {
+pub(super) fn role_slot(attempt: u64, index: usize) -> Result<u64, PostmortemError> {
     let offset = attempt
         .checked_mul(1_000_000)
         .ok_or(PostmortemError::Preparation)?;
@@ -278,6 +292,8 @@ fn invocation(
     }
     Ok(NodeInvocation {
         reference: ExecutionRef {
+            origin_run_id: None,
+            public_run_id: execution.request.admitted.public_run_id.clone(),
             run_id: execution.request.run_id.clone(),
             node,
             node_instance: NodeInstanceId::new(number).map_err(|_| PostmortemError::Preparation)?,
@@ -291,7 +307,7 @@ fn invocation(
     })
 }
 
-fn find_leaf<'a>(
+pub(super) fn find_leaf<'a>(
     node: &'a openengine_cluster_protocol::GraphNode,
     name: &NodeName,
 ) -> Option<&'a openengine_cluster_protocol::VerifierNode> {
@@ -359,7 +375,9 @@ async fn bridge(
 
 fn global_event(role: Role, event: DurableNodeEvent) -> Result<RunEvent, PostmortemError> {
     Ok(match event {
-        DurableNodeEvent::DeliveryState(_) => return Err(PostmortemError::Storage),
+        DurableNodeEvent::DeliveryState(_) | DurableNodeEvent::DeliveryProgress(_) => {
+            return Err(PostmortemError::Storage);
+        }
         DurableNodeEvent::TokenUsage(usage) => RunEvent::RunTokenUsageObserved { usage },
         DurableNodeEvent::Output { output, timestamp } => RunEvent::SafeLog {
             execution: None,
@@ -435,7 +453,7 @@ pub(super) async fn record_manifest(
     Ok(())
 }
 
-async fn wait_cancelled(receiver: &mut watch::Receiver<bool>) {
+pub(super) async fn wait_cancelled(receiver: &mut watch::Receiver<bool>) {
     while !*receiver.borrow_and_update() {
         if receiver.changed().await.is_err() {
             return;

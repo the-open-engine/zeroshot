@@ -22,6 +22,20 @@ fn prompt_requires_exactly_one_nonempty_text_block() {
     assert!(task_from_prompt(vec!["one".into(), "two".into()]).is_err());
 }
 
+#[tokio::test]
+async fn launch_names_capture_the_saved_acp_profile() {
+    let mut profile = acp_profile(runtime("codex", "node_instance", json!({})));
+    profile.name = RunProfileName::new("saved-acp-profile").assert_value();
+    profile.runtime.size = Some(run_size("host"));
+    let request = submission(&profile, &None, "task", "launch-names").assert_value();
+    let admitted = admit_submission(request).await.assert_value();
+    assert_eq!(
+        admitted.profile_name.as_ref().map(|name| name.as_str()),
+        Some("saved-acp-profile")
+    );
+    assert!(admitted.environment_name.is_none());
+}
+
 #[test]
 fn terminal_metadata_preserves_raw_output() {
     let run_id = RunId::new("run");

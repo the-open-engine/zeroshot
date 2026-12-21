@@ -35,6 +35,7 @@ pub(crate) fn registration() -> HarnessRegistration {
                 "gateway",
                 "bedrock",
                 "github",
+                "google",
             ],
             executable: "pi",
             source: HarnessSource::Core,

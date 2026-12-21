@@ -27,6 +27,10 @@ This page is generated from the checked-in OpenRPC document. Method names, param
 | <code>subscription/cancel</code> | <a href="../schema.json#/$defs/SubscriptionCancelParams"><code>schema.json#/$defs/SubscriptionCancelParams</code></a> |
 | <code>subscription/closed</code> | <a href="../schema.json#/$defs/SubscriptionClosedNotification"><code>schema.json#/$defs/SubscriptionClosedNotification</code></a> |
 
+## Delivery status
+
+Set `includeDeliveryStatus` to `true` on the JSON-RPC request envelope, alongside `params`, for `run/status`, `run/list`, `run/watch`, `run/force` or `run/suspend`. The flag applies to that request or watch subscription only. Each run projection can then include `deliveryStatus`, the last confirmed observation for its published head. Use `observedAt` to judge freshness. An absent field means no observation was provided. Only `mergeQueue: queued` confirms queue membership. Pending checks alone say nothing about admission.
+
 ## Methods
 
 ### <code>initialize</code>
@@ -39,7 +43,7 @@ This page is generated from the checked-in OpenRPC document. Method names, param
 
 | Name | Required | Schema |
 | --- | --- | --- |
-| <code>protocolVersion</code> | Yes | <code>{&quot;const&quot;:&quot;openengine.cluster/v4&quot;,&quot;type&quot;:&quot;string&quot;}</code> |
+| <code>protocolVersion</code> | Yes | <code>{&quot;const&quot;:&quot;openengine.cluster/v6&quot;,&quot;type&quot;:&quot;string&quot;}</code> |
 
 #### Result
 
@@ -306,7 +310,6 @@ This method has no parameters.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 
 #### Result
 
@@ -325,7 +328,6 @@ This method has no parameters.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>fromCursor</code> | No | <code>{&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 
 #### Result
@@ -345,7 +347,6 @@ This method has no parameters.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>fromCursor</code> | No | <code>{&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>execution</code> | No | <code>{&quot;maxLength&quot;:128,&quot;minLength&quot;:1,&quot;pattern&quot;:&quot;^[^\\u0000-\\u001f\\u007f-\\u009f]+$&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 
@@ -366,7 +367,6 @@ This method has no parameters.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>execution</code> | Yes | <code>{&quot;maxLength&quot;:128,&quot;minLength&quot;:1,&quot;pattern&quot;:&quot;^[^\\u0000-\\u001f\\u007f-\\u009f]+$&quot;,&quot;type&quot;:&quot;string&quot;}</code> |
 
 #### Result
@@ -386,7 +386,6 @@ This method has no parameters.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;When supplied, the observed part must still be current.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 
 #### Result
 
@@ -405,7 +404,6 @@ This method has no parameters.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;When supplied, the observed part must still be current.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>text</code> | Yes | <a href="../schema.json#/$defs/NodeInstructions"><code>schema.json#/$defs/NodeInstructions</code></a> |
 | <code>mode</code> | No | <a href="../schema.json#/$defs/SteeringMode"><code>schema.json#/$defs/SteeringMode</code></a> |
 | <code>node</code> | No | <a href="../schema.json#/$defs/RunSteerParams/properties/node"><code>schema.json#/$defs/RunSteerParams/properties/node</code></a> |
@@ -427,7 +425,6 @@ This method has no parameters.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 
 #### Result
 
@@ -446,7 +443,6 @@ This method has no parameters.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>after</code> | No | <a href="../schema.json#/$defs/RunVectorsParams/properties/after"><code>schema.json#/$defs/RunVectorsParams/properties/after</code></a> |
 | <code>limit</code> | No | <code>{&quot;format&quot;:&quot;uint32&quot;,&quot;maximum&quot;:100,&quot;minimum&quot;:1,&quot;type&quot;:[&quot;integer&quot;,&quot;null&quot;]}</code> |
 
@@ -458,7 +454,7 @@ This method has no parameters.
 
 ### <code>inbox/list</code>
 
-Read-only vector-backed request inbox. Requires request_ask, kind openengine.request-ask/v1, in target discovery. Reads do not apply expiry or start a successor.
+Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged.
 
 | Parameter structure | Transport | Server push | Inbound notifications |
 | --- | --- | --- | --- |
@@ -479,7 +475,7 @@ Read-only vector-backed request inbox. Requires request_ask, kind openengine.req
 
 ### <code>inbox/show</code>
 
-Read-only vector-backed request inbox. Requires request_ask, kind openengine.request-ask/v1, in target discovery. Reads do not apply expiry or start a successor.
+Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged.
 
 | Parameter structure | Transport | Server push | Inbound notifications |
 | --- | --- | --- | --- |
@@ -490,7 +486,7 @@ Read-only vector-backed request inbox. Requires request_ask, kind openengine.req
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
+| <code>requestId</code> | No | <a href="../schema.json#/$defs/InboxShowParams/properties/requestId"><code>schema.json#/$defs/InboxShowParams/properties/requestId</code></a> |
 
 #### Result
 
@@ -509,7 +505,6 @@ Read-only vector-backed request inbox. Requires request_ask, kind openengine.req
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>id</code> | Yes | <a href="../schema.json#/$defs/VectorId"><code>schema.json#/$defs/VectorId</code></a> |
 
 #### Result
@@ -531,7 +526,6 @@ Lists checkpoints in increasing sequence order. The after cursor is exclusive. O
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;Select one physical part of this run. Omission addresses the logical run.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>after</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/CheckpointId&quot;},{&quot;type&quot;:&quot;null&quot;}]}</code> |
 | <code>limit</code> | No | <code>{&quot;format&quot;:&quot;uint32&quot;,&quot;maximum&quot;:100,&quot;minimum&quot;:1,&quot;type&quot;:[&quot;integer&quot;,&quot;null&quot;]}</code> |
 
@@ -552,7 +546,6 @@ Lists checkpoints in increasing sequence order. The after cursor is exclusive. O
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;When supplied, the observed part must still be current.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>runtime</code> | Yes | <a href="../schema.json#/$defs/RunResumeRequirementsParams/properties/runtime"><code>schema.json#/$defs/RunResumeRequirementsParams/properties/runtime</code></a> |
 
 #### Result
@@ -563,7 +556,7 @@ Lists checkpoints in increasing sequence order. The after cursor is exclusive. O
 
 ### <code>run/resume</code>
 
-RunId identifies the original submission. PartId must identify its current part. A successful resume returns the same runId and the new currentPartId. Omitting from or selecting restart restarts a failed run where it started, on the latest retained workspace: a submitted run at its graph root, a successor at the boundary it began at, so an accepted answer stays accepted. Selecting checkpoint restores the matching workspace and predecessor outputs and reruns the named node or atomic concurrent group. Graph, input, source and delivery metadata remain fixed. Optional runtime completely replaces the saved runtime after ordinary admission; omission keeps it. Runtime replacement requires resume_runtime (openengine.resume-runtime/v1). Credentials are resolved again for the successor. Checkpoint continuations and suspended successors restore captured node-instance provider conversations, and so does a restart of such a successor; the restart of a submitted run starts new ones. Suspended command/wait runs continue without restoring files. Request suspensions require from.kind answer with signals and output, or explicit expiry. Requests require request_ask (openengine.request-ask/v1); deadline expiry settles the held verifier with timeout.
+RunId identifies the original submission. A successful resume returns the same runId. A checkpoint keeps the exact graph history through its saved cursor, removes the superseded suffix and reruns the selected node or atomic concurrent group. Restart begins at the original graph entry, including after an answer or previous recovery. Omission continues a suspension or selects the newest eligible surviving entry checkpoint of a failed run. A failed run without an eligible checkpoint requires explicit restart. Recovery keeps the current workspace; discardWorkspaceChanges explicitly restores checkpoint files or the original prepared root. Send that field only with workspace_preservation (openengine.workspace-preservation/v1). Graph, input, source and delivery metadata remain fixed. Optional runtime replaces the saved runtime after ordinary admission and requires resume_runtime (openengine.resume-runtime/v1). Credentials are resolved again. Checkpoint and suspended continuations restore captured node-instance conversations; root restart starts new ones. Request continuation requires answer with signals and output, or explicit expiry, and request_ask (openengine.request-ask/v1); deadline expiry settles the held verifier with timeout.
 
 | Parameter structure | Transport | Server push | Inbound notifications |
 | --- | --- | --- | --- |
@@ -574,16 +567,17 @@ RunId identifies the original submission. PartId must identify its current part.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | Yes | <code>{&quot;description&quot;:&quot;Part observed by the caller. This must still be the current part when resume claims it.&quot;,&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>successorPartId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
+| <code>ifRevision</code> | No | <code>{&quot;description&quot;:&quot;Optional observed run position. A changed run refuses recovery before admission.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>runtime</code> | No | <a href="../schema.json#/$defs/RunResumeParams/properties/runtime"><code>schema.json#/$defs/RunResumeParams/properties/runtime</code></a> |
-| <code>from</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/RunResumeFrom&quot;},{&quot;type&quot;:&quot;null&quot;}],&quot;description&quot;:&quot;Omission preserves restarting from the latest retained workspace.&quot;}</code> |
-| <code>connections</code> | No | <code>{&quot;additionalProperties&quot;:false,&quot;description&quot;:&quot;Fresh static connection values for the successor attempt.&quot;,&quot;patternProperties&quot;:{&quot;^[^\\u0000-\\u001f\\u007f-\\u009f]+$&quot;:{&quot;$ref&quot;:&quot;#/$defs/StaticConnectionValues&quot;}},&quot;type&quot;:&quot;object&quot;}</code> |
+| <code>from</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/RunResumeFrom&quot;},{&quot;type&quot;:&quot;null&quot;}],&quot;description&quot;:&quot;Omission continues a suspension or selects the newest eligible surviving entry checkpoint\nof a failed run, keeping current files. Without an eligible checkpoint, select restart explicitly.&quot;}</code> |
+| <code>answerVectorId</code> | No | <a href="../schema.json#/$defs/RunResumeParams/properties/answerVectorId"><code>schema.json#/$defs/RunResumeParams/properties/answerVectorId</code></a> |
+| <code>discardWorkspaceChanges</code> | No | <code>{&quot;description&quot;:&quot;Keep the exact current workspace unless explicitly true. Sent only with the\nopenengine.workspace-preservation/v1 discovery capability.&quot;,&quot;type&quot;:[&quot;boolean&quot;,&quot;null&quot;]}</code> |
+| <code>connections</code> | No | <code>{&quot;additionalProperties&quot;:false,&quot;description&quot;:&quot;Fresh static connection values for the resumed run.&quot;,&quot;patternProperties&quot;:{&quot;^[^\\u0000-\\u001f\\u007f-\\u009f]+$&quot;:{&quot;$ref&quot;:&quot;#/$defs/StaticConnectionValues&quot;}},&quot;type&quot;:&quot;object&quot;}</code> |
 | <code>connectionResolver</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/TargetConnectionResolver&quot;},{&quot;type&quot;:&quot;null&quot;}],&quot;description&quot;:&quot;Run-scoped callback used to resolve fresh dynamic connection values.&quot;}</code> |
 | <code>githubToken</code> | No | <code>{&quot;description&quot;:&quot;Fresh GitHub credential for private source checkout or Git delivery.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>gitCredentials</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/GitTransportCredentials&quot;},{&quot;type&quot;:&quot;null&quot;}],&quot;description&quot;:&quot;Fresh generic Git authority, excluded from immutable source and submission identity.&quot;}</code> |
-| <code>commitIdentity</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/CommitIdentity&quot;},{&quot;type&quot;:&quot;null&quot;}],&quot;description&quot;:&quot;Author and committer of every commit the successor&#39;s delivery creates. Omission keeps the\ntarget&#39;s default delivery identity.&quot;}</code> |
-| <code>commitCoAuthor</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/CommitIdentity&quot;},{&quot;type&quot;:&quot;null&quot;}],&quot;description&quot;:&quot;Person credited by a `Co-authored-by` trailer on every commit carrying the successor&#39;s\nchanges. Author and committer stay as `commitIdentity` selects.&quot;}</code> |
+| <code>commitIdentity</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/CommitIdentity&quot;},{&quot;type&quot;:&quot;null&quot;}],&quot;description&quot;:&quot;Author and committer of every commit the resumed run&#39;s delivery creates. Omission keeps the\ntarget&#39;s default delivery identity.&quot;}</code> |
+| <code>commitCoAuthor</code> | No | <code>{&quot;anyOf&quot;:[{&quot;$ref&quot;:&quot;#/$defs/CommitIdentity&quot;},{&quot;type&quot;:&quot;null&quot;}],&quot;description&quot;:&quot;Person credited by a `Co-authored-by` trailer on every commit carrying the resumed run&#39;s\nchanges. Author and committer stay as `commitIdentity` selects.&quot;}</code> |
 
 #### Result
 
@@ -602,7 +596,6 @@ RunId identifies the original submission. PartId must identify its current part.
 | Name | Required | Schema |
 | --- | --- | --- |
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
-| <code>partId</code> | No | <code>{&quot;description&quot;:&quot;When supplied, the observed part must still be current.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 
 #### Result
 

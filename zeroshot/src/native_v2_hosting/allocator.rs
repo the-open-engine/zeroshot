@@ -7,8 +7,11 @@ mod identity_leases;
 mod lanes;
 mod lifecycle;
 mod workspace;
-use workspace::WorkspacePreparation;
-use lifecycle::{AllocationTurns, transfer_workspace_ownership};
+use workspace::{
+    CapsuleBuildPaths, HostedPendingRestore, PreparedCapsule, WorkspacePreparation,
+    transfer_retained_workspace_to_writer,
+};
+use lifecycle::{AllocationTurns, CapsuleShutdown, transfer_workspace_ownership};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -72,6 +75,8 @@ pub(super) struct HostedRecoveryDocument {
     pub(super) resumed_from: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) successor_run_id: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pending_restore: Option<HostedPendingRestore>,
 }
 
 struct CapsuleBuildRequest<'a> {
@@ -86,6 +91,7 @@ struct CapsuleBuildRequest<'a> {
     install_source: bool,
     transfer_retained_workspace: bool,
     preparation: CapsulePreparation,
+    restore_workspace: bool,
     retained_restore: Option<(&'a RunId, CheckpointRestoreSelection)>,
 }
 
@@ -103,21 +109,6 @@ impl CapsuleBuildRequest<'_> {
                 .chain(self.github_token)
                 .chain(git_secret),
         )
-    }
-}
-
-struct CapsuleBuildPaths {
-    workspace: PathBuf,
-    runtime_home: PathBuf,
-}
-
-impl CapsuleBuildPaths {
-    fn new(storage_root: &Path, run_id: &RunId) -> Self {
-        let run_root = run_directory(storage_root, run_id);
-        Self {
-            workspace: run_root.join("workspace"),
-            runtime_home: run_root.join("runtime"),
-        }
     }
 }
 
@@ -177,6 +168,7 @@ impl ProductionCapsuleAllocator {
             || config.codex_executable.as_os_str().is_empty()
             || config.claude_executable.is_empty()
             || config.pi_executable.is_empty()
+            || config.antigravity_executable.as_os_str().is_empty()
             || config.git_program.as_os_str().is_empty()
         {
             return Err(ProductionHostingError::CapsuleConfiguration);
@@ -224,6 +216,7 @@ impl ProductionCapsuleAllocator {
                 install_source: true,
                 transfer_retained_workspace: false,
                 preparation,
+                restore_workspace: false,
                 retained_restore: None,
             })
             .await;
@@ -252,7 +245,7 @@ impl ProductionCapsuleAllocator {
         let (loss_sender, _) = watch::channel(false);
         let state = Arc::new(ProductionCapsuleState {
             endpoint: OnceLock::new(),
-            environment: EnvironmentProcesses::default(),
+            environment: Arc::default(),
             run_root: run_directory(&self.config.storage_root, request.run_id),
             checkpoint_directory: checkpoint_directory(&self.config.storage_root, request.run_id),
             checkpoint_repository: checkpoint_repository(
@@ -261,10 +254,13 @@ impl ProductionCapsuleAllocator {
             ),
             run_root_identity: OnceLock::new(),
             recovery_path: recovery_path(&self.config.storage_root, request.run_id),
+            file_input_owner: self
+                .file_input_owner(request.run_id, Some(request.delivery_run_id))
+                .clone(),
             delivery_run_id: request.delivery_run_id.clone(),
             restored_delivery_run_id: OnceLock::new(),
             conversation_restore: OnceLock::new(),
-            file_inputs: OnceLock::new(),
+            file_inputs: Default::default(),
             inherited_retained_workspace: request.transfer_retained_workspace,
             host_owned_workspace: self.config.workspace_storage.is_some(),
             process_pool: Mutex::new(Some(process_pool)),
@@ -303,9 +299,15 @@ impl ProductionCapsuleAllocator {
         if let Some((source, selection)) = &request.retained_restore {
             // Recorded before preparation can fail, so that a restart of this run finds it.
             let root = &self.config.storage_root;
-            let source = CheckpointRestore {
-                directory: checkpoint_directory(root, source),
-                selection: selection.clone(),
+            let source = if selection.checkpoint_id().is_some() {
+                self.resolve_retained_restore(source, false, selection.clone())
+                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
+            } else {
+                CheckpointRestore {
+                    restore_workspace: false,
+                    directory: checkpoint_directory(root, source),
+                    selection: selection.clone(),
+                }
             };
             let own = checkpoint_directory(root, pending.run_id);
             let conversations = checkpoints::successor_conversations(source, &own)
@@ -332,7 +334,12 @@ impl ProductionCapsuleAllocator {
         let restored_seed = if let Some((source_run_id, selection)) = &request.retained_restore {
             let seed = self
                 .restore_retained_workspace(
-                    (source_run_id, selection.clone()),
+                    (
+                        source_run_id,
+                        request.run_id,
+                        selection.clone(),
+                        request.restore_workspace,
+                    ),
                     &filesystem.workspace,
                     &redactions,
                 )
@@ -366,7 +373,7 @@ impl ProductionCapsuleAllocator {
         }
         self.install_capsule_source(request, &filesystem, active_process_pool)
             .await?;
-        let hosted_workspace = self
+        let (hosted_workspace, request_continuation) = self
             .prepare_hosted_workspace(WorkspacePreparation {
                 run_id,
                 checkpoint_source: request.retained_restore.as_ref().map(|(source, _)| *source),
@@ -378,9 +385,19 @@ impl ProductionCapsuleAllocator {
                 redactions: &redactions,
             })
             .await?;
-        self.prepare_file_inputs(request, &state, active_process_pool)?;
+        let restored = hosted_workspace.workspace_prepared || request.retained_restore.is_some();
+        self.prepare_file_inputs(
+            request,
+            &state,
+            workspace::FileInputPreparation {
+                process_pool: active_process_pool,
+                restored,
+            },
+        )?;
         self.install_context_sources(request, &filesystem, active_process_pool)
             .await?;
+        // Every attempt runs startup, also over kept or restored files: the services it starts end
+        // with their attempt. Only a first attempt captures the prepared root.
         self.run_environment_hook(
             request,
             &filesystem,
@@ -391,6 +408,13 @@ impl ProductionCapsuleAllocator {
             },
         )
         .await?;
+        if !restored && request.admitted.runtime.workspace_checkpoints {
+            hosted_workspace
+                .checkpoints
+                .prepared_root(request.admitted)
+                .await
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        }
         let hosted_workspace = HostedWorkspace {
             execution_seed: if request.retained_restore.is_some() {
                 restored_seed
@@ -408,6 +432,7 @@ impl ProductionCapsuleAllocator {
             },
             request,
             PreparedCapsule {
+                request_continuation,
                 filesystem,
                 hosted_workspace,
                 paths,
@@ -432,6 +457,7 @@ impl ProductionCapsuleAllocator {
             git_identity: _,
         } = pending;
         let PreparedCapsule {
+            request_continuation,
             paths,
             filesystem,
             hosted_workspace,
@@ -464,12 +490,15 @@ impl ProductionCapsuleAllocator {
             trusted,
         )
         .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-        let candidate = candidate.with_file_inputs(match &self.config.workspace_files {
-            Some(files) => files
-                .file_input_authority_roots(request.delivery_run_id)
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
-            None => Vec::new(),
-        });
+        let roots = self
+            .config
+            .workspace_files
+            .as_ref()
+            .map(|files| files.file_input_authority_roots(&state.file_input_owner))
+            .transpose()
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let candidate = candidate.with_subscription_wait(self.config.subscription_wait);
+        let candidate = candidate.with_file_inputs(roots.unwrap_or_default());
         let candidate = candidate.with_agent_context(context::agent_context(
             request.admitted,
             &state.run_root,
@@ -519,6 +548,7 @@ impl ProductionCapsuleAllocator {
                 crate::v2_run_ledger::vector_event(
                     run_id,
                     openengine_cluster_protocol::RunVectorContent::Continuation {
+                        history_through: hosted_workspace.history_through,
                         resumed_from,
                         checkpoint_id: None,
                     },
@@ -529,6 +559,7 @@ impl ProductionCapsuleAllocator {
             }
         }
         Ok(AllocatedCapsule {
+            request_continuation,
             file_publisher: self.config.file_publisher(&paths.workspace),
             node_instance_floor: Default::default(),
             runner,
@@ -580,64 +611,6 @@ impl ProductionCapsuleAllocator {
         })
     }
 
-    fn validate_retained_checkpoint(
-        &self,
-        source_run_id: &RunId,
-        selection: CheckpointRestoreSelection,
-    ) -> Result<(), CapsuleAllocationUnavailable> {
-        checkpoints::validate_selection(&CheckpointRestore {
-            directory: checkpoint_directory(&self.config.storage_root, source_run_id),
-            selection,
-        })
-        .map_err(|_| CapsuleAllocationUnavailable::Runtime)
-    }
-
-    fn validate_retained_selection(
-        &self,
-        source_run_id: &RunId,
-        selection: &CheckpointRestoreSelection,
-    ) -> Result<(), CapsuleAllocationUnavailable> {
-        if matches!(
-            selection,
-            CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Continue
-        ) {
-            return Ok(());
-        }
-        self.validate_retained_checkpoint(source_run_id, selection.clone())
-    }
-
-    async fn restore_retained_workspace(
-        &self,
-        (source_run_id, selection): (&RunId, CheckpointRestoreSelection),
-        workspace: &Path,
-        redactions: &[String],
-    ) -> Result<Vec<crate::full_v1_reducer::DurableExecution>, CapsuleAllocationUnavailable> {
-        if selection == CheckpointRestoreSelection::Continue {
-            return Ok(Vec::new());
-        }
-        let directory = checkpoint_directory(&self.config.storage_root, source_run_id);
-        if matches!(&selection, CheckpointRestoreSelection::Latest)
-            && !checkpoints::latest_available(&directory)
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
-        {
-            return Ok(Vec::new());
-        }
-        self.validate_retained_checkpoint(source_run_id, selection.clone())?;
-        checkpoints::restore_with(
-            &CheckpointRestore {
-                directory,
-                selection,
-            },
-            workspace,
-            checkpoints::RestoreOptions {
-                redactions,
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|_| CapsuleAllocationUnavailable::Runtime)
-    }
-
     fn prepare_git_identity(
         &self,
         process_pool: HostedProcessPool,
@@ -686,13 +659,34 @@ impl ProductionCapsuleAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for ProductionCapsuleAllocator {
+    async fn try_seal_request_answers(
+        &self,
+        run_id: &RunId,
+        expected_count: usize,
+    ) -> Result<super::HostedWakeAnswers, CapsuleAllocationUnavailable> {
+        let Some(storage) = &self.config.workspace_storage else {
+            return Ok(super::HostedWakeAnswers::Sealed);
+        };
+        storage
+            .try_seal_request_answers(run_id, expected_count)
+            .await
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)
+    }
+
+    fn supports_environment_teardown(&self) -> bool {
+        cfg!(target_os = "linux")
+    }
+
     fn retains_suspended_ledger(&self) -> bool {
         self.config.workspace_storage.is_none()
     }
 
     fn supports_request_ask(&self) -> bool {
-        self.config.workspace_storage.is_none()
-            || (self.config.suspension.is_some() && self.config.request_ask)
+        self.config.supports_request_ask()
+    }
+
+    fn request_grace(&self) -> Duration {
+        self.config.request_grace()
     }
 
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
@@ -738,58 +732,17 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         run_id: &RunId,
         exit: RunRuntimeExit,
     ) -> Result<CapsuleDestroyed, CapsuleCleanupUnavailable> {
-        let _turn = self.allocation_turns.lock(run_id).await;
-        let origin = read_recovery(&recovery_path(&self.config.storage_root, run_id))
-            .and_then(|document| document.delivery_run_id)
-            .unwrap_or_else(|| run_id.clone());
-        let state = self.active.lock().await.get(run_id).cloned();
-        if let Some(state) = state {
-            cleanup_state(run_id, &state, &self.active, exit).await?;
-        } else {
-            let path = run_directory(&self.config.storage_root, run_id);
-            // A failed attempt that never registered ownership cannot delete a directory that
-            // predates it. Reconstructed runs still use the allocator's restart cleanup path.
-            let allocated = self.allocated.lock().await.contains(run_id);
-            if allocated {
-                let absent = matches!(
-                    std::fs::symlink_metadata(&path),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
-                );
-                if !absent
-                    && !confirmed_retained_workspace(
-                        &path,
-                        &recovery_path(&self.config.storage_root, run_id),
-                        run_id,
-                    )?
-                {
-                    return Err(CapsuleCleanupUnavailable);
-                }
-            }
-            if !allocated || exit == RunRuntimeExit::ForceStopped {
-                let recovery = recovery_path(&self.config.storage_root, run_id);
-                let document = read_recovery(&recovery);
-                let delivery_run_id = document
-                    .as_ref()
-                    .and_then(|document| document.delivery_run_id.as_ref())
-                    .unwrap_or(run_id);
-                cleanup_run_directory(CleanupRunRequest {
-                    run_root: &path,
-                    checkpoint_directory: &checkpoint_directory(&self.config.storage_root, run_id),
-                    checkpoint_repository: &checkpoint_repository(
-                        &self.config.storage_root,
-                        delivery_run_id,
-                    ),
-                    recovery_path: &recovery,
-                    run_id,
-                    delivery_run_id,
-                    recovery_eligible: true,
-                    defer_completed_checkpoint_gc: false,
-                    exit,
-                })?;
-            }
-        }
-        self.release_disposed_inputs(run_id, &origin, exit).await?;
-        Ok(CapsuleDestroyed::confirmed())
+        self.destroy_capsule(run_id, exit.into()).await
+    }
+
+    async fn recover_parked_checkpoints(
+        &self,
+        stored: &crate::v2_run_ledger::StoredRun,
+    ) -> Result<
+        Option<crate::native_v2_platform::RecoveredBranchCheckpoints>,
+        CapsuleAllocationUnavailable,
+    > {
+        self.reopen_branch_checkpoints(stored).await.map(Some)
     }
 
     async fn recover_file_publication(
@@ -811,11 +764,36 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         self.accept_request_files(request)
     }
 
+    async fn materialize_answer_files(&self, run_id: &RunId) -> Result<Vec<PathBuf>, String> {
+        self.prepare_live_file_inputs(run_id).await
+    }
+
     async fn release_unadmitted_answer(
         &self,
         claim: &crate::native_v2_files::inputs::FileInputClaim,
     ) {
         self.release_refused_answer(claim);
+    }
+
+    async fn release_live_answer(
+        &self,
+        part: &RunId,
+        claim: &crate::native_v2_files::inputs::FileInputClaim,
+    ) {
+        let state = self.active.lock().await.get(part).cloned();
+        let Some(state) = state else {
+            return self.release_refused_answer(claim);
+        };
+        let _turn = state.cleanup_turn.lock().await;
+        if let Some(files) = &self.config.workspace_files
+            && let Ok(Some(root)) = files.release_claim_root(claim)
+        {
+            state
+                .file_inputs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&root);
+        }
     }
 
     async fn release_answer_uploads(
@@ -826,13 +804,43 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         self.release_request_uploads(schema, value);
     }
 
+    async fn surviving_checkpoints(
+        &self,
+        timeline: &crate::native_v2_observability::history::timeline::RunHistoryTimeline,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::RunCheckpointsResult, checkpoints::CheckpointError>
+    {
+        checkpoints::surviving_checkpoints(params, timeline, |id| {
+            Ok(checkpoint_directory(&self.config.storage_root, id))
+        })
+    }
+
+    async fn checkpoint_history_through(
+        &self,
+        run_id: &RunId,
+        id: &openengine_cluster_protocol::CheckpointId,
+    ) -> Result<openengine_cluster_protocol::Cursor, checkpoints::CheckpointError> {
+        let restore = self.resolve_retained_restore(
+            run_id,
+            false,
+            CheckpointRestoreSelection::Checkpoint {
+                checkpoint_id: id.clone(),
+            },
+        )?;
+        checkpoints::checkpoint_history_through(&restore)
+    }
+
     async fn reserve_retained_workspace(
         &self,
-        source_run_id: &RunId,
-        run_id: &RunId,
-        selection: &CheckpointRestoreSelection,
+        request: crate::native_v2_platform::RetainedWorkspaceReservation<'_>,
     ) -> Result<(), RetainedAllocationUnavailable> {
-        self.validate_retained_selection(source_run_id, selection)?;
+        let crate::native_v2_platform::RetainedWorkspaceReservation {
+            source_run_id,
+            run_id,
+            selection,
+            restore_workspace,
+        } = request;
+        self.validate_retained_selection(source_run_id, (selection, restore_workspace))?;
         let paths = RetainedAllocationPaths::new(&self.config.storage_root, source_run_id, run_id);
         self.begin_retained_allocation(source_run_id, run_id, &paths)
             .await?;
@@ -845,6 +853,7 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
     ) -> Result<AllocatedCapsule, RetainedAllocationUnavailable> {
         let RetainedAllocationRequest {
             selection,
+            restore_workspace,
             source_run_id,
             run_id,
             admitted,
@@ -854,7 +863,8 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
             commit_co_author,
             preparation,
         } = request;
-        self.validate_retained_selection(source_run_id, &selection)?;
+        self.validate_retained_selection(source_run_id, (&selection, restore_workspace))?;
+        self.validate_pending_restore(run_id, (&selection, restore_workspace))?;
         let paths = RetainedAllocationPaths::new(&self.config.storage_root, source_run_id, run_id);
         let (delivery_run_id, _turn) = self
             .begin_retained_allocation(source_run_id, run_id, &paths)
@@ -872,6 +882,7 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
                 install_source: false,
                 transfer_retained_workspace: true,
                 preparation,
+                restore_workspace,
                 retained_restore: Some((source_run_id, selection)),
             })
             .await;
@@ -992,12 +1003,6 @@ struct ProductionControllerClaim {
 
 impl ExclusiveControllerClaim for ProductionControllerClaim {}
 
-struct PreparedCapsule {
-    filesystem: CapsuleFilesystem,
-    hosted_workspace: HostedWorkspace,
-    paths: CapsuleBuildPaths,
-}
-
 struct PendingCapsule<'a> {
     run_id: &'a RunId,
     state: Arc<ProductionCapsuleState>,
@@ -1006,17 +1011,18 @@ struct PendingCapsule<'a> {
 }
 
 struct ProductionCapsuleState {
-    environment: EnvironmentProcesses,
+    environment: Arc<EnvironmentProcesses>,
     endpoint: OnceLock<Arc<NativeCapsuleNodeEndpoint>>,
     run_root: PathBuf,
     checkpoint_directory: PathBuf,
     checkpoint_repository: PathBuf,
     run_root_identity: OnceLock<WorkspaceIdentity>,
     recovery_path: PathBuf,
+    file_input_owner: RunId,
     delivery_run_id: RunId,
     restored_delivery_run_id: OnceLock<RunId>,
     conversation_restore: OnceLock<CheckpointRestore>,
-    file_inputs: OnceLock<Vec<PathBuf>>,
+    file_inputs: std::sync::Mutex<BTreeSet<PathBuf>>,
     inherited_retained_workspace: bool,
     host_owned_workspace: bool,
     // Retains the run's disjoint Linux identities until endpoint and workspace cleanup complete.
@@ -1051,7 +1057,7 @@ impl ProductionCapsuleState {
     fn cleanup_owned_directory(
         &self,
         run_id: &RunId,
-        exit: RunRuntimeExit,
+        shutdown: CapsuleShutdown,
     ) -> Result<(), CapsuleCleanupUnavailable> {
         // A failed create or a replaced directory is not this allocation's disposable workspace.
         // Keep authority until that path is absent rather than deleting unrelated retained work.
@@ -1077,9 +1083,9 @@ impl ProductionCapsuleState {
                 .get()
                 .unwrap_or(&self.delivery_run_id),
             recovery_eligible: (self.endpoint.get().is_some() || self.inherited_retained_workspace)
-                && !(exit == RunRuntimeExit::Suspended && self.host_owned_workspace),
+                && !(shutdown.dispose_hosted_workspace() && self.host_owned_workspace),
             defer_completed_checkpoint_gc: true,
-            exit,
+            exit: shutdown.exit(),
         })
     }
 }
@@ -1123,10 +1129,10 @@ impl CapsuleCleanup for ProductionCapsuleCleanup {
         ) && let Some(files) = &self.workspace_files
         {
             files
-                .release(&self.state.delivery_run_id)
+                .release(&self.state.file_input_owner)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
             files
-                .release_file_inputs(&self.state.delivery_run_id)
+                .release_file_inputs(&self.state.file_input_owner)
                 .map_err(|_| CapsuleCleanupUnavailable)?;
         }
         Ok(CapsuleDestroyed::confirmed())
@@ -1137,20 +1143,21 @@ async fn cleanup_state(
     run_id: &RunId,
     state: &ProductionCapsuleState,
     active: &Mutex<BTreeMap<RunId, Arc<ProductionCapsuleState>>>,
-    exit: RunRuntimeExit,
+    shutdown: impl Into<CapsuleShutdown>,
 ) -> Result<(), CapsuleCleanupUnavailable> {
+    let shutdown = shutdown.into();
     let mut cleaned = state.cleanup_turn.lock().await;
     if *cleaned {
         // Suspension already released the runtime; a later force-stop disposes retained storage.
-        if exit == RunRuntimeExit::ForceStopped {
-            state.cleanup_owned_directory(run_id, exit)?;
+        if shutdown.exit() == RunRuntimeExit::ForceStopped {
+            state.cleanup_owned_directory(run_id, shutdown)?;
         }
         return Ok(());
     }
     if let Some(endpoint) = state.endpoint.get() {
         endpoint.disconnect().await;
     }
-    state.environment.cleanup().await?;
+    state.teardown_environment().await?;
     let mut process_pool = state.process_pool.lock().await;
     let identity = process_pool
         .as_ref()
@@ -1169,7 +1176,7 @@ async fn cleanup_state(
     }
     state.environment.finish_output().await?;
     state.reclaim_file_inputs()?;
-    state.cleanup_owned_directory(run_id, exit)?;
+    state.cleanup_owned_directory(run_id, shutdown)?;
     active.lock().await.remove(run_id);
     process_pool.take();
     *cleaned = true;
@@ -1291,20 +1298,6 @@ fn retain_failed_workspace(
     write_recovery(request.recovery_path, &document)
 }
 
-fn transfer_retained_workspace_to_writer(
-    workspace: &Path,
-    process_pool: HostedProcessPool,
-) -> Result<(), CapsuleAllocationUnavailable> {
-    let writer = process_pool
-        .identity(HostedProcessScope::Writer)
-        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-    if transfer_workspace_ownership(workspace, writer.uid(), writer.gid()).is_err() {
-        let _ = transfer_workspace_ownership(workspace, 0, 0);
-        return Err(CapsuleAllocationUnavailable::Runtime);
-    }
-    Ok(())
-}
-
 fn rollback_retained_claim(
     paths: &RetainedAllocationPaths,
     source: &HostedRecoveryDocument,
@@ -1415,7 +1408,10 @@ fn complete_reconciled_handoff(
     source_run_id: RunId,
     successor_run_id: RunId,
 ) -> Result<(), CapsuleCleanupUnavailable> {
-    let mut successor = read_recovery(successor_path).unwrap_or_default();
+    let mut successor = read_recovery(successor_path).unwrap_or_else(|| HostedRecoveryDocument {
+        pending_restore: source.pending_restore.clone(),
+        ..Default::default()
+    });
     if successor
         .resumed_from
         .as_ref()
@@ -1440,6 +1436,14 @@ pub(super) fn production_filesystem(
         process_pool,
     })
     .map_err(|_| CapsuleAllocationUnavailable::Runtime)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn test_workspace_paths(root: &Path, run_id: &RunId) -> (PathBuf, PathBuf) {
+    (
+        CapsuleBuildPaths::new(root, run_id).workspace,
+        checkpoint_directory(root, run_id),
+    )
 }
 
 fn run_directory(root: &Path, run_id: &RunId) -> PathBuf {

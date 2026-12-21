@@ -156,6 +156,10 @@ async fn wave6_cli_contract_remote_profile_resolution_preserves_selector_and_pay
     };
 
     let resolved = resolve_run_profile(&run, &backend).await.assert_value();
+    assert_eq!(
+        resolved.profile_name.as_ref().map(|name| name.as_str()),
+        Some("beta")
+    );
     let selector = resolved.remote_selector.assert_value();
     assert_eq!(selector.scope, RunProfileScope::Org);
     assert_eq!(selector.name.as_str(), "beta");
@@ -167,14 +171,11 @@ async fn wave6_cli_contract_remote_profile_resolution_preserves_selector_and_pay
     assert!(matches!(
         backend.calls().as_slice(),
         [
-            Call::ProfileList { target, request },
             Call::ProfileShow {
                 target: shown_target,
                 selector: shown,
             },
-        ] if target.as_deref() == Some("prod")
-            && request.scope == RunProfileScope::Org
-            && shown_target == target
+        ] if shown_target.as_deref() == Some("prod")
             && shown == &selector
     ));
 
@@ -184,7 +185,7 @@ async fn wave6_cli_contract_remote_profile_resolution_preserves_selector_and_pay
     };
     assert!(matches!(
         resolve_run_profile(&missing, &backend).await,
-        Err(NativeV2CliError::Usage(message)) if message == "profile missing was not found"
+        Err(NativeV2CliError::Target(message)) if message == "profile missing was not found"
     ));
 }
 
@@ -246,6 +247,10 @@ async fn local_bare_and_default_profiles_resolve_without_machine_identity() {
             resolve_stored_profile_with_store(Some("prod"), selection.as_ref(), &backend, &local)
                 .await
                 .assert_value();
+        assert_eq!(
+            resolved.profile_name.as_ref().map(|name| name.as_str()),
+            Some("offline")
+        );
         assert_eq!(resolved.graph, graph);
         assert_eq!(resolved.runtime, runtime);
         assert!(resolved.remote_selector.is_none());

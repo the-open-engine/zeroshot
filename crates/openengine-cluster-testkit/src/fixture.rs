@@ -218,3 +218,15 @@ pub fn sample_backend_fault(event_id: &str) -> BackendFault {
         }],
     }
 }
+
+/// Run the existing shell contract corpus through native Codex app-server requests and events.
+/// Protocol regressions should use native fixtures directly rather than this transcript bridge.
+#[cfg(unix)]
+#[must_use]
+pub fn codex_app_server_script(source: &str) -> String {
+    python3_script(&format!(
+        "#!/usr/bin/env python3\nsource = {}\n{}",
+        serde_json::to_string(source).expect("encode fixture source"),
+        include_str!("fixture/codex_app_server.py")
+    ))
+}

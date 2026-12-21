@@ -82,7 +82,11 @@ receive these canonical requirements:
 | `bedrock`                 | `bedrock`      | `AWS_BEARER_TOKEN_BEDROCK`, `AWS_REGION`          |
 | `foundry`                 | `foundry`      | `AZURE_FOUNDRY_API_KEY`, `AZURE_FOUNDRY_RESOURCE` |
 | `github`                  | `github`       | `COPILOT_GITHUB_TOKEN`                            |
+| `google`                  | `google`       | `GEMINI_API_KEY`                                  |
 | `opencode`, `opencode-go` | `opencode`     | `OPENCODE_API_KEY`                                |
+
+On Docker and Helm targets, Codex/OpenAI nodes that explicitly select the
+[shared ChatGPT login](targets.md#direct-chatgpt) skip the default OpenAI key requirement.
 
 Pi, Copilot, OpenCode and Hermes gateway runs additionally require `GATEWAY_API`, which names the wire protocol
 (`openai-responses`, `openai-completions`, or `anthropic-messages`). The Codex and Claude gateway
@@ -120,6 +124,22 @@ Source delivery selects its own credentials independently of agent model provide
 `GH_TOKEN`; GitLab uses `GITLAB_TOKEN`. Local delivery can reuse the selected host's native
 `gh` or `glab` login. See [forge delivery setup](../guides/forge-delivery.md) for explicit instances,
 Git transport credentials, and target connection examples.
+
+## OpenCode Go
+
+Starting with v17.4.0, Zeroshot supports OpenCode CLI 2.4.0 or later.
+
+For a local run with your Go subscription, sign in with `opencode auth login opencode`. Choose
+an `opencode-go/` entry from `opencode models`. In `runtime.json`, set `model` to the part
+after `opencode-go/`.
+
+```json
+{ "harness": "opencode", "provider": "opencode-go", "model": "YOUR_MODEL_ID" }
+```
+
+This uses your saved login. To use a Go API key instead, add
+`"connections": {"opencode": ["OPENCODE_API_KEY"]}` to the object. Set `OPENCODE_API_KEY` in
+your environment or store it with `zeroshot connection set opencode --field OPENCODE_API_KEY`.
 
 ## Gateways
 

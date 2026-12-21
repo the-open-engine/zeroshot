@@ -35,3 +35,42 @@ fn legacy_errors_and_stream_failures_remain_crashes() {
         ));
     }
 }
+
+#[test]
+fn only_complete_failed_turns_can_request_retry() {
+    let event = |reason, interrupted| {
+        json!({
+            "failure_reason":reason, "failed":true, "completed":false, "interrupted":interrupted
+        })
+    };
+    for reason in [
+        "rate_limit",
+        "upstream_rate_limit",
+        "overloaded",
+        "timeout",
+        "server_error",
+    ] {
+        let error = classify(&event(reason, false), "model", "failed".into());
+        let expected = if matches!(reason, "rate_limit" | "upstream_rate_limit") {
+            RetryHint::Throttled
+        } else {
+            RetryHint::Transient
+        };
+        assert_eq!(
+            error,
+            NodeRunnerError::ProviderFailure(expected, "failed".into())
+        );
+        assert!(matches!(
+            classify(&event(reason, true), "model", "failed".into()),
+            NodeRunnerError::DriverDetail(_)
+        ));
+    }
+    assert!(matches!(
+        classify(&event("billing", false), "model", "failed".into()),
+        NodeRunnerError::QuotaExhausted(_)
+    ));
+    assert!(matches!(
+        classify(&event("context_overflow", false), "model", "failed".into()),
+        NodeRunnerError::ProviderFailure(RetryHint::Permanent, _)
+    ));
+}

@@ -1,0 +1,273 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "anyOf": [
+    {
+      "$ref": "#/definitions/VillagePage"
+    },
+    {
+      "properties": {
+        "unavailable": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "unavailable"
+      ],
+      "type": "object"
+    }
+  ],
+  "definitions": {
+    "Lot": {
+      "properties": {
+        "at": {
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "door": {
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "importers": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "loc": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "states": {
+          "items": {
+            "items": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "format": "int8",
+                "maximum": 127,
+                "minimum": -128,
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "at",
+        "door",
+        "loc",
+        "states"
+      ],
+      "type": "object"
+    },
+    "VillagePage": {
+      "properties": {
+        "grouping": {
+          "type": "string"
+        },
+        "loading": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "locations": {
+          "additionalProperties": {
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "root": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Ward"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tiles": {
+          "additionalProperties": {
+            "$ref": "#/definitions/VillageTile"
+          },
+          "type": "object"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "grouping",
+        "tiles"
+      ],
+      "type": "object"
+    },
+    "VillageTile": {
+      "properties": {
+        "lots": {
+          "items": {
+            "$ref": "#/definitions/Lot"
+          },
+          "type": "array"
+        },
+        "streets": {
+          "items": {
+            "items": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "wards": {
+          "items": {
+            "$ref": "#/definitions/Ward"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "wards",
+        "lots",
+        "streets"
+      ],
+      "type": "object"
+    },
+    "Ward": {
+      "properties": {
+        "alive": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "at": {
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "cluster": {
+          "description": "The path is a community label, not a folder in the checkout.",
+          "type": "boolean"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hull": {
+          "items": {
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "id": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "landmarks": {
+          "items": {
+            "$ref": "#/definitions/Lot"
+          },
+          "type": "array"
+        },
+        "loc": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "r": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "spans": {
+          "items": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "at",
+        "r",
+        "hull",
+        "count",
+        "alive",
+        "loc",
+        "spans",
+        "landmarks"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "A dependency grouping can be unavailable while folder pages keep working.",
+  "title": "VillageResponse"
+}

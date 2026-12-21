@@ -8,6 +8,11 @@ description: "Python API reference for run results, summaries, statuses, stack s
     options:
       members:
         - ActiveExecution
+        - AnsweredBy
+        - Checkpoint
+        - CheckpointsPage
+        - ControllerObservation
+        - DeliveryStatus
         - ExhaustedLoop
         - FailureContext
         - FailureDiagnostic

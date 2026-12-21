@@ -17,11 +17,7 @@ architecture_boundary_macro::suppress_unused_architecture_exports!(
 fn provider_contracts_remain_provider_neutral_and_effect_free() {
     let product = product_root();
     let provider_value = rust_sources(&["src/provider_value.rs", "src/provider_value"]);
-    let contracts = rust_sources(&[
-        "src/issue_provider.rs",
-        "src/issue_provider",
-        "src/source_code/provider",
-    ]);
+    let contracts = rust_sources(&["src/source_code/provider"]);
     assert!(
         read(&product.join("src/lib.rs")).contains("mod provider_value;"),
         "bounded provider helpers must remain product-private"

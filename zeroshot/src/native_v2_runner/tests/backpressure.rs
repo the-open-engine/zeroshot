@@ -21,23 +21,23 @@ fn control_with_capacity(capacity: usize) -> (watch::Sender<bool>, DriverControl
 
 #[tokio::test]
 async fn terminal_provider_failure_returns_detail_without_publishing() {
-    use crate::native_v2_capsule::provider_process::{ProviderFailure, ProviderFailureRetry};
+    use crate::native_v2_capsule::provider_process::{ProviderTurnFailure, ProviderFailureRetry};
     let (_cancel, control, output) = control_with_capacity(1);
     drop(output);
-    let mut retry = ProviderFailureRetry::new("Codex", String::new(), Vec::new());
+    let retry = ProviderFailureRetry::new("Test", String::new(), Vec::new());
     assert_eq!(
         retry
-            .after_failure(
+            .after_turn_failure(
                 &control,
-                ProviderFailure {
-                    detail: Some("provider rejected the configured model"),
-                    retryable: false,
-                    has_session: false,
+                ProviderTurnFailure {
+                    diagnostic: "provider rejected the configured model".into(),
+                    hint: None,
+                    session_id: None,
                 }
             )
             .await,
         Err(NodeRunnerError::DriverDetail(
-            "Codex provider failure: provider rejected the configured model".to_owned()
+            "Test provider failure: provider rejected the configured model".to_owned()
         ))
     );
 }

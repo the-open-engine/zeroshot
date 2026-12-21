@@ -50,8 +50,9 @@ pub const MAX_PRIOR_EXECUTION_BYTES: usize = 2 * MAX_EVENT_BYTES + 1024;
 pub const MAX_SAFE_LOG_BYTES: usize = 16 * 1024;
 /// Bounds one replay read independently of the size of retained history.
 pub const MAX_REPLAY_EVENTS: usize = 256;
-// Every accepted event must fit in an otherwise empty replay page.
-pub const MAX_REPLAY_BYTES: usize = openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES;
+// A parked prerequisite can contain both the node's original input and its published request.
+pub const MAX_REPLAY_BYTES: usize =
+    openengine_cluster_protocol::MAX_REQUEST_DECLARATION_BYTES + 1024 + MAX_EVENT_BYTES + 8192;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -111,6 +112,8 @@ impl RunPhase {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PendingRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<(ExecutionId, crate::full_v1_reducer::ExecutionBoundary)>,
     pub suspension: openengine_cluster_protocol::RunSuspension,
     pub paths: BTreeMap<openengine_cluster_protocol::FieldName, String>,
 }
@@ -118,6 +121,12 @@ pub struct PendingRequest {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSnapshot {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub answer_subjects: BTreeMap<openengine_cluster_protocol::VectorId, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_run_id: Option<RunId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub branches: BTreeMap<ExecutionId, Box<crate::full_v1_reducer::BranchCheckpoint>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artifacts: openengine_cluster_protocol::PublishedFiles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,7 +192,7 @@ impl RunSnapshot {
         for state in self
             .execution_seed
             .iter()
-            .filter_map(|execution| execution.delivery_state.as_ref())
+            .filter_map(|execution| execution.delivery_checkpoint())
             .chain(
                 self.executions
                     .values()
@@ -209,6 +218,7 @@ impl RunSnapshot {
             admitted.source.clone(),
             size,
         );
+        snapshot.public_run_id = admitted.public_run_id.clone();
         snapshot.workspace = admitted.workspace.clone();
         snapshot.context_sources = admitted.context_sources.clone();
         Ok(snapshot)
@@ -223,6 +233,7 @@ impl RunSnapshot {
             self.source.clone(),
             self.size.clone(),
         );
+        snapshot.public_run_id = self.public_run_id.clone();
         snapshot.workspace = self.workspace.clone();
         snapshot.context_sources = self.context_sources.clone();
         snapshot
@@ -235,6 +246,8 @@ impl RunSnapshot {
         size: RunSize,
     ) -> Self {
         Self {
+            answer_subjects: BTreeMap::new(),
+            public_run_id: None,
             run_id,
             title,
             source,
@@ -251,12 +264,30 @@ impl RunSnapshot {
             node_instance_floor: 0,
             primary_graph: None,
             artifacts: BTreeMap::new(),
+            branches: BTreeMap::new(),
             pending_request: None,
             terminal: None,
             terminal_recorded_at: None,
             token_usage: None,
             failure_context: None,
         }
+    }
+
+    /// Admission excludes overlapping Git deliveries. New dispatches follow all seed IDs, so
+    /// the newest delivery visit wins, even when a producer's wall clock moves backwards.
+    pub(crate) fn delivery_status(
+        &self,
+    ) -> Option<Box<openengine_cluster_protocol::DeliveryStatus>> {
+        self.executions
+            .values()
+            .rev()
+            .find_map(|node| node.delivery_progress.clone())
+            .or_else(|| {
+                self.execution_seed
+                    .iter()
+                    .rev()
+                    .find_map(|prior| prior.delivery_progress().cloned().map(Box::new))
+            })
     }
 
     pub(crate) fn delivery_receipt(&self) -> Option<Value> {
@@ -308,11 +339,15 @@ pub struct PrimaryGraphCompletion {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NodeSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_retry_at: Option<UnixTimestampMillis>,
     /// Recording time of the event at `started_at`, independent of its ordering cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_recorded_at: Option<UnixTimestampMillis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_state: Option<crate::native_v2_contract::DeliveryCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_progress: Option<Box<openengine_cluster_protocol::DeliveryStatus>>,
     pub reference: ExecutionRef,
     pub occurrence: StructuralOccurrence,
     pub attempt: PositiveInteger,
@@ -360,6 +395,15 @@ pub enum NodeState {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RunEvent {
+    /// Private winner correlation, committed in the same transaction as the public answer.
+    AnswerActorRecorded {
+        request_id: openengine_cluster_protocol::VectorId,
+        subject: String,
+    },
+    BranchParked {
+        execution: ExecutionId,
+        checkpoint: Box<crate::full_v1_reducer::BranchCheckpoint>,
+    },
     RequestPrepared {
         pending: PendingRequest,
     },
@@ -369,6 +413,11 @@ pub enum RunEvent {
     /// Used node instances imported independently of checkpoint prerequisites.
     NodeInstancesReserved {
         through: u64,
+    },
+    /// Public facts from a delivery execution. Never a merge, retry or recovery authority.
+    DeliveryProgress {
+        execution: ExecutionId,
+        status: Box<openengine_cluster_protocol::DeliveryStatus>,
     },
     DeliveryState {
         execution: ExecutionId,
@@ -426,6 +475,7 @@ pub enum RunEvent {
         suspension: openengine_cluster_protocol::RunSuspension,
     },
     Vector {
+        #[serde(with = "storage_vector")]
         vector: openengine_cluster_protocol::RunVector,
     },
     ForceStopRequested,
@@ -437,6 +487,7 @@ pub enum RunEvent {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SafeLogStream {
+    ProviderRetry(Option<openengine_cluster_protocol::UnixTimestampMillis>),
     Output,
     Error,
     System,
@@ -647,6 +698,15 @@ pub trait RunLedger: Send + Sync {
         id: &openengine_cluster_protocol::VectorId,
     ) -> Result<Cursor, RunLedgerError>;
 
+    /// The first continuation authored by this part, excluding inherited receipts.
+    /// Durable adapters index this immutable receipt independently of vector pagination.
+    async fn owned_continuation(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Option<openengine_cluster_protocol::RunVector>, RunLedgerError> {
+        vectors::read_owned_continuation(self, run_id).await
+    }
+
     /// Bounded steering-record reads. Storage adapters should seek their steering index;
     /// the default preserves compatibility with existing ledger implementations.
     async fn steering_events(
@@ -710,17 +770,28 @@ pub(crate) fn vector_event(
     run_id: &RunId,
     content: openengine_cluster_protocol::RunVectorContent,
 ) -> Result<RunEvent, RunLedgerError> {
-    Ok(RunEvent::Vector {
+    let id = openengine_cluster_protocol::VectorId::new(uuid::Uuid::now_v7().to_string())
+        .map_err(|_| RunLedgerError::Corrupt)?;
+    Ok(vector_event_with_id(run_id, content, id))
+}
+
+pub(crate) fn vector_event_with_id(
+    run_id: &RunId,
+    content: openengine_cluster_protocol::RunVectorContent,
+    id: openengine_cluster_protocol::VectorId,
+) -> RunEvent {
+    RunEvent::Vector {
         vector: openengine_cluster_protocol::RunVector {
-            id: openengine_cluster_protocol::VectorId::new(uuid::Uuid::now_v7().to_string())
-                .map_err(|_| RunLedgerError::Corrupt)?,
+            id,
             run_id: run_id.clone(),
             created_at: crate::native_v2_runner::current_timestamp(),
             content,
         },
-    })
+    }
 }
 
 pub mod vectors;
 
 pub mod inbox;
+
+mod storage_vector;

@@ -1,0 +1,89 @@
+{
+  "kind": "world.changes/v1",
+  "data": {
+    "position": {
+      "view": {
+        "id": "opaque-view-a",
+        "scope": {
+          "id": "authorized",
+          "sources": [
+            "demo"
+          ]
+        }
+      },
+      "revision": 12
+    },
+    "baseRevision": 11,
+    "coverage": {
+      "git": "unsupported",
+      "history": "complete",
+      "sessions": "redacted"
+    },
+    "capabilities": {
+      "repositoryDetail": false,
+      "executionHistory": true,
+      "actions": false
+    },
+    "changes": {
+      "repositories": {
+        "upsert": [],
+        "remove": [
+          {
+            "source": "demo",
+            "id": "retired-repo"
+          }
+        ]
+      },
+      "factories": {
+        "upsert": [],
+        "remove": []
+      },
+      "graphs": {
+        "upsert": [],
+        "remove": []
+      },
+      "runs": {
+        "upsert": [],
+        "remove": []
+      },
+      "executions": {
+        "upsert": [],
+        "remove": [
+          {
+            "source": "demo",
+            "id": "execution-1"
+          }
+        ]
+      },
+      "sessions": {
+        "upsert": [],
+        "remove": [
+          {
+            "source": "demo",
+            "id": "session-1"
+          }
+        ]
+      },
+      "artifacts": {
+        "upsert": [],
+        "remove": [
+          {
+            "source": "demo",
+            "id": "artifact-1"
+          }
+        ]
+      },
+      "work": {
+        "upsert": [],
+        "remove": [
+          {
+            "source": "demo",
+            "id": "work-1"
+          }
+        ]
+      },
+      "eligibility": [],
+      "repositoryRelations": []
+    }
+  }
+}

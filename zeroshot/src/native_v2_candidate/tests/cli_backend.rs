@@ -63,6 +63,8 @@ impl NativeV2CliBackend for InProcessCliBackend {
         let params = RunSubmitParams {
             run_id,
             submission: RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 environment: intent.environment,
@@ -71,6 +73,7 @@ impl NativeV2CliBackend for InProcessCliBackend {
                 initial_input: intent.initial_input,
                 runtime: intent.runtime,
                 source: Some(ResolvedSource {
+                    comparison: None,
                     remote: None,
 
                     repository: SourceRepositoryId::new("acme/project")

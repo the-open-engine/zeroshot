@@ -19,6 +19,48 @@ fn node_names(nodes: &[NodeName]) -> Vec<&str> {
 }
 
 #[test]
+fn profile_result_bindings_are_optional_canonical_and_identity_bearing() {
+    let mut original = ir(&["a"], &["one"]);
+    original.root =
+        serde_json::from_value(json!({"kind":"profile","name":"call","profile":"child"}))
+            .assert_value();
+    let legacy = original.canonical_bytes().assert_value();
+    assert!(
+        !String::from_utf8(legacy.clone())
+            .assert_value()
+            .contains("writeBindings")
+    );
+    let mut wire = serde_json::to_value(&original).assert_value();
+    wire["root"]["writeBindings"] = json!([]);
+    let empty: CompiledGraphIr = serde_json::from_value(wire.clone()).assert_value();
+    assert_eq!(empty.canonical_bytes().assert_value(), legacy);
+    wire["root"]["writeBindings"] = json!([
+        {"target":["b"],"value":{"node":"call","channel":"out","path":["reply"]}},
+        {"target":["a"],"value":{"node":"call","channel":"out","path":["category"]}}
+    ]);
+    let bound: CompiledGraphIr = serde_json::from_value(wire.clone()).assert_value();
+    let decoded: CompiledGraphIr =
+        serde_json::from_slice(&bound.canonical_bytes().assert_value()).assert_value();
+    assert_ne!(
+        bound.identity().assert_value(),
+        original.identity().assert_value()
+    );
+    assert_eq!(
+        decoded.identity().assert_value(),
+        bound.identity().assert_value()
+    );
+    wire["root"]["writeBindings"]
+        .as_array_mut()
+        .assert_value()
+        .reverse();
+    let reversed: CompiledGraphIr = serde_json::from_value(wire).assert_value();
+    assert_eq!(
+        reversed.identity().assert_value(),
+        bound.identity().assert_value()
+    );
+}
+
+#[test]
 fn attempts_per_node_keys_obey_node_name_bounds_in_rust_and_schema() {
     let mut value = serde_json::to_value(ir(&["a"], &["one"])).assert_value();
     let attempts = json_mut::json_at_mut(&mut value, "/bounds/attemptsPerNode")

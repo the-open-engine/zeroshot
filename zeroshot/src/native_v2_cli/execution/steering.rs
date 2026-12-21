@@ -26,6 +26,10 @@ pub(super) async fn try_publish(
     }
     let capability = environment("ZEROSHOT_STEERING_CAPABILITY");
     if networks.is_empty() {
+        // Named targets authorize their callers through the target's own access rules.
+        if run.target.is_some() {
+            return Ok(None);
+        }
         if capability.is_some() || environment("ZEROSHOT_EXECUTION_REF").is_some() {
             return Err(NativeV2CliError::Usage(
                 "node messages require an authorized --network".into(),
@@ -38,11 +42,6 @@ pub(super) async fn try_publish(
     if run.target.is_some() {
         return Err(NativeV2CliError::Usage(
             "network messages cannot use --target".into(),
-        ));
-    }
-    if run.part_id.as_ref().is_some_and(|part| part != &run.run_id) {
-        return Err(NativeV2CliError::Usage(
-            "network messages require --part to match the execution's run ID".into(),
         ));
     }
     let path = capability.map(PathBuf::from).ok_or_else(|| {

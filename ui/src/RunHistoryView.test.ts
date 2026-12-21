@@ -881,3 +881,63 @@ test('a bounded history batch does not expose future failure context before an u
     assert.ok(container.querySelector('[aria-label="Current run status"]'));
   });
 });
+
+test('recorded launch names appear independently in standalone and embedded run details', async (t) => {
+  stubWorker(t);
+  installBrowser(t);
+  const { RunHistoryView } = await viewerModule(t);
+  const { createRoot } = await import('react-dom/client');
+  for (const embedded of [false, true]) {
+    for (const [profileName, environmentName] of [
+      [undefined, undefined],
+      ['original-profile', undefined],
+      [undefined, 'Original environment'],
+      ['original-profile', 'Original environment'],
+    ]) {
+      const detail = {
+        ...runDetailFixture('launch-names'),
+        initialInput: profileName || environmentName ? null : { task: 'Example task' },
+        profileName,
+        environmentName,
+      };
+      const source: RunHistoryReader = {
+        detail: async () => detail,
+        page: async () => completePage(),
+      };
+      const container = document.body.appendChild(document.createElement('div'));
+      const root = createRoot(container);
+      try {
+        await act(async () =>
+          root.render(
+            createElement(RunHistoryView, {
+              source,
+              runId: detail.runId,
+              workers: [],
+              embedded,
+            })
+          )
+        );
+        await flushEffects();
+        const started = [...container.querySelectorAll('button')].find((button) =>
+          button.textContent?.includes('Started')
+        );
+        assert.ok(started);
+        await act(async () => started.click());
+        for (const name of [profileName, environmentName]) {
+          if (name) assert.ok(renderedText(container).includes(name), `Steps: ${name}`);
+        }
+        await showGraph(container);
+        await clickButton(container, 'Show details');
+        const facts = container.querySelector('.run-inspector')!;
+        assert.equal(facts.textContent?.includes('Profile'), !!profileName);
+        assert.equal(facts.textContent?.includes('Environment'), !!environmentName);
+        for (const name of [profileName, environmentName]) {
+          if (name) assert.ok(facts.textContent?.includes(name), `Graph: ${name}`);
+        }
+      } finally {
+        await act(async () => root.unmount());
+        container.remove();
+      }
+    }
+  }
+});

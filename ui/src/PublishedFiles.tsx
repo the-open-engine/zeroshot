@@ -62,12 +62,6 @@ export function PublishedFiles({
               ? file.address.path
               : `${file.root}${file.root.endsWith('/') || file.root.endsWith('\\') ? '' : '/'}${file.path}`}
           </p>
-          {file.kind === 'managed' && (
-            <p className="history-muted">
-              Target {file.target} · part{' '}
-              {file.address.scope.kind === 'run' ? file.address.scope.runId : ''}
-            </p>
-          )}
           {runId &&
             access?.open &&
             access.actions?.map((action) => (

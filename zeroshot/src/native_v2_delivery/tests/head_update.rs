@@ -180,6 +180,139 @@ async fn a_permanent_head_update_failure_keeps_redacted_details_in_run_logs() {
 }
 
 #[tokio::test]
+async fn native_head_refusal_cause_survives_unchanged_remote_recovery() {
+    use crate::source_code_provider::adapters::core::{
+        github::test_policy_page,
+        http_fixture::{self, IntoResponse, Json},
+    };
+
+    for reason in [
+        "PR is missing",
+        "repository differs",
+        "head revision is unchanged",
+        "request denied",
+    ] {
+        let (repo, _) = delivery_harness(Script::HeadUpdatePermanentFailure);
+        crate::native_v2_candidate::test_support::commit_all(&repo.workspace, "reviewed work");
+        let head = git_output(&repo.workspace, &["rev-parse", "HEAD"]);
+        let branch = delivery_head_branch(&RunId::new("delivery-run"));
+        let mut policy = test_policy_page("MERGEABLE", "BEHIND", None, (false, None));
+        let pr = &mut policy["data"]["repository"]["pullRequest"];
+        pr["headRefName"] = json!(branch);
+        pr["headRefOid"] = json!(head);
+        pr["baseRef"]["target"]["oid"] = json!(repo.base);
+        pr["baseRef"]["compare"]["baseTarget"]["oid"] = json!(repo.base);
+        pr["baseRef"]["compare"]["headTarget"]["oid"] = json!(head);
+        let (listener, address) = http_fixture::loopback().await;
+        let mutations = Arc::new(AtomicUsize::new(0));
+        let counted = mutations.clone();
+        let response_branch = branch.clone();
+        let server = tokio::spawn(http_fixture::serve(listener, move |request| {
+            assert_eq!(request.headers["authorization"], "Bearer test-token");
+            if request.method == reqwest::Method::GET {
+                assert_eq!(
+                    request.uri.path(),
+                    "/repos/acme/project/rules/branches/main"
+                );
+                return Json(json!([])).into_response();
+            }
+            assert_eq!(request.method, reqwest::Method::POST);
+            assert_eq!(request.uri.path(), "/graphql");
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body["query"]
+                .as_str()
+                .unwrap()
+                .contains("updatePullRequestBranch")
+            {
+                counted.fetch_add(1, Ordering::SeqCst);
+                if reason == "request denied" {
+                    return (
+                        reqwest::StatusCode::FORBIDDEN,
+                        Json(json!({"message":"request denied test-token\u{1b}[31m"})),
+                    )
+                        .into_response();
+                }
+                let pr = json!({"id":"PR_node_17", "number":17,
+                    "repository":{"nameWithOwner": if reason == "repository differs" { "other/test-token\u{1b}[31m" } else { "acme/project" }},
+                    "baseRefName":"main", "headRefName":response_branch,
+                    "headRefOid":body["variables"]["expectedHeadOid"]});
+                let payload = match reason {
+                    "PR is missing" => json!({"pullRequest":null}),
+                    _ => json!({"pullRequest":pr}),
+                };
+                return Json(json!({"data":{"updatePullRequestBranch":payload}})).into_response();
+            }
+            Json(policy.clone()).into_response()
+        }));
+        let mut authority =
+            FakeGitHub::new(repo.remote.clone(), Script::HeadUpdatePermanentFailure);
+        let native = GhCliDeliveryAuthority::new(GhCliAuthorityConfig {
+            api_deadline: Duration::from_secs(5),
+            ..GhCliAuthorityConfig::hosted(repo.root.path().into())
+        })
+        .with_test_api(&address);
+        if reason == "request denied" {
+            let error = native
+                .update_review_head(
+                    &repo.workspace,
+                    &SourceReviewReceipt {
+                        review_id: "17".into(),
+                        repository: "acme/project".into(),
+                        target_branch: "main".into(),
+                        head_branch: branch.clone(),
+                        head_revision: head.clone(),
+                    },
+                    SourceDeliveryCredential::token("test-token"),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.api_status(), Some(403));
+            assert!(!error.retryable_operation());
+            assert!(!error.retryable_review_sync());
+            assert!(!error.authentication_failed());
+            assert!(!error.cleanup_unconfirmed());
+            assert!(error.to_string().contains("GitHub update review head"));
+            assert_eq!(mutations.swap(0, Ordering::SeqCst), 1);
+        }
+        authority.head_update_authority = Some(native);
+        let authority = Arc::new(authority);
+        let execution = run_delivery_execution(
+            DeliveryRunRequest {
+                repo: &repo,
+                attempts: 2,
+                mode: DeliveryMode::Merge,
+                run_id: "delivery-run",
+                refresh: None,
+            },
+            authority.clone(),
+        )
+        .await;
+        assert_eq!(
+            execution.outcome,
+            WorkerOutcome::declared_failure(WorkerErrorCode::Crash)
+        );
+        let errors = execution
+            .output
+            .iter()
+            .filter(|output| output.stream == LiveOutputStream::Error)
+            .collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1);
+        let text = &errors[0].text;
+        assert!(text.contains("GitHub update review head"), "{text}");
+        assert!(text.contains(reason), "{text}");
+        assert!(!text.contains("test-token"));
+        assert!(!text.contains('\u{1b}'));
+        assert_eq!(mutations.load(Ordering::SeqCst), 1);
+        assert_eq!(authority.head_sync_attempts.load(Ordering::SeqCst), 0);
+        assert_eq!(authority.merge_requests.load(Ordering::SeqCst), 1);
+        assert_eq!(git_output(&repo.workspace, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git_output(&repo.remote, &["rev-parse", &branch]), head);
+        assert!(git_output(&repo.workspace, &["status", "--porcelain=v1"]).is_empty());
+        server.abort();
+    }
+}
+
+#[tokio::test]
 async fn withdrawal_uses_the_authorized_head_when_local_adoption_has_not_settled() {
     let (repo, authority) = delivery_harness(Script::HeadAdoptionAfterRepair);
     let outcome = run_delivery(&repo, authority.clone(), 3, DeliveryMode::MergeV3).await;

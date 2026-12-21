@@ -119,7 +119,8 @@ async fn prepare_server_with_output(
     let server = match bootstrap_key {
         Some(key) => NativeV2TargetServer::new_private(target, direct_identity(), endpoint, key)?,
         None => {
-            let server = NativeV2TargetServer::new_direct(target, direct_identity(), endpoint)?;
+            let server = NativeV2TargetServer::new_direct(target, direct_identity(), endpoint)?
+                .with_memory_export()?;
             #[cfg(feature = "ui")]
             let server = with_ui(server, config, public_origin, &controller)?;
             server
@@ -157,7 +158,8 @@ async fn prepare_target(
     ),
     TargetServeError,
 > {
-    let file_store = if config.bootstrap_key_file.is_none() {
+    let direct = config.bootstrap_key_file.is_none();
+    let file_store = if direct {
         Some((
             Arc::new(
                 zeroshot_engine::native_v2_files::DiskFileStore::open(
@@ -183,17 +185,22 @@ async fn prepare_target(
             directory: config.storage.join("workspace-inputs"),
         }
     });
+    let direct_chatgpt = if direct {
+        zeroshot_engine::native_v2_codex::DirectChatGpt::for_target_image()?.map(Arc::new)
+    } else {
+        None
+    };
     let hosting = ProductionHostingConfig {
+        subscription_wait: direct,
+        direct_chatgpt,
         file_store: file_store
             .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity)),
         workspace_files,
-        run_sizes: config
-            .bootstrap_key_file
-            .is_none()
-            .then(zeroshot_engine::native_v2_hosting::host_run_sizes),
+        run_sizes: direct.then(zeroshot_engine::native_v2_hosting::host_run_sizes),
         memory_storage: Some(config.storage.join("active-memory").join("lessons.sqlite3")),
         storage_root: config.storage.clone(),
         operator_diagnostic_output: output,
+        forge_network: zeroshot_engine::native_v2_hosting::process_forge_network(),
         ..ProductionHostingConfig::default()
     };
     let target = Arc::new(build_production_target_authority(hosting).await?);
@@ -209,11 +216,10 @@ fn with_ui(
     public_origin: &str,
     controller: &zeroshot_engine::native_v2_platform::NativeV2PlatformController,
 ) -> Result<NativeV2TargetServer, TargetServeError> {
-    let ui = zeroshot_engine::profile_ui::UiService::for_target(
+    let ui = zeroshot_engine::profile_ui::UiService::for_direct_target(
         std::fs::canonicalize(&config.storage)?,
         public_origin,
-        controller.observations(),
-        zeroshot_engine::native_v2_hosting::host_run_sizes(),
+        controller,
     )?;
     Ok(server.with_ui(ui)?)
 }

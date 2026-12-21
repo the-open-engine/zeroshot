@@ -1,0 +1,17 @@
+# Local tool descriptor. Paths are relative to home unless absolute.
+id = "codex"
+order = 2
+format = "codex"
+name = "Codex"
+label = "codex"
+models = ["codex", "gpt", "o1", "o3", "o4", "openai"]
+
+[style]
+color = "#1f8a70"
+cloak = "#14604d"
+glow = "rgba(31,138,112,.26)"
+
+[transcript]
+root = "~/.codex"
+pattern = "state_*.sqlite"
+key = "session"

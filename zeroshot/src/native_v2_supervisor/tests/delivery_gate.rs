@@ -43,6 +43,7 @@ fn agent_binding() -> NodeRuntimeBinding {
 
 fn source() -> ResolvedSource {
     ResolvedSource {
+        comparison: None,
         remote: None,
 
         repository: SourceRepositoryId::new("acme/project").assert_value(),
@@ -56,6 +57,13 @@ async fn admitted_with_delivery() -> AdmittedRun {
 }
 
 async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -> AdmittedRun {
+    admitted_with_git_mode_and_issue(mode, false).await
+}
+
+async fn admitted_with_git_mode_and_issue(
+    mode: crate::native_v2_delivery::DeliveryMode,
+    issue: bool,
+) -> AdmittedRun {
     let mut git_node = git_delivery_node();
     git_node["worker"] = json!(mode.worker_ref());
     git_node["output"] = serde_json::to_value(
@@ -64,7 +72,7 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
     .assert_value();
     git_node["signals"] =
         json!({"delivery": crate::native_v2_delivery::delivery_signal_labels(mode).assert_value()});
-    let graph = full_graph(vec![
+    let mut graph = full_graph(vec![
         json!({
             "kind":"step","name":"worker","worker":"agent.worker@1",
             "instructions":"Implement the requested change.",
@@ -81,7 +89,7 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
         git_node,
         success_node(),
     ]);
-    let runtime = crate::native_v2_candidate::test_support::codex_runtime(
+    let mut runtime = crate::native_v2_candidate::test_support::codex_runtime(
         run_size("medium"),
         BTreeMap::from([
             (NodeName::new("worker").assert_value(), agent_binding()),
@@ -95,17 +103,44 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
             (NodeName::new("verify").assert_value(), agent_binding()),
         ]),
     );
+    let mut source = source();
+    let initial_input = if issue {
+        use crate::native_v2_issue_delivery::{
+            issue_input_schema, issue_result_schema, ISSUE_DELIVERY_WORKER_REF,
+        };
+        graph.initial_input =
+            serde_json::from_value(json!({"kind":"record","fields":{}})).assert_value();
+        let openengine_cluster_protocol::GraphNode::Seq(root) = &mut graph.root else {
+            panic!()
+        };
+        root.state = issue_input_schema().assert_value();
+        let mut children = root.children.as_slice().to_vec();
+        children.insert(3,serde_json::from_value(json!({"kind":"verifier","name":"issues","worker":ISSUE_DELIVERY_WORKER_REF,
+            "input":issue_input_schema().assert_value(),"output":issue_result_schema().assert_value(),"signals":{},"diagnostic":{"kind":"null"},"attempts":1,
+            "inputBindings":[{"target":["issues"],"value":{"source":"state","path":["issues"]}}],"writeBindings":[]})).assert_value());
+        root.children = openengine_cluster_protocol::NonEmptyVec::new(children).assert_value();
+        runtime.nodes_mut().insert(
+            NodeName::new("issues").assert_value(),
+            serde_json::from_value(json!({"kind":"issue_delivery"})).assert_value(),
+        );
+        source.remote=Some(serde_json::from_value(json!({"url":"https://github.com/acme/project.git","forge":{"provider":"source.github","repository":"acme/project"}})).assert_value());
+        json!({})
+    } else {
+        Value::Null
+    };
     NativeV2Admission
         .admit_with_policy(
             RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 environment: None,
                 title: RunTitle::new("Required delivery gate").assert_value(),
                 graph,
-                initial_input: Value::Null,
+                initial_input,
                 runtime,
-                source: Some(source()),
+                source: Some(source),
                 submission_key: IdempotencyKey::new("required-delivery-gate").assert_value(),
             },
             DeliveryPolicy::Required,
@@ -117,6 +152,8 @@ async fn admitted_with_git_mode(mode: crate::native_v2_delivery::DeliveryMode) -
 async fn admitted_without_delivery() -> AdmittedRun {
     NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -194,6 +231,8 @@ fn snapshot(
     for (index, (node, outcome)) in completions.into_iter().enumerate() {
         let identity = u64::try_from(index + 1).assert_value();
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: run_id.clone(),
             node: NodeName::new(node).assert_value(),
             node_instance: NodeInstanceId::new(identity).assert_value(),
@@ -204,6 +243,8 @@ fn snapshot(
             NodeSnapshot {
                 started_recorded_at: None,
                 delivery_state: None,
+                provider_retry_at: None,
+                delivery_progress: None,
                 failure_diagnostic: false,
                 reference: reference.clone(),
                 occurrence: StructuralOccurrence {
@@ -542,6 +583,8 @@ async fn cancellation_delivery_supervisor(
     let submission_key = IdempotencyKey::new("cancelled-writer-delivery").assert_value();
     let admitted = NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -800,7 +843,9 @@ async fn all_supported_builtin_graphs_keep_success_independent_of_receipt_projec
                 crate::native_v2_candidate::test_support::codex_runtime(run_size("medium"), nodes);
             let is_pr = matches!(
                 template,
-                BuiltinGraphTemplate::PrReview | BuiltinGraphTemplate::CodeReview
+                BuiltinGraphTemplate::PrReview
+                    | BuiltinGraphTemplate::CodeReview
+                    | BuiltinGraphTemplate::CodeReviewFocused
             );
             let url = if is_pr {
                 "https://github.com/acme/project/pull/42"
@@ -812,6 +857,7 @@ async fn all_supported_builtin_graphs_keep_success_independent_of_receipt_projec
                 BuiltinGraphTemplate::IssueReview
                     | BuiltinGraphTemplate::PrReview
                     | BuiltinGraphTemplate::CodeReview
+                    | BuiltinGraphTemplate::CodeReviewFocused
             ) {
                 let scope = if is_pr {
                     json!({"baseRepository":"acme/project","baseBranch":"main","baseRevision":"b".repeat(40),"headRepository":"acme/project","headBranch":"fix","headRevision":"a".repeat(40)})
@@ -829,6 +875,8 @@ async fn all_supported_builtin_graphs_keep_success_independent_of_receipt_projec
             };
             let admitted = NativeV2Admission
                 .admit(RunSubmission {
+                    profile_name: None,
+                    environment_name: None,
                     workspace: None,
                     context_sources: Vec::new(),
                     environment: None,
@@ -912,7 +960,7 @@ async fn all_supported_builtin_graphs_keep_success_independent_of_receipt_projec
             checked_pairs += 1;
         }
     }
-    assert_eq!(checked_pairs, 11);
+    assert_eq!(checked_pairs, 12);
 }
 
 #[tokio::test]
@@ -957,39 +1005,64 @@ async fn repeated_delivery_uses_the_final_visit_and_never_falls_back_to_an_older
     }
 }
 
+#[path = "delivery_progress_tests.rs"]
+mod progress_tests;
+
+async fn active_execution(
+    node: &str,
+    source: ResolvedSource,
+) -> (std::sync::Arc<super::FakeRunLedger>, ExecutionRef) {
+    let ledger = std::sync::Arc::new(super::FakeRunLedger::new());
+    let reference = start_execution(ledger.as_ref(), node, source).await;
+    (ledger, reference)
+}
+
+async fn start_execution(
+    ledger: &dyn crate::v2_run_ledger::RunLedger,
+    node: &str,
+    source: ResolvedSource,
+) -> ExecutionRef {
+    use crate::v2_run_ledger::RunEvent;
+    let run_id = RunId::new(format!("receipt-owner-{node}"));
+    let mut admitted = admitted_with_delivery().await;
+    admitted.source = Some(source);
+    ledger
+        .create_or_get(super::CreateRun {
+            run_id: run_id.clone(),
+            submission_key: IdempotencyKey::new(format!("receipt-owner-{node}")).assert_value(),
+            submission_digest: openengine_cluster_protocol::Sha256Digest::new("a".repeat(64))
+                .assert_value(),
+            admitted,
+        })
+        .await
+        .assert_value();
+    let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
+        run_id: run_id.clone(),
+        node: NodeName::new(node).assert_value(),
+        node_instance: NodeInstanceId::new(1).assert_value(),
+        execution: ExecutionId::new(1).assert_value(),
+    };
+    ledger
+        .append(
+            &run_id,
+            vec![
+                RunEvent::RunStarted,
+                crate::native_v2_runner::test_support::node_started(&reference, Value::Null),
+            ],
+        )
+        .await
+        .assert_value();
+    reference
+}
+
 #[tokio::test]
 async fn only_git_delivery_can_record_trusted_checkpoint_receipts() {
-    use crate::v2_run_ledger::{RunLedger, RunEvent};
+    use crate::v2_run_ledger::RunLedger;
     for node in ["worker", "deliver"] {
-        let run_id = RunId::new(format!("receipt-owner-{node}"));
-        let admitted = admitted_with_delivery().await;
-        let ledger = std::sync::Arc::new(super::FakeRunLedger::new());
-        ledger
-            .create_or_get(super::CreateRun {
-                run_id: run_id.clone(),
-                submission_key: IdempotencyKey::new(format!("receipt-owner-{node}")).assert_value(),
-                submission_digest: openengine_cluster_protocol::Sha256Digest::new("a".repeat(64))
-                    .assert_value(),
-                admitted,
-            })
-            .await
-            .assert_value();
-        let reference = ExecutionRef {
-            run_id: run_id.clone(),
-            node: NodeName::new(node).assert_value(),
-            node_instance: NodeInstanceId::new(1).assert_value(),
-            execution: ExecutionId::new(1).assert_value(),
-        };
-        ledger
-            .append(
-                &run_id,
-                vec![
-                    RunEvent::RunStarted,
-                    crate::native_v2_runner::test_support::node_started(&reference, Value::Null),
-                ],
-            )
-            .await
-            .assert_value();
+        let (ledger, reference) = active_execution(node, source()).await;
+        let run_id = reference.run_id.clone();
         let (mut handle, bridge) = crate::native_v2_runner::remote_node_handle(reference.clone());
         let durable = handle.take_initial_output().assert_value();
         let receipts = crate::native_v2_runner::test_support::delivery_checkpoint(
@@ -1028,4 +1101,42 @@ async fn only_git_delivery_can_record_trusted_checkpoint_receipts() {
         assert!(!snapshot.failure_diagnostic);
         handle.completion().await.assert_value();
     }
+}
+
+#[tokio::test]
+async fn issue_after_git_delivery_preserves_the_last_workspace_writer_receipt() {
+    let admitted =
+        admitted_with_git_mode_and_issue(crate::native_v2_delivery::DeliveryMode::Merge, true)
+            .await;
+    let receipt = delivery_receipt();
+    let completed = snapshot(
+        &admitted,
+        [
+            ("worker", worker_outcome()),
+            ("verify", verifier_outcome()),
+            ("deliver", delivery_outcome(receipt.clone())),
+            (
+                "issues",
+                WorkerOutcome::Verifier {
+                    output: json!({"issues":[]}),
+                    signals: BTreeMap::new(),
+                    diagnostic: Value::Null,
+                    artifacts: Vec::new(),
+                },
+            ),
+        ],
+    );
+    let terminal = TerminalResult::Succeeded {
+        output: json!({"delivery":receipt}),
+    };
+    assert_eq!(
+        enforce_delivery_terminal(
+            DeliveryPolicy::Required,
+            &admitted,
+            &completed,
+            terminal.clone()
+        )
+        .assert_value(),
+        terminal
+    );
 }

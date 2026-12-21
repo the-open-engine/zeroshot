@@ -3,7 +3,7 @@ use super::*;
 use merge_policy::MergeMethod;
 use serde_json::{Value, json};
 
-type MergeIdentity = (String, String, String, String, String);
+pub(super) type MergeIdentity = (String, String, String, String, String);
 type Submission = Result<MergeReceipt, api::MutationFailure>;
 
 #[derive(Clone, Debug)]
@@ -130,12 +130,13 @@ mutation($pullRequestId: ID!) {
 }
 "#;
 
+/// Only a new, identity-checked enqueue receipt proves admission in this turn.
 pub(super) async fn merge(
     authority: &GhCliDeliveryAuthority,
     review: &SourceReviewReceipt,
     (method, node_id): (MergeMethod, &str),
     credential: SourceDeliveryCredential<'_>,
-) -> Result<(), api::MutationFailure> {
+) -> Result<bool, api::MutationFailure> {
     if node_id.trim().is_empty() {
         return Err(api::MutationFailure::unknown(invalid_receipt()));
     }
@@ -151,7 +152,8 @@ pub(super) async fn merge(
             recovered_removals: Default::default(),
             recoverable: None,
         });
-    if !effect.retains_submission(method) {
+    let fresh = !effect.retains_submission(method);
+    if fresh {
         if let Some(removal) = effect.recoverable.take() {
             effect.recovered_removals.insert(removal);
         }
@@ -172,7 +174,8 @@ pub(super) async fn merge(
         }));
     }
     // Retain the task when this future is cancelled; withdrawal drains that same request first.
-    effect.settle().await.map(|_| ())
+    let receipt = effect.settle().await?;
+    Ok(fresh && matches!(receipt, MergeReceipt::Queued(_)))
 }
 
 async fn submit(
@@ -274,13 +277,29 @@ pub(super) async fn withdraw(
 ) -> Result<SourceMergeWithdrawal, SourceDeliveryError> {
     let key = identity(review);
     let mut effects = authority.merge_effects.0.lock().await;
-    let (queue_uncertain, direct_confirmation_required) = match effects.get_mut(&key) {
-        Some(effect) => match effect.settle().await {
-            Err(failure) if failure.error.cleanup_unconfirmed() => return Err(failure.error),
-            _ => (effect.queue_uncertain, effect.direct_confirmation_required),
-        },
-        None => (false, false),
-    };
+    // A verified head transition must not abandon submissions made under the old head.
+    // This widens settlement only; withdraw_confirmed still checks the exact current receipt.
+    let keys = effects
+        .keys()
+        .filter(|candidate| {
+            candidate.0 == key.0
+                && candidate.1 == key.1
+                && candidate.2 == key.2
+                && candidate.3 == key.3
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let (mut queue_uncertain, mut direct_confirmation_required) = (false, false);
+    for key in &keys {
+        let effect = effects.get_mut(key).expect("retained merge effect");
+        if let Err(failure) = effect.settle().await
+            && failure.error.cleanup_unconfirmed()
+        {
+            return Err(failure.error);
+        }
+        queue_uncertain |= effect.queue_uncertain;
+        direct_confirmation_required |= effect.direct_confirmation_required;
+    }
     let result = withdraw_confirmed(authority, review, (credential, queue_uncertain)).await;
     if direct_confirmation_required && matches!(result, Ok(SourceMergeWithdrawal::Withdrawn)) {
         return Err(SourceDeliveryError::api(
@@ -289,7 +308,9 @@ pub(super) async fn withdraw(
         ));
     }
     if result.is_ok() {
-        effects.remove(&key);
+        for key in keys {
+            effects.remove(&key);
+        }
     }
     result
 }
@@ -305,6 +326,7 @@ async fn withdraw_confirmed(
 ) -> Result<SourceMergeWithdrawal, SourceDeliveryError> {
     let (credential, queue_uncertain) = context;
     let mut snapshot = authority.policy_snapshot(review, credential).await?;
+    head::require_updated_identity(authority, review, &snapshot.pull_request_id).await?;
     require_observed_submission(&snapshot, queue_uncertain)?;
     // Disable old CLI auto-merge intent first: otherwise removing an entry could re-enqueue it.
     for query in [DISABLE_AUTO_MERGE, DEQUEUE] {
@@ -371,7 +393,16 @@ async fn withdraw_step(
         )
         .await
         .map_err(|failure| failure.error);
-    let observed = authority.policy_snapshot(review, credential).await;
+    let observed = authority
+        .policy_snapshot(review, credential)
+        .await
+        .and_then(|snapshot| {
+            if snapshot.pull_request_id == node_id {
+                Ok(snapshot)
+            } else {
+                Err(invalid_receipt())
+            }
+        });
     if let Ok(snapshot) = &observed {
         if withdrawal(snapshot)?.is_some()
             || query == DISABLE_AUTO_MERGE && !snapshot.auto_merge_enabled
@@ -400,7 +431,7 @@ fn withdrawal(
     )
 }
 
-fn identity(review: &SourceReviewReceipt) -> MergeIdentity {
+pub(super) fn identity(review: &SourceReviewReceipt) -> MergeIdentity {
     (
         review.repository.clone(),
         review.review_id.clone(),

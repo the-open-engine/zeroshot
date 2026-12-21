@@ -19,8 +19,8 @@ async fn response(
     };
     let source = SCRIPT
         .replace(
-            "  /usr/bin/printf '%s\\n' '---'\n",
-            "  /usr/bin/printf '%s\\n' '---'\n  /usr/bin/printf 'uid=%s\\n' \"$(/usr/bin/id -u)\"\n",
+            "  printf '%s\\n' '---'\n",
+            "  printf '%s\\n' '---'\n  printf 'uid=%s\\n' \"$(id -u)\"\n",
         )
         .replace(r#"\"answer\":42"#, &replace_answer(initial))
         .replace(r#"\"answer\":43"#, &replace_answer(corrected))
@@ -98,7 +98,10 @@ async fn response(
     );
     assert_eq!(
         identities.len(),
-        capture.lines().filter(|line| *line == "arg=exec").count(),
+        capture
+            .lines()
+            .filter(|line| *line == "arg=app-server")
+            .count(),
         "fixture capture:\n{capture}\nprovider logs:\n{logs}"
     );
     assert!(
@@ -132,7 +135,7 @@ async fn check_responses(contained: bool) {
         assert!(
             matches!(outcome, WorkerOutcome::Verified { output, .. } if output == json!({"answer":path}))
         );
-        assert_eq!(capture.matches("arg=resume").count(), 1);
+        assert_eq!(capture.matches("rpc=thread/resume").count(), 1);
     }
     let (outcome, capture) = response(
         ("filepath", contained),
@@ -142,13 +145,13 @@ async fn check_responses(contained: bool) {
     )
     .await;
     assert!(matches!(outcome, WorkerOutcome::Verified { .. }));
-    assert_eq!(capture.matches("arg=resume").count(), 1);
+    assert_eq!(capture.matches("rpc=thread/resume").count(), 1);
     let (outcome, capture) = response(("filepath", contained), "missing", "report", true).await;
     assert_eq!(outcome, WorkerOutcome::malformed());
-    assert_eq!(capture.matches("arg=resume").count(), 2);
+    assert_eq!(capture.matches("rpc=thread/resume").count(), 2);
     let (outcome, capture) = response(("string", contained), "missing", "unused", false).await;
     assert!(
         matches!(outcome, WorkerOutcome::Verified { output, .. } if output == json!({"answer":"missing"}))
     );
-    assert!(!capture.contains("arg=resume"));
+    assert!(!capture.contains("rpc=thread/resume"));
 }

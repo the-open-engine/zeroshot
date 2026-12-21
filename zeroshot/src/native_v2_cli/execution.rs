@@ -14,6 +14,9 @@ use super::{
     DetachSignal, NativeV2CliBackend, NativeV2CliCommand, NativeV2CliError, RunCommand,
     RunCheckpointsCommand, RunResumeCommand, RunLogsCommand, RunSelector, RunWatchCommand,
 };
+#[path = "execution/answer.rs"]
+mod answer;
+use answer::execute_answer;
 #[path = "execution/attach.rs"]
 mod attach;
 #[path = "execution/connections.rs"]
@@ -26,10 +29,14 @@ mod export_workspace;
 mod failure;
 #[path = "graph_tree.rs"]
 mod graph_tree;
+#[path = "execution/hosted_recovery.rs"]
+mod hosted_recovery;
 #[path = "execution/profiles.rs"]
 mod profiles;
 #[path = "execution/reconnect.rs"]
 mod reconnect;
+#[path = "execution/resume_due.rs"]
+mod resume_due;
 #[path = "execution/resume_selection.rs"]
 mod resume_selection;
 #[path = "execution/sizes.rs"]
@@ -56,7 +63,7 @@ use status::outcome_for_status;
 use reconnect::Reconnect;
 
 pub async fn execute_native_v2_cli<B, S, W>(
-    command: NativeV2CliCommand,
+    mut command: NativeV2CliCommand,
     backend: &B,
     signal: &mut S,
     output: &mut W,
@@ -66,7 +73,7 @@ where
     S: DetachSignal,
     W: Write,
 {
-    if let Some(outcome) = try_execute_native_v2_preflight(&command, output).await? {
+    if let Some(outcome) = try_execute_native_v2_preflight(&mut command, output).await? {
         return Ok(outcome);
     }
     let environment = |name: &str| std::env::var_os(name);
@@ -99,6 +106,8 @@ where
         NativeV2CliCommand::File(_)
         | NativeV2CliCommand::Update
         | NativeV2CliCommand::TargetServe(_)
+        | NativeV2CliCommand::WorldRender(_)
+        | NativeV2CliCommand::World { .. }
         | NativeV2CliCommand::Ui { .. } => Err(NativeV2CliError::ProcessCommand),
         command => execute_run_operation(command, context, signal, output).await,
     }
@@ -116,6 +125,20 @@ async fn execute_management<B: NativeV2CliBackend, W: Write>(
         return profiles::execute_profile(command, backend, output).await;
     }
     match command {
+        NativeV2CliCommand::Memory(command) => {
+            let request = command.export_request()?;
+            let super::MemoryCommand::List { target, .. } = command else {
+                return Err(NativeV2CliError::ProcessCommand);
+            };
+            let result = backend
+                .memory_export(target.as_deref(), request.clone())
+                .await?;
+            result
+                .validate(&request)
+                .map_err(|error| NativeV2CliError::Target(error.into()))?;
+            write_json(output, &result)?;
+            Ok(CliOutcome::Completed)
+        }
         NativeV2CliCommand::TargetList { json } => {
             let targets = backend.target_list().await?;
             if json {
@@ -184,6 +207,10 @@ where
 {
     let backend = context.backend;
     let command = match command {
+        NativeV2CliCommand::History(command) => {
+            write_json(output, &backend.run_history(command).await?)?;
+            return Ok(CliOutcome::Completed);
+        }
         command @ NativeV2CliCommand::Steer { .. } => {
             return steering::execute(command, context, output).await;
         }
@@ -239,12 +266,18 @@ where
             return execute_force_stop(run, backend, output).await;
         }
         NativeV2CliCommand::Answer {
+            request_id,
             run,
             input,
             forward_github_token,
         } => {
-            return execute_answer((run, input, forward_github_token), context, signal, output)
-                .await;
+            return execute_answer(
+                (run, input, forward_github_token, request_id),
+                context,
+                signal,
+                output,
+            )
+            .await;
         }
         NativeV2CliCommand::InboxList { target, params } => {
             write_json(
@@ -256,12 +289,13 @@ where
             )?;
             return Ok(CliOutcome::Completed);
         }
-        NativeV2CliCommand::InboxShow(run) => {
+        NativeV2CliCommand::InboxShow(run, request_id) => {
             let request = context
                 .backend
                 .inbox_show(
                     run.target.as_deref(),
                     openengine_cluster_protocol::InboxShowParams {
+                        request_id,
                         part_id: run.part_id,
                         run_id: run.run_id,
                     },
@@ -272,6 +306,18 @@ where
         }
         NativeV2CliCommand::Resume(run) => {
             return execute_resume(run, context, signal, output).await;
+        }
+        NativeV2CliCommand::ResumeDue {
+            target,
+            controller,
+            forward_github_token,
+        } => {
+            return resume_due::execute(
+                (target, controller, forward_github_token),
+                context,
+                output,
+            )
+            .await;
         }
         NativeV2CliCommand::ExportWorkspace(command) => {
             return export_workspace::execute(command, backend, signal, output).await;
@@ -299,15 +345,7 @@ fn prepare_resume_runtime(
     let mut runtime = command
         .runtime
         .as_ref()
-        .map(|source| match source {
-            super::RunRuntime::Exact(path) => submission::read_json("runtime config", path)
-                .map(|runtime| openengine_cluster_protocol::RunResumeRuntime::Exact { runtime }),
-            super::RunRuntime::Uniform(path) => {
-                submission::read_json("uniform runtime config", path).map(|runtime| {
-                    openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime }
-                })
-            }
-        })
+        .map(submission::read_runtime)
         .transpose()?;
     if let Some(runtime) = runtime.as_mut() {
         let placement = if command.run.target.is_some() {
@@ -326,6 +364,15 @@ fn check_suspended_resume(
     suspension: &openengine_cluster_protocol::RunSuspension,
     answering: bool,
 ) -> Result<(), NativeV2CliError> {
+    if matches!(
+        command.from,
+        Some(
+            openengine_cluster_protocol::RunResumeFrom::Restart {}
+                | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+        )
+    ) {
+        return Ok(());
+    }
     if !answering {
         if matches!(
             suspension,
@@ -338,11 +385,13 @@ fn check_suspended_resume(
         }
         if command.from.is_some() || command.discard_workspace_changes {
             return Err(NativeV2CliError::Usage(
-                "suspended runs accept only default resume".to_owned(),
+                "a suspended run continues with plain resume or rewinds with --restart or --from-checkpoint; --discard-workspace-changes needs a rewind"
+                    .to_owned(),
             ));
         }
     }
-    if let Some(due) = suspension.due_at()
+    if !answering
+        && let Some(due) = suspension.due_at()
         && crate::native_v2_runner::current_timestamp() < due
     {
         return Err(NativeV2CliError::Usage(format!(
@@ -353,8 +402,33 @@ fn check_suspended_resume(
     Ok(())
 }
 
+fn safe_workspace_continuation(
+    command: &RunResumeCommand,
+    status: &CliRunStatus,
+    answering: bool,
+) -> bool {
+    answering
+        || (command.from.is_none()
+            && matches!(status, CliRunStatus::Target(RunStatus::Suspended { .. })))
+}
+
+fn validate_root_recovery(
+    command: &RunResumeCommand,
+    choice: Option<bool>,
+) -> Result<(), NativeV2CliError> {
+    if choice.is_none()
+        && matches!(
+            command.from,
+            Some(openengine_cluster_protocol::RunResumeFrom::Restart {})
+        )
+    {
+        return Err(NativeV2CliError::Usage("target does not advertise recovery at the original graph entry; no recovery was submitted".into()));
+    }
+    Ok(())
+}
+
 async fn execute_resume<B, S, W>(
-    mut command: RunResumeCommand,
+    command: RunResumeCommand,
     context: &CliExecutionContext<'_, B>,
     signal: &mut S,
     output: &mut W,
@@ -364,6 +438,47 @@ where
     S: DetachSignal,
     W: Write,
 {
+    let recovery = context
+        .backend
+        .hosted_recovery_version(command.run.target.as_deref())
+        .await?;
+    if recovery == Some(openengine_cluster_protocol::HostedRecoveryVersion::V2) {
+        return hosted_recovery::resume(command, context, output).await;
+    }
+    let target = command.run.target.clone();
+    let result = resume_native(command, context, None).await?;
+    write_json(output, &result)?;
+    let detach = signal.wait();
+    tokio::pin!(detach);
+    RunFailure::read(
+        context.backend,
+        target.as_deref(),
+        RunStatusParams {
+            run_id: result.run_id,
+            part_id: None,
+        },
+        detach.as_mut(),
+    )
+    .await
+    .report_memory(false);
+    Ok(CliOutcome::Completed)
+}
+
+async fn resume_native<B: NativeV2CliBackend>(
+    mut command: RunResumeCommand,
+    context: &CliExecutionContext<'_, B>,
+    due_before: Option<(
+        openengine_cluster_protocol::UnixTimestampMillis,
+        openengine_cluster_protocol::Cursor,
+    )>,
+) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
+    if command.operation_key.is_some() {
+        return Err(NativeV2CliError::Usage(
+            "--operation-key requires hosted workspace recovery v2".into(),
+        ));
+    }
+    command.run.part_id = command.run.part_id.or(command.api_observed_part.take());
+
     let runtime = prepare_resume_runtime(&command)?;
     if let Some(runtime) = &runtime {
         context
@@ -375,72 +490,214 @@ where
             )
             .await?;
     }
+    if let Some(result) = replay_accepted_answer(&command, context.backend).await? {
+        return Ok(result);
+    }
     let run = &command.run;
-    let status = context
-        .backend
-        .run_resume_status(
-            run.target.as_deref(),
-            RunStatusParams {
-                part_id: run.part_id.clone(),
-                run_id: run.run_id.clone(),
-            },
-        )
-        .await?;
+    let params = RunStatusParams {
+        part_id: run.part_id.clone(),
+        run_id: run.run_id.clone(),
+    };
+    let addressed = command
+        .from
+        .as_ref()
+        .and_then(|from| from.request_id())
+        .is_some();
+    let status = if addressed {
+        context
+            .backend
+            .run_status(run.target.as_deref(), params)
+            .await?
+    } else {
+        context
+            .backend
+            .run_resume_status(run.target.as_deref(), params)
+            .await?
+    };
     let answering = matches!(
         command.from,
         Some(
             openengine_cluster_protocol::RunResumeFrom::Answer { .. }
-                | openengine_cluster_protocol::RunResumeFrom::Expiry {}
+                | openengine_cluster_protocol::RunResumeFrom::Expiry { .. }
         )
     );
-    if run
+    check_resume_status(&command, &status, answering)?;
+    if let Some((scan_time, observed)) = &due_before
+        && (!resume_due::is_due(&status, *scan_time) || observed != &status.at_cursor)
+    {
+        return Err(NativeV2CliError::Usage(
+            "Run state changed since the due-wait scan; no recovery was submitted".into(),
+        ));
+    }
+    let workspace_choice = context
+        .backend
+        .resume_workspace_choice(
+            command.run.target.as_deref(),
+            command.discard_workspace_changes,
+            safe_workspace_continuation(&command, &status.status, answering),
+        )
+        .await?;
+    validate_root_recovery(&command, workspace_choice)?;
+    let root = status.run_id.clone();
+    resume_selection::apply_default(&mut command, &status.status, context.backend).await?;
+    let live_answer = addressed
+        && matches!(
+            status.status,
+            CliRunStatus::Target(RunStatus::Running { .. })
+        );
+    let run = &command.run;
+    let (connections, github_token) = if live_answer {
+        (Default::default(), None)
+    } else {
+        context.backend.validate_resume_selection(&command).await?;
+        let requirements = context
+            .backend
+            .authorize_resume_connection_requirements(
+                run.target.as_deref(),
+                &run.run_id,
+                status.workspace_recovery.connection_requirements,
+            )
+            .await?;
+        let requirements = if let Some(runtime) = runtime.as_ref() {
+            context
+                .backend
+                .replacement_resume_requirements(
+                    run,
+                    runtime,
+                    run.target.is_none() && read_github_token(context.environment)?.is_some(),
+                )
+                .await?
+        } else {
+            requirements
+        };
+        resume_credentials(&command, requirements, status.source.as_ref(), context)?
+    };
+    let selected_checkpoint = command.from.as_ref().and_then(|from| match from {
+        openengine_cluster_protocol::RunResumeFrom::Checkpoint { checkpoint_id } => {
+            Some(checkpoint_id.clone())
+        }
+        _ => None,
+    });
+    let result = context
+        .backend
+        .run_resume(
+            run.target.as_deref(),
+            RunResumeParams {
+                if_revision: due_before.map(|(_, revision)| revision),
+                public_answer: None,
+                answer_actor: None,
+                discard_workspace_changes: workspace_choice,
+                runtime,
+                successor_run_id: RunId::new("private"),
+                part_id: RunId::new("private"),
+                run_id: root,
+                from: command.from,
+                connections,
+                connection_resolver: None,
+                github_token,
+                git_credentials: None,
+                commit_identity: None,
+                answer_vector_id: None,
+                commit_co_author: None,
+            },
+            command.discard_workspace_changes,
+        )
+        .await?;
+    if let Some(checkpoint) = selected_checkpoint {
+        eprintln!("Selected checkpoint {checkpoint}. The selected node can run again.");
+    }
+    Ok(result)
+}
+
+async fn replay_accepted_answer<B: NativeV2CliBackend>(
+    command: &RunResumeCommand,
+    backend: &B,
+) -> Result<Option<openengine_cluster_protocol::RunResumeResult>, NativeV2CliError> {
+    let Some(openengine_cluster_protocol::RunResumeFrom::Answer {
+        request_id: Some(id),
+        ..
+    }) = &command.from
+    else {
+        return Ok(None);
+    };
+    let detail = backend
+        .inbox_show(
+            command.run.target.as_deref(),
+            openengine_cluster_protocol::InboxShowParams {
+                run_id: command.run.run_id.clone(),
+                part_id: None,
+                request_id: Some(id.clone()),
+            },
+        )
+        .await?;
+    if detail.state != openengine_cluster_protocol::RequestState::Answered {
+        return Ok(None);
+    }
+    let mut params = RunResumeParams::new(command.run.run_id.clone());
+    params.from = command.from.clone();
+    backend
+        .run_resume(command.run.target.as_deref(), params, false)
+        .await
+        .map(Some)
+}
+
+fn check_resume_status(
+    command: &RunResumeCommand,
+    status: &super::CliRunStatusResult,
+    answering: bool,
+) -> Result<(), NativeV2CliError> {
+    if command
+        .run
         .part_id
         .as_ref()
         .is_some_and(|part| part != &status.current_part_id)
     {
         return Err(stale_part(&status.current_part_id));
     }
-    if let Some(successor) = &status.workspace_recovery.successor_run_id {
-        return Err(NativeV2CliError::Usage(format!(
-            "run already has successor {}",
-            successor.as_str()
-        )));
+    if status.workspace_recovery.successor_run_id.is_some() {
+        return Err(NativeV2CliError::Usage(
+            "Run state changed; refresh the run before acting".into(),
+        ));
     }
-    if let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = &status.status {
-        check_suspended_resume(&command, suspension, answering)?;
+    if let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = &status.status
+        && !command
+            .from
+            .as_ref()
+            .is_some_and(|from| from.request_id().is_some())
+    {
+        check_suspended_resume(command, suspension, answering)?;
     }
-    if !status.workspace_recovery.recoverable && !answering {
+    let rewinding = matches!(
+        status.status,
+        CliRunStatus::Target(RunStatus::Suspended { .. })
+    ) && matches!(
+        command.from,
+        Some(
+            openengine_cluster_protocol::RunResumeFrom::Restart {}
+                | openengine_cluster_protocol::RunResumeFrom::Checkpoint { .. }
+        )
+    );
+    if !status.workspace_recovery.recoverable && !answering && !rewinding {
         return Err(NativeV2CliError::Usage(
             "run does not have a recoverable workspace".to_owned(),
         ));
     }
-    let root = status.run_id.clone();
-    command.run.part_id = Some(status.current_part_id.clone());
-    resume_selection::apply_default(&mut command, &status.status, context.backend).await?;
-    command.run.run_id = status.current_part_id.clone();
-    context.backend.validate_resume_selection(&command).await?;
-    let run = command.run;
-    let requirements = context
-        .backend
-        .authorize_resume_connection_requirements(
-            run.target.as_deref(),
-            &run.run_id,
-            status.workspace_recovery.connection_requirements,
-        )
-        .await?;
-    let requirements = if let Some(runtime) = runtime.as_ref() {
-        context
-            .backend
-            .replacement_resume_requirements(
-                &run,
-                runtime,
-                run.target.is_none() && read_github_token(context.environment)?.is_some(),
-            )
-            .await?
-    } else {
-        requirements
-    };
-    let scope = GitHubTokenScope::new(run.target.is_some(), command.forward_github_token);
+    Ok(())
+}
+
+fn resume_credentials<B: NativeV2CliBackend>(
+    command: &RunResumeCommand,
+    requirements: openengine_cluster_protocol::RunConnectionRequirements,
+    source: Option<&openengine_cluster_protocol::ResolvedSource>,
+    context: &CliExecutionContext<'_, B>,
+) -> Result<
+    (
+        openengine_cluster_protocol::RunConnectionValues,
+        Option<String>,
+    ),
+    NativeV2CliError,
+> {
+    let scope = GitHubTokenScope::new(command.run.target.is_some(), command.forward_github_token);
     // Direct targets require the effective authorized declarations. Name the forwarding
     // flag before selecting credentials when those declarations include GH_TOKEN.
     if scope == GitHubTokenScope::Withheld
@@ -459,60 +716,14 @@ where
     let github_token = if scope == GitHubTokenScope::Local {
         read_github_token(context.environment)?
     } else {
-        let github_com = status
-            .source
-            .as_ref()
-            .is_some_and(crate::native_v2_candidate::is_github_com_source);
+        let github_com = source.is_some_and(crate::native_v2_candidate::is_github_com_source);
         // The opt-in always requires a valid GH_TOKEN; only GitHub.com sources carry it in the
         // legacy request field.
         scope
             .forwarded_token(context.environment)?
             .filter(|_| github_com)
     };
-    let selected_checkpoint = command.from.as_ref().and_then(|from| match from {
-        openengine_cluster_protocol::RunResumeFrom::Checkpoint { checkpoint_id } => {
-            Some(checkpoint_id.clone())
-        }
-        _ => None,
-    });
-    let result = context
-        .backend
-        .run_resume(
-            run.target.as_deref(),
-            RunResumeParams {
-                runtime,
-                part_id: status.current_part_id,
-                run_id: root,
-                successor_run_id: RunId::new(uuid::Uuid::now_v7().to_string()),
-                from: command.from,
-                connections,
-                connection_resolver: None,
-                github_token,
-                git_credentials: None,
-                commit_identity: None,
-                commit_co_author: None,
-            },
-            command.discard_workspace_changes,
-        )
-        .await?;
-    if let Some(checkpoint) = selected_checkpoint {
-        eprintln!("Selected checkpoint {checkpoint}. The selected node can run again.");
-    }
-    write_json(output, &result)?;
-    let detach = signal.wait();
-    tokio::pin!(detach);
-    RunFailure::read(
-        context.backend,
-        run.target.as_deref(),
-        RunStatusParams {
-            run_id: result.run_id,
-            part_id: Some(result.current_part_id),
-        },
-        detach.as_mut(),
-    )
-    .await
-    .report_memory(false);
-    Ok(CliOutcome::Completed)
+    Ok((connections, github_token))
 }
 
 async fn execute_checkpoints<B, W>(
@@ -524,6 +735,25 @@ where
     B: NativeV2CliBackend,
     W: Write,
 {
+    if backend
+        .hosted_recovery_version(command.run.target.as_deref())
+        .await?
+        == Some(openengine_cluster_protocol::HostedRecoveryVersion::V2)
+    {
+        let result = backend
+            .hosted_checkpoints_v2(
+                command.run.target.as_deref(),
+                RunCheckpointsParams {
+                    run_id: command.run.run_id,
+                    part_id: command.run.part_id,
+                    after: command.after,
+                    limit: command.limit,
+                },
+            )
+            .await?;
+        write_json(output, &result)?;
+        return Ok(CliOutcome::Completed);
+    }
     let result = backend
         .run_checkpoints(
             command.run.target.as_deref(),
@@ -771,7 +1001,7 @@ where
                 () = detach.as_mut() => CliOutcome::Detached,
                 result = backend.run_status(target, params) => {
                     let result = result?;
-                    observed.origin = Some((result.run_id, result.part_id));
+                    observed.origin = Some(result.run_id);
                     observed.observe(&result.status);
                     outcome_for_status(&result.status)
                 }
@@ -781,17 +1011,14 @@ where
     };
     // Auxiliary memory errors never populate the primary failure context. Read their existing
     // log stream for successful runs too, including recall-only runs and resumed controllers.
-    let (run_id, part_id) = observed
-        .origin
-        .take()
-        .map_or((run_id, part_id), |(run, part)| (run, Some(part)));
+    let run_id = observed.origin.take().unwrap_or(run_id);
     let logs = if matches!(outcome, CliOutcome::Finished | CliOutcome::Failed) {
         let logs = RunFailure::read(
             backend,
             target,
             RunStatusParams {
                 run_id: run_id.clone(),
-                part_id,
+                part_id: None,
             },
             detach.as_mut(),
         )
@@ -1115,6 +1342,9 @@ fn write_durable_event(
             output.log_event(event)?;
             None
         }
+        DurableItem::Closed(SubscriptionCloseReason::HistoryReset) => {
+            return Err(NativeV2CliError::HistoryReset);
+        }
         DurableItem::Closed(SubscriptionCloseReason::SourceUnavailable) => {
             return Err(NativeV2CliError::Protocol(
                 "observation source is unavailable; the stream is incomplete".to_owned(),
@@ -1168,159 +1398,12 @@ fn request_error(message: impl Into<String>) -> NativeV2CliError {
     }
 }
 
-pub(super) fn stale_part(current: &RunId) -> NativeV2CliError {
+pub(super) fn stale_part(_current: &RunId) -> NativeV2CliError {
     NativeV2CliError::Remote {
         code: openengine_cluster_protocol::RUN_CONFLICT.into(),
-        message: format!("the current run part is {}", current.as_str()),
-        details: Some(serde_json::json!({"currentPartId":current})),
+        message: "Run state changed; retry using the original run ID".into(),
+        details: Some(serde_json::json!({"reason":"run_state_changed"})),
     }
-}
-
-async fn execute_answer<B: NativeV2CliBackend, S: DetachSignal, W: Write>(
-    command: (RunSelector, std::path::PathBuf, bool),
-    context: &CliExecutionContext<'_, B>,
-    signal: &mut S,
-    output: &mut W,
-) -> Result<CliOutcome, NativeV2CliError> {
-    let (mut run, input, forward_github_token) = command;
-    let part = answer_part(context.backend, &run).await;
-    let answer = read_request_answer(&input);
-    run.part_id = Some(match part {
-        Ok(part) => part,
-        Err(error) => {
-            if let Ok(openengine_cluster_protocol::RunResumeFrom::Answer { output, .. }) = &answer {
-                let _ = context
-                    .backend
-                    .release_rejected_answer_uploads(&run, output)
-                    .await;
-            }
-            return Err(error);
-        }
-    });
-    let (from, input_error) = match answer {
-        Ok(from) => (from, None),
-        Err(error) => (
-            // Only the owning controller knows whether the deadline passed. An invalid
-            // result lets it apply expiry even when the file cannot be parsed, and can
-            // never answer a pending request because the output must be a record.
-            openengine_cluster_protocol::RunResumeFrom::Answer {
-                signals: Default::default(),
-                output: serde_json::Value::Null,
-            },
-            Some(error),
-        ),
-    };
-    // Resume has its own preflight. Keep the observed request's identity and selections if
-    // the head changes or preparation refuses before the owning backend receives the answer.
-    let answer_run = run.clone();
-    let answer_output = match &from {
-        openengine_cluster_protocol::RunResumeFrom::Answer { output, .. } => Some(output.clone()),
-        _ => None,
-    };
-    let mut result = execute_resume(
-        RunResumeCommand {
-            runtime: None,
-            run,
-            from: Some(from),
-            api_default: false,
-            discard_workspace_changes: false,
-            forward_github_token,
-        },
-        context,
-        signal,
-        output,
-    )
-    .await;
-    if let (Some(input_error), Err(NativeV2CliError::Remote { message, .. })) =
-        (input_error, &mut result)
-    {
-        // A path names only the placeholder's shape; any other refusal (in particular expiry and
-        // its successor) stays first.
-        if message.starts_with('$') {
-            *message = format!("answer file: {input_error}");
-        } else {
-            message.push_str("; answer file: ");
-            message.push_str(&input_error);
-        }
-    }
-    if result.is_err()
-        && let Some(answer_output) = answer_output
-    {
-        let _ = context
-            .backend
-            .release_rejected_answer_uploads(&answer_run, &answer_output)
-            .await;
-    }
-    result
-}
-
-async fn answer_part<B: NativeV2CliBackend>(
-    backend: &B,
-    run: &RunSelector,
-) -> Result<RunId, NativeV2CliError> {
-    backend.validate_request_ask(run.target.as_deref()).await?;
-    let status = backend
-        .run_status(
-            run.target.as_deref(),
-            RunStatusParams {
-                part_id: run.part_id.clone(),
-                run_id: run.run_id.clone(),
-            },
-        )
-        .await?;
-    if status.part_id != status.current_part_id {
-        return Err(stale_part(&status.current_part_id));
-    }
-    if let Some(successor) = status.workspace_recovery.successor_run_id {
-        return Err(request_error(format!(
-            "run already has successor {}",
-            successor.as_str()
-        )));
-    }
-    let CliRunStatus::Target(RunStatus::Suspended { suspension, .. }) = status.status else {
-        return Err(request_error("answer requires a suspended run"));
-    };
-    let openengine_cluster_protocol::RunSuspension::Request { .. } = &suspension else {
-        return Err(request_error(format!(
-            "answer requires a request; suspension reason is {}",
-            if suspension.due_at().is_some() {
-                "wait"
-            } else {
-                "command"
-            }
-        )));
-    };
-    Ok(status.part_id)
-}
-
-fn read_request_answer(
-    input: &std::path::Path,
-) -> Result<openengine_cluster_protocol::RunResumeFrom, String> {
-    use std::io::Read;
-    let file = std::fs::File::open(input)
-        .map_err(|error| format!("$: cannot read answer file: {error}"))?;
-    let mut bytes = Vec::new();
-    file.take(openengine_cluster_protocol::MAX_VECTOR_RESPONSE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("$: cannot read answer file: {error}"))?;
-    if bytes.len() > openengine_cluster_protocol::MAX_VECTOR_RESPONSE_BYTES {
-        return Err("$: answer exceeds node result size limit".to_owned());
-    }
-    let answer = crate::native_v2_request::parse_answer(&bytes)?;
-    let from = openengine_cluster_protocol::RunResumeFrom::Answer {
-        signals: answer.signals,
-        output: answer.output,
-    };
-    // A legal node completion includes this result plus its execution envelope. Refuse
-    // necessarily oversized results without sending them through a smaller transport bound.
-    if serde_json::to_vec(&from)
-        .map_err(|error| format!("$: {error}"))?
-        .len()
-        > crate::v2_run_ledger::MAX_EVENT_BYTES
-    {
-        return Err("$: answer exceeds node result size limit".to_owned());
-    }
-    Ok(from)
 }
 
 #[cfg(test)]

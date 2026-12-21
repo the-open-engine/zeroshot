@@ -74,9 +74,14 @@ async fn admitted_pr_retains_failed_checks_and_logs_without_removal_evidence() {
         )
         .assert_value();
         for _ in 0..2 {
+            let (observed, membership) = provider
+                .inspect_review_with_queue(&review(), SourceDeliveryCredential::token("test-token"))
+                .await
+                .assert_value();
+            assert_eq!(membership, Some(in_queue));
             let SourceReviewState::Open {
                 checks: SourceChecks::Failed { diagnostic },
-            } = inspect(&provider).await
+            } = observed.state
             else {
                 panic!("an admission must preserve exact-head required-check failure feedback");
             };

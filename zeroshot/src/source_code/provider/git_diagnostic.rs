@@ -109,6 +109,19 @@ impl GitCommandFailure {
             .then_some((*reason, summary.as_str()))
     }
 
+    /// Azure returns its branch policy refusal in the porcelain reason for the target ref.
+    pub(crate) fn classify_branch_policy(&mut self, branch: &str, revision: &str) {
+        const PROTECTED: &str = "[remote rejected] (TF402455: Pushes to this branch are not permitted; you must use a pull request to update this branch.)";
+        let policy_reason: [u8; 32] = Sha256::digest(PROTECTED).into();
+        if self
+            .push_rejection(branch, revision)
+            .is_some_and(|(reason, _)| reason == policy_reason)
+            && let Some(classification) = self.classification.as_mut()
+        {
+            classification.policy_rejection = true;
+        }
+    }
+
     pub(crate) fn non_fast_forward(&self) -> bool {
         self.stderr_classification().non_fast_forward
     }

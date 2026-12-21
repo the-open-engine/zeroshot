@@ -162,6 +162,7 @@ fn core_provider_conversion_round_trips_without_runtime_compatibility_policy() {
         PiProvider::Gateway,
         PiProvider::Bedrock,
         PiProvider::Github,
+        PiProvider::Google,
     ] {
         assert_eq!(value.name().parse::<PiProvider>().assert_value(), value);
         assert_eq!(ProviderId::from(value).as_str(), value.name());

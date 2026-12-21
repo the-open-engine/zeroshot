@@ -90,8 +90,8 @@ compatibility during admission; see [Harness adapters](../project/harness-adapte
 pairs and where each adapter runs. The same compatibility rules apply to an agent node's
 [`lane`](#per-node-lanes).
 
-`pi/anthropic`, `pi/openai` and `pi/github` reuse a local Pi login from `~/.pi/agent`; the other `pi` lanes
-need a connection.
+`pi/anthropic`, `pi/openai`, `pi/github` and `pi/google` reuse a local Pi login from
+`~/.pi/agent`; the other `pi` lanes need a connection.
 
 Pi, Copilot, OpenCode and Hermes gateway lanes carry `GATEWAY_BASE_URL`, `GATEWAY_API_KEY`, and `GATEWAY_API`. The last names the
 wire protocol as `openai-responses`, `openai-completions`, or `anthropic-messages`, so one lane
@@ -151,9 +151,19 @@ envelope fields, undeclared labels and invalid types produce `malformed`. Signal
 choice guards and remain observable in durable run history, just as agent verifier signals do.
 
 Process input and output are each bounded at 8 MiB. A result must also fit the ledger's
-1 MiB serialized completion event, including execution metadata. Complete stderr is retained
-as bounded diagnostics with resolved connection values redacted. Truncated stderr is omitted because its cut boundary
-may split a credential. A nonzero exit becomes `crash`, and invalid or oversized
+1 MiB serialized completion event, including execution metadata. Stderr streams live to logs and
+attach as newline-delimited records, with a trailing partial line flushed at normal EOF. Each line
+has a 16 KiB byte limit; oversized lines are discarded completely with one `diagnostics omitted`
+notice. Resolved connection values, including multiline pieces and escaped forms, are redacted
+before log bounding, including each multiline piece's escaped forms and Unicode escapes in
+prefixed diagnostics, malformed JSON and deeply nested records. Matching preserves other text
+and does not depend on parsing a complete JSON document.
+A redacted top-level JSON object with `"event":"progress"` or `"event":"action"`
+is an info record; all other stderr is logged at error level. Each execution emits at most 1,000
+stderr records (including omission notices), then one overflow notice, while continuing to drain
+the pipe. Cancellation stops live emission and preserves process cleanup and terminal diagnostics.
+Stderr continues draining during process cleanup after a failed input or output transfer.
+A nonzero exit becomes `crash`, and invalid or oversized
 JSON becomes `malformed`. The ordinary graph error and retry rules apply. Cancellation and the
 node's optional `timeoutMs` terminate the process tree through the shared process runner.
 Linux cleanup also covers detached descendants and controller death; Windows uses Job Objects.
@@ -241,6 +251,58 @@ Save `{}` as `input.json`, then run
 Both observations successfully complete the verifier. The graph succeeds on `ready` and follows
 the authored `rejected` terminal on `logged_out`; neither observation is a process crash.
 
+#### Durable script effects
+
+For a local step that changes an external system, bind the provider operation to a durable
+business key. The step input must contain the named, required string field.
+
+```json
+{
+  "kind": "script",
+  "command": ["python3", "publish.py"],
+  "effect": { "namespace": "billing.create-invoice", "keyField": "invoiceId" }
+}
+```
+
+Choose a namespace and key that distinguish the external account, operation and intended action.
+Include the exact authorized payload or its digest in the typed input. Keep credentials out of
+both input and output. Every local run using the same controller state directory shares the
+journal at `script-effects/journal.sqlite3`. Keep this directory with the installation across
+restarts and restore it together with provider records when moving hosts.
+
+The first invocation commits its reservation before starting the program. An identical invocation
+with a confirmed receipt reuses the JSON output and checks it against the current step schema.
+A different input with the same key or a reservation without a receipt returns a refusal. If
+the host or provider disconnects, a failed attempt stays reserved even if the provider may have
+accepted the operation. Only return success from the script after obtaining the provider receipt.
+
+Inspect the record and reconcile it after checking the external provider:
+
+```sh
+zeroshot effect status billing.create-invoice invoice-42
+zeroshot effect confirm billing.create-invoice invoice-42 --fingerprint HASH --receipt receipt.json --evidence "invoice found in provider history"
+```
+
+Confirmation records the verified step output for future replay. Neither command calls the
+provider or grants a new attempt. The journal is local to this host. Separate hosts executing
+the same operation need a shared external reservation authority.
+
+When moving from another controller, export its already-used and unresolved keys in a JSON manifest:
+
+```json
+{
+  "version": 1,
+  "namespace": "billing.create-invoice",
+  "holds": [{ "key": "invoice-42", "evidence": "previous provider journal entry 731" }]
+}
+```
+
+Drain the source controller before taking the final snapshot. Run
+`zeroshot effect import-holds billing.create-invoice holds.json` against the destination controller.
+Repeated imports preserve existing holds and their first recorded evidence. A collision with a
+destination execution aborts the entire import. An imported key appears as `held` and blocks
+execution across runs. Import only keys the source still refuses to execute.
+
 ### `agent`
 
 | Field           | Required | Value                                                              |
@@ -262,15 +324,21 @@ declarations, never inferences: they are validated at admission, emitted only in
 retains the provider's own limit; a present value must be a positive integer in the stated range.
 
 `sessionScope` controls provider conversation state. It does not change graph state or bindings.
-Checkpoint continuations and suspended successors restore supported `node_instance` conversations
+Checkpoint continuations and answers to suspended runs restore supported `node_instance` conversations
 from the checkpoint, including their provider files. Restarts and `execution` scopes start fresh.
-Missing, oversized or unrestorable conversations start new with a system log explanation. Successor
-usage begins at zero; Active Memory delivery sets begin fresh even for a continued conversation.
+Missing, oversized or unrestorable conversations start new with a system log explanation. Each
+controller starts its usage counter at zero; the run retains cumulative usage. Active Memory
+delivery sets begin fresh even for a continued conversation.
 
 | `sessionScope`  | Behavior                                                                                                |
 | --------------- | ------------------------------------------------------------------------------------------------------- |
 | `execution`     | Opens a fresh provider session for each execution of the node, then closes it                           |
 | `node_instance` | Reuses one conversation across node-instance visits and supported checkpoint or suspended continuations |
+
+Use `execution` on reviewers when you want an independent check with no leftover context from
+earlier passes, and `node_instance` on workers or long-context reviewers when retaining the
+provider conversation matters more for cached-input token savings. Graph loop limits apply per
+run, so restarting an exhausted run begins a fresh review budget.
 
 If a reused session is lost, zeroshot fails that execution with `session_lost`. It does not open a
 replacement session silently.
@@ -377,6 +445,14 @@ may require exactly one delivery node; zeroshot Platform quick runs require one.
 
 `ignore` skips pull-request discussion. CI, conflict, freshness, and merge-policy checks still apply.
 
+### `issue_delivery`
+
+Binds `builtin.issue-delivery.write@1`, a trusted verifier without instructions, model, lane or
+provider session. Settings are `maxIssues` (default 10, range 1–1,000), `destinations` (repository, Boards/Jira project, or Linear team URLs), and `connections`. Source-bound forge nodes default to the source repository or Azure project. A named resource connection requires explicit destinations. Its input is `issues`, its output is
+`issues: [{url}]`, its signals are empty and its diagnostic type is null. It may execute in loops,
+maps and after delivery, and does not satisfy a required-delivery policy. See
+[Issue nodes](../guides/forge-delivery.md#issue-nodes) for the complete contract.
+
 ### `comment_delivery`
 
 This binding accepts only `kind: "comment_delivery"` and optional `connections`. It has no model,
@@ -387,7 +463,7 @@ The node reads a required discussion `url` and report `body`, plus optional capt
 Its URL and present scope bind directly from required caller input; they cannot change before
 publication. A graph permits one trusted delivery node, and comment publication must follow all
 other executable work and cleanup, outside loops and maps. The confirmed native result appears in `status.metadata.deliveryReceipt`, independently of
-graph-authored terminal output. See [Review an issue or pull request](../guides/review.md).
+graph-authored terminal output. Declare the installation fields and token of a named resource connection to publish independently of the checkout. The receipt then includes `destinationBinding` with the requested URL, provider and canonical base. See [Review an issue or pull request](../guides/review.md).
 
 ## Per-node lanes
 
@@ -425,7 +501,7 @@ model identifier and the reviewers need Anthropic ones.
 
 - `lane` follows the same [harness/provider admission rules](#harness-and-provider) as the run
   level. An invalid pair is rejected when the plan is admitted.
-- A `git_delivery` or `comment_delivery` binding cannot carry a `lane`.
+- A `git_delivery`, `issue_delivery` or `comment_delivery` binding cannot carry a `lane`.
 - A `lane` equal to the run-level pair is accepted, and the node runs exactly as it would without
   one. It is still a `lane` field, so the [target support](#target-support) check applies to it and
   older binaries reject it. Omit `lane` when a node should use the default lane.
@@ -465,7 +541,7 @@ the profile or its `lane` fields with the newer binary.
 
 Before any agent starts, a local `zeroshot run` or `zeroshot resume` checks that each lane's
 registered executable is on `PATH`. A missing executable fails the command, and a refused
-`resume` starts no successor, with a message such as:
+`resume` does not continue the run, with a message such as:
 
 ```text
 lane claude/anthropic needs the `claude` executable on PATH
@@ -555,7 +631,7 @@ runtime configuration. They are caller declarations and are never inferred from 
 identifier.
 
 The CLI applies these values to agent bindings. It uses `request`, `git_delivery` or
-`comment_delivery` bindings for the corresponding built-in worker references.
+`comment_delivery` or `issue_delivery` bindings for the corresponding built-in worker references.
 
 When selecting the built-in `software-change` template, omitted `sessionScope` defaults to
 `node_instance` for `worker` and `execution` for its reviewers. The worker retains its session
@@ -582,10 +658,10 @@ reviewer already handle the round records and delivery description.
 `single-worker` has no delivery modes.
 
 The CLI inserts a `git_delivery` binding. PR and merge delivery resolve the default connection for
-the selected GitHub or GitLab repository when the binding has no explicit connection. Git
+the selected forge repository when the binding has no explicit connection. Git
 transport uses the selected [source credentials](../concepts/targets.md#source-and-delivery-credentials).
 `--no-pr-feedback` (requires pull-request or merge delivery) sets `pullRequestFeedback` to `ignore`.
-See [delivery feedback](execution.md#delivery-feedback) for GitHub and GitLab authorization
+See [delivery feedback](execution.md#delivery-feedback) for forge authorization
 rules and lookup failure behavior.
 
 A uniform configuration binds the added agent nodes too. An exact `--runtime-config` must bind
@@ -623,14 +699,19 @@ Omitting it preserves existing behavior. Nodes sharing a lane can have different
 }
 ```
 
-| Harness     | Carriers                                                                               | Example `harnessConfig`                           |
-| ----------- | -------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Codex       | `args` for native `exec`/`exec resume` options                                         | `{"args":["--config","web_search=\"disabled\""]}` |
-| Claude Code | `args` for native print mode; one inline `--settings` JSON object is supported         | `{"args":["--tools","Read,Grep,Glob"]}`           |
-| Copilot     | `options` for native `session.create` / `session.resume` parameters                    | `{"options":{"availableTools":["view","grep"]}}`  |
-| Pi          | `args` for native JSON mode                                                            | `{"args":["--tools","read,grep"]}`                |
-| OpenCode    | `args` for native `run`; `options` for native inline configuration                     | `{"options":{"permission":{"edit":"deny"}}}`      |
-| Hermes      | `options` over its native loaded configuration before native policy/agent construction | `{"options":{"agent":{"max_turns":12}}}`          |
+| Harness     | Carriers                                                                               | Example `harnessConfig`                                                          |
+| ----------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Codex       | `args` for native app-server configuration and permission options                      | `{"args":["--config","web_search=\"disabled\""]}`                                |
+| Claude Code | `args` for native print mode; one inline `--settings` JSON object is supported         | `{"args":["--tools","Read,Grep,Glob"]}`                                          |
+| Copilot     | `options` for native `session.create` / `session.resume` parameters                    | `{"options":{"availableTools":["view","grep"]}}`                                 |
+| Pi          | `args` for native JSON mode                                                            | `{"args":["--tools","read,grep"]}`                                               |
+| Antigravity | `args` for native headless mode; one inline `--settings` JSON object is supported      | `{"args":["--mode","plan"]}`                                                     |
+| OpenCode    | `args` for native `run`; `options` for native inline configuration                     | `{"options":{"permissions":[{"action":"edit","resource":"*","effect":"deny"}]}}` |
+| Hermes      | `options` over its native loaded configuration before native policy/agent construction | `{"options":{"agent":{"max_turns":12}}}`                                         |
+
+On a Docker or Helm target, a Codex/OpenAI node can use
+`{"options":{"auth":"chatgpt"}}` as its entire `harnessConfig`. See
+[signing in with ChatGPT](../concepts/targets.md#direct-chatgpt).
 
 Argument strings are passed directly, without a shell. Native options retain native semantics:
 unknown JSON keys may be accepted or ignored, and native versions may behave differently.
@@ -659,8 +740,12 @@ transport, prompt and response contracts, required hooks, and cleanup/cancellati
 the node, harness and configuration path or flag. Credentials must use declared connections. Opaque
 Claude `--settings` files and runtime-changing Codex profiles are excluded because they can replace
 owned controls; ordinary native user/project discovery still works. Contained placements also retain
-host-owned permission/resource requirements. Locally, nonempty Claude/Codex overrides suppress
-automatic permission bypass; permission inspection never becomes arbitrary CLI validation.
+host-owned permission/resource requirements. Locally, nonempty Claude, Codex and Antigravity
+overrides suppress automatic permission bypass; permission inspection never becomes arbitrary CLI
+validation. Antigravity reads `-name` and `--name` alike, so both spellings of a reserved option
+are refused. Its `--agent` and `--add-dir` are reserved too: an added directory contributes its own
+hooks and can become the working directory of the agent's commands. Its `--settings` must be one
+inline JSON object that leaves `modelProvider` to zeroshot.
 
 Hook-trust bypass and session redirection are reserved, including Codex
 `--dangerously-bypass-hook-trust` and `--worktree`, Claude `--safe-mode`, `--background`/`--bg`
@@ -668,11 +753,15 @@ and `--cloud`, and Pi `--fork`. Contained Pi also owns tool selection and projec
 their native aliases, including `-t`/`--tools` and `-a`/`--approve`. Local Pi tool modifiers such
 as `{"args":["--tools","-read"]}` are passed through: Pi's exact short tokens do not treat
 `-read` as the reserved `-r` option.
-OpenCode `--pure` (including joined forms) is reserved because it disables the runtime's
-authentication and Active Memory plugins.
+For OpenCode, Zeroshot reserves `--standalone`, `--server` and `--worktree`/`-w` to control
+session launch and workspace selection, and `--pure` to load its managed plugins. It also
+reserves `providers`, `agents`, `plugins` and `commands` and their singular aliases in node
+options. Native user and project configuration can still supply these settings.
 
-Codex `exec` subcommand tokens (`resume`, `fork`, `review`, `help`) are runtime-owned anywhere
+Codex command tokens (`exec`, `app-server`, `resume`, `fork`, `review`, `help`) are runtime-owned anywhere
 in `args`; if a native option needs one as a literal value, use its `--option=value` form.
+Codex sandbox and approval shorthand options are translated to app-server configuration overrides;
+`--config` TOML values remain native.
 Codex prompt attachments (`--image`/`-i`) are also runtime-owned. Claude reserves `--from-pr`, `--teleport`, `--system-prompt-file`
 and `--append-system-prompt-file` to preserve session and prompt ownership.
 
@@ -723,12 +812,14 @@ item bodies. Neither limit changes the separate 65,536 logical-visit and loop-en
 
 ## Human request binding
 
-`{"kind":"request"}` also binds the host-run verifier `builtin.request.ask@1`. It has exactly one
-required string input `text`, a flat scalar-record output (boolean, integer, number, string or enum),
+`{"kind":"request"}` also binds the host-run verifier `builtin.request.ask@1`. Its record input
+requires string `text` and may declare additional typed fields using ordinary `inputBindings`.
+These additional fields are frozen in the request's `values` map before publication and shown
+literally alongside the question. Its record output may include nested records, arrays and filepaths,
 authored signals, the fixed `{message: string}` diagnostic, one attempt and no instructions.
 It has no model, lane, credentials or provider session. `--uniform-runtime-config` recognizes it.
-It requires workspace checkpoints and seq/choice/loop placement; par/map ancestry and stack
-profiles refuse it. The deadline is `timeoutMs` from request creation, 7 days by default and at
-most 30 days. `answer` validates signals and output and starts a successor; late answers settle
+Request nodes require workspace checkpoints and can appear in parallel branches and map items.
+Stack profiles exclude requests. The deadline is `timeoutMs` from request creation, 7 days by default and at
+most 30 days. `answer` validates signals and output and continues the same run; late answers settle
 with the existing `timeout` error. `inbox` reads pending or historical questions from vectors.
 Named targets require `openengine.request-ask/v1`. See [Ask a person](../guides/ask-a-person.md).

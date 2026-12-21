@@ -27,6 +27,16 @@ use super::{TargetAuthorityError, TargetOecpAccess, TargetRecord};
 /// The external contract which hosting must implement before the native-v2 CLI can reach Platform.
 #[async_trait]
 pub trait TargetControlAuthority: Send + Sync {
+    async fn memory_export(
+        &self,
+        _target: &TargetRecord,
+        _request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.memory-export/v1",
+        ))
+    }
+
     async fn release_staged_uploads(
         &self,
         _target: &TargetRecord,
@@ -46,6 +56,15 @@ pub trait TargetControlAuthority: Send + Sync {
         _target: &TargetRecord,
         _github_token: Option<&str>,
     ) -> Result<Option<String>, TargetAuthorityError> {
+        Ok(None)
+    }
+
+    async fn resolve_resource(
+        &self,
+        _target: &TargetRecord,
+        _request: openengine_cluster_protocol::ResourceRequest,
+        _runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, TargetAuthorityError> {
         Ok(None)
     }
 
@@ -273,6 +292,40 @@ pub trait TargetControlAuthority: Send + Sync {
         _stack_id: &StackId,
     ) -> Result<Stack, TargetAuthorityError> {
         stack_unavailable()
+    }
+    async fn workspace_preservation(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<bool, TargetAuthorityError> {
+        Ok(false)
+    }
+
+    async fn hosted_recovery_version(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, TargetAuthorityError>
+    {
+        Err(TargetAuthorityError::new(
+            "target does not advertise hosted recovery",
+        ))
+    }
+    async fn hosted_resume_v2(
+        &self,
+        _target: &TargetRecord,
+        _params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise hosted recovery",
+        ))
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        _target: &TargetRecord,
+        _params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise hosted recovery",
+        ))
     }
     async fn hosted_run_resume(
         &self,

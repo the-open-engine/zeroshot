@@ -51,17 +51,21 @@ use crate::v2_run_ledger::{
 mod tests;
 
 mod contracts;
+pub use contracts::RunAdmissionOrigin;
 pub(crate) mod hook_output;
 mod preparation;
 mod publication_recovery;
 mod recovery;
-use preparation::{PreparationTask, PreparationStart, ResumePreparation};
+pub use recovery::HostedLiveAnswerAdmission;
+mod wake_answers;
+use preparation::{PreparationFailure, PreparationStart, PreparationTask, ResumePreparation};
 pub use contracts::{
-    AllocatedCapsule, RecoveredFilePublication, CapsuleAllocationRequest,
-    CapsuleAllocationUnavailable, CapsuleAllocator, CapsuleCleanup, CapsulePreparation,
-    PreparationProgress, CapsuleCleanupUnavailable, CapsuleDestroyed, PlatformRunReceipt,
-    ControllerClaimUnavailable, ExclusiveControllerClaim, RetainedAllocationRequest,
-    RetainedAllocationUnavailable, RunSourceCredentials,
+    AllocatedCapsule, RecoveredBranchCheckpoints, RecoveredFilePublication,
+    CapsuleAllocationRequest, CapsuleAllocationUnavailable, CapsuleAllocator, CapsuleCleanup,
+    CapsulePreparation, PreparationProgress, CapsuleCleanupUnavailable, CapsuleDestroyed,
+    PlatformRunReceipt, ControllerClaimUnavailable, ExclusiveControllerClaim,
+    RetainedAllocationRequest, RetainedAllocationUnavailable, RetainedWorkspaceReservation,
+    RunSourceCredentials,
 };
 pub use crate::native_v2_supervisor::RunEnvironment;
 
@@ -74,8 +78,10 @@ pub enum NativeV2PlatformError {
     PreparationTimeout,
     #[error("{0}")]
     InvalidRequest(String),
-    #[error("the current part is {}. Refresh the run before acting", .0.as_str())]
+    #[error("Run state changed; refresh the run before acting")]
     StalePart(RunId),
+    #[error("request needs a suspended continuation")]
+    NeedsContinuation,
     #[error(transparent)]
     ControllerClaim(#[from] ControllerClaimUnavailable),
     #[error(transparent)]
@@ -110,7 +116,7 @@ pub struct NativeV2PlatformController {
     delivery_policy: DeliveryPolicy,
     checkpointless_requests: bool,
     hosted_workspace_checkpoint_opt_out: Option<bool>,
-    harnesses: Arc<crate::harnesses::HarnessRegistry>,
+    pub(crate) harnesses: Arc<crate::harnesses::HarnessRegistry>,
     run_sizes: Option<Arc<openengine_cluster_protocol::TargetRunSizesDiscovery>>,
     operator_diagnostics: Arc<crate::native_v2_target_authority::OperatorDiagnosticStore>,
     local_runtime_failure_report:
@@ -151,6 +157,7 @@ struct AllocatedRunStart {
     environment: Arc<RunEnvironment>,
     controller_claim: Arc<dyn ExclusiveControllerClaim>,
     capsule: AllocatedCapsule,
+    wake_preparation: Option<preparation::WakePreparation>,
 }
 
 impl NativeV2PlatformController {
@@ -286,7 +293,9 @@ impl NativeV2PlatformController {
                 continue;
             }
             let _claim = self.allocator.claim_controller(&summary.run_id).await?;
-            if !self.recover_file_publication(&stored).await? {
+            if !self.recover_file_publication(&stored).await?
+                && !self.recover_parked_run(&stored).await?
+            {
                 self.finish_lost_runtime(&stored).await?;
             }
         }
@@ -350,12 +359,12 @@ impl NativeV2PlatformController {
     /// Local preparation must still be within its budget after submission lookup/validation.
     pub(crate) async fn submit_with_exact_environment_until(
         &self,
-        request: RunSubmitParams,
+        request: (RunSubmitParams, Option<RunAdmissionOrigin>),
         environment: RunEnvironment,
         deadline: tokio::time::Instant,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
         self.submit_inner(
-            request,
+            (request.0, None, request.1),
             RunSecretEnvelope {
                 environment: Arc::new(environment),
                 source_credentials: RunSourceCredentials::default(),
@@ -394,7 +403,28 @@ impl NativeV2PlatformController {
         credentials: RunSourceCredentials,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
         self.submit_inner(
-            request,
+            (request, None, None),
+            RunSecretEnvelope {
+                environment: Arc::new(environment),
+                source_credentials: credentials,
+            },
+            None,
+        )
+        .await
+    }
+
+    /// Trusted hosted admission with the original public identity and author-facing input.
+    /// The host must authenticate the origin independently of public submission JSON. The
+    /// request's run ID remains the private task/file owner; keyed retries retain their first
+    /// admission. Host-resolved profiles may supply their frozen selector digest.
+    pub async fn submit_hosted_with_exact_environment(
+        &self,
+        request: (RunSubmitParams, Option<Sha256Digest>, RunAdmissionOrigin),
+        environment: RunEnvironment,
+        credentials: RunSourceCredentials,
+    ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
+        self.submit_inner(
+            (request.0, request.1, Some(request.2)),
             RunSecretEnvelope {
                 environment: Arc::new(environment),
                 source_credentials: credentials,
@@ -406,7 +436,11 @@ impl NativeV2PlatformController {
 
     async fn submit_inner(
         &self,
-        request: RunSubmitParams,
+        request: (
+            RunSubmitParams,
+            Option<Sha256Digest>,
+            Option<RunAdmissionOrigin>,
+        ),
         secrets: RunSecretEnvelope,
         preparation_deadline: Option<tokio::time::Instant>,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
@@ -415,16 +449,20 @@ impl NativeV2PlatformController {
             environment,
             source_credentials,
         } = secrets;
-        let RunSubmitParams { run_id, submission } = request;
+        let (RunSubmitParams { run_id, submission }, identity, origin) = request;
         if !self.allocator.supports_environment_teardown() {
-            crate::native_v2_admission::validate_target_environment(
-                submission.environment.as_ref(),
-            )?;
+            crate::native_v2_admission::validate_teardown_support(submission.environment.as_ref())?;
         }
         let harnesses = self.harnesses.as_ref();
-        let digest = submission_digest(&submission)?;
+        let digest = match identity {
+            Some(digest) => digest,
+            None => submission_digest(&submission)?,
+        };
         let submission_key = submission.submission_key.clone();
-        if let Some(receipt) = self.existing_submission(&submission_key, &digest).await? {
+        if let Some(receipt) = self
+            .existing_submission(&submission_key, &digest, None)
+            .await?
+        {
             return Ok(receipt);
         }
         if !self.allocator.supports_request_ask() {
@@ -452,9 +490,17 @@ impl NativeV2PlatformController {
             .initial_input
             .validate_value(&submission.initial_input)
             .map_err(NativeV2AdmissionError::InitialInput)?;
-        let admitted = NativeV2Admission
+        let mut admitted = NativeV2Admission
             .admit_with_context(submission, admission)
             .await?;
+        // Portable bootstrap already proved the original admission independently of this
+        // private worker. Revalidation must preserve that identity and author-facing input.
+        let origin = origin.unwrap_or_else(|| RunAdmissionOrigin {
+            run_id: run_id.clone(),
+            original_input: None,
+        });
+        admitted.public_run_id = Some(origin.run_id);
+        admitted.original_input = origin.original_input;
         let environment = environment.for_admitted(&admitted)?;
         if preparation_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
             return Err(NativeV2PlatformError::PreparationTimeout);
@@ -508,7 +554,20 @@ impl NativeV2PlatformController {
         submission_digest: &Sha256Digest,
     ) -> Result<Option<PlatformRunReceipt>, NativeV2PlatformError> {
         let _turn = self.submission_turn.lock().await;
-        self.existing_submission(submission_key, submission_digest)
+        self.existing_submission(submission_key, submission_digest, None)
+            .await
+    }
+
+    /// Profile retries precede catalog reads, so only the admitted schema may reclaim uploads.
+    #[cfg(any(feature = "ui", all(test, target_os = "linux")))]
+    pub(crate) async fn resolve_profile_submission(
+        &self,
+        submission_key: &openengine_cluster_protocol::IdempotencyKey,
+        submission_digest: &Sha256Digest,
+        initial_input: &serde_json::Value,
+    ) -> Result<Option<PlatformRunReceipt>, NativeV2PlatformError> {
+        let _turn = self.submission_turn.lock().await;
+        self.existing_submission(submission_key, submission_digest, Some(initial_input))
             .await
     }
 
@@ -516,10 +575,16 @@ impl NativeV2PlatformController {
         &self,
         submission_key: &openengine_cluster_protocol::IdempotencyKey,
         submission_digest: &Sha256Digest,
+        initial_input: Option<&serde_json::Value>,
     ) -> Result<Option<PlatformRunReceipt>, NativeV2PlatformError> {
         let Some(stored) = self.ledger.get_by_submission_key(submission_key).await? else {
             return Ok(None);
         };
+        if let Some(initial_input) = initial_input {
+            self.allocator
+                .release_answer_uploads(&stored.admitted.graph.initial_input, initial_input)
+                .await;
+        }
         if stored.submission_digest != *submission_digest {
             return Err(RunLedgerError::SubmissionConflict {
                 existing_run_id: stored.snapshot.run_id,
@@ -562,9 +627,11 @@ impl NativeV2PlatformController {
             environment,
             controller_claim,
             capsule,
+            wake_preparation,
         } = start;
         let run_id = stored.snapshot.run_id.clone();
         let AllocatedCapsule {
+            request_continuation,
             file_publisher,
             node_instance_floor,
             vector_seed,
@@ -574,20 +641,37 @@ impl NativeV2PlatformController {
             loss,
             cleanup,
         } = capsule;
+        let restored = wake_preparation
+            .as_ref()
+            .is_some_and(|wake| wake.continuing)
+            || wake_answers::has_restored_workspace(&run_id, &vector_seed);
+        let cancellation = wake_preparation
+            .as_ref()
+            .map(|wake| wake.cancellation.clone());
         let initialized = async {
             self.reserve_node_instance_floor(&mut stored, node_instance_floor)
                 .await?;
-            self.initialize_allocated(&mut stored, execution_seed, vector_seed)
-                .await
+            self.initialize_allocated(
+                &mut stored,
+                execution_seed,
+                (vector_seed, request_continuation),
+            )
+            .await?;
+            if let Some(wake) =
+                wake_preparation.filter(|_| restored && self.allocator.supports_request_ask())
+            {
+                self.finish_wake_preparation(&mut stored, runner.as_ref(), wake)
+                    .await?;
+            }
+            Ok::<_, NativeV2PlatformError>(())
         }
         .await;
         if let Err(error) = initialized {
-            // Runtime-loss cleanup preserves the restored workspace and its recovery lineage.
-            cleanup
-                .destroy_or_confirm_absent(RunRuntimeExit::RuntimeLost)
-                .await
-                .map_err(|_| NativeV2SupervisorError::RuntimeCleanup(RuntimeCleanupUnavailable))?;
-            self.append_unavailable(&run_id, "runtime_unavailable")
+            let failure = PreparationFailure::during_handoff(
+                cancellation.is_some_and(|cancel| *cancel.borrow()),
+                &error,
+            );
+            self.cleanup_allocated_start(&run_id, cleanup, failure)
                 .await?;
             return Err(error);
         }
@@ -596,8 +680,11 @@ impl NativeV2PlatformController {
         runtime.file_publisher = file_publisher;
         // Steering that sees preparation must finish before an engine can publish suspension.
         let _control = self.lock_run_control(&run_id).await;
+        // A watcher observing RunStarted can immediately address this engine.
+        let mut runtimes = self.runtimes.lock().await;
         let engine = PortableRunEngine::start(PortableRunEngineBootstrap {
             wait_policy: self.allocator.suspension_policy().unwrap_or_default(),
+            request_grace: self.allocator.request_grace(),
             run_id: run_id.clone(),
             ledger: self.ledger.clone(),
             environment: environment.as_ref().clone(),
@@ -609,10 +696,8 @@ impl NativeV2PlatformController {
             operator_diagnostics: self.operator_diagnostics.clone(),
             local_runtime_failure_report: self.local_runtime_failure_report.clone(),
         });
-        self.runtimes
-            .lock()
-            .await
-            .insert(run_id.clone(), RuntimeSlot::Running(engine.clone()));
+        runtimes.insert(run_id.clone(), RuntimeSlot::Running(engine.clone()));
+        drop(runtimes);
         self.remove_finished_runtime(run_id.clone(), engine);
         Ok(PlatformRunReceipt {
             run_id,
@@ -639,58 +724,6 @@ impl NativeV2PlatformController {
         Ok(())
     }
 
-    async fn initialize_allocated(
-        &self,
-        stored: &mut StoredRun,
-        execution_seed: Vec<crate::full_v1_reducer::DurableExecution>,
-        vector_seed: Vec<openengine_cluster_protocol::RunVector>,
-    ) -> Result<(), NativeV2PlatformError> {
-        let run_id = &stored.snapshot.run_id;
-        let expiry = vector_seed.iter().find_map(|vector| match &vector.content {
-            openengine_cluster_protocol::RunVectorContent::Expiry { request_id }
-                if &vector.run_id == run_id =>
-            {
-                Some(request_id)
-            }
-            _ => None,
-        });
-        let node = expiry.and_then(|id| {
-            vector_seed.iter().find_map(|vector| match &vector.content {
-                openengine_cluster_protocol::RunVectorContent::Request { node, .. }
-                    if &vector.id == id =>
-                {
-                    Some(node)
-                }
-                _ => None,
-            })
-        });
-        let mut log =
-            crate::native_v2_supervisor::logging::request_expiry_log(&execution_seed, node)?;
-        for vector in vector_seed {
-            stored.snapshot = self
-                .ledger
-                .append(&stored.snapshot.run_id, vec![RunEvent::Vector { vector }])
-                .await?
-                .snapshot;
-        }
-        if !execution_seed.is_empty() {
-            let mut events = Vec::new();
-            for execution in execution_seed {
-                if matches!(&log, Some((id, _)) if *id == execution.execution) {
-                    events.extend(log.take().map(|(_, event)| event));
-                }
-                events.push(RunEvent::PriorExecution { execution });
-            }
-            stored.snapshot = self
-                .ledger
-                .append(&stored.snapshot.run_id, events)
-                .await?
-                .snapshot;
-        }
-        self.observability.track_runtime(&stored.snapshot)?;
-        Ok(())
-    }
-
     pub async fn steer(
         &self,
         params: openengine_cluster_protocol::RunSteerParams,
@@ -698,17 +731,14 @@ impl NativeV2PlatformController {
         openengine_cluster_protocol::validate_steer(&params.text)
             .map_err(NativeV2PlatformError::InvalidRequest)?;
         let _control = self.lock_run_control(&params.run_id).await;
-        if let Some(successor) = self
+        if self
             .allocator
             .workspace_recovery(&params.run_id)
             .await
             .successor_run_id
+            .is_some()
         {
-            self.ensure_current_part(params.part_id.as_ref()).await?;
-            return Err(NativeV2PlatformError::InvalidRequest(format!(
-                "run already has successor {}",
-                successor.as_str()
-            )));
+            return Err(NativeV2PlatformError::StalePart(params.run_id));
         }
         let result = match self.steer_engine(&params.run_id).await? {
             Some(engine) => engine.steer(params).await,
@@ -821,6 +851,7 @@ impl NativeV2PlatformController {
             {
                 continue;
             }
+            crate::v2_run_ledger::inbox::protect_artifacts(&stored.snapshot, &mut protected);
             protected.insert(run.run_id);
         }
         Ok(protected)
@@ -1219,6 +1250,7 @@ impl NativeV2PlatformController {
             WorkerOutcome::stopped(),
         )
         .await?;
+        self.observability.runtime_finished(run_id);
         Ok(())
     }
 
@@ -1236,6 +1268,7 @@ impl NativeV2PlatformController {
             at_cursor,
             status,
             controller,
+            delivery_status,
             workspace_recovery,
         } = self
             .observability
@@ -1254,6 +1287,7 @@ impl NativeV2PlatformController {
             at_cursor,
             status,
             controller,
+            delivery_status,
             workspace_recovery,
         })
     }
@@ -1314,6 +1348,7 @@ fn resume_secret_envelope(
 }
 
 mod backend;
+pub(crate) use backend::platform_backend_error;
 mod source;
 use backend::{append_interrupted, append_terminal_failure};
 pub(crate) use backend::submission_digest;
@@ -1335,28 +1370,54 @@ fn find_request_node(
 impl NativeV2PlatformController {
     pub async fn inbox_show(
         &self,
-        params: openengine_cluster_protocol::InboxShowParams,
+        params: impl Into<openengine_cluster_protocol::InboxShowParams>,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2PlatformError> {
+        let params = params.into();
         let successor = self
             .allocator
             .committed_recovery(&params.run_id)
             .await
             .successor_run_id;
-        self.inbox_part(&params.run_id, successor).await
+        let family = self.run_lineage(&params.run_id).await?;
+        let lineage = successor.as_ref().map(|next| {
+            (
+                next,
+                if family.current() == &params.run_id {
+                    next
+                } else {
+                    family.current()
+                },
+            )
+        });
+        self.inbox_part(&params.run_id, lineage, params.request_id.as_ref())
+            .await
+    }
+
+    /// Inspect the question retained by one authenticated task, including an isolated successor.
+    pub async fn hosted_request_detail(
+        &self,
+        task: &RunId,
+        request: &openengine_cluster_protocol::VectorId,
+    ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2PlatformError> {
+        self.inbox_part(task, None, Some(request)).await
     }
 
     async fn inbox_part(
         &self,
         id: &RunId,
-        successor: Option<RunId>,
+        successor: Option<(&RunId, &RunId)>,
+        selected: Option<&openengine_cluster_protocol::VectorId>,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, NativeV2PlatformError> {
         let now = self.inbox_time()?;
-        let request = crate::v2_run_ledger::inbox::show(self.ledger.as_ref(), id, now).await?;
+        let request =
+            crate::v2_run_ledger::inbox::show_selected(self.ledger.as_ref(), id, now, selected)
+                .await?;
         match successor {
             Some(successor) => Ok(crate::v2_run_ledger::inbox::with_successor(
                 self.ledger.as_ref(),
                 request,
                 successor,
+                now,
             )
             .await?),
             None => Ok(request),
@@ -1370,11 +1431,15 @@ impl NativeV2PlatformController {
                 "host does not enable openengine.request-ask/v1".to_owned(),
             ));
         }
-        Ok((self
+        Ok(self.request_time())
+    }
+
+    fn request_time(&self) -> openengine_cluster_protocol::UnixTimestampMillis {
+        (self
             .allocator
             .suspension_policy()
             .unwrap_or_default()
-            .wall_clock)())
+            .wall_clock)()
     }
 
     pub async fn inbox_list(
@@ -1388,29 +1453,19 @@ impl NativeV2PlatformController {
         let mut requests = Vec::new();
         let mut families = self.run_families().await?;
         families.sort_by(|a, b| a.root().cmp(b.root()));
-        for family in families.iter().filter(|family| {
-            params
-                .after
-                .as_ref()
-                .is_none_or(|after| family.root() > after)
-        }) {
+        for family in &families {
+            if !crate::v2_run_ledger::inbox::includes_run(&params, family.root()) {
+                continue;
+            }
             let id = family.current();
             let stored = self
                 .ledger
                 .get(id)
                 .await?
                 .ok_or(RunLedgerError::RunNotFound)?;
-            if stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended
-                && let Some(mut entry) =
-                    stored.snapshot.suspension.as_ref().and_then(|suspension| {
-                        crate::v2_run_ledger::inbox::entry(id.clone(), suspension, now)
-                    })
-            {
-                entry.run_id = family.root().clone();
-                requests.push(entry);
-                if requests.len() > params.limit.unwrap_or(50) as usize {
-                    break;
-                }
+            let rows = crate::v2_run_ledger::inbox::entries(&stored.snapshot, family.root(), now);
+            if crate::v2_run_ledger::inbox::append_page(&mut requests, rows, &params) {
+                break;
             }
         }
         Ok(crate::v2_run_ledger::inbox::page(requests, params)?)

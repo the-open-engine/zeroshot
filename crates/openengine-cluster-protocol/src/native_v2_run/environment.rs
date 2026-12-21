@@ -12,8 +12,8 @@ pub use context::{ContextRepository, validate_context_sources};
 pub const MAX_RUNTIME_SCRIPT_BYTES: usize = 64 * 1024;
 pub const MAX_RUNTIME_VARIABLE_BYTES: usize = 256 * 1024;
 
-/// Setup and startup prepare each attempt before graph execution. Local execution can also run
-/// teardown during orderly cleanup. Values here are public run configuration, never secrets.
+/// Setup and startup prepare each attempt before graph execution; teardown runs during its orderly
+/// cleanup. Values here are public run configuration, never secrets.
 #[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RuntimeEnvironment {
@@ -25,7 +25,7 @@ pub struct RuntimeEnvironment {
     pub setup: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup: Option<String>,
-    /// Local-only cleanup script, run after preparation begins even if the attempt fails.
+    /// Cleanup script, run once preparation begins, before services stop, even if the attempt fails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teardown: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

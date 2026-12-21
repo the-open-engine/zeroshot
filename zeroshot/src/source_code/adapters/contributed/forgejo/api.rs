@@ -13,7 +13,8 @@ use tokio::sync::OnceCell;
 use url::Position;
 
 use crate::source_code_provider::adapters::core::ci_diagnostics;
-use crate::source_code_provider::adapters::forge_http::{self, BodyFailure};
+use crate::http_body::{BodyFailure, bounded_body};
+use crate::source_code_provider::adapters::forge_http;
 use crate::source_code_provider::adapters::core::network::ForgeNetwork;
 use crate::source_code_provider::{SourceDeliveryCredential, SourceDeliveryError};
 
@@ -195,24 +196,8 @@ impl Api {
     ) -> Result<Vec<T>, SourceDeliveryError> {
         let mut collected = Vec::new();
         for page in 1..=PAGE_LIMIT {
-            let response = self
-                .response(
-                    request
-                        .clone()
-                        .query("limit", PAGE_SIZE.to_string())
-                        .query("page", page.to_string()),
-                    credential,
-                )
-                .await?;
-            let total = self.total_count(response.headers(), credential)?;
-            let bytes = self
-                .response_bytes(response, credential, RESPONSE_LIMIT)
-                .await?;
-            let values: Vec<T> = self.parse_json(&bytes, credential)?;
+            let (values, total) = self.page(request.clone(), page, credential).await?;
             let count = values.len();
-            if count > PAGE_SIZE {
-                return Err(self.api_error("Forgejo page exceeded its item bound", credential));
-            }
             collected.extend(values);
             if collected.len() > total {
                 return Err(self.api_error(
@@ -240,6 +225,35 @@ impl Api {
             format!("Forgejo pagination exceeded its consecutive page bound of {PAGE_LIMIT}"),
             credential,
         ))
+    }
+
+    async fn page<T: DeserializeOwned>(
+        &self,
+        request: ApiRequest<'_>,
+        page: u32,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(Vec<T>, usize), SourceDeliveryError> {
+        let request = request
+            .query("limit", PAGE_SIZE.to_string())
+            .query("page", page.to_string());
+        let (values, total) = self.counted_list(request, credential).await?;
+        if values.len() > PAGE_SIZE {
+            return Err(self.api_error("Forgejo page exceeded its item bound", credential));
+        }
+        Ok((values, total))
+    }
+
+    pub(super) async fn counted_list<T: DeserializeOwned>(
+        &self,
+        request: ApiRequest<'_>,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(Vec<T>, usize), SourceDeliveryError> {
+        let response = self.response(request, credential).await?;
+        let total = self.total_count(response.headers(), credential)?;
+        let bytes = self
+            .response_bytes(response, credential, RESPONSE_LIMIT)
+            .await?;
+        Ok((self.parse_json(&bytes, credential)?, total))
     }
 
     pub(super) async fn empty(
@@ -331,7 +345,7 @@ impl Api {
         credential: SourceDeliveryCredential<'_>,
         maximum_bytes: usize,
     ) -> Result<Vec<u8>, SourceDeliveryError> {
-        match forge_http::bounded_body(response, maximum_bytes).await {
+        match bounded_body(response, maximum_bytes).await {
             Ok(bytes) => Ok(bytes),
             Err(BodyFailure::TooLarge) => {
                 Err(self.api_error("Forgejo response exceeded its byte bound", credential))
@@ -504,7 +518,7 @@ fn loopback_host(host: &str) -> bool {
         .is_ok_and(|address| address.is_loopback())
 }
 
-pub(super) fn require_version(version: &str) -> Result<(), SourceDeliveryError> {
+pub(crate) fn require_version(version: &str) -> Result<(), SourceDeliveryError> {
     let core = version.split(['+', '-']).next().unwrap_or("");
     let mut parts = core.split('.');
     let parsed = (

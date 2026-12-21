@@ -133,7 +133,7 @@ pub enum LocalCompositionError {
 
 /// Host-assigned immutable inputs for one local controller process.
 pub struct PreparedLocalRun {
-    pub managed_restart: bool,
+    pub original_input: Option<serde_json::Value>,
     pub run_id: RunId,
     pub delivery_run_id: RunId,
     pub submission: RunSubmission,
@@ -212,7 +212,7 @@ pub fn prepare_local_run(
     )?;
     let delivery_validator = take_delivery_validator(&mut native_environment, &workspace)?;
     Ok(PreparedLocalRun {
-        managed_restart: false,
+        original_input: None,
         local_branch: if request.worktree.is_some()
             || !crate::native_v2_admission::delivery_capabilities(&submission.graph.root).is_empty()
         {
@@ -295,6 +295,8 @@ pub(crate) fn local_submission(
     source: Option<ResolvedSource>,
 ) -> RunSubmission {
     RunSubmission {
+        profile_name: intent.profile_name.clone(),
+        environment_name: intent.environment_name.clone(),
         title: intent.title.clone(),
         graph: intent.graph.clone(),
         initial_input: intent.initial_input.clone(),
@@ -351,7 +353,7 @@ fn resolve_relative_home_overrides(
     crate::harnesses::HarnessRegistry::local()
         .normalize_local(environment, invoking_directory)
         .map_err(LocalCompositionError::Harness)?;
-    for name in ["GH_CONFIG_DIR", "GLAB_CONFIG_DIR"] {
+    for name in ["GH_CONFIG_DIR", "GLAB_CONFIG_DIR", "AZURE_CONFIG_DIR"] {
         let Some(value) = environment.get_mut(name) else {
             continue;
         };
@@ -424,8 +426,8 @@ fn git_output(
 /// `storage` owns only provider session homes and controller state. No cleanup object is returned
 /// because the existing workspace and every mutation within it remain user-owned.
 ///
-/// Lane executables are checked first. The controller composes after any checkpoint restore and
-/// before admission, so this is the check a checkpoint resume gets, against the restored workspace.
+/// Lane executables are checked first. The controller composes after any file restore and before
+/// admission, so this is the check a restoring resume gets, against the restored workspace.
 pub fn build_local_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
@@ -568,6 +570,7 @@ fn build_local_candidate_config(
                 private_directory: &runtime_home,
                 git_identity: None,
                 local_environment: Some(native_environment.clone()),
+                forge_network: Default::default(),
                 required_capabilities: &required_capabilities,
                 operator_diagnostics: None,
             },
@@ -581,6 +584,7 @@ fn build_local_candidate_config(
         delivery_run_id: &delivery_run_id,
         storage,
         runtime_home: &runtime_home,
+        network: native_environment,
     })?;
     let config = NativeV2CandidateConfig {
         active_memory,
@@ -589,36 +593,61 @@ fn build_local_candidate_config(
         workspace: workspace.to_owned(),
         delivery,
     };
+    let live = crate::native_v2_request::has_live_file_answers(&admitted.graph.root);
     let roots = if let Some(state) = storage.parent().and_then(Path::parent) {
-        match crate::native_v2_cli::files::input_files_if_present(state)
+        crate::native_v2_cli::files::run_input_files(state, live)
             .map_err(|_| LocalCompositionError::Storage)?
-        {
-            Some(files) => files
-                .file_input_authority_roots(&delivery_run_id)
-                .map_err(|_| LocalCompositionError::Storage)?,
-            None => Vec::new(),
-        }
+            .map(|files| files.file_input_authority_roots(&delivery_run_id))
+            .transpose()
+            .map_err(|_| LocalCompositionError::Storage)?
     } else {
-        Vec::new()
+        None
     };
     if owner_scoped {
-        build_local_owner_native_v2_candidate(admitted, config, native_environment.clone())
-            .map(|runner| runner.with_file_inputs(roots))
-            .map_err(Into::into)
+        build_local_owner_native_v2_candidate(
+            admitted,
+            config,
+            TrustedDeliveryCapabilities {
+                issues: local_issue_delivery(
+                    admitted,
+                    &delivery_run_id,
+                    storage,
+                    native_environment,
+                )?,
+                script_effects_root: storage
+                    .parent()
+                    .and_then(Path::parent)
+                    .map(|root| root.join("script-effects")),
+                local_git_environment: Some(native_environment.clone()),
+                ..Default::default()
+            },
+        )
+        .map(|runner| runner.with_file_inputs(roots.unwrap_or_default()))
+        .map_err(Into::into)
     } else {
         build_local_native_v2_candidate_with_authority(
             admitted,
             config,
             TrustedDeliveryCapabilities {
+                issues: local_issue_delivery(
+                    admitted,
+                    &delivery_run_id,
+                    storage,
+                    native_environment,
+                )?,
                 review_binding_recorder,
                 recovered_review,
                 token: github_token.map(Arc::<str>::from),
                 token_file: github_token_file,
                 validator: delivery_validator,
+                script_effects_root: storage
+                    .parent()
+                    .and_then(Path::parent)
+                    .map(|root| root.join("script-effects")),
                 local_git_environment: Some(native_environment.clone()),
             },
         )
-        .map(|runner| runner.with_file_inputs(roots))
+        .map(|runner| runner.with_file_inputs(roots.unwrap_or_default()))
         .map_err(Into::into)
     }
 }
@@ -758,15 +787,17 @@ pub(crate) fn check_delivery_executables(
     native_environment: &BTreeMap<String, String>,
     working_directory: &Path,
 ) -> Result<(), LocalCompositionError> {
-    crate::native_v2_admission::resolve_comment_input_at(
-        &submission.graph.root,
-        &submission.initial_input,
-        submission
-            .source
-            .as_ref()
-            .and_then(|source| source.remote.as_ref())
-            .and_then(|remote| remote.forge.as_ref()),
-    )?;
+    if !crate::native_v2_admission::named_comment(&submission.runtime)? {
+        crate::native_v2_admission::resolve_comment_input_at(
+            &submission.graph.root,
+            &submission.initial_input,
+            submission
+                .source
+                .as_ref()
+                .and_then(|source| source.remote.as_ref())
+                .and_then(|remote| remote.forge.as_ref()),
+        )?;
+    }
     let required = crate::native_v2_admission::delivery_capabilities(&submission.graph.root);
     match &submission.source {
         Some(_) if !required.is_empty() => {
@@ -812,6 +843,7 @@ struct LocalCommentRequest<'a> {
     delivery_run_id: &'a RunId,
     storage: &'a Path,
     runtime_home: &'a Path,
+    network: &'a BTreeMap<String, String>,
 }
 
 fn local_comment_delivery(
@@ -822,17 +854,21 @@ fn local_comment_delivery(
         delivery_run_id,
         storage,
         runtime_home,
+        network,
     } = request;
     use crate::native_v2_comment_delivery::{
         LocalCommentPublicationStore, NativeV2CommentDeliveryConfig,
     };
-    use crate::source_code_provider::adapters::core::{GhCliAuthorityConfig, comment_authority_for};
-    let Some(input) = crate::native_v2_admission::admitted_comment_input(admitted)? else {
+    use crate::source_code_provider::adapters::core::GhCliAuthorityConfig;
+    let Some(input) =
+        crate::native_v2_admission::comment_target(&admitted.graph.root, &admitted.initial_input)?
+    else {
         return Ok(None);
     };
     let config = GhCliAuthorityConfig::hosted(runtime_home.to_owned());
-    let authority = comment_authority_for(config, &input.destination)
-        .map_err(|_| LocalCompositionError::ResolvedSource)?;
+    let authority =
+        crate::native_v2_comment_delivery::CommentAuthority::select(config, network, admitted)
+            .map_err(|_| LocalCompositionError::ResolvedSource)?;
     let state = storage
         .parent()
         .and_then(Path::parent)
@@ -842,7 +878,7 @@ fn local_comment_delivery(
     Ok(Some(NativeV2CandidateCommentDelivery {
         config: NativeV2CommentDeliveryConfig {
             delivery_run_id: delivery_run_id.clone(),
-            expected_url: input.url,
+            expected_url: input.url.to_owned(),
             expected_review_scope: input.review_scope,
             source_revision: admitted
                 .source
@@ -854,4 +890,31 @@ fn local_comment_delivery(
             state.join(format!("{}.json", delivery_run_id.as_str())),
         )),
     }))
+}
+
+fn local_issue_delivery(
+    admitted: &AdmittedRun,
+    lineage: &RunId,
+    storage: &Path,
+    environment: &BTreeMap<String, String>,
+) -> Result<Option<Arc<crate::native_v2_issue_delivery::IssueDriver>>, LocalCompositionError> {
+    use crate::native_v2_issue_delivery::{has_issues, IssueDriver, LocalIssuePublicationStore};
+    if !has_issues(admitted) {
+        return Ok(None);
+    }
+    let root = storage
+        .parent()
+        .and_then(Path::parent)
+        .ok_or(LocalCompositionError::Storage)?
+        .join("issue-publications")
+        .join(lineage.as_str());
+    let adapter = IssueDriver::new(
+        admitted,
+        Arc::new(LocalIssuePublicationStore::new(root)),
+        crate::source_code_provider::adapters::core::network::ForgeNetwork::from_snapshot(
+            environment,
+        ),
+        lineage,
+    );
+    Ok(Some(Arc::new(adapter)))
 }

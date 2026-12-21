@@ -1,6 +1,6 @@
 import { mapSourceLabel } from './node-data';
 import { pathTo, type Document, type GraphNode } from './domain';
-import { isObject, isStringList } from './guards';
+import { awaitsOutcome, endsEarly, isObject, isStringList } from './guards';
 import { analyzeWorkflowOutcomes } from './workflow-outcomes';
 
 export type WorkflowRole =
@@ -255,12 +255,17 @@ function joinLabel(node: GraphNode): string {
 
 function loopLabels(node: GraphNode) {
   const limit = positive(node.maxIterations) ? node.maxIterations : undefined;
-  const bounds = limit ? `Up to ${limit} ${limit === 1 ? 'round' : 'rounds'}` : 'Set a round limit';
+  const rounds = `${limit} ${limit === 1 ? 'round' : 'rounds'}`;
+  // A condition that only watches for a failing step ends no healthy run sooner: such a loop
+  // runs all its rounds, like one without a condition, and says so.
+  const waits = awaitsOutcome(node.until);
+  const early = endsEarly(node);
+  const bounds = limit ? (early ? `Up to ${rounds}` : rounds) : 'Set a round limit';
   const until = node.until == null ? undefined : guardLabel(node.until);
-  const continuation = until
+  const continuation = waits
     ? `Until met or ${limit ?? 'maximum'} rounds complete`
-    : `After ${limit ?? 'maximum'} ${limit === 1 ? 'round' : 'rounds'}`;
-  return { limit, bounds, until, continuation };
+    : `After ${limit ? rounds : 'maximum rounds'}`;
+  return { limit, bounds, until, continuation, waits, early };
 }
 
 function decisionReadsVerifier(
@@ -402,6 +407,8 @@ class WorkflowProjectionBuilder {
   private readonly result: WorkflowProjection = { nodes: [], edges: [], regions: [] };
   private readonly used = new Set<string>();
   private profileReturns?: Exit[];
+  // A run names a step inside a saved profile "call.step"; its card says "Step".
+  private scope = '';
 
   constructor(
     private readonly document: Document,
@@ -422,6 +429,10 @@ class WorkflowProjectionBuilder {
     while (this.used.has(id)) id = `${preferred}:${suffix++}`;
     this.used.add(id);
     return id;
+  }
+  private title(node: GraphNode): string {
+    const inner = !!this.scope && node.name.startsWith(this.scope);
+    return nodeTitle(inner ? node.name.slice(this.scope.length) : node.name);
   }
   private addNode(owner: GraphNode, role: WorkflowRole, label: string, detail?: string): string {
     const id = this.unique(
@@ -499,9 +510,11 @@ class WorkflowProjectionBuilder {
   private visitCollapsed(node: GraphNode): Fragment {
     const loop = node.kind === 'loop' ? loopLabels(node) : undefined;
     const description = loop
-      ? [loop.bounds, loop.until ? `Stop when ${loop.until}` : undefined].filter(Boolean).join(' · ')
+      ? [loop.bounds, loop.until ? `Stop when ${loop.until}` : undefined]
+          .filter(Boolean)
+          .join(' · ')
       : collapsedGroupLabel(node);
-    const id = this.addNode(node, 'collapsed', nodeTitle(node.name), `${description} · collapsed`);
+    const id = this.addNode(node, 'collapsed', this.title(node), `${description} · collapsed`);
     if (this.profileReturns && hasLocalSuccess(node)) this.profileReturns.push({ source: id });
     return {
       entry: id,
@@ -555,7 +568,7 @@ class WorkflowProjectionBuilder {
       : this.addNode(
           node,
           'decision',
-          nodeTitle(node.name),
+          this.title(node),
           'First matching outcome wins · evaluate top to bottom'
         );
     const ids = attached ? [] : [decision],
@@ -595,7 +608,7 @@ class WorkflowProjectionBuilder {
     const fork = this.addNode(
       node,
       'fork',
-      nodeTitle(node.name),
+      this.title(node),
       `Parallel branches · ${joinLabel(node)}`
     );
     const fragments = branches.map((branch, index) => {
@@ -622,12 +635,12 @@ class WorkflowProjectionBuilder {
       ids.push(join);
       exits = [{ source: join }];
     }
-    this.region(node, 'par', `${nodeTitle(node.name)} · ${joinLabel(node)}`, ids);
+    this.region(node, 'par', `${this.title(node)} · ${joinLabel(node)}`, ids);
     return { entry: fork, exits, ids };
   }
 
   private visitLoop(node: GraphNode, next: Set<GraphNode>): Fragment {
-    const { limit, bounds, until, continuation } = loopLabels(node);
+    const { limit, bounds, until, continuation, waits, early } = loopLabels(node);
     const exhaustionStops = this.outcomes.policies.some(
       (policy) =>
         policy.sources.includes(node.name) &&
@@ -662,7 +675,7 @@ class WorkflowProjectionBuilder {
     const start = this.addNode(
       node,
       'loop-start',
-      nodeTitle(node.name),
+      this.title(node),
       `${bounds}${until ? ` · Stop when ${until}` : ''}`
     );
     const body = nodeLike(node.body)
@@ -686,7 +699,9 @@ class WorkflowProjectionBuilder {
           repeat: true,
           label: approved
             ? `Try again · up to ${limit} attempts`
-            : `${until ? 'Until not met · ' : ''}More rounds remain (max ${limit})`,
+            : waits
+              ? `Until not met · More rounds remain (max ${limit})`
+              : `More rounds remain (${early ? 'max' : 'of'} ${limit})`,
         });
       exits = [
         {
@@ -696,7 +711,7 @@ class WorkflowProjectionBuilder {
         },
       ];
     }
-    this.region(node, 'loop', `${nodeTitle(node.name)} · ${bounds}`, ids);
+    this.region(node, 'loop', `${this.title(node)} · ${bounds}`, ids);
     return { entry: start, exits, ids };
   }
 
@@ -705,8 +720,8 @@ class WorkflowProjectionBuilder {
     const start = this.addNode(
       node,
       'map-start',
-      nodeTitle(node.name),
-      `${mapSourceLabel(this.document, node)}${limit ? ` · ${limit} ${limit === 1 ? 'item' : 'items'} at a time` : ''}`
+      this.title(node),
+      `${mapSourceLabel(this.document, node)}${limit ? ` · ${limit} at a time` : ''}`
     );
     const body = nodeLike(node.body)
       ? this.visit(node.body, next)
@@ -727,7 +742,7 @@ class WorkflowProjectionBuilder {
         label: 'Repeat for remaining items',
       });
     const ids = [start, ...body.ids, end];
-    this.region(node, 'map', `${nodeTitle(node.name)} · For each item`, ids);
+    this.region(node, 'map', `${this.title(node)} · For each item`, ids);
     return {
       entry: start,
       exits: [{ source: end, owner: node.name, label: 'Items processed' }],
@@ -736,15 +751,18 @@ class WorkflowProjectionBuilder {
   }
 
   private visitProfile(node: GraphNode, next: Set<GraphNode>): Fragment {
-    const entry = this.addNode(node, 'activity', nodeTitle(node.name), profileLabel(node));
+    const entry = this.addNode(node, 'activity', this.title(node), profileLabel(node));
     if (!nodeLike(node.body)) {
       return { entry, exits: [{ source: entry }], ids: [entry] };
     }
     const outerReturns = this.profileReturns;
+    const outerScope = this.scope;
     const exits: Exit[] = [];
     this.profileReturns = exits;
+    this.scope = `${node.name}.`;
     const body = this.visit(node.body, next);
     this.profileReturns = outerReturns;
+    this.scope = outerScope;
     this.edge(entry, body.entry, { owner: node.name });
     const ids = [entry, ...body.ids];
     this.region(node, 'profile', profileLabel(node), ids);
@@ -761,7 +779,7 @@ class WorkflowProjectionBuilder {
         : node.kind === 'step'
           ? 'Agent'
           : 'Advanced node · inspect its contract';
-    const id = this.addNode(node, fail ? 'completion' : 'activity', nodeTitle(node.name), detail);
+    const id = this.addNode(node, fail ? 'completion' : 'activity', this.title(node), detail);
     return {
       entry: id,
       exits: node.kind === 'step' || node.kind === 'verifier' ? [{ source: id }] : [],

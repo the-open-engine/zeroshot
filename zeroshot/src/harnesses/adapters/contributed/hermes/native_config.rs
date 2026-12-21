@@ -29,6 +29,8 @@ pub(crate) fn validate(config: &HarnessConfiguration) -> Result<(), String> {
             "quiet_mode",
             "stream_delta_callback",
             "tool_progress_callback",
+            "tool_start_callback",
+            "tool_complete_callback",
             "response_format",
             "system_prompt",
             "prefill_messages",

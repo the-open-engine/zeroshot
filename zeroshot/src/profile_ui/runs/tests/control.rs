@@ -38,6 +38,8 @@ async fn software_fixture() -> Fixture {
     let initial_input = json!({"task":"Implement atomic quota reservation with regression tests"});
     let admitted = NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -91,6 +93,8 @@ async fn dispatch_ready(fixture: &Fixture) -> Vec<ExecutionRef> {
                 return None;
             };
             let reference = ExecutionRef {
+                origin_run_id: None,
+                public_run_id: None,
                 run_id: fixture.id.clone(),
                 node: occurrence.node.clone(),
                 node_instance,

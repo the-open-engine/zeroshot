@@ -7,25 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn receipt(output: &std::process::Output) -> String {
-    success(output);
-    serde_json::from_slice::<Value>(&output.stdout).unwrap()["currentPartId"]
-        .as_str()
-        .unwrap()
-        .into()
-}
-fn settled(fixture: &Fixture, id: &str, phase: &str) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let status = fixture.json(&["status", id]);
-        if status["status"]["phase"] == phase {
-            return status;
-        }
-        assert_ne!(status["status"]["phase"], "finished", "{status}");
-        assert!(Instant::now() < deadline, "{status}");
-        std::thread::sleep(Duration::from_millis(25));
-    }
-}
+use crate::fixture::{receipt, settled};
+
 fn await_file(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !path.exists() {
@@ -253,8 +236,25 @@ fn successful_cleanup_releases_input_directories_without_read_permissions() {
 }
 
 #[cfg(unix)]
+fn assert_unreadable_inputs_preserved(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let key_root = folder.parent().unwrap();
+    assert_eq!(
+        fs::metadata(key_root).unwrap().permissions().mode() & 0o777,
+        0
+    );
+    fs::set_permissions(key_root, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        fs::metadata(folder).unwrap().permissions().mode() & 0o777,
+        0
+    );
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(fs::read(folder.join("data.csv")).unwrap(), b"changed copy");
+}
+
+#[cfg(unix)]
 #[test]
-fn restart_prepares_authority_before_replacing_unreadable_input_directories() {
+fn restart_preserves_current_input_bytes_and_directory_permissions() {
     use std::os::unix::fs::PermissionsExt;
     let mut failures = Vec::new();
     for mode in [0o700, 0o000, 0o300] {
@@ -309,15 +309,30 @@ fn restart_prepares_authority_before_replacing_unreadable_input_directories() {
             continue;
         }
         let part = receipt(&output);
-        assert_ne!(part, id);
+        assert_eq!(part, id);
         let status = settled(&fixture, &part, "finished");
+        if mode == 0o000 {
+            assert_eq!(
+                status["status"]["terminalResult"]["reason"],
+                "worker_failed"
+            );
+            assert_unreadable_inputs_preserved(folder);
+            continue;
+        }
         assert_eq!(
             status["status"]["terminalResult"]["status"], "succeeded",
-            "mode {mode:o}: {status}"
+            "{status}"
         );
         let result = observed(&fixture);
         for field in ["left", "right", "folder"] {
-            assert_eq!(result[field], "accepted input");
+            assert_eq!(
+                result[field],
+                if field == "folder" {
+                    "changed copy"
+                } else {
+                    "accepted input"
+                }
+            );
             assert!(!Path::new(result["paths"][field].as_str().unwrap()).exists());
         }
         assert!(fixture.root.path("ready").exists(), "successor dispatched");
@@ -334,6 +349,120 @@ fn restart_prepares_authority_before_replacing_unreadable_input_directories() {
         failures.is_empty(),
         "restart preparation failures: {failures:?}"
     );
+}
+
+fn configure_live_answer(fixture: &Fixture) {
+    configure(fixture, true);
+    let read = |name: &str| -> Value {
+        serde_json::from_reader(fs::File::open(fixture.root.path(name)).unwrap()).unwrap()
+    };
+    let mut graph = read("graph.json");
+    let mut approval = graph["root"]["children"][0].clone();
+    approval["output"]["fields"]["source"] = json!({"required":true,"type":{"kind":"filepath"}});
+    approval["writeBindings"].as_array_mut().unwrap().push(json!({
+        "target":["payload","right"],"value":{"node":"approval","channel":"out","path":["source"]}
+    }));
+    let mut sibling = graph["root"]["children"][1].clone();
+    sibling["name"] = json!("sibling");
+    sibling["timeoutMs"] = json!(180_000);
+    graph["root"]["children"][0] = json!({
+        "kind":"par","name":"parallel","state":graph["root"]["state"],"join":{"kind":"all"},
+        "branches":[approval,sibling],"promotedStatePaths":[["payload","reply"],["payload","right"]]
+    });
+    fixture.write("graph.json", &graph);
+    let mut runtime = read("runtime.json");
+    runtime["nodes"]["sibling"] = runtime["nodes"]["worker"].clone();
+    fixture.write("runtime.json", &runtime);
+}
+
+#[test]
+fn addressed_live_answer_preserves_files_and_releases_rejected_upload() {
+    let fixture = Fixture::new();
+    configure_live_answer(&fixture);
+    let initial = fixture.root.path("initial");
+    fs::write(&initial, "initial bytes").unwrap();
+    fixture.write(
+        "input.json",
+        &json!({"payload":{"text":"Supply files","left":initial,"right":initial}}),
+    );
+    let id = receipt(
+        &fixture
+            .run_command("finish", true)
+            .arg("--workspace")
+            .output()
+            .unwrap(),
+    );
+    await_file_for_run(&fixture, &id, &fixture.root.path("ready"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let request = loop {
+        let pending = fixture.json(&["inbox", "list"]);
+        if let Some(row) = pending["requests"].as_array().unwrap().first() {
+            assert!(row.get("partId").is_none());
+            assert_eq!(row["runId"], id);
+            assert_eq!(row["node"], "approval");
+            break row["requestId"].as_str().unwrap().to_owned();
+        }
+        assert!(Instant::now() < deadline, "{pending}");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let caller = fixture.root.path("answer directory");
+    fs::create_dir(&caller).unwrap();
+    let source = caller.join("upload.bin");
+    let stage = || fixture.json(&["file", "stage", source.to_str().unwrap()]);
+    let answer = |upload: Value| {
+        fixture.write(
+            "answer.json",
+            &json!({"signals":{},"output":{"reply":upload,"source":"caller.bin"}}),
+        );
+        fixture
+            .command(&["answer", &id, "--request-id", &request, "--input"])
+            .arg(fixture.root.path("answer.json"))
+            .current_dir(&caller)
+            .output()
+            .unwrap()
+    };
+    let objects = || {
+        fs::read_dir(fixture.root.path("state/files/objects"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    fs::write(&source, b"accepted upload\0\n").unwrap();
+    let accepted_upload = stage();
+    let retained_objects = objects();
+    fs::write(&source, "discard this upload").unwrap();
+    let refused_upload = stage();
+    assert_eq!(objects().len(), retained_objects.len() + 1);
+    let refused = answer(refused_upload);
+    assert!(!refused.status.success());
+    assert_eq!(
+        objects(),
+        retained_objects,
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert_eq!(
+        fixture.json(&["inbox", "list"])["requests"][0]["requestId"],
+        request
+    );
+
+    fs::write(caller.join("caller.bin"), b"caller-relative bytes\n").unwrap();
+    fs::remove_file(&source).unwrap();
+    assert_eq!(receipt(&answer(accepted_upload)), id);
+    assert!(
+        fixture.json(&["inbox", "list"])["requests"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    fs::remove_file(caller.join("caller.bin")).unwrap();
+    fs::write(fixture.root.path("release"), "release").unwrap();
+    let finished = settled(&fixture, &id, "finished");
+    let terminal = &finished["status"]["terminalResult"];
+    assert_eq!(terminal["status"], "succeeded", "{terminal}");
+    let result = observed(&fixture);
+    assert_eq!(result["right"], "caller-relative bytes\n");
+    assert_eq!(result["reply"], "accepted upload\0\n");
 }
 
 #[test]
@@ -376,7 +505,7 @@ fn answered_request_refusals_reclaim_only_declared_uploads() {
     // Keep the accepted successor's files live while refusing new answers to its predecessor.
     let mut retained_objects = 0;
     let mut failures = Vec::new();
-    for explicit_part in [false, true] {
+    for explicit_request in [false, true] {
         let upload = fixture.json(&["file", "stage", source.to_str().unwrap()]);
         let mut output = fixture.json(&["file", "stage", source.to_str().unwrap()]);
         output["reply"] = upload;
@@ -386,8 +515,9 @@ fn answered_request_refusals_reclaim_only_declared_uploads() {
             .count();
         let mut command = fixture.command(&["answer", &id, "--input"]);
         command.arg(fixture.root.path("answer.json"));
-        if explicit_part {
-            command.args(["--part", &id]);
+        if explicit_request {
+            let detail = fixture.json(&["inbox", "show", &id]);
+            command.args(["--request-id", detail["request"]["id"].as_str().unwrap()]);
         }
         let refused = command.output().unwrap();
         assert!(!refused.status.success());
@@ -396,14 +526,14 @@ fn answered_request_refusals_reclaim_only_declared_uploads() {
             .count();
         if after != before - 1 {
             failures.push((
-                explicit_part,
+                explicit_request,
                 before,
                 after,
                 String::from_utf8_lossy(&refused.stderr).into_owned(),
             ));
         }
         retained_objects += 1;
-        assert_eq!(fixture.json(&["status", &id])["currentPartId"], successor);
+        assert_eq!(fixture.json(&["status", &id])["runId"], successor);
     }
     fs::write(fixture.root.path("release"), "release").unwrap();
     assert_eq!(
@@ -869,15 +999,10 @@ fn in_place_answer_files_survive_failed_successor_and_checkpoint_discard() {
             .unwrap(),
     );
     settled(&fixture, &id, "suspended");
-    let recovery: Value = serde_json::from_slice(
-        &fs::read(
-            fixture
-                .root
-                .path(&format!("state/runs/{id}/workspace-recovery.json")),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let recovery_path = fixture
+        .root
+        .path(&format!("state/runs/{id}/workspace-recovery.json"));
+    let recovery: Value = serde_json::from_slice(&fs::read(recovery_path).unwrap()).unwrap();
     let current = recovery["submission"]["initialInput"]["payload"]["left"]
         .as_str()
         .unwrap();
@@ -888,13 +1013,16 @@ fn in_place_answer_files_survive_failed_successor_and_checkpoint_discard() {
         &json!({"signals":{},"output":{"reply":"data.csv"}}),
     );
     fs::write(fixture.root.path("fail-once"), "fail").unwrap();
-    let part = receipt(
-        &fixture
-            .command(&["answer", &id, "--input"])
-            .arg(fixture.root.path("answer.json"))
-            .output()
-            .unwrap(),
-    );
+    let answer = |run: &str| {
+        receipt(
+            &fixture
+                .command(&["answer", run, "--input"])
+                .arg(fixture.root.path("answer.json"))
+                .output()
+                .unwrap(),
+        )
+    };
+    let part = answer(&id);
     await_file(&fixture.root.path("ready"));
     fs::write(&original, "user's latest edit").unwrap();
     fs::write(fixture.root.path("release"), "release").unwrap();
@@ -912,12 +1040,12 @@ fn in_place_answer_files_survive_failed_successor_and_checkpoint_discard() {
     assert!(Path::new(first["paths"]["reply"].as_str().unwrap()).exists());
     fs::write(
         first["paths"]["left"].as_str().unwrap(),
-        "discarded input edit",
+        "current input edit",
     )
     .unwrap();
     fs::write(
         first["paths"]["reply"].as_str().unwrap(),
-        "discarded answer edit",
+        "current answer edit",
     )
     .unwrap();
     let restarted = receipt(
@@ -926,14 +1054,21 @@ fn in_place_answer_files_survive_failed_successor_and_checkpoint_discard() {
             .output()
             .unwrap(),
     );
-    let status = settled(&fixture, &restarted, "finished");
+    let question = settled(&fixture, &restarted, "suspended");
+    assert_eq!(question["status"]["request"]["text"], "Supply a file");
+    assert_eq!(
+        fs::read(first["paths"]["reply"].as_str().unwrap()).unwrap(),
+        b"current answer edit"
+    );
+    let answered = answer(&restarted);
+    let status = settled(&fixture, &answered, "finished");
     assert_eq!(
         status["status"]["terminalResult"]["status"], "succeeded",
         "{status}"
     );
     let result = observed(&fixture);
-    assert_eq!(result["left"], "accepted input");
-    assert_eq!(result["reply"], "accepted answer");
+    assert_eq!(result["left"], "current input edit");
+    assert_eq!(result["reply"], "user's latest edit");
     assert!(!Path::new(result["paths"]["left"].as_str().unwrap()).exists());
     assert!(!Path::new(result["paths"]["reply"].as_str().unwrap()).exists());
     assert_eq!(fs::read(original).unwrap(), b"user's latest edit");
@@ -1013,9 +1148,10 @@ fn rejected_file_answers_release_uploads_without_prior_file_inputs() {
         );
         let current = fixture.json(&["status", &id]);
         if late {
-            assert_ne!(current["currentPartId"], id, "expiry owns one successor");
+            assert_eq!(current["runId"], id);
+            assert_ne!(fixture.execution(&id), id, "expiry owns one successor");
         } else {
-            assert_eq!(current["currentPartId"], id);
+            assert_eq!(current["runId"], id);
             success(&fixture.command(&["force-stop", &id]).output().unwrap());
         }
     }

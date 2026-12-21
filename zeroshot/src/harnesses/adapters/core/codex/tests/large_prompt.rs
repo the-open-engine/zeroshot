@@ -1,26 +1,15 @@
 use super::*;
 
-const LARGE_PROMPT_SCRIPT_PREFIX: &str = r#"#!/bin/sh
-set -eu
-/usr/bin/head -c 5242880 /dev/zero | /usr/bin/tr '\000' x
-/usr/bin/printf '\n'
-/usr/bin/wc -c <&0 > "$CAPTURE_PATH"
-/usr/bin/printf '%s\n' '{"type":"thread.started","thread_id":"large-prompt-thread"}'
-"#;
-
 #[tokio::test]
 async fn stdout_is_drained_while_a_multiframe_prompt_is_delivered_in_full() {
     let directory = TestDirectory::new("codex-large-prompt");
     let capture = directory.child("prompt-size");
-    let script = script_with_success(LARGE_PROMPT_SCRIPT_PREFIX);
-    let adapter = scripted_adapter_with(
-        &directory,
-        CodexProvider::OpenAi,
-        "codex-large-prompt-script",
-        &script,
-    );
+    let adapter = app_server::native_adapter(&directory);
     let admitted = admitted(
-        binding(SessionScope::Execution, &["CAPTURE_PATH", "OPENAI_API_KEY"]),
+        binding(
+            SessionScope::Execution,
+            &["CAPTURE_PATH", "OPENAI_API_KEY", "SCENARIO"],
+        ),
         CodexProvider::OpenAi,
     )
     .await;
@@ -28,6 +17,7 @@ async fn stdout_is_drained_while_a_multiframe_prompt_is_delivered_in_full() {
     let values = [
         ("CAPTURE_PATH", capture.display().to_string()),
         ("OPENAI_API_KEY", "fake-openai-key".to_owned()),
+        ("SCENARIO", "large-prompt".to_owned()),
     ];
     let mut large_request = request(&admitted, 1, &values);
     large_request.invocation.input = json!({"task": "x".repeat(8 * 1024 * 1024)});

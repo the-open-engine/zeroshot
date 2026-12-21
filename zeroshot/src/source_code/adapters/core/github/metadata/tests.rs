@@ -41,14 +41,38 @@ fn appends_section_to_unmanaged_body() {
 
 #[test]
 fn rejects_missing_duplicate_or_misordered_markers() {
-    for body in [
-        GENERATED_BODY_START.to_owned(),
-        GENERATED_BODY_END.to_owned(),
-        format!("{GENERATED_BODY_START}\n{GENERATED_BODY_START}\n{GENERATED_BODY_END}"),
-        format!("{GENERATED_BODY_START}\n{GENERATED_BODY_END}\n{GENERATED_BODY_END}"),
-        format!("{GENERATED_BODY_END}\n{GENERATED_BODY_START}"),
+    for (markers, reason) in [
+        (GENERATED_BODY_START.to_owned(), "end marker is missing"),
+        (GENERATED_BODY_END.to_owned(), "start marker is missing"),
+        (
+            format!("{GENERATED_BODY_START}\n{GENERATED_BODY_START}\n{GENERATED_BODY_END}"),
+            "start marker is duplicated",
+        ),
+        (
+            format!("{GENERATED_BODY_START}\n{GENERATED_BODY_END}\n{GENERATED_BODY_END}"),
+            "end marker is duplicated",
+        ),
+        (
+            format!("{GENERATED_BODY_END}\n{GENERATED_BODY_START}"),
+            "end marker precedes the start marker",
+        ),
     ] {
-        assert!(refresh_generated_body(Some(&body), "Description.").is_err());
+        let body = format!("test-token\u{1b}[31m{}\n{markers}", "λ🦀".repeat(20_000));
+        let error = refresh_generated_body(Some(&body), "Description.").unwrap_err();
+        let text = format!("{error}\n{error:?}");
+        assert!(text.contains("GitHub refresh PR"), "{text}");
+        assert!(text.contains(reason), "{text}");
+        assert!(!text.contains("test-token"));
+        assert!(!text.contains('\u{1b}'));
+        assert!(text.len() < 1024);
+        assert!(!error.retryable_operation());
+        assert!(!error.retryable_review_sync());
+        assert!(!error.authentication_failed());
+        assert!(!error.cleanup_unconfirmed());
+        assert!(!matches!(
+            error,
+            SourceDeliveryError::Identity(_) | SourceDeliveryError::Repairable(_)
+        ));
     }
 }
 
@@ -58,7 +82,12 @@ fn rejects_reserved_markers_in_generated_descriptions() {
         format!("Text before {GENERATED_BODY_START}"),
         format!("{GENERATED_BODY_END} text after"),
     ] {
-        assert!(generated_body(&description).is_err());
+        let error = generated_body(&description).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("GitHub build PR body: generated description is invalid")
+        );
         assert!(refresh_generated_body(None, &description).is_err());
     }
 }

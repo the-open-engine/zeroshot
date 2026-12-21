@@ -1,12 +1,15 @@
 // Scope-preserving workflow actions. These edit the structured AST; they never infer a
 // successful branch, flatten execution semantics, or manufacture map item/state schemas.
-import { analyzeWorkflowOutcomes } from './workflow-outcomes';
+import { analyzeWorkflowOutcomes, followDecision } from './workflow-outcomes';
+import { controlFields, controlLabels, selectControl, type GuardValue } from './guards';
 import {
   addNode,
+  allNodes,
   assertDocument,
   bindingFor,
   children,
   clone,
+  dataProducer,
   executable,
   findNode,
   isGroup,
@@ -37,7 +40,7 @@ function exposedPaths(node: GraphNode): any[] {
       throw new Error('This activity has unsupported promotions. Repair them before wrapping it.');
     return clone(node.promotedStatePaths ?? []);
   }
-  if (!executable(node)) return [];
+  if (!dataProducer(node)) return [];
   if (node.writeBindings !== undefined && !Array.isArray(node.writeBindings))
     throw new Error('This activity has unsupported writes. Repair them before wrapping it.');
   const paths = (node.writeBindings ?? []).map((binding: any) => binding?.target);
@@ -126,8 +129,99 @@ export function addNext(document: Document, name: string, kind: string): Workflo
 export function addOutcome(document: Document, choiceName: string, kind: string): WorkflowEdit {
   const choice = activity(document, choiceName);
   if (choice.kind !== 'choice') throw new Error('Choose a decision before adding an outcome.');
-  const next = addNode(document, choiceName, kind);
+  const next = addPath(document, choiceName, kind);
   return result(next.document, next.name, choiceName);
+}
+/** A new path of a decision. It asks for the next outcome the deciding step before it returns. */
+function addPath(document: Document, choiceName: string, kind: string) {
+  const next = addNode(document, choiceName, kind);
+  const decision = findNode(next.document.graph.root, choiceName)!;
+  const when = nextPathCondition(next.document, decision);
+  if (when) decision.branches.at(-1).when = when;
+  return next;
+}
+
+/**
+ * What a new path of a decision asks by default: the next outcome of the nearest step before the
+ * decision that returns outcomes, skipping the ones other paths already ask for. Only a step that
+ * certainly ran counts: an earlier step of a sequence the decision is in. Without one the path
+ * keeps the placeholder condition it was added with.
+ */
+function nextPathCondition(document: Document, decision: GraphNode): GuardValue | undefined {
+  const path = pathTo(document.graph.root, decision.name);
+  for (let depth = path.length - 2; depth >= 0; depth--) {
+    const group = path[depth];
+    if (group.kind !== 'seq') continue;
+    const earlier: GraphNode[] = group.children.slice(0, group.children.indexOf(path[depth + 1]));
+    const decider = earlier
+      .reverse()
+      .find((node) => node.kind === 'verifier' && Object.keys(controlFields(node)).length);
+    if (!decider) continue;
+    const value = selectControl(decider, 'signal');
+    const labels = controlLabels(document, value);
+    const asked = new Set(
+      decision.branches
+        .slice(0, -1)
+        .flatMap((branch: any) =>
+          branch.when?.kind === 'in' && canonical(branch.when.value) === canonical(value)
+            ? branch.when.labels
+            : []
+        )
+    );
+    const label = labels.find((entry) => !asked.has(entry)) ?? labels[0];
+    return label ? { kind: 'in', value, labels: [label] } : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The failure check the editor adds after a decision repeats the decision's conditions. An edit
+ * to the decision alone, a changed condition, a removed path or a step taken out of a path, would
+ * leave that copy behind: the check would stop covering the path, or name a step that is gone, and
+ * show up as a decision of its own. Here the copy follows, and a check left with no step to test
+ * goes.
+ * A check that is not the editor's own, or that the edit changed too, is left exactly as it is.
+ */
+export function keepDecisionChecks(before: Document, after: Document): Document {
+  // A path changes with its condition and with what it holds.
+  const held = (node: GraphNode | null | undefined) =>
+    node ? allNodes(node).map((inner) => inner.name) : [];
+  const routes = (choice: GraphNode) =>
+    canonical([choice.branches.map((b: any) => [b.when, held(b.node)]), held(choice.otherwise)]);
+  let kept = after;
+  let checks: Set<string> | undefined;
+  for (const group of allNodes(after.graph.root)) {
+    if (group.kind !== 'seq') continue;
+    group.children.forEach((decision: GraphNode, index: number) => {
+      const check: GraphNode | undefined = group.children[index + 1];
+      if (decision.kind !== 'choice' || check?.kind !== 'choice') return;
+      const was = findNode(before.graph.root, decision.name);
+      const checked = findNode(before.graph.root, check.name);
+      if (was?.kind !== 'choice' || checked?.kind !== 'choice') return;
+      if (routes(was) === routes(decision)) return;
+      if (check.branches.length !== 1 || canonical(check.branches) !== canonical(checked.branches))
+        return;
+      checks ??= new Set(
+        analyzeWorkflowOutcomes(before).policies.map((policy) =>
+          canonical([policy.owner, policy.checkpoint])
+        )
+      );
+      if (!checks.has(canonical([was.name, check.name]))) return;
+      const guard = followDecision(check.branches[0].when, was, decision);
+      if (guard === undefined || canonical(guard) === canonical(check.branches[0].when)) return;
+      if (kept === after) kept = clone(after);
+      const copy = findNode(kept.graph.root, check.name)!;
+      if (guard) {
+        copy.branches[0].when = guard;
+        return;
+      }
+      // Nothing left to check: the check gives its place to what it continued with.
+      const owner = findNode(kept.graph.root, group.name)!;
+      const at = owner.children.findIndex((child: GraphNode) => child.name === check.name);
+      owner.children.splice(at, 1, ...(copy.otherwise ? [copy.otherwise] : []));
+    });
+  }
+  return kept;
 }
 
 // No guard truth is inferred. Recognize authored terminal-only paths so an append
@@ -194,7 +288,8 @@ export function appendActivity(document: Document, owner: string, kind: string):
         `${terminal} ends this execution path. Choose an activity before it or add to another outcome.`
       );
   }
-  const next = addNode(document, owner, kind);
+  const next =
+    group.kind === 'choice' ? addPath(document, owner, kind) : addNode(document, owner, kind);
   return result(next.document, next.name, next.parent);
 }
 

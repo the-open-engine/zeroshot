@@ -70,29 +70,112 @@ pub async fn show(
     ledger: &dyn RunLedger,
     params: RunVectorParams,
 ) -> Result<RunVector, RunLedgerError> {
-    let mut after = None;
-    loop {
-        let tail = ledger
-            .snapshot_and_tail(&params.run_id, after.as_ref())
-            .await?;
-        for stored in tail.events {
-            after = Some(stored.cursor);
-            if let RunEvent::Vector { mut vector } = stored.event
-                && vector.id == params.id
-            {
-                if let openengine_cluster_protocol::RunVectorContent::Request {
-                    artifacts, ..
-                } = &mut vector.content
-                {
-                    artifacts.clear();
-                }
-                return Ok(vector);
-            }
-        }
-        if after.as_ref() == Some(&tail.snapshot.cursor)
-            || tail.snapshot.cursor.as_str() == INITIAL_CURSOR
+    let mut vector = by_id(ledger, &params.run_id, &params.id).await?;
+    if let openengine_cluster_protocol::RunVectorContent::Request { artifacts, .. } =
+        &mut vector.content
+    {
+        artifacts.clear();
+    }
+    project_public_answer(ledger, &params.run_id, &mut vector).await;
+    Ok(vector)
+}
+
+/// Old writers stored hydrated file paths, not the author's selection. Do not advertise those
+/// paths as exact public answers. Keep the durable vector untouched for private recovery.
+pub(crate) fn project_answer(
+    content: &mut openengine_cluster_protocol::RunVectorContent,
+    schema: Option<&openengine_cluster_protocol::PayloadType>,
+) {
+    if let openengine_cluster_protocol::RunVectorContent::Answer {
+        answer,
+        answer_unavailable,
+        answered_by,
+        ..
+    } = content
+    {
+        if answered_by.is_none()
+            && answer.as_ref().is_some_and(|answer| {
+                schema.is_none_or(|schema| {
+                    crate::native_v2_files::inputs::has_file_inputs(schema, &answer.output)
+                })
+            })
         {
-            return Err(RunLedgerError::VectorNotFound);
+            *answer = None;
+            *answer_unavailable = true;
+        }
+        answered_by.get_or_insert_with(openengine_cluster_protocol::AnsweredBy::unknown);
+    }
+}
+
+pub(crate) async fn project_public_answer(
+    ledger: &dyn RunLedger,
+    run: &RunId,
+    vector: &mut RunVector,
+) {
+    if let openengine_cluster_protocol::RunVectorContent::Answer {
+        request_id,
+        answered_by: None,
+        ..
+    } = &vector.content
+    {
+        let schema = super::inbox::answer_schema(ledger, run, Some(request_id)).await;
+        project_answer(&mut vector.content, schema.as_ref());
+    }
+}
+
+pub(super) async fn by_id(
+    ledger: &dyn RunLedger,
+    run_id: &RunId,
+    id: &openengine_cluster_protocol::VectorId,
+) -> Result<RunVector, RunLedgerError> {
+    let cursor = ledger.vector_cursor(run_id, id).await?;
+    let before = cursor_sequence(&cursor)?
+        .checked_sub(1)
+        .ok_or(RunLedgerError::Corrupt)?;
+    let tail = ledger
+        .snapshot_and_tail(run_id, Some(&cursor_for(before)))
+        .await?;
+    match tail.events.into_iter().next().map(|record| record.event) {
+        Some(RunEvent::Vector { vector }) if vector.id == *id => Ok(vector),
+        _ => Err(RunLedgerError::Corrupt),
+    }
+}
+
+pub(super) fn owned_continuation<'a>(event: &'a RunEvent, run: &RunId) -> Option<&'a RunVector> {
+    match event {
+        RunEvent::Vector { vector }
+            if &vector.run_id == run
+                && matches!(
+                    vector.content,
+                    openengine_cluster_protocol::RunVectorContent::Continuation { .. }
+                ) =>
+        {
+            Some(vector)
+        }
+        _ => None,
+    }
+}
+
+// Other ledger implementations retain bounded replay; durable adapters override with an index.
+pub(super) async fn read_owned_continuation<L: RunLedger + ?Sized>(
+    ledger: &L,
+    run: &RunId,
+) -> Result<Option<RunVector>, RunLedgerError> {
+    let mut after = super::initial_cursor();
+    loop {
+        let tail = ledger.snapshot_and_tail(run, Some(&after)).await?;
+        let before = after.clone();
+        for stored in tail.events {
+            if let Some(vector) = owned_continuation(&stored.event, run) {
+                return Ok(Some(vector.clone()));
+            }
+            after = stored.cursor;
+        }
+        if after == tail.snapshot.cursor {
+            return Ok(None);
+        }
+        if after == before {
+            return Err(RunLedgerError::Corrupt);
         }
     }
 }
@@ -102,7 +185,10 @@ pub async fn inherit(
     source: &dyn RunLedger,
     destination: &dyn RunLedger,
     parts: (&RunId, &RunId),
-    checkpoint_id: Option<openengine_cluster_protocol::CheckpointId>,
+    selection: (
+        Option<openengine_cluster_protocol::CheckpointId>,
+        Option<openengine_cluster_protocol::Cursor>,
+    ),
 ) -> Result<(), RunLedgerError> {
     let (predecessor, successor) = parts;
     let mut after = None;
@@ -139,7 +225,8 @@ pub async fn inherit(
             vec![vector_event(
                 successor,
                 openengine_cluster_protocol::RunVectorContent::Continuation {
-                    checkpoint_id,
+                    checkpoint_id: selection.0,
+                    history_through: selection.1,
                     resumed_from: predecessor.clone(),
                 },
             )?],

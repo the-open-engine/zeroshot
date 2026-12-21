@@ -59,8 +59,8 @@ async fn acp_initial_and_later_turns_accept_explicit_or_omitted_host_size() {
         assert_eq!(run_ids.len(), 2);
         assert_ne!(run_ids[0], run_ids[1]);
         let capture = std::fs::read_to_string(&fixture.capture).unwrap();
-        assert_eq!(capture.matches("arg=resume\n").count(), 1);
-        assert_eq!(capture.matches("arg=acp-test-thread\n").count(), 1);
+        assert_eq!(capture.matches("rpc=thread/resume\n").count(), 1);
+        assert_eq!(capture.matches("thread=acp-test-thread\n").count(), 2);
         fixture.assert_durable_runs(&run_ids).await;
     }
 }
@@ -81,7 +81,7 @@ async fn acp_plain_folder_cwd_ignores_ambient_git_repository_redirects() {
         .await;
     assert_eq!(messages, ["first", "second"]);
     let capture = std::fs::read_to_string(&fixture.capture).unwrap();
-    let expected = format!("cwd={}", selected.display());
+    let expected = format!("cwd={}", selected.canonicalize().unwrap().display());
     let starts: Vec<_> = capture
         .lines()
         .filter(|line| line.starts_with("cwd="))
@@ -342,6 +342,8 @@ async fn active_acp_turn_streams_through_the_workspace_ui() {
                 .unwrap();
             assert_eq!(finished["phase"], "finished");
             assert_eq!(finished["terminal"]["status"], "succeeded");
+            assert_eq!(finished["profileName"], "acp-test");
+            assert!(finished.get("environmentName").is_none());
             connection
                 .close_session(acp::CloseSessionRequest::new(session_id))
                 .await
@@ -546,7 +548,7 @@ impl AcpFixture {
                     let meta = response.meta.unwrap();
                     let zeroshot = meta.get("zeroshot").unwrap();
                     run_ids.push(zeroshot["runId"].as_str().unwrap().to_owned());
-                    assert_eq!(zeroshot["rawOutput"]["response"], expected);
+                    assert_eq!(zeroshot["rawOutput"]["response"], expected, "{zeroshot}");
                     if index == 0 && advance_source {
                         std::fs::write(session_workspace.join("turn.txt"), "second revision\n")
                             .unwrap();
@@ -598,7 +600,19 @@ impl AcpFixture {
             let path = self.state.join("runs").join(run_id).join("runs.sqlite3");
             let ledger = SqliteRunLedger::open_read_only(path).unwrap();
             let stored = ledger.get(&RunId::new(run_id)).await.unwrap().unwrap();
+            assert_eq!(
+                stored
+                    .admitted
+                    .profile_name
+                    .as_ref()
+                    .map(|name| name.as_str()),
+                Some("acp-test")
+            );
+            assert!(stored.admitted.environment_name.is_none());
+            // Reconstruct the existing identity without the display snapshots.
             let authored = RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 title: stored.admitted.title,
@@ -708,8 +722,15 @@ async fn open_live_ui_run(
     assert_eq!(detail["title"], "ACP turn");
     assert_eq!(detail["graph"]["root"]["name"], "root");
 
-    let mut events = client
+    let obsolete = client
         .get(format!("{origin}/ui/api/runs/{run_id}/events?after=v2%3A0"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(obsolete.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let mut events = client
+        .get(format!("{origin}/ui/api/runs/{run_id}/events"))
         .send()
         .await
         .unwrap()
@@ -836,33 +857,35 @@ fn install_fake_codex(bin: &Path, capture: &Path, state: &Path) {
     let script = format!(
         r#"#!/bin/sh
 set -eu
-if [ "${{1-}}" = --version ]; then printf 'codex-cli 0.155.0\n'; exit 0; fi
-if [ "${{1-}}" = app-server ]; then
+if [ "${{1-}}" = --version ]; then printf 'codex-cli 0.178.0\n'; exit 0; fi
+if [ "${{CODEX_FIXTURE_INSPECTION-}}" = true ]; then
   exit 1
 fi
-/usr/bin/cat >/dev/null
+PATH=/usr/bin:/bin
+cat >/dev/null
 if [ -e {gate:?} ]; then
   : > {started:?}
-  while [ ! -e {release:?} ]; do /usr/bin/sleep 0.02; done
+  while [ ! -e {release:?} ]; do sleep 0.02; done
 fi
 {{
-  /usr/bin/printf 'cwd=%s\n' "$(/bin/pwd)"
-  for argument in "$@"; do /usr/bin/printf 'arg=%s\n' "$argument"; done
-  /usr/bin/printf '%s\n' '---'
+  printf 'rpc=%s\nthread=%s\n' "$CODEX_FIXTURE_REQUEST" "$CODEX_FIXTURE_THREAD"
+  printf 'cwd=%s\n' "$(pwd -P)"
+  for argument in "$@"; do printf 'arg=%s\n' "$argument"; done
+  printf '%s\n' '---'
 }} >> {capture:?}
-/usr/bin/printf '%s\n' '{{"type":"thread.started","thread_id":"acp-test-thread"}}'
+printf '%s\n' '{{"type":"thread.started","thread_id":"acp-test-thread"}}'
 if [ -e {state:?} ]; then
   response=second
 else
   : > {state:?}
   response=first
 fi
-/usr/bin/printf '%s%s%s%s\n' \
+printf '%s%s%s%s\n' \
   '{{"type":"item.completed","item":{{"type":"agent_message",' \
   '"text":"{{\"response\":{{\"response\":\"' \
   "$response" \
   '\"}}}}"}}}}'
-/usr/bin/printf '%s\n' '{{"type":"turn.completed"}}'
+printf '%s\n' '{{"type":"turn.completed"}}'
 "#,
         capture = capture,
         state = state,
@@ -871,7 +894,12 @@ fi
         release = release,
     );
     let executable = bin.join("codex");
-    openengine_cluster_testkit::fixture::write_executable(&executable, script, 0o755).unwrap();
+    openengine_cluster_testkit::fixture::write_executable(
+        &executable,
+        openengine_cluster_testkit::fixture::codex_app_server_script(&script),
+        0o755,
+    )
+    .unwrap();
 }
 
 fn install_fake_claude(bin: &Path) {

@@ -34,6 +34,7 @@ fn resume_claim_fixture(name: &str, submission_key: &str) -> ResumeClaimFixture 
         .write_recovery_document(
             &run_id,
             &LocalRecoveryDocument {
+                original_input: None,
                 delivery_receipt: None,
                 local_branch: None,
                 invoking_workspace: None,
@@ -325,6 +326,7 @@ pub(super) async fn assert_inbox_show_during_successor_startup() {
             &fixture.run_id,
             RunVectorContent::Request {
                 artifacts: Default::default(),
+                values: Default::default(),
                 node: node.clone(),
                 text: request.text.clone(),
                 signals: request.signals.clone(),
@@ -357,7 +359,7 @@ pub(super) async fn assert_inbox_show_during_successor_startup() {
             .backend
             .claim_recovery_workspace(&fixture.run_id)
             .assert_value();
-        let params = RunStatusParams::new(fixture.run_id.clone());
+        let params = openengine_cluster_protocol::InboxShowParams::new(fixture.run_id.clone());
         let mut expected = crate::v2_run_ledger::inbox::show(
             &ledger,
             &fixture.run_id,
@@ -428,11 +430,16 @@ pub(super) async fn assert_inbox_show_during_successor_startup() {
             }
         } else {
             RunVectorContent::Answer {
+                answer_unavailable: false,
+                answered_by: None,
+                answered_at: None,
                 request_id: request.id,
-                answer: serde_json::from_value(serde_json::json!({
-                    "signals":{"decision":"approved"}, "output":{}
-                }))
-                .assert_value(),
+                answer: Some(
+                    serde_json::from_value(serde_json::json!({
+                        "signals":{"decision":"approved"}, "output":{}
+                    }))
+                    .assert_value(),
+                ),
             }
         };
         successor
@@ -447,6 +454,15 @@ pub(super) async fn assert_inbox_show_during_successor_startup() {
         } else {
             RequestState::Answered
         };
+        if !expired {
+            expected.answer = Some(
+                serde_json::from_value(serde_json::json!({
+                    "signals":{"decision":"approved"}, "output":{}
+                }))
+                .assert_value(),
+            );
+            expected.answered_by = Some(openengine_cluster_protocol::AnsweredBy::unknown());
+        }
         assert_eq!(
             fixture
                 .backend

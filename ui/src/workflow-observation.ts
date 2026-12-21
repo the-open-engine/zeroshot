@@ -53,11 +53,16 @@ export function revealRunWork(
   return next.size === collapsed.size ? collapsed : next;
 }
 
-/** A run opens folded, except for the groups that hold its current or failed work. */
+const SMALL_GRAPH = 12;
+
+/** A larger run opens folded, except for the groups that hold its current or failed work. */
 export function collapsedRunGroups(
   root: GraphNode,
-  nodes: Readonly<Record<string, WorkflowNodeObservation>> = {}
+  nodes: Readonly<Record<string, WorkflowNodeObservation>> = {},
+  small = SMALL_GRAPH
 ): Set<string> {
+  // A graph small enough to read whole opens whole: folding it would hide the run itself.
+  if (allNodes(root).filter(executable).length <= small) return new Set();
   return revealRunWork(collapsedWorkflowGroups(root), root, currentRunWork(root, nodes));
 }
 

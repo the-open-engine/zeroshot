@@ -14,6 +14,9 @@ use crate::full_v1_reducer::{
     StructuralOccurrence, HistoryPosition, NodeInstanceId, ExecutionId, TerminalProjection,
 };
 
+#[path = "data_outcome_tests.rs"]
+mod outcome_tests;
+
 fn record(fields: Value) -> Value {
     json!({"kind":"record","fields":fields})
 }
@@ -125,6 +128,8 @@ async fn verify(graph: Value) -> Result<VerifiedGraph, String> {
 }
 fn settled(name: &str, id: u64, outcome: WorkerOutcome) -> DurableExecution {
     DurableExecution {
+        origin_run_id: None,
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(id * 2 - 1).assert_value(),
         node_instance: NodeInstanceId::new(id).assert_value(),
@@ -272,6 +277,63 @@ fn wait_bindings_preserve_fixed_inputs_when_sources_change_or_are_removed() {
         let node = &disconnected["root"]["children"][0];
         assert_eq!(node["input"], fixed);
         assert_eq!(node["inputBindings"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn request_inputs_accept_structured_selections_and_preserve_text_during_refactoring() {
+    let ask = super::super::catalog::workers()
+        .unwrap()
+        .into_iter()
+        .find(|worker| worker["id"] == "request_ask")
+        .unwrap()["node"]
+        .clone();
+    let selected: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/request-values-schema.json"
+    ))
+    .unwrap();
+    let mut source = graph(vec![ask, done()]);
+    for (name, value_type) in [
+        ("question", json!({"kind":"string"})),
+        ("selected", selected),
+    ] {
+        source = action(
+            source,
+            json!({"kind":"run_input_field","name":name,"type":value_type,"required":true}),
+        )
+        .unwrap();
+        source = action(source, json!({"kind":"connect","target":{"node":"request","input":if name == "question" { "text" } else { "values" }},"source":{"kind":"run_input","path":[name]}})).unwrap();
+    }
+    let selected = source["initialInput"]["fields"]["selected"]["type"].clone();
+    source = action(source, json!({"kind":"run_input_field","before":"selected","name":"renamed","type":selected,"required":true})).unwrap();
+    assert_eq!(
+        source["root"]["children"][0]["inputBindings"][1]["value"]["path"],
+        json!(["renamed"])
+    );
+    let runtime = serde_json::from_value(
+        json!({"harness":"codex","provider":"openai","nodes":{"request":{"kind":"request"}}}),
+    )
+    .unwrap();
+    for remove in [false, true] {
+        let draft = if remove {
+            action(
+                source.clone(),
+                json!({"kind":"remove_run_input","name":"renamed"}),
+            )
+            .unwrap()
+        } else {
+            source.clone()
+        };
+        let node = &draft["root"]["children"][0];
+        assert_eq!(
+            node["input"]["fields"]["text"],
+            json!({"required":true,"type":{"kind":"string"}})
+        );
+        assert_eq!(node["input"]["fields"].get("values").is_none(), remove);
+        super::super::validate_profile(&serde_json::from_value(draft).unwrap(), &runtime)
+            .await
+            .map_err(|error| error.message)
+            .unwrap();
     }
 }
 

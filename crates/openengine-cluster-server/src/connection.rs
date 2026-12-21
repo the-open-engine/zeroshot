@@ -41,6 +41,29 @@ pub(crate) struct DecodedRequest {
     pub(crate) id: RequestId,
     pub(crate) method: String,
     pub(crate) params: Value,
+    // Request-scoped because independent v5 clients may share one initialized connection.
+    pub(crate) observations: ObservationOptions,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ObservationOptions {
+    delivery: bool,
+    provider_retries: bool,
+}
+
+impl ObservationOptions {
+    pub(crate) fn apply(
+        self,
+        status: &mut openengine_cluster_protocol::RunStatus,
+        delivery: &mut Option<Box<openengine_cluster_protocol::DeliveryStatus>>,
+    ) {
+        if !self.delivery {
+            *delivery = None;
+        }
+        if !self.provider_retries {
+            status.omit_provider_retries();
+        }
+    }
 }
 
 impl DecodedRequest {
@@ -95,6 +118,11 @@ impl DecodedRequest {
             id,
             method,
             params: object.remove("params").unwrap_or(Value::Null),
+            observations: ObservationOptions {
+                delivery: object.remove("includeDeliveryStatus") == Some(Value::Bool(true)),
+                provider_retries: object.remove("includeProviderRetries")
+                    == Some(Value::Bool(true)),
+            },
         })
     }
 }
@@ -145,8 +173,7 @@ pub(crate) enum DecodedOutcome {
 pub(crate) enum RequestKind {
     Subscription {
         kind: SubscriptionKind,
-        id: RequestId,
-        params: Value,
+        request: DecodedRequest,
     },
     Cancel(SubscriptionId),
     Passthrough {

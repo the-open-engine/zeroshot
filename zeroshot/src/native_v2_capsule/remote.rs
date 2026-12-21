@@ -65,6 +65,14 @@ impl RemoteCapsuleNodeRunner {
 
 #[async_trait]
 impl NodeRunner for RemoteCapsuleNodeRunner {
+    fn replace_file_inputs(&self, roots: Vec<std::path::PathBuf>) {
+        self.channel.replace_file_inputs(roots);
+    }
+
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        self.channel.file_inputs()
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         self.channel.delivery_hooks()
     }
@@ -173,7 +181,7 @@ struct RemoteEventContext<'a> {
 }
 
 enum RemoteInput {
-    Event(Option<CapsuleNodeEvent>),
+    Event(Box<Option<CapsuleNodeEvent>>),
     Cancel,
     Closing,
     Closed,
@@ -213,7 +221,7 @@ async fn next_remote_input(context: RemoteInputContext<'_>) -> RemoteInput {
         tokio::select! {
             biased;
             () = wait_for_signal(context.connection_loss) => RemoteInput::Lost,
-            event = context.stream.recv() => RemoteInput::Event(event),
+            event = context.stream.recv() => RemoteInput::Event(Box::new(event)),
             () = wait_for_signal(context.closed_signal) => RemoteInput::Closed,
         }
     } else {
@@ -222,7 +230,7 @@ async fn next_remote_input(context: RemoteInputContext<'_>) -> RemoteInput {
             () = wait_for_signal(context.connection_loss) => RemoteInput::Lost,
             () = wait_for_signal(context.closing_signal) => RemoteInput::Closing,
             () = context.bridge.cancelled(), if !context.cancellation_handled => RemoteInput::Cancel,
-            event = context.stream.recv() => RemoteInput::Event(event),
+            event = context.stream.recv() => RemoteInput::Event(Box::new(event)),
         }
     }
 }
@@ -271,6 +279,14 @@ async fn handle_remote_event(
                         Err(NodeRunnerError::ConnectionLost)
                     }
                 },
+                context.connection_loss,
+            )
+            .await;
+            handle_remote_bridge(result, context).await
+        }
+        Some(CapsuleNodeEvent::DeliveryProgress { status }) => {
+            let result = await_remote_bridge(
+                context.bridge.record_delivery_progress(status),
                 context.connection_loss,
             )
             .await;

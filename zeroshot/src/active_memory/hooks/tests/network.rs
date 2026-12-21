@@ -340,7 +340,7 @@ async fn successor(fixture: &NetworkFixture) -> (ActiveMemoryHooks, RunId) {
         fixture.ledger.as_ref(),
         fixture.ledger.as_ref(),
         (&fixture.run, &next),
-        None,
+        (None, None),
     )
     .await
     .assert_value();

@@ -158,6 +158,9 @@ pub struct SourceReviewRequest {
     pub title: String,
     pub description: String,
     pub source_issue: Option<SourceDeliveryIssue>,
+    /// Delivery-generated lines linking an issue outside `source_issue`, placed after the
+    /// description in the generated section, for example `Closes acme/api#12` or `Issue: <url>`.
+    pub issue_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -327,12 +330,22 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         title.to_owned()
     }
 
+    /// Whether a review on this forge can close a GitHub.com issue with `Closes owner/repo#n`.
+    fn links_github_com_issues(&self) -> bool {
+        false
+    }
+
     /// Pure presentation of a review already bound to this scoped authority.
     fn review_links(
         &self,
         _review: &SourceReviewReceipt,
     ) -> Result<Option<SourceReviewLinks>, SourceDeliveryError> {
         Ok(None)
+    }
+
+    /// Registry identity for public delivery observations. Plain Git has no forge.
+    fn forge_provider(&self) -> Option<&'static str> {
+        None
     }
 
     /// One provider-owned API credential field. Git-only providers require no forge credential.
@@ -381,6 +394,18 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceReviewObservation, SourceDeliveryError>;
 
+    /// Queue membership sampled alongside the review for this exact head, when known.
+    /// A pending check or a project with a merge queue enabled does not establish membership.
+    async fn inspect_review_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(SourceReviewObservation, Option<bool>), SourceDeliveryError> {
+        self.inspect_review(review, credential)
+            .await
+            .map(|observation| (observation, None))
+    }
+
     /// Reads every actionable review surface behind one stable review/head identity fence.
     /// Return only feedback authorized by the forge on the bound repository.
     /// Authorization is provider-owned and rechecked per inspection, with stable author identity.
@@ -425,6 +450,19 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         _checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
     ) -> Result<SourceMergeRequestOutcome, SourceDeliveryError>;
 
+    /// Reports a confirmed queue admission separately from generic merge acceptance.
+    /// A false flag gives no evidence about queue membership.
+    async fn request_merge_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+        checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
+    ) -> Result<(SourceMergeRequestOutcome, bool), SourceDeliveryError> {
+        self.request_merge(review, credential, checkpoint)
+            .await
+            .map(|outcome| (outcome, false))
+    }
+
     /// Confirms that no deferred merge can race a repair/error handoff, or reports an exact merge.
     /// The default is valid only for authorities that never leave autonomous merge effects.
     /// Authorities with queues or deferred auto-merge must override and confirm withdrawal.
@@ -444,6 +482,15 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         _credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
         Ok(SourceHeadUpdateOutcome::Pending)
+    }
+
+    /// Settles only a previously dispatched head mutation, without starting a new update.
+    /// Only its validated CAS receipt may grant withdrawal authority for a different head.
+    async fn settle_review_head_update(
+        &self,
+        _previous: &SourceReviewReceipt,
+    ) -> Result<Option<SourceReviewReceipt>, SourceDeliveryError> {
+        Ok(None)
     }
 
     /// Adopts one provider-authorized review-head transition in the local workspace.
@@ -530,6 +577,18 @@ pub struct SourceDeliveryRead<'a> {
     pub head_branch: &'a str,
     pub known_review: Option<&'a SourceReviewReceipt>,
     pub include_review: bool,
+}
+
+impl SourceReviewRequest {
+    pub(crate) fn review_read(&self) -> SourceDeliveryRead<'_> {
+        SourceDeliveryRead {
+            target: &self.target,
+            head_branch: &self.head_branch,
+            known_review: self.known_review.as_ref(),
+            include_review: true,
+            include_terminal_reviews: self.include_terminal_reviews,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -725,8 +725,82 @@
 .history-transcript {
   margin: 22px 0;
 }
+/* Search and the kind filter sit on one row above the entries and wrap when the pane is narrow. */
+.transcript-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.transcript-search {
+  flex: 1 1 200px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 4px 0 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink-muted);
+}
+.transcript-search:focus-within {
+  border-color: var(--ink);
+}
+.transcript-search input,
+.transcript-search input:focus-visible,
+.transcript-search input:hover:not(:disabled) {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 6px 0;
+  font-size: 13px;
+  outline: none;
+}
+.transcript-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.transcript-search .icon-button {
+  width: 24px;
+  height: 24px;
+}
+.transcript-matches {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.transcript-filter {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background: var(--canvas);
+}
+.transcript-filter button {
+  padding: 3px 9px;
+  border-radius: 3px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.transcript-filter button span {
+  margin-left: 5px;
+  color: var(--ink-muted);
+}
+.transcript-filter button:hover {
+  color: var(--ink);
+}
+.transcript-filter button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
 .transcript-scroll {
-  max-height: min(360px, 42dvh);
+  max-height: min(520px, 58dvh);
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
@@ -734,12 +808,11 @@
   border: 1px solid var(--hairline);
   border-radius: 4px;
   background: var(--canvas);
-  padding: 14px 12px;
+  padding: 4px 12px;
 }
-.transcript-scroll .transcript-entry:last-child {
-  border-bottom: 0;
-  margin-bottom: 0;
-  padding-bottom: 0;
+/* Beside the steps the pane is as tall as the window, so the entries take what is left of it. */
+.run-step-pane .transcript-scroll {
+  max-height: max(360px, calc(100dvh - 470px));
 }
 .transcript-scroll:focus-visible {
   outline: 2px solid var(--ink);
@@ -755,7 +828,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 17px;
+  margin-bottom: 12px;
   gap: 8px;
 }
 .transcript-heading h3,
@@ -770,52 +843,227 @@
   font-weight: 400;
   margin-left: 5px;
 }
-.transcript-heading select {
-  width: auto;
-  max-width: 140px;
-  padding: 5px 26px 5px 5px;
-  font-size: 12px;
-  border-color: var(--hairline);
-  background-color: var(--surface);
-}
+/* One entry per thing said or done, hairlines between them; its time sits at the right edge. */
 .transcript-entry {
-  padding-bottom: 19px;
-  margin-bottom: 16px;
+  position: relative;
+  padding: 10px 0;
   border-bottom: 1px solid var(--hairline);
 }
-.transcript-entry header {
-  display: flex;
-  justify-content: space-between;
+.transcript-scroll .transcript-entry:last-of-type {
+  border-bottom: 0;
+}
+.transcript-entry > time,
+.transcript-tool-meta {
   font-size: 12px;
   color: var(--ink-muted);
-  margin-bottom: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.transcript-entry header > span {
-  font-size: 12px;
+.entry-message,
+.entry-thinking,
+.entry-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
 }
-.transcript-entry.stream-output header > span {
-  color: var(--ink-secondary);
+.entry-message > time,
+.entry-thinking > time,
+.entry-note > time {
+  margin-left: auto;
+  padding-top: 2px;
 }
-.transcript-entry pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 12px;
-  line-height: 1.75;
-  font-family: var(--font-mono);
-  margin: 0;
-  color: var(--ink-secondary);
-}
-.transcript-entry.stream-output pre {
-  font-family: var(--font-ui);
-  font-size: 13px;
+.transcript-said {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  line-height: 1.55;
   color: var(--ink);
 }
-.transcript-entry.stream-error pre {
+.transcript-said .prose > :first-child {
+  margin-top: 0;
+}
+.transcript-said .prose > :last-child {
+  margin-bottom: 0;
+}
+.transcript-plain {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.entry-thinking .transcript-said {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.transcript-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.transcript-entry pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+.entry-note.stream-error pre {
   color: var(--rust);
 }
-.transcript-entry .text-button {
-  margin-top: 10px;
+/* What the agent did: a dot for how it went, the verb, then the command or file it was done to. */
+.transcript-tool-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+  border-radius: 3px;
+}
+.transcript-tool-head:hover .transcript-verb {
+  text-decoration: underline;
+}
+.transcript-chevron {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--ink-muted);
+  transition: transform 150ms;
+}
+.entry-tool.open .transcript-chevron {
+  transform: rotate(90deg);
+}
+.transcript-tool-head .run-dot {
+  align-self: center;
+  margin-top: 0;
+}
+.transcript-tool-line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transcript-verb {
+  color: var(--ink);
+  font-weight: 500;
+}
+.transcript-command {
+  font-family: var(--font-mono);
   font-size: 12px;
+  color: var(--ink-secondary);
+}
+.transcript-subject {
+  color: var(--ink-secondary);
+}
+.transcript-tool-meta {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.transcript-failed,
+.transcript-exit {
+  color: var(--rust);
+}
+/* Closed, a call still says how it ended: the last line a command printed. */
+.transcript-outcome {
+  margin: 2px 0 0 35px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.transcript-outcome.failed {
+  color: var(--rust);
+}
+.transcript-tool-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 10px 0 4px 35px;
+}
+.transcript-block pre {
+  padding: 9px 11px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.transcript-exit {
+  margin: 0;
+  font-size: 12px;
+}
+.transcript-input {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.transcript-input > div {
+  display: grid;
+  grid-template-columns: minmax(80px, 22%) 1fr;
+  gap: 10px;
+}
+.transcript-input dt {
+  color: var(--ink-muted);
+}
+.transcript-input dd {
+  margin: 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  color: var(--ink-secondary);
+}
+.transcript-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.transcript-diff .diff-removed {
+  color: var(--rust);
+  background: color-mix(in srgb, var(--rust) 6%, transparent);
+}
+.transcript-diff .diff-added {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ok-green) 9%, transparent);
+}
+.transcript-gap {
+  color: var(--ink-muted);
+}
+.transcript-entry mark,
+.run-steps-view mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--amber) 34%, transparent);
+}
+/* The same mark in a record's formatted text, drawn over it instead of into it. */
+::highlight(run-search) {
+  color: var(--ink);
+  background-color: color-mix(in srgb, var(--amber) 34%, transparent);
+}
+.transcript-more {
+  display: block;
+  margin-top: 6px;
+  padding: 2px 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--ink);
+}
+.transcript-background {
+  margin-top: 6px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.transcript-background:hover {
+  color: var(--ink);
 }
 .history-muted {
   color: var(--ink-muted);
@@ -872,4 +1120,47 @@
     width: 16px;
     height: 16px;
   }
+}
+
+/* The track, with a small mark wherever the run came back to its first step. */
+.timeline-track {
+  grid-area: track;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.timeline-mark {
+  position: absolute;
+  top: 50%;
+  left: calc(5px + (100% - 10px) * var(--at));
+  width: 1px;
+  height: 9px;
+  margin-top: -4.5px;
+  background: var(--ink-secondary);
+  pointer-events: none;
+}
+
+/* Which runs the list shows: plain words with their counts, the chosen one in ink. */
+.run-filter {
+  display: flex;
+  gap: 14px;
+  margin: -8px 10px 10px;
+}
+.run-filter button {
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.run-filter button:hover {
+  color: var(--ink-secondary);
+}
+.run-filter button[aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.run-filter button span {
+  margin-left: 5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
 }

@@ -1,0 +1,23 @@
+{
+  "kind": "world.execution-history/v1",
+  "data": {
+    "position": {
+      "view": {
+        "id": "opaque-view-a",
+        "scope": {
+          "id": "authorized",
+          "sources": [
+            "demo"
+          ]
+        }
+      },
+      "revision": 12
+    },
+    "run": {
+      "source": "demo",
+      "id": "run-2"
+    },
+    "coverage": "complete",
+    "executions": []
+  }
+}

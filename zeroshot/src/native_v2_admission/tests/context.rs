@@ -30,6 +30,7 @@ async fn context_sources_require_complete_ordered_pins_after_environment_selecti
         vec![pin.clone(), pin.clone()],
         vec![resolved_source()],
         vec![ResolvedSource {
+            comparison: None,
             branch: openengine_cluster_protocol::SourceBranchId::new("other").assert_value(),
             ..pin.clone()
         }],
@@ -77,6 +78,7 @@ async fn context_git_trust_overrides_fail_before_preparation_on_every_core_lane(
         ("claude", "anthropic"),
         ("copilot", "github"),
         ("pi", "openai"),
+        ("antigravity", "google"),
     ] {
         for name in [
             "GIT_CONFIG_GLOBAL",

@@ -157,3 +157,74 @@ async fn authored_loop_can_revisit_a_quota_refusal_without_a_global_cooldown() {
     ));
     assert_eq!(driver.starts("worker"), 2);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_native_quota_refuses_once_despite_two_authored_attempts() {
+    use crate::native_v2_codex::{NativeV2CodexAdapter, NativeV2CodexConfig};
+    use crate::native_v2_candidate::test_support::TestDirectory;
+    use crate::execution::process::HostedProcessPool;
+    let directory = TestDirectory::new("codex-quota-supervisor");
+    let executable = directory.write_executable(
+        "codex",
+        &openengine_cluster_testkit::fixture::python3_script(include_str!(
+            "../../harnesses/adapters/core/codex/tests/app_server.py"
+        )),
+    );
+    let mut worker = verifier("worker", 15_000);
+    worker["attempts"] = json!(2);
+    let mut harness = harness(
+        graph(
+            sequence(vec![worker, succeed("done")], null_type()),
+            null_type(),
+        ),
+        Value::Null,
+        FakeDriver::scripted([]),
+    )
+    .await;
+    let admitted = stored_run(&harness.ledger).await.admitted;
+    let runtime_home = directory.child("runtime");
+    std::fs::create_dir(&runtime_home).assert_value();
+    let adapter = Arc::new(NativeV2CodexAdapter::new_local(NativeV2CodexConfig {
+        provider: crate::native_v2_contract::CodexProvider::OpenAi,
+        executable,
+        workspace: directory.path().to_owned(),
+        runtime_home,
+        local_user: None,
+        native_environment: Default::default(),
+        base_environment: BTreeMap::from([
+            ("OPENAI_API_KEY".to_owned(), "credential-value".to_owned()),
+            ("SCENARIO".to_owned(), "usageLimitExceeded".to_owned()),
+            (
+                "CAPTURE_PATH".to_owned(),
+                directory.child("requests").display().to_string(),
+            ),
+        ]),
+        search_path: std::env::var("PATH").assert_value(),
+        process_pool: HostedProcessPool::new(10_002, 10_002, 20_000).assert_value(),
+    }));
+    harness.supervisor.runner =
+        Arc::new(NativeNodeRunner::new(&admitted, adapter.clone(), adapter).assert_value());
+    assert!(matches!(
+        harness.supervisor.drive().await.assert_value(),
+        TerminalResult::Failed { .. }
+    ));
+    assert_eq!(directory.read("requests").lines().count(), 1);
+    let stored = stored_run(&harness.ledger).await;
+    let worker = stored
+        .snapshot
+        .executions
+        .values()
+        .find(|entry| entry.reference.node.as_str() == "worker")
+        .assert_value();
+    assert_eq!(
+        worker.outcome(),
+        Some(&WorkerOutcome::declared_failure(WorkerErrorCode::Refusal))
+    );
+    let diagnostic = format!("{:?}", stored.snapshot.terminal);
+    assert!(
+        diagnostic.contains("zeroshot resume RUN_ID"),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains("credential-value"));
+}

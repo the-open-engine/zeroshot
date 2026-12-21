@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use openengine_cluster_protocol::{
-    Cursor, RUN_HISTORY_KIND, RunId, TargetDiscoveryExtensions, TargetRunHistoryDiscovery,
+    Cursor, RUN_HISTORY_TIMELINE_KIND, RunId, TargetDiscoveryExtensions, TargetRunHistoryDiscovery,
     TargetRunHistoryRoutes,
 };
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
@@ -13,8 +13,8 @@ use super::*;
 fn descriptor() -> RunHistoryDescriptor {
     let origin = reqwest::Url::parse("https://target.example").assert_value();
     let extensions = TargetDiscoveryExtensions {
-        run_history: Some(TargetRunHistoryDiscovery {
-            kind: RUN_HISTORY_KIND.to_owned(),
+        run_history_timeline: Some(TargetRunHistoryDiscovery {
+            kind: RUN_HISTORY_TIMELINE_KIND.to_owned(),
             base_url: "https://target.example/api".to_owned(),
             route_templates: TargetRunHistoryRoutes {
                 list: "/runs{?after}".to_owned(),
@@ -62,11 +62,14 @@ fn request_urls_preserve_the_exact_discovered_routes() {
             "https://target.example/api/runs/018f5e78-7f95-7c22-8d98-3f15af20c991",
         ),
         (
-            RunHistoryRequest::page(id, Cursor::new("v2:18446744073709551615")),
+            RunHistoryRequest::TimelinePage {
+                id,
+                after: Some(Cursor::new(format!("r5.17.{}", "a".repeat(64)))),
+            },
             concat!(
                 "https://target.example/api/runs/",
                 "018f5e78-7f95-7c22-8d98-3f15af20c991/page?after=",
-                "v2%3A18446744073709551615"
+                "r5.17.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             ),
         ),
     ];
@@ -102,7 +105,7 @@ fn request_urls_reject_noncanonical_ids_and_malformed_cursors() {
         );
     }
     for cursor in ["v2:0", "v2:18446744073709551615"] {
-        assert!(valid_cursor(&Cursor::new(cursor)));
+        assert!(!valid_run_cursor(&Cursor::new(cursor)));
     }
 }
 
@@ -123,5 +126,47 @@ async fn construction_and_direct_access_fail_closed_without_external_effects() {
     assert_eq!(
         unavailable(TargetAuthorityError::new("private target detail")),
         RunHistoryTransportError::Unavailable
+    );
+}
+
+const RUN: &str = "018f5e78-7f95-7c22-8d98-3f15af20c991";
+#[test]
+fn canonical_definitions_select_an_opaque_position_and_reject_private_selectors() {
+    let descriptor = descriptor();
+    let position = format!("r5.7.{}", "a".repeat(64));
+    let request = RunHistoryRequest::DefinitionAt {
+        id: RunId::new(RUN),
+        position: Cursor::new(&position),
+    };
+    assert_eq!(
+        TargetRunHistoryTransport::request_url(&descriptor, &request)
+            .assert_value()
+            .as_str(),
+        format!("https://target.example/api/runs/{RUN}?at={position}")
+    );
+    for cursor in [
+        "v2:7",
+        "private@v2:7",
+        "r5.7.bad",
+        "r5.-1.bad",
+        "r5.18446744073709551616.bad",
+    ] {
+        let request = RunHistoryRequest::TimelinePage {
+            id: RunId::new(RUN),
+            after: Some(Cursor::new(cursor)),
+        };
+        assert_eq!(
+            TargetRunHistoryTransport::request_url(&descriptor, &request).assert_error(),
+            RunHistoryTransportError::Incompatible
+        );
+    }
+    assert!(valid_run_cursor(&Cursor::new(&position)));
+    assert_eq!(
+        TargetRunHistoryTransport::request_url(
+            &descriptor,
+            &RunHistoryRequest::page(RunId::new(RUN), Cursor::new("v2:7"))
+        )
+        .assert_error(),
+        RunHistoryTransportError::Incompatible
     );
 }

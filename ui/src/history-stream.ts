@@ -6,6 +6,7 @@ import { waitForHistoryRetry, type HistoryRetryWait } from './history-readiness'
 export type HistoryConnection = 'connecting' | 'connected' | 'reconnecting';
 export type HistoryObserver = {
   page(page: HistoryPage): void;
+  revision?(revision: number): void;
   status(state: HistoryConnection): void;
   error(error: Error): void;
 };
@@ -92,7 +93,7 @@ class HistoryWatch {
     if (!response.ok) throw await readHistoryProblem(response, signal);
     this.report('connected');
     if (signal.aborted) return cancelResponse(response);
-    await readHistoryResponse(response, signal, this.page);
+    await readHistoryResponse(response, signal, this.page, this.observer.revision);
   }
   private async connect() {
     const signal = this.controller.signal;

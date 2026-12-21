@@ -7,12 +7,11 @@ use crate::source_code_provider::{
 
 /// The delivery-owned section of a review body: the description and the issue it closes.
 pub(super) fn generated_description(request: &SourceReviewRequest) -> String {
-    let issue = request
-        .source_issue
-        .as_ref()
-        .map_or(String::new(), |issue| {
-            format!("\n\nCloses #{}", issue.number)
-        });
+    let issue = match (&request.source_issue, &request.issue_link) {
+        (Some(issue), _) => format!("\n\nCloses #{}", issue.number),
+        (None, Some(link)) => format!("\n\n{link}"),
+        (None, None) => String::new(),
+    };
     format!(
         "{DELIVERY_GENERATED_BODY_START}\n{}{issue}\n{DELIVERY_GENERATED_BODY_END}",
         request.description
@@ -57,3 +56,7 @@ pub(super) fn refresh_description(
         &existing[suffix..]
     ))
 }
+
+#[cfg(test)]
+#[path = "review_body/tests.rs"]
+mod tests;

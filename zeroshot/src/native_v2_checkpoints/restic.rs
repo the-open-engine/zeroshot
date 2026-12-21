@@ -543,8 +543,12 @@ impl Repository {
             .collect::<String>();
         let snapshots = self.repository_path().join("snapshots");
         platform::private_directory(&snapshots)?;
+        // Windows canonicalization gives descendants an extended-length path. A staged tree and
+        // its copy below a local run's repository can otherwise exceed MAX_PATH.
+        let source = source.canonicalize()?;
+        let snapshots = snapshots.canonicalize()?;
         crate::native_v2_capsule::provider_process::copy_workspace_entry(
-            source,
+            &source,
             &snapshots.join(&snapshot),
         )?;
         let mut output = serde_json::to_vec(&serde_json::json!({
@@ -573,10 +577,9 @@ impl Repository {
             .get(target_index + 1)
             .map(PathBuf::from)
             .ok_or_else(|| io::Error::other("fake restic target is missing"))?;
-        copy_test_children(
-            &self.repository_path().join("snapshots").join(snapshot),
-            &target,
-        )?;
+        // Read the tree back through the same extended-length path that stored it.
+        let snapshots = self.repository_path().join("snapshots").canonicalize()?;
+        copy_test_children(&snapshots.join(snapshot), &target)?;
         Ok(Vec::new())
     }
 }

@@ -13,9 +13,9 @@ the plan and its verifiers judge the result against the criteria.
 
 ## Plan with your coding agent
 
-The npm package installs the `zeroshot-plan` skill for Codex, GitHub Copilot, Pi and Claude Code
-next to the `zeroshot` skill (see [Install](../getting-started/install.md)). Ask your agent to plan
-a change with zeroshot, for example "plan this with zeroshot" or `/zeroshot-plan`, and it:
+The npm package installs the `zeroshot-plan` skill for Codex, GitHub Copilot, Pi, Antigravity and
+Claude Code next to the `zeroshot` skill (see [Install](../getting-started/install.md)). Ask your
+agent to plan a change with zeroshot, for example "plan this with zeroshot" or `/zeroshot-plan`, and it:
 
 1. reads the request, your repository's agent guidance (`AGENTS.md`, `CLAUDE.md`), the relevant code
    and any linked issue;
@@ -137,8 +137,8 @@ in the plan starts a run by itself.
 
 ## Run dependent plans as a stack
 
-When the skill splits work into plans linked by `depends_on`, it offers to write a
-[stack](stacks.md) manifest next to them, `.zeroshot/plans/<id>.stack.json`, named after the first
+For linked plans that share a repository, base branch and profile, the skill offers to write a
+[stack](stacks.md) manifest beside them, `.zeroshot/plans/<id>.stack.json`, named after the first
 plan. The manifest has one run per plan, named after the plan's id, whose task is that plan's Goal,
 Context, Acceptance criteria, Constraints, Decided approach and Decisions. Its `needs` lists
 `depends_on` plans within the stack. Build and merge external prerequisites before submission.

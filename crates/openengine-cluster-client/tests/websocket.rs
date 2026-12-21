@@ -144,6 +144,10 @@ async fn cancel_request_aborts_in_flight_response_with_no_effect_and_keeps_conne
         "jsonrpc": "2.0", "id": "gated-get", "method": "get", "params": {}
     })
     .to_string();
+    ClusterClient::new(&transport)
+        .initialize()
+        .await
+        .assert_value();
     let mut pending = transport.request(request);
     assert!(
         tokio::time::timeout(Duration::from_millis(50), &mut pending)

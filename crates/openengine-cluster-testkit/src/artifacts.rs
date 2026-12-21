@@ -4,13 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use openengine_cluster_protocol::{
-    AgentAttachClosedNotification, AgentAttachEventNotification, AgentAttachParams,
-    AgentAttachResult, ApplyParams, ApplyResult, ArtifactRef, CancelRequestParams, CompiledGraphIr,
-    DeleteParams, DeleteResult, EventNotification, GetParams, GetResult, GraphDiagnostic,
-    GraphSpec, InitializeParams, InitializeResult, JsonRpcNotification, JsonRpcRequest,
-    JsonRpcResponse, LogEventNotification, LogsClosedNotification, LogsParams, LogsResult,
-    PlanParams, PlanResult, ResubmitParams, ResubmitResult, RetryParams, RetryResult, StopParams,
-    RunAttachEventNotification, RunAttachParams, RunAttachResult, RunCheckpointsParams,
+    RunObservationRequest, AgentAttachClosedNotification, AgentAttachEventNotification,
+    AgentAttachParams, AgentAttachResult, ApplyParams, ApplyResult, ArtifactRef,
+    CancelRequestParams, CompiledGraphIr, DeleteParams, DeleteResult, EventNotification, GetParams,
+    GetResult, GraphDiagnostic, GraphSpec, InitializeParams, InitializeResult, JsonRpcNotification,
+    JsonRpcRequest, JsonRpcResponse, LogEventNotification, LogsClosedNotification, LogsParams,
+    LogsResult, PlanParams, PlanResult, ResubmitParams, ResubmitResult, RetryParams, RetryResult,
+    StopParams, RunAttachEventNotification, RunAttachParams, RunAttachResult, RunCheckpointsParams,
     RunCheckpointsResult, RunDiscardWorkspaceParams, RunDiscardWorkspaceResult, RunForceParams,
     RunForceResult, RunListParams, RunListResult, RunLogEventNotification, RunLogsParams,
     RunLogsResult, RunResumeParams, RunResumeResult, RunStatusParams, RunStatusResult,
@@ -58,6 +58,11 @@ pub enum ArtifactError {
 
 #[derive(JsonSchema)]
 pub struct ImplementedProtocolSchema {
+    /// Optional same-origin World read routes, independent of existing hosted route objects.
+    pub world_read_discovery: openengine_cluster_protocol::TargetWorldDiscovery,
+    /// Hosted recovery v2 HTTP payloads, independent of OECP methods and versions.
+    pub hosted_resume_v2_request: openengine_cluster_protocol::HostedRunResumeParams,
+    pub hosted_checkpoints_v2_response: openengine_cluster_protocol::HostedRunCheckpointsResult,
     /// HTTP export request, outside the JSON-RPC method registry.
     pub run_export_workspace_request: openengine_cluster_protocol::RunExportWorkspaceParams,
     pub initialize_request: JsonRpcRequest<InitializeParams>,
@@ -94,11 +99,11 @@ pub struct ImplementedProtocolSchema {
     pub agent_attach_closed_notification: JsonRpcNotification<AgentAttachClosedNotification>,
     pub run_submit_request: JsonRpcRequest<RunSubmitParams>,
     pub run_submit_response: JsonRpcResponse<RunSubmitResult>,
-    pub run_list_request: JsonRpcRequest<RunListParams>,
+    pub run_list_request: RunObservationRequest<RunListParams>,
     pub run_list_response: JsonRpcResponse<RunListResult>,
-    pub run_status_request: JsonRpcRequest<RunStatusParams>,
+    pub run_status_request: RunObservationRequest<RunStatusParams>,
     pub run_status_response: JsonRpcResponse<RunStatusResult>,
-    pub run_watch_request: JsonRpcRequest<RunWatchParams>,
+    pub run_watch_request: RunObservationRequest<RunWatchParams>,
     pub run_watch_response: JsonRpcResponse<RunWatchResult>,
     pub run_watch_event_notification: JsonRpcNotification<RunWatchEventNotification>,
     pub run_logs_request: JsonRpcRequest<RunLogsParams>,
@@ -107,11 +112,11 @@ pub struct ImplementedProtocolSchema {
     pub run_attach_request: JsonRpcRequest<RunAttachParams>,
     pub run_attach_response: JsonRpcResponse<RunAttachResult>,
     pub run_attach_event_notification: JsonRpcNotification<RunAttachEventNotification>,
-    pub run_force_request: JsonRpcRequest<RunForceParams>,
+    pub run_force_request: RunObservationRequest<RunForceParams>,
     pub run_force_response: JsonRpcResponse<RunForceResult>,
     pub run_steer_request: JsonRpcRequest<openengine_cluster_protocol::RunSteerParams>,
     pub run_steer_response: JsonRpcResponse<openengine_cluster_protocol::RunSteerResult>,
-    pub run_suspend_request: JsonRpcRequest<openengine_cluster_protocol::RunSuspendParams>,
+    pub run_suspend_request: RunObservationRequest<openengine_cluster_protocol::RunSuspendParams>,
     pub run_suspend_response: JsonRpcResponse<openengine_cluster_protocol::RunSuspendResult>,
     pub inbox_list_request: JsonRpcRequest<openengine_cluster_protocol::InboxListParams>,
     pub inbox_list_response: JsonRpcResponse<openengine_cluster_protocol::InboxListResult>,
@@ -147,7 +152,7 @@ pub async fn generate_artifacts() -> Vec<Artifact> {
     let cases = [
         (
             "initialize.ndjson",
-            r#"{"jsonrpc":"2.0","id":"init-1","method":"initialize","params":{"protocolVersion":"openengine.cluster/v4"}}"#,
+            r#"{"jsonrpc":"2.0","id":"init-1","method":"initialize","params":{"protocolVersion":"openengine.cluster/v6"}}"#,
         ),
         (
             "get-empty.ndjson",
@@ -202,6 +207,21 @@ pub async fn generate_artifacts() -> Vec<Artifact> {
     artifacts.extend(crate::agent_attach_artifacts::generate_agent_attach_goldens().await);
     artifacts.extend(crate::native_v2_observation_artifacts::artifacts());
     artifacts.extend(crate::target_files_artifacts::artifacts());
+    artifacts.extend(crate::memory_export_artifacts::artifacts());
+    artifacts.push(json_artifact(
+        format!("{ROOT}/resource-request.schema.json"),
+        serde_json::to_value(schemars::schema_for!(
+            openengine_cluster_protocol::ResourceRequest
+        ))
+        .assert_value(),
+    ));
+    artifacts.push(json_artifact(
+        format!("{ROOT}/prepared-resource.schema.json"),
+        serde_json::to_value(schemars::schema_for!(
+            openengine_cluster_protocol::PreparedResource
+        ))
+        .assert_value(),
+    ));
     for (name, request) in cases {
         let response = dispatcher.dispatch(request).await;
         artifacts.push(Artifact {

@@ -108,7 +108,7 @@ pub fn deadline(
     Ok(due)
 }
 
-/// Host-only policy. Direct and local runs use the default, with no in-place limit.
+/// Host-only policy. The default has no in-place limit.
 #[derive(Clone)]
 pub struct WaitPolicy {
     pub in_place_threshold: Option<std::time::Duration>,

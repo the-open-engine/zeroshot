@@ -16,6 +16,9 @@ pub(crate) use contracts::ProviderAccessContract;
 mod tests;
 
 #[cfg(all(test, unix))]
+pub(crate) use tests::accept_memory_callback;
+
+#[cfg(all(test, unix))]
 mod live_tests;
 
 #[cfg(all(test, unix))]

@@ -212,16 +212,19 @@ fn context_sources_match_order_repository_branch_and_authority() {
 #[test]
 fn documented_context_environment_is_valid() {
     let guide = include_str!("../../../../../docs/guides/runtime-environments.md");
-    let example = guide
-        .split("```json\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
-    let value: serde_json::Value = serde_json::from_str(example).unwrap();
-    let environment: RuntimeEnvironment =
-        serde_json::from_value(value["environment"].clone()).unwrap();
-    environment.validate().unwrap();
-    assert_eq!(environment.context_repositories.len(), 2);
+    let lf = guide.replace("\r\n", "\n");
+    for guide in [lf.clone(), lf.replace('\n', "\r\n")] {
+        let example = guide
+            .split_once("```json")
+            .expect("documented JSON example")
+            .1
+            .split_once("```")
+            .expect("closing JSON fence")
+            .0;
+        let value: serde_json::Value = serde_json::from_str(example).unwrap();
+        let environment: RuntimeEnvironment =
+            serde_json::from_value(value["environment"].clone()).unwrap();
+        environment.validate().unwrap();
+        assert_eq!(environment.context_repositories.len(), 2);
+    }
 }

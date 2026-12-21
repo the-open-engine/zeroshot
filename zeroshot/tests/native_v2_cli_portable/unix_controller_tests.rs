@@ -175,11 +175,65 @@ fn resume_runtime_invalid_plan_does_not_reconcile_a_lost_controller() {
 fn unix_controller_stalled_requests_return_without_killing_the_controller() {
     use std::process::Stdio;
 
-    let run = Run::start();
+    let fixture = Fixture::new();
+    let mut graph: Value =
+        serde_json::from_slice(&std::fs::read(fixture.root.path("graph.json")).unwrap()).unwrap();
+    // The worker's wall-clock timeout keeps advancing while its controller is stopped.
+    // Only the request and shutdown deadlines below should bound this test.
+    graph["root"]["children"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("timeoutMs");
+    fixture.write("graph.json", &graph);
+    let (id, child) = fixture.start_blocked();
+    let run = Run::from_started(fixture, id, child);
     let status = run.fixture.json(&["status", &run.id]);
     let execution = status["status"]["activeExecutions"][0]["execution"]
         .as_str()
         .unwrap();
+    // The private queued stop is version-specific and accepts no retired selector or foreign run.
+    // Check these refusals before freezing so a successful socket write cannot masquerade as one.
+    for (method, params) in [
+        (
+            "zeroshot.local.force/v4",
+            serde_json::json!({"runId":run.id}),
+        ),
+        (
+            "zeroshot.local.force/v5",
+            serde_json::json!({"runId":run.id,"partId":run.id}),
+        ),
+        (
+            "zeroshot.local.force/v5",
+            serde_json::json!({"runId":"foreign-run"}),
+        ),
+    ] {
+        use std::io::{BufRead, Write};
+        let ready: Value = serde_json::from_slice(
+            &std::fs::read(run.storage.join("controller.ready.json")).unwrap(),
+        )
+        .unwrap();
+        let mut stream =
+            std::os::unix::net::UnixStream::connect(ready["socket"].as_str().unwrap()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        writeln!(
+            stream,
+            "{}",
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})
+        )
+        .unwrap();
+        let mut reply = String::new();
+        std::io::BufReader::new(stream)
+            .read_line(&mut reply)
+            .unwrap();
+        if !reply.is_empty() {
+            let reply: Value = serde_json::from_str(&reply).unwrap();
+            assert!(reply.get("result").is_none(), "{reply}");
+        }
+        assert!(run.terminal().is_null());
+        assert!(process_exists(run.child));
+    }
     run.freeze_between_ledger_writes();
     let mut commands = Vec::new();
     for name in [
@@ -240,8 +294,9 @@ fn unix_controller_stalled_requests_return_without_killing_the_controller() {
         if name == "force-stop" {
             let message = String::from_utf8_lossy(&output.stderr);
             for expected in [
-                &run.id,
                 &run.controller.to_string(),
+                "force-stop",
+                "within 10 seconds",
                 "queued",
                 "answers again",
             ] {
@@ -368,7 +423,7 @@ fn unix_controller_sigterm_worktree_resume_restores_files_without_rewinding_the_
         .unwrap();
     success(&output);
     let resumed: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let successor = resumed["currentPartId"].as_str().unwrap();
+    let successor = resumed["runId"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let status = run.fixture.json(&["status", successor]);

@@ -8,7 +8,7 @@ fn spawn(fixture: &Arc<Fixture>) -> tokio::task::JoinHandle<()> {
     })
 }
 
-async fn completed(fixture: &Fixture, role: &str, count: usize) {
+pub(super) async fn completed(fixture: &Fixture, role: &str, count: usize) {
     let expected = format!("Active Memory active_memory_{role} completed");
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -53,10 +53,14 @@ async fn graph_discovery_fixture() -> Arc<Fixture> {
     fixture
 }
 
-async fn expire() {
+pub(super) async fn expire() {
+    expire_by(Duration::from_millis(600_001)).await;
+}
+
+pub(super) async fn expire_by(duration: Duration) {
     // Provider startup/source inspection completes in real time before this deterministic cutoff.
     tokio::time::pause();
-    tokio::time::advance(Duration::from_millis(600_001)).await;
+    tokio::time::advance(duration).await;
     tokio::time::resume();
 }
 
@@ -68,7 +72,7 @@ fn hold(fixture: &Fixture, name: &'static str, from_batch: u64, from_attempt: u6
     });
 }
 
-fn graph_candidate() -> Value {
+pub(super) fn graph_candidate() -> Value {
     let mut proposal = candidate("worker");
     proposal["repository_specific"] = json!(false);
     for key in ["files", "folders", "identifiers", "keyword_groups"] {
@@ -99,7 +103,7 @@ async fn consolidation(seeds: Vec<LessonDraft>) -> Arc<Fixture> {
     fixture
 }
 
-async fn assert_timeout(fixture: &Fixture) {
+pub(super) async fn assert_timeout(fixture: &Fixture) {
     let events = fixture
         .ledger
         .snapshot_and_tail(&fixture.run_id, None)

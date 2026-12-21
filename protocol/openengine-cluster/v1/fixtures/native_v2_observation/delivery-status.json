@@ -1,0 +1,54 @@
+{
+  "request": {
+    "id": 1,
+    "includeDeliveryStatus": true,
+    "includeProviderRetries": true,
+    "jsonrpc": "2.0",
+    "method": "run/status",
+    "params": {
+      "runId": "run-1"
+    }
+  },
+  "response": {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "atCursor": "v2:7",
+      "deliveryStatus": {
+        "checks": "passed",
+        "headBranch": "repair/checkout",
+        "headRevision": "123456789abcdef0123456789abcdef012345678",
+        "mergeQueue": "queued",
+        "observedAt": 1725000000456,
+        "provider": "source.github",
+        "pullRequestId": "42",
+        "repository": "open-engine/zeroshot",
+        "state": "open",
+        "url": "https://github.com/open-engine/zeroshot/pull/42"
+      },
+      "runId": "run-1",
+      "size": "medium",
+      "source": {
+        "branch": "main",
+        "repository": "open-engine/zeroshot",
+        "revision": "0123456789abcdef0123456789abcdef01234567"
+      },
+      "status": {
+        "activeExecutions": [
+          {
+            "execution": "opaque-verifier-a",
+            "node": "verify-a",
+            "startedAt": 1725000000123
+          },
+          {
+            "execution": "opaque-verifier-b",
+            "node": "verify-b",
+            "startedAt": 1725000000123
+          }
+        ],
+        "phase": "running"
+      },
+      "title": "Repair checkout flow"
+    }
+  }
+}

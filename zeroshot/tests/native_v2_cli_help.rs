@@ -20,6 +20,9 @@ macro_rules! exhaustive_values {
 const HELP_PATHS: &[&[&str]] = &[
     &[],
     &["update"],
+    &["memory"],
+    &["memory", "list"],
+    &["memory", "init"],
     &["target"],
     &["target", "add"],
     &["target", "login"],
@@ -32,9 +35,13 @@ const HELP_PATHS: &[&[&str]] = &[
     &["template"],
     &["template", "list"],
     &["template", "show"],
+    &["schema"],
+    &["schema", "graph"],
+    &["schema", "runtime"],
     &["run"],
     &["list"],
     &["status"],
+    &["history"],
     &["watch"],
     &["logs"],
     &["attach"],
@@ -44,6 +51,10 @@ const HELP_PATHS: &[&[&str]] = &[
     &["checkpoints"],
     &["export-workspace"],
     &["discard-workspace"],
+    &["answer"],
+    &["inbox"],
+    &["inbox", "list"],
+    &["inbox", "show"],
 ];
 
 #[test]
@@ -68,19 +79,75 @@ fn help_subcommand_reaches_every_group_and_operational_command() {
 }
 
 #[test]
+fn schema_help_explains_formats_and_admission_boundary() {
+    let schema = successful_stdout(&["schema", "--help"]);
+    assert_prose(
+        &schema,
+        &[
+            "offline json schema",
+            "output is json in terminals and when redirected",
+            "does not replace admission checks",
+        ],
+    );
+    let graph = successful_stdout(&["schema", "graph", "--help"]);
+    assert_prose(&graph, &["--graph", "does not replace admission checks"]);
+    let runtime = successful_stdout(&["schema", "runtime", "--help"]);
+    assert_prose(
+        &runtime,
+        &[
+            "exact runtime accepted by --runtime-config",
+            "separate from the --uniform-runtime-config format",
+            "does not replace admission checks",
+        ],
+    );
+}
+
+#[test]
+fn history_help_explains_bounded_read_only_local_inspection() {
+    let help = successful_stdout(&["history", "--help"]);
+    assert_prose(
+        &help,
+        &[
+            "one bounded page",
+            "without starting or recovering a controller",
+            "local runs only",
+            "--after",
+            "nextcursor unchanged",
+            "--definition",
+            "frozen admitted",
+        ],
+    );
+    assert!(!help.contains("--part"));
+}
+
+#[test]
+fn request_help_addresses_questions_and_retained_answers() {
+    let show = successful_stdout(&["inbox", "show", "--help"]);
+    assert_prose(&show, &["accepted answer and answerer", "--request-id"]);
+    let answer = successful_stdout(&["answer", "--help"]);
+    assert_prose(&answer, &["request id", "retry the same answer safely"]);
+    for help in [show, answer] {
+        for retired in ["successor", "observed-part", "--part", "hosted recovery v2"] {
+            assert!(!help.contains(retired), "{help}");
+        }
+    }
+}
+
+#[test]
 fn recovery_help_distinguishes_restart_from_checkpoint_continuation() {
     let resume = successful_stdout(&["resume", "--help"]);
     assert_prose(
         &resume,
         &[
-            "retained workspace",
-            "checkout as it is now",
-            "newest entry checkpoint",
+            "keeping its public id and current workspace",
+            "newest surviving entry checkpoint",
             "selected node can run again",
-            "--restart",
             "--from-checkpoint",
-            "saved graph boundary",
-            "--discard-workspace-changes",
+            "--restart to begin at the original graph entry",
+            "graph selection keeps the exact current workspace by default",
+            "--discard-workspace-changes to restore the selected checkpoint's files",
+            "original prepared files with --restart",
+            "requests need an answer",
         ],
     );
     let checkpoints = successful_stdout(&["checkpoints", "--help"]);
@@ -204,7 +271,8 @@ fn help_explains_delivery_authentication_and_local_run_safety() {
             "--ship",
             "materialize merge delivery for the software-change template",
             "named repository runs require a committed git source",
-            "delivery-free file work without a git source",
+            "execute without a git source",
+            "issue and comment delivery can use destination connections",
             "--copy-workspace freezes that folder's contents",
             "named targets always use managed placement",
             "pr/merge also require a supported forge",

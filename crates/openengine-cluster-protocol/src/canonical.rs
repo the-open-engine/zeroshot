@@ -385,10 +385,13 @@ fn normalize_node(node: &mut GraphNode) -> Result<(), CanonicalError> {
         GraphNode::Par(node) => normalize_parallel(node),
         GraphNode::Loop(node) => normalize_loop(node),
         GraphNode::Map(node) => normalize_map(node),
-        GraphNode::Profile(node) => match &mut node.body {
-            Some(body) => normalize_node(body),
-            None => Ok(()),
-        },
+        GraphNode::Profile(node) => {
+            sort_by_canonical_json(&mut node.write_bindings)?;
+            match &mut node.body {
+                Some(body) => normalize_node(body),
+                None => Ok(()),
+            }
+        }
         GraphNode::Succeed(node) => sort_by_canonical_json(&mut node.bindings),
         GraphNode::Fail(_) => Ok(()),
     }

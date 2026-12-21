@@ -72,6 +72,7 @@ export function RunTimeline({
   loadMore,
 }: RunTimelineProps) {
   const last = moments.length - 1;
+  const marks = repeatStarts(moments);
   return (
     <footer className="history-timeline" aria-label="Run timeline">
       <div className="timeline-bar">
@@ -122,19 +123,29 @@ export function RunTimeline({
             <ChevronsRight size={16} />
           </button>
         </div>
-        <input
-          type="range"
-          aria-label="History position"
-          aria-valuetext={moment.label}
-          min={0}
-          max={last}
-          step={1}
-          value={safePosition}
-          style={
-            { '--progress': `${last > 0 ? (safePosition / last) * 100 : 0}%` } as CSSProperties
-          }
-          onChange={(event) => scrub(Number(event.target.value))}
-        />
+        <div className="timeline-track">
+          {marks.map((mark) => (
+            <span
+              key={mark}
+              className="timeline-mark"
+              style={{ '--at': mark / last } as CSSProperties}
+              aria-hidden="true"
+            />
+          ))}
+          <input
+            type="range"
+            aria-label="History position"
+            aria-valuetext={moment.label}
+            min={0}
+            max={last}
+            step={1}
+            value={safePosition}
+            style={
+              { '--progress': `${last > 0 ? (safePosition / last) * 100 : 0}%` } as CSSProperties
+            }
+            onChange={(event) => scrub(Number(event.target.value))}
+          />
+        </div>
         {/* The event and its extras share one fixed-width column: the track keeps its length and
             the event name starts in the same place while dragging; the name gives way first. */}
         <div className="timeline-info">
@@ -213,4 +224,19 @@ function LiveStatus({
       {liveStatusLabel(connection, loading, loadedHead, following)}
     </button>
   );
+}
+
+const MAX_MARKS = 40;
+
+/**
+ * Where the run came back to its first step: on a looping run, the start of each round. Runs that
+ * never repeat, or repeat too often to tell apart on the track, get no marks.
+ */
+function repeatStarts(moments: RunTimelineProps['moments']): number[] {
+  const first = moments.find((moment) => moment.state === 'running' && moment.node)?.node;
+  if (!first) return [];
+  const starts = moments.flatMap((moment, position) =>
+    moment.state === 'running' && moment.node === first ? [position] : []
+  );
+  return starts.length > 1 && starts.length <= MAX_MARKS ? starts : [];
 }

@@ -8,7 +8,6 @@
 #[path = "command.rs"]
 mod command;
 mod conversation;
-mod input;
 pub(crate) mod memory;
 mod native_config;
 #[path = "permissions.rs"]
@@ -18,6 +17,7 @@ mod session;
 #[path = "transcript.rs"]
 mod transcript;
 mod version;
+use crate::harnesses::adapters::core::stdin_messages;
 use crate::native_v2_capsule::provider_process::turn as turn_process;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,7 +37,7 @@ use crate::native_v2_runner::{
 };
 use command::{LOCAL_ENVIRONMENT, ClaudeTurnArguments, claude_arguments, configure_provider, prompt};
 use session::{ClaudeRunState, ClaudeSession, attempt_session_id, observe_session};
-use transcript::{ClaudeAttempt, ClaudeTranscript};
+use transcript::{ClaudeAttempt, ClaudeFailure, ClaudeTranscript};
 use turn_process::ProviderProcessStart as ClaudeProcessStart;
 
 pub use crate::native_v2_capsule::HarnessProcessEnvironment as ClaudeProcessEnvironment;
@@ -215,6 +215,11 @@ impl ClaudeAdapter {
             },
             deadline: None,
         };
+        // Leave one native retry for server hints. Longer backoff belongs to the runner.
+        command
+            .environment
+            .entry("CLAUDE_CODE_MAX_RETRIES".to_owned())
+            .or_insert_with(|| "1".to_owned());
         let mut hook_executable = None;
         if let Some(memory) = &self.active_memory {
             memory.configure_with(
@@ -304,10 +309,7 @@ impl ClaudeAdapter {
         let attempt = self.execute_turn(turn, state, prompt).await?;
         if let Err(diagnostic) = observe_session(&mut state.resume_id, attempt_session_id(&attempt))
         {
-            return Ok(ClaudeTurnAdvance::ProviderFailure {
-                retryable: false,
-                diagnostic: diagnostic.to_owned(),
-            });
+            return Err(NodeRunnerError::DriverDetail(diagnostic.to_owned()));
         }
         resolve_claude_attempt(turn, state, attempt).await
     }
@@ -320,12 +322,7 @@ impl ClaudeAdapter {
     ) -> Result<ClaudeAttempt, NodeRunnerError> {
         let files = match turn.execution.prepare(turn.control).await {
             Ok(files) => files,
-            Err(error) => match turn_process::failed_before_start(error, turn.control)? {
-                ClaudeProcessStart::Failed(attempt) => return Ok(attempt),
-                ClaudeProcessStart::Ready(_) => {
-                    unreachable!("a preparation failure cannot be ready")
-                }
-            },
+            Err(error) => return turn_process::failed_before_start(error, turn.control),
         };
         let environment = self.process_environment(&turn.invocation.environment, files.home())?;
         let home = environment
@@ -371,16 +368,24 @@ impl ClaudeAdapter {
             &turn.invocation.environment,
             &self.local_environment,
         ))
-        .reporting_input(signals);
+        .reporting_input(signals)
+        .with_recovery(
+            turn.control,
+            self.provider == ClaudeProvider::Anthropic
+                && command::allows_subscription(&environment),
+        );
         transcript.set_memory(self.active_memory.clone(), turn.invocation, hook_executable);
-        let prompt = input::user_message(&prompt);
+        let prompt = command::user_message(&prompt);
         let input = turn_process::TurnInput {
             prompt: &prompt,
-            live: Some(input::live(input::LiveTurn {
-                steers: steer_messages,
+            live: Some(stdin_messages::live(stdin_messages::LiveTurn {
+                messages: steer_messages,
                 signals: turn_signals,
-                hooks: self.active_memory.clone(),
-                execution: turn.invocation.node.reference.execution.get(),
+                receipts: self
+                    .active_memory
+                    .clone()
+                    .map(|hooks| (hooks, turn.invocation.node.reference.execution.get())),
+                encode: command::user_message,
             })),
         };
         turn_process::finish_live_process(&mut process, input, transcript, turn.control).await
@@ -422,12 +427,7 @@ async fn resolve_claude_attempt(
 ) -> Result<ClaudeTurnAdvance, NodeRunnerError> {
     let result = match attempt {
         ClaudeAttempt::Complete(result) => result,
-        ClaudeAttempt::Failed(failure) => {
-            return Ok(ClaudeTurnAdvance::ProviderFailure {
-                retryable: failure.retryable,
-                diagnostic: failure.diagnostic,
-            });
-        }
+        ClaudeAttempt::Failed(failure) => return Ok(ClaudeTurnAdvance::ProviderFailure(failure)),
     };
     let response = resolve_agent_response_with_delivery(
         &turn.invocation.response,
@@ -445,12 +445,10 @@ async fn resolve_claude_attempt(
         .await?;
     if matches!(response, AgentResponse::Correction { .. }) {
         if state.resume_id.is_none() {
-            return Ok(ClaudeTurnAdvance::ProviderFailure {
-                retryable: false,
-                diagnostic:
-                    "Claude output did not provide a session identifier required for correction"
-                        .to_owned(),
-            });
+            return Err(NodeRunnerError::DriverDetail(
+                "Claude output did not provide a session identifier required for correction"
+                    .to_owned(),
+            ));
         }
         turn.control
             .emit(LiveOutput::new(
@@ -471,7 +469,7 @@ struct ClaudeTurn<'a> {
 
 enum ClaudeTurnAdvance {
     Response(AgentResponse),
-    ProviderFailure { retryable: bool, diagnostic: String },
+    ProviderFailure(ClaudeFailure),
 }
 
 struct ClaudeCommandInput<'a> {

@@ -3,10 +3,8 @@ use std::sync::Arc;
 use reqwest::{Method, StatusCode, Url, header::HeaderMap};
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-#[cfg(unix)]
 use tokio::net::TcpListener;
 
-#[cfg(unix)]
 pub(crate) async fn loopback() -> (TcpListener, String) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
@@ -14,12 +12,19 @@ pub(crate) async fn loopback() -> (TcpListener, String) {
 }
 
 pub(crate) fn loopback_tls(ca_file: &std::path::Path) -> tokio_rustls::TlsAcceptor {
+    tls_with_names(ca_file, vec!["127.0.0.1".into()])
+}
+
+pub(crate) fn tls_with_names(
+    ca_file: &std::path::Path,
+    names: Vec<String>,
+) -> tokio_rustls::TlsAcceptor {
     let mut ca_params = rcgen::CertificateParams::new(vec![]).unwrap();
     ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     let ca_key = rcgen::KeyPair::generate().unwrap();
     let ca = ca_params.self_signed(&ca_key).unwrap();
     let key = rcgen::KeyPair::generate().unwrap();
-    let params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+    let params = rcgen::CertificateParams::new(names).unwrap();
     let cert = params.signed_by(&key, &ca, &ca_key).unwrap();
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),

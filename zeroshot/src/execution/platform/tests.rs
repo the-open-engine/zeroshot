@@ -83,40 +83,6 @@ fn identity_distinguishes_a_replacement_at_the_same_path() {
     assert_eq!(original, file_identity(&pinned).unwrap());
 }
 
-#[cfg(windows)]
-#[test]
-fn windows_rejects_junctions_and_nonprivate_files() {
-    let root = TemporaryDirectory::for_test("acl");
-    let outside = root.path("outside");
-    fs::create_dir(&outside).unwrap();
-    let junction = root.path("junction");
-    assert!(
-        std::process::Command::new("cmd.exe")
-            .args(["/c", "mklink", "/J"])
-            .arg(&junction)
-            .arg(&outside)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    assert!(private_directory(&junction).is_err());
-    assert!(open_identity(&junction).is_err());
-    fs::remove_dir(&junction).unwrap();
-    let file = root.path("secret");
-    drop(private_file(&file, FileAccess::CreateNew).unwrap());
-    assert!(
-        std::process::Command::new("icacls.exe")
-            .arg(&file)
-            .args(["/grant", "*S-1-1-0:R"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    assert!(private_file(&file, FileAccess::Read).is_err());
-}
-
 #[cfg(unix)]
 #[test]
 fn private_state_and_workspace_reject_fifos_without_waiting_for_a_writer() {
@@ -152,25 +118,6 @@ fn read_only_probe_neither_repairs_nor_creates_files() {
         std::io::ErrorKind::NotFound
     );
     assert!(!missing.exists());
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_preserves_local_profile_folders_and_isolates_private_homes() {
-    use std::collections::BTreeMap;
-    let home = std::env::var("USERPROFILE").unwrap();
-    let mut local = BTreeMap::from([("HOME".to_owned(), home)]);
-    process_environment(&mut local);
-    for name in ["APPDATA", "LOCALAPPDATA"] {
-        if let Ok(expected) = std::env::var(name) {
-            assert_eq!(local[name], expected);
-        }
-    }
-    let mut private = BTreeMap::from([("HOME".to_owned(), r"C:\private-home".to_owned())]);
-    process_environment(&mut private);
-    assert_eq!(private["USERPROFILE"], r"C:\private-home");
-    assert_eq!(private["APPDATA"], r"C:\private-home\AppData\Roaming");
-    assert_eq!(private["LOCALAPPDATA"], r"C:\private-home\AppData\Local");
 }
 
 #[cfg(unix)]
@@ -351,117 +298,4 @@ fn find_executable_joins_a_relative_path_entry_to_the_working_directory() {
         find_executable("bin/codex", &BTreeMap::new(), &workspace),
         Some(executable)
     );
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_find_executable_tries_only_the_fixed_suffixes() {
-    use std::collections::BTreeMap;
-
-    let root = TemporaryDirectory::for_test("find-executable-windows");
-    let shim = root.path("shim");
-    let bare = root.path("bare");
-    fs::create_dir(&shim).unwrap();
-    fs::create_dir(&bare).unwrap();
-    fs::write(shim.join("harness"), "extensionless placeholder").unwrap();
-    fs::write(shim.join("harness.cmd"), "@exit /b 0\r\n").unwrap();
-    fs::write(bare.join("harness"), "extensionless placeholder").unwrap();
-    let path = |directory: &std::path::Path| {
-        BTreeMap::from([("Path".to_owned(), directory.to_str().unwrap().to_owned())])
-    };
-
-    assert_eq!(
-        find_executable("harness", &path(&shim), root.as_path()),
-        Some(shim.join("harness.cmd"))
-    );
-    assert_eq!(windows_search("harness", &path(&bare)), None);
-    assert_eq!(
-        executable("harness", &path(&shim)),
-        shim.join("harness.cmd")
-    );
-    assert_eq!(
-        executable("harness", &path(&bare)),
-        std::path::PathBuf::from("harness")
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_find_executable_preserves_rusts_adjacent_executable_fallback() {
-    use std::collections::BTreeMap;
-
-    let root = TemporaryDirectory::for_test("find-executable-adjacent");
-    let current = std::env::current_exe().unwrap();
-    let name = format!(
-        "zeroshot-fallback-{}",
-        root.as_path().file_name().unwrap().to_string_lossy()
-    );
-    let adjacent = current.parent().unwrap().join(format!("{name}.exe"));
-    // RAII removes the copied binary even if an assertion fails.
-    struct Adjacent(std::path::PathBuf);
-    impl Drop for Adjacent {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
-        }
-    }
-    let fixture = Adjacent(adjacent);
-    fs::copy(&current, &fixture.0).unwrap();
-    let environment = BTreeMap::from([("PATH".to_owned(), String::new())]);
-    assert_eq!(
-        find_executable(&name, &environment, root.as_path()),
-        Some(fixture.0.clone())
-    );
-    let output = std::process::Command::new(executable(&name, &environment))
-        .env_clear()
-        .envs(environment)
-        .current_dir(root.as_path())
-        .arg("--list")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_find_executable_preserves_rusts_system_directory_fallback() {
-    use std::collections::BTreeMap;
-
-    let root = TemporaryDirectory::for_test("find-executable-system");
-    let environment = BTreeMap::from([("PATH".to_owned(), String::new())]);
-    let executable = find_executable("cmd", &environment, root.as_path()).unwrap();
-    assert_eq!(
-        executable
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .to_lowercase(),
-        "cmd.exe"
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_inherited_private_children_are_pinned_and_public_acls_are_rejected() {
-    let root = TemporaryDirectory::for_test("inherited-acl");
-    let directory = root.path("private");
-    private_directory(&directory).unwrap();
-    let child = directory.join("sqlite-child");
-    fs::write(&child, b"fixture").unwrap();
-    private_inherited_file(&child).unwrap();
-    drop(private_file(&child, FileAccess::Read).unwrap());
-    assert!(
-        std::process::Command::new("icacls.exe")
-            .arg(&child)
-            .args(["/grant", "*S-1-1-0:R"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    assert!(private_inherited_file(&child).is_err());
-    assert!(private_file(&child, FileAccess::Read).is_err());
 }

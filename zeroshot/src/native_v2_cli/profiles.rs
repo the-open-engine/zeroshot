@@ -74,6 +74,11 @@ impl LocalRunProfileStore {
         expansion::expand(&self.snapshot()?, graph, runtime, root_name)
     }
 
+    #[cfg(feature = "ui")]
+    pub(crate) fn expand_graph(&self, graph: GraphSpec) -> Result<GraphSpec, NativeV2CliError> {
+        expansion::expand_graph(&self.snapshot()?, graph)
+    }
+
     pub(super) fn expanded_for_run(
         &self,
         name: Option<&RunProfileName>,

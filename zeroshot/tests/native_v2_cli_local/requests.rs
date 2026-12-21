@@ -49,7 +49,7 @@ impl LocalFixture {
         .await
     }
     async fn own_inbox(&self, run: &str) -> Value {
-        self.json(&["inbox", "show", run, "--part", run], "finish").await
+        self.json(&["inbox", "show", run], "finish").await
     }
 }
 fn approve() -> Value {
@@ -58,7 +58,7 @@ fn approve() -> Value {
 fn successor(output: &Output) -> String {
     assert_success(output, "answer accepted");
     let value: Value = serde_json::from_slice(&output.stdout).assert_value();
-    value["currentPartId"].as_str().assert_value().to_owned()
+    value["runId"].as_str().assert_value().to_owned()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -93,14 +93,11 @@ async fn request_answer_preserves_live_workspace_and_does_not_replay_worker() {
         checkpoints.to_string().contains("approval"),
         "{checkpoints}"
     );
-    for args in [
-        vec!["resume", run],
-        vec!["resume", run, "--from-checkpoint", "approval"],
-    ] {
-        let refused = fixture.output(&args, "finish").await;
-        assert!(!refused.status.success());
-        assert!(String::from_utf8_lossy(&refused.stderr).contains("zeroshot answer"));
-    }
+    // An ordinary continuation needs the answer. Rewinding to a checkpoint or the graph entry is
+    // a separate choice, covered by the portable recovery tests.
+    let refused = fixture.output(&["resume", run], "finish").await;
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("zeroshot answer"));
     assert_eq!(fixture.invocation_count(), 1);
     assert_eq!(fixture.own_inbox(run).await["state"], "pending");
     fs::write(
@@ -122,19 +119,22 @@ async fn request_answer_preserves_live_workspace_and_does_not_replay_worker() {
     assert_eq!(fixture.invocation_count(), 1);
     let old = fixture.own_inbox(run).await;
     assert_eq!(old["state"], "answered");
-    assert_eq!(old["successorPartId"], next);
+    assert_eq!(old["answer"], approve());
+    assert_eq!(old["answeredBy"]["displayName"], "Unidentified local caller");
+    assert!(old["answeredAt"].is_number());
+    assert!(old.get("successorPartId").is_none());
     let next_status = fixture.json(&["status", &next], "finish").await;
     assert_eq!(next_status["runId"], run);
-    assert_eq!(next_status["currentPartId"], next);
+    assert_eq!(next_status["runId"], next);
     assert_eq!(fixture.json(&["list"], "finish").await["runs"].as_array().assert_value().len(), 1);
     assert_eq!(fixture.json(&["status", run], "finish").await, next_status);
     let replay = fixture.output(&["watch", run], "finish").await;
     assert_success(&replay, "foreground watch replays through the previous pause");
     let events = json_lines(&replay.stdout);
     assert!(events.iter().all(|event| event["runId"] == run));
-    assert_eq!(events.last().assert_value()["partId"], next);
+    assert!(events.iter().all(|event| event.get("partId").is_none()));
     assert_eq!(events.last().assert_value()["status"]["phase"], "finished");
-    assert_eq!(next_status["workspaceRecovery"]["resumedFrom"], run);
+    assert!(next_status["workspaceRecovery"].get("resumedFrom").is_none());
     let vectors = fixture.json(&["vectors", &next], "finish").await;
     assert_eq!(vectors["vectors"][0]["kind"], "request");
     assert!(
@@ -144,16 +144,16 @@ async fn request_answer_preserves_live_workspace_and_does_not_replay_worker() {
             .iter()
             .any(|entry| entry["kind"] == "answer" && entry["requestId"] == request_id)
     );
-    assert!(
-        !fixture
-            .output(&["inbox", "show", &next, "--part", &next], "finish")
-            .await
-            .status
-            .success()
-    );
+    let retained = fixture.json(&["inbox", "show", run, "--request-id", request_id], "finish").await;
+    assert_eq!(retained["request"]["id"], request_id);
+    assert_eq!(retained["answer"], approve());
+    assert_eq!(retained["answeredBy"], old["answeredBy"]);
+    let retried = fixture.json(&["answer", run, "--request-id", request_id, "--input", fixture.answer_file(&approve()).to_str().assert_value()], "finish").await;
+    assert_eq!(retried, json!({"runId":run}));
+    assert_eq!(fixture.invocation_count(), 1);
     let refused = fixture.output(&["answer", run, "--part", run, "--input", fixture.answer_file(&approve()).to_str().assert_value()], "finish").await;
     assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains(&next));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("unexpected argument"));
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn interrupted_answer_launch_reconciles_before_accepting_a_retry() {
@@ -175,7 +175,7 @@ async fn interrupted_answer_launch_reconciles_before_accepting_a_retry() {
 
         let status = fixture.json(&["status", &run], "finish").await;
         assert_eq!(status["workspaceRecovery"]["recoverable"], false);
-        assert_eq!(status["currentPartId"], run);
+        assert_eq!(status["runId"], run);
         assert!(status["workspaceRecovery"]["successorRunId"].is_null());
         assert_eq!(fixture.own_inbox(&run).await["state"], "pending");
         let next = successor(&fixture.answer(&run, &approve()).await);
@@ -187,10 +187,10 @@ async fn interrupted_answer_launch_reconciles_before_accepting_a_retry() {
             "later work"
         );
         assert!(!fixture.run_storage(interrupted).exists());
-        assert_eq!(fixture.own_inbox(&run).await["successorPartId"], next);
+        assert_eq!(fixture.own_inbox(&run).await["answer"], approve());
         let refused = fixture.output(&["answer", &run, "--part", &run, "--input", fixture.answer_file(&approve()).to_str().assert_value()], "finish").await;
         assert!(!refused.status.success());
-        assert!(String::from_utf8_lossy(&refused.stderr).contains(&next));
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("unexpected argument"));
         assert_eq!(
             fixture.json(&["list"], "finish").await["runs"]
                 .as_array()
@@ -249,10 +249,10 @@ async fn invalid_answers_do_not_consume_and_rejection_creates_a_fresh_request() 
     let page = fixture.json(&["inbox", "list"], "finish").await;
     assert_eq!(page["requests"].as_array().assert_value().len(), 1);
     assert_eq!(page["requests"][0]["runId"], run);
-    assert_eq!(page["requests"][0]["partId"], next);
+    assert!(page["requests"][0].get("partId").is_none());
     let stale = fixture.output(&["answer", &run, "--part", &run, "--input", fixture.answer_file(&approve()).to_str().assert_value()], "finish").await;
     assert!(!stale.status.success());
-    assert!(String::from_utf8_lossy(&stale.stderr).contains(&next));
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("unexpected argument"));
     assert_eq!(fixture.json(&["inbox", "show", &run], "finish").await["state"], "pending");
     fixture.json(&["force-stop", &next], "finish").await;
     assert_eq!(fixture.own_inbox(&next).await["state"], "stopped");
@@ -263,16 +263,14 @@ async fn expiry_is_lazy_and_answers_create_exactly_one_timeout_successor() {
     let run = fixture.submit_detached("finish").await;
     fixture.wait_suspended(&run).await;
     assert_eq!(fixture.own_inbox(&run).await["state"], "expired");
-    assert_eq!(
-        fixture.json(&["inbox", "list"], "finish").await["requests"][0]["state"],
-        "expired"
-    );
-    assert_eq!(fixture.json(&["status", &run], "finish").await["currentPartId"], run);
+    assert!(fixture.json(&["inbox", "list"], "finish").await["requests"].as_array().unwrap().is_empty());
+    assert_eq!(fixture.json(&["status", &run], "finish").await["runId"], run);
     let out = fixture.answer(&run, &approve()).await;
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("expired"));
     let old = fixture.own_inbox(&run).await;
-    let next = old["successorPartId"].as_str().assert_value();
+    assert!(old.get("successorPartId").is_none());
+    let next = run.as_str();
     fixture.wait_succeeded(next, "finish").await;
     assert_eq!(fixture.invocation_count(), 1);
     let logs = fixture.output(&["logs", next], "finish").await;
@@ -294,7 +292,7 @@ async fn expiry_is_lazy_and_answers_create_exactly_one_timeout_successor() {
     );
     let out = fixture.output(&["answer", &run, "--part", &run, "--input", fixture.answer_file(&approve()).to_str().assert_value()], "finish").await;
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains(next));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unexpected argument"));
     assert_eq!(
         fixture.json(&["list"], "finish").await["runs"]
             .as_array()
@@ -460,13 +458,8 @@ async fn answer_refuses_finished_stopped_and_command_suspended_runs_without_star
         let before = fixture.json(&["status", &run], mode).await;
         let out = fixture.answer(&run, &approve()).await;
         assert!(!out.status.success());
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains(if mode == "hold" {
-                "command"
-            } else {
-                "suspended"
-            })
-        );
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(message.contains("NOT_FOUND") || message.contains("not found"), "{message}");
         assert_eq!(fixture.json(&["status", &run], mode).await, before);
         assert_eq!(
             fixture.json(&["list"], mode).await["runs"]
@@ -492,7 +485,8 @@ async fn answer_refuses_finished_stopped_and_command_suspended_runs_without_star
 async fn request_answers_continue_the_checkpoint_conversation_without_replaying_workers() {
     let mut fixture = request_conversation_fixture();
     let run = fixture.submit_detached("finish").await;
-    fixture.wait_suspended(&run).await;
+    let first = fixture.wait_suspended(&run).await;
+    let first_question = first["status"]["request"]["id"].as_str().assert_value();
     wait_for_exit(fixture.ready_pid(&run)).await;
     assert_eq!(
         conversations::worker_calls(&fixture),
@@ -508,7 +502,7 @@ async fn request_answers_continue_the_checkpoint_conversation_without_replaying_
             "finish",
         )
         .await;
-    let successor = rejected["currentPartId"].as_str().assert_value();
+    let successor = rejected["runId"].as_str().assert_value();
     fixture.wait_suspended(successor).await;
     wait_for_exit(fixture.ready_pid(successor)).await;
     assert_eq!(
@@ -516,9 +510,10 @@ async fn request_answers_continue_the_checkpoint_conversation_without_replaying_
         ["fresh local-thread", "resume local-thread"],
         "a rejected answer must continue the captured worker conversation"
     );
-    let request = fixture.own_inbox(&run).await;
+    let request = fixture.json(&["inbox", "show", &run, "--request-id", first_question], "finish").await;
     assert_eq!(request["state"], "answered");
-    assert_eq!(request["successorPartId"], successor);
+    assert_eq!(request["answer"], json!({"signals":{"done":"no"},"output":{}}));
+    assert!(request.get("successorPartId").is_none());
     conversations::new_provider_home(&mut fixture);
 
     write_json(&answer, &json!({"signals":{"done":"yes"},"output":{}}));
@@ -533,7 +528,7 @@ async fn request_answers_continue_the_checkpoint_conversation_without_replaying_
             "finish",
         )
         .await;
-    let final_run = approved["currentPartId"].as_str().assert_value();
+    let final_run = approved["runId"].as_str().assert_value();
     fixture.wait_succeeded(final_run, "finish").await;
     wait_for_exit(fixture.ready_pid(final_run)).await;
     assert_eq!(
@@ -617,15 +612,16 @@ fn two_request_fixture() -> LocalFixture {
     fixture
 }
 
-/// Restarts a run whose controller was killed. The worker that controller left behind keeps the
-/// run claimed until it exits, and `resume` is refused until then.
+/// Recovers a run whose controller was killed, from its newest surviving checkpoint. The worker
+/// that controller left behind keeps the run claimed until it exits, and `resume` is refused until
+/// then.
 async fn resume_lost(fixture: &LocalFixture, run: &str, mode: &str) -> String {
     let deadline = Instant::now() + SUSPENSION_TIMEOUT;
     loop {
-        let output = fixture.output(&["resume", run, "--restart"], mode).await;
+        let output = fixture.output(&["resume", run], mode).await;
         if output.status.success() {
             let receipt: Value = serde_json::from_slice(&output.stdout).assert_value();
-            return receipt["currentPartId"].as_str().assert_value().to_owned();
+            return receipt["runId"].as_str().assert_value().to_owned();
         }
         assert!(
             Instant::now() < deadline,
@@ -646,7 +642,75 @@ fn kinds(vectors: &Value, kind: &str) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn lost_and_failed_answer_successors_restart_after_the_answer() {
+async fn selected_issue_records_remain_archived_after_a_body_only_edit() {
+    let fixture = LocalFixture::new();
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/request-values-schema.json"
+    ))
+    .unwrap();
+    let values: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/request-values.json")).unwrap();
+    let bindings = json!([
+        {"target":["issues"],"value":{"source":"state","path":["issues"]}},
+        {"target":["count"],"value":{"source":"state","path":["count"]}},
+        {"target":["summary"],"value":{"source":"state","path":["summary"]}}
+    ]);
+    let mut request_input = schema.clone();
+    request_input["fields"]["text"] = json!({"required":true,"type":{"kind":"string"}});
+    let mut request_bindings = bindings.as_array().unwrap().clone();
+    request_bindings.push(json!({"target":["text"],"value":{"source":"state","path":["summary"]}}));
+    let ask = json!({"kind":"verifier","name":"approval","worker":"builtin.request.ask@1",
+        "input":request_input,"output":{"kind":"record","fields":{"feedback":{"required":true,"type":{"kind":"string"}}}},
+        "signals":{"decision":["approved","rejected"]},
+        "diagnostic":{"kind":"record","fields":{"message":{"required":true,"type":{"kind":"string"}}}},
+        "inputBindings":request_bindings,"writeBindings":[],"attempts":1});
+    let edit = json!({"kind":"step","name":"edit","worker":"script.edit@1",
+        "input":schema,"output":schema,"inputBindings":bindings,
+        "writeBindings":[{"value":{"node":"edit","channel":"out","path":["issues"]},"target":["issues"]}],"attempts":1});
+    let mut graph: Value = serde_json::from_slice(&fs::read(&fixture.graph).unwrap()).unwrap();
+    graph["initialInput"] = schema.clone();
+    graph["root"]["state"] = schema.clone();
+    graph["root"]["children"] = json!([ask,edit,
+        {"kind":"succeed","name":"done","output":schema,"bindings":bindings}]);
+    let helper = fixture.root.path("edit-issues");
+    let source = openengine_cluster_testkit::fixture::python3_script(
+        "#!/usr/bin/env python3\nimport json,sys\nvalue=json.load(sys.stdin)\nvalue['issues'][1]['body']='Changed after approval'\nprint(json.dumps(value))\n",
+    );
+    openengine_cluster_testkit::fixture::write_executable(&helper, source.as_bytes(), 0o755)
+        .unwrap();
+    let mut runtime = local_runtime();
+    runtime["nodes"] =
+        json!({"approval":{"kind":"request"},"edit":{"kind":"script","command":[helper]}});
+    write_json(&fixture.graph, &graph);
+    write_json(&fixture.runtime, &runtime);
+    write_json(&fixture.input, &values);
+    let output = fixture.run("Review two issues", "finish", false).await;
+    assert_success(&output, "selected request suspension");
+    let lines = json_lines(&output.stdout);
+    let run = lines[0]["runId"].as_str().unwrap();
+    let pending = fixture.own_inbox(run).await;
+    let id = pending["request"]["id"].as_str().unwrap();
+    assert_eq!(pending["request"]["values"], values);
+    let next = successor(&fixture.answer(run, &approve()).await);
+    wait_for_exit(fixture.ready_pid(&next)).await;
+    let status = fixture.json(&["status", run], "finish").await;
+    let mut changed = values.clone();
+    changed["issues"][1]["body"] = json!("Changed after approval");
+    assert_eq!(
+        status["status"]["terminalResult"],
+        json!({"status":"succeeded","output":changed})
+    );
+    let archived = fixture
+        .json(&["inbox", "show", run, "--request-id", id], "finish")
+        .await;
+    assert_eq!(archived["state"], "answered");
+    assert_eq!(archived["request"]["values"], values);
+    let vector = fixture.json(&["vectors", "show", run, id], "finish").await;
+    assert_eq!(vector["values"], values);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lost_and_failed_answer_successors_recover_after_the_answer() {
     let fixture = two_request_fixture();
     let rating = json!({"signals":{"score":"high"},"output":{"count":3}});
     let run = fixture.submit_detached("finish").await;
@@ -673,7 +737,7 @@ async fn lost_and_failed_answer_successors_restart_after_the_answer() {
     signal(controller, libc::SIGKILL).assert_value();
     wait_for_exit(controller).await;
 
-    // Its restart begins after the answer, and the worker then fails the run.
+    // Its recovery continues after the answer, and the worker then fails the run.
     let failed = resume_lost(&fixture, &lost, "fail").await;
     fixture
         .wait_terminal(&failed, "finish", "worker_failed")
@@ -689,9 +753,9 @@ async fn lost_and_failed_answer_successors_restart_after_the_answer() {
     assert!(worker_calls("fail") >= 1);
     assert_eq!(worker_calls("finish"), 0);
 
-    // The restart of that failed restart begins after the answer as well.
-    let restarted = fixture.json(&["resume", &failed, "--restart"], "finish").await;
-    let restarted = restarted["currentPartId"].as_str().assert_value();
+    // The recovery of that failed run continues after the answer as well.
+    let restarted = fixture.json(&["resume", &failed], "finish").await;
+    let restarted = restarted["runId"].as_str().assert_value();
     let status = fixture.wait_suspended(restarted).await;
     assert_eq!(status["status"]["node"], "rating");
     assert_eq!(
@@ -702,11 +766,12 @@ async fn lost_and_failed_answer_successors_restart_after_the_answer() {
     let vectors = fixture.json(&["vectors", restarted], "finish").await;
     assert_eq!(kinds(&vectors, "request"), 2, "{vectors}");
     assert_eq!(kinds(&vectors, "answer"), 1, "{vectors}");
-    assert_eq!(kinds(&vectors, "continuation"), 3, "{vectors}");
+    // Continuation prerequisites are private; real request and answer occurrences remain.
+    assert_eq!(kinds(&vectors, "continuation"), 0, "{vectors}");
     let page = fixture.json(&["inbox", "list"], "finish").await;
     assert_eq!(page["requests"].as_array().assert_value().len(), 1);
     assert_eq!(page["requests"][0]["runId"], run);
-    assert_eq!(page["requests"][0]["partId"], restarted);
+    assert!(page["requests"][0].get("partId").is_none());
 
     // Each request accepts only its own shape.
     let refused = fixture.answer(restarted, &approve()).await;
@@ -717,13 +782,13 @@ async fn lost_and_failed_answer_successors_restart_after_the_answer() {
     let replay = fixture.output(&["logs", &run], "finish").await;
     assert_success(&replay, "replay across a lost controller and later restart");
     let events = json_lines(&replay.stdout);
-    assert!(events.iter().any(|row| row["partId"] == lost));
-    assert!(events.iter().any(|row| row["partId"] == last));
+    assert!(!events.is_empty());
+    assert!(events.iter().all(|row| row["runId"] == run && row.get("partId").is_none()));
     assert_eq!(worker_calls("finish"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_lost_answer_successor_restarts_with_the_conversation_it_started_with() {
+async fn a_lost_answer_successor_recovers_with_the_conversation_it_started_with() {
     let mut fixture = request_conversation_fixture();
     let run = fixture.submit_detached("finish").await;
     fixture.wait_suspended(&run).await;
@@ -738,7 +803,7 @@ async fn a_lost_answer_successor_restarts_with_the_conversation_it_started_with(
             "suspend",
         )
         .await;
-    let lost = answered["currentPartId"].as_str().assert_value();
+    let lost = answered["runId"].as_str().assert_value();
     let deadline = Instant::now() + SUSPENSION_TIMEOUT;
     while !fixture.repository.join("held-2").exists() {
         assert!(
@@ -753,7 +818,7 @@ async fn a_lost_answer_successor_restarts_with_the_conversation_it_started_with(
     fs::write(fixture.repository.join("release-conversation-2"), "").assert_value();
     conversations::new_provider_home(&mut fixture);
 
-    // Its restart begins after the answer with the conversation the lost run started with.
+    // Its recovery continues after the answer with the conversation the lost run started with.
     let restarted = resume_lost(&fixture, lost, "finish").await;
     fixture.wait_suspended(&restarted).await;
     wait_for_exit(fixture.ready_pid(&restarted)).await;

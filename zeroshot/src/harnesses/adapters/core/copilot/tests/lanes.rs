@@ -50,6 +50,25 @@ async fn selected(
 }
 
 #[tokio::test]
+async fn protocol_four_applies_inference_settings_on_create_and_resume() {
+    let mut fixture = selected(
+        CopilotProvider::OpenRouter,
+        &[("OPENROUTER_API_KEY", "declared-provider-secret")],
+        BTreeMap::new(),
+    )
+    .await;
+    fixture
+        .values
+        .insert("TEST_MODE".into(), "inference".into());
+    for turn in 1..=2 {
+        verified(complete(fixture.start(turn).await).await.1);
+    }
+    let capture = fixture.capture();
+    assert_eq!(method_count(&capture, "session.create"), 1);
+    assert_eq!(method_count(&capture, "session.resume"), 1);
+}
+
+#[tokio::test]
 async fn explicit_provider_lanes_use_native_rpc_and_keep_sessions() {
     for (provider, key, kind, url, wire) in [
         (
@@ -133,6 +152,22 @@ async fn explicit_provider_authentication_survives_native_grammar_retry() {
         assert!(params.get("gitHubToken").is_none());
         assert!(params.get("gitHubTokenProviderRegistrationId").is_none());
     }
+}
+
+#[tokio::test]
+async fn external_provider_quota_cannot_trigger_a_github_account_lookup() {
+    let mut fixture = selected(
+        CopilotProvider::OpenAi,
+        &[("OPENAI_API_KEY", "declared-provider-secret")],
+        BTreeMap::new(),
+    )
+    .await;
+    fixture
+        .values
+        .insert("TEST_MODE".to_owned(), "external_quota".to_owned());
+    let (_, outcome) = complete(fixture.start(1).await).await;
+    assert!(matches!(outcome, Err(NodeRunnerError::QuotaExhausted(_))));
+    assert_eq!(method_count(&fixture.capture(), "session.quota.get"), 0);
 }
 
 #[tokio::test]

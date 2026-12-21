@@ -387,6 +387,8 @@ fn temporary_uploads_cannot_replace_or_be_released_as_internal_pins() {
 fn staged_inputs_and_managed_publications_have_separate_idempotent_ownership() {
     let temp = tempdir();
     let disk = store(temp.path());
+    disk.bind_public_run(&pin().run_id, &[pin().run_id])
+        .unwrap();
     let who = identity("user");
     let access = FileAccess {
         target: "target-one",
@@ -437,7 +439,7 @@ fn staged_inputs_and_managed_publications_have_separate_idempotent_ownership() {
     assert_eq!(
         disk.list(&access, run_scope.clone(), &path(""))
             .assert_value(),
-        vec![address.clone()]
+        vec![publication::canonical_address(&pin().run_id, &address)]
     );
     assert!(disk.remove(&access, &address).is_err());
     assert!(
@@ -758,6 +760,8 @@ fn restart_reclaims_abandoned_transfers_and_objects_but_preserves_active_leases(
 fn request_and_final_publications_keep_independent_names_and_operation_domains() {
     let temp = tempdir();
     let disk = store(temp.path());
+    disk.bind_public_run(&pin().run_id, &[pin().run_id])
+        .unwrap();
     let who = identity("user");
     let access = FileAccess {
         target: "target-one",
@@ -846,39 +850,11 @@ fn search_only_source_ancestors_are_traversed_without_reading_their_directory() 
     assert_eq!(transfer, bytes(b"accessible source"));
 }
 
-#[cfg(windows)]
-#[test]
-fn windows_directory_junctions_are_refused() {
-    let temp = tempdir();
-    let outside = temp.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    std::fs::write(outside.join("secret.bin"), b"retained").unwrap();
-    let source = temp.path().join("source");
-    std::fs::create_dir(&source).unwrap();
-    let junction = source.join("junction");
-    let result = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(&junction)
-        .arg(&outside)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let result = pack(&source, &mut Vec::new());
-    std::fs::remove_dir(&junction).unwrap();
-    assert!(result.is_err());
-    assert_eq!(
-        std::fs::read(outside.join("secret.bin")).unwrap(),
-        b"retained"
-    );
-}
-
 mod ports;
 mod regressions;
 
+#[path = "tests/input_publications.rs"]
+mod input_publications;
 #[path = "tests/publications.rs"]
 mod publications;
 #[path = "tests/workspaces.rs"]

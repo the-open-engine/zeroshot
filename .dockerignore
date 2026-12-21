@@ -3,6 +3,7 @@
 node_modules
 **/node_modules
 ui/dist
+world/web/dist
 ui/*.tsbuildinfo
 target
 **/target

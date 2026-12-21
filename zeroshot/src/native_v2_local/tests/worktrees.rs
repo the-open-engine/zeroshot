@@ -51,6 +51,207 @@ fn commit(repo: &TestGitRepository, message: &str) -> String {
     git_output(&repo.workspace, &["rev-parse", "HEAD"])
 }
 
+fn oversized_worktree_listing(repo: &TestGitRepository) {
+    for index in 0..96 {
+        let path = repo
+            .root
+            .child(&format!("padding-{index:03}-{}", "x".repeat(120)));
+        git(
+            &repo.workspace,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                "--no-checkout",
+                path.to_str().assert_value(),
+                &repo.base,
+            ],
+        );
+    }
+    assert!(worktree_listing(repo).len() > MAX_GIT_OUTPUT_BYTES);
+}
+
+fn worktree_listing(repo: &TestGitRepository) -> Vec<u8> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&repo.workspace)
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .output()
+        .assert_value();
+    assert!(output.status.success());
+    output.stdout
+}
+
+fn listed_worktree_owner(listing: &[u8], branch: &str) -> (usize, PathBuf) {
+    let reference = format!("branch refs/heads/{branch}");
+    let mut offset = 0;
+    for record in std::str::from_utf8(listing)
+        .assert_value()
+        .split_inclusive("\0\0")
+    {
+        let mut fields = record.split('\0');
+        let path = fields
+            .next()
+            .assert_value()
+            .strip_prefix("worktree ")
+            .assert_value();
+        if fields.any(|field| field == reference) {
+            return (offset, PathBuf::from(path));
+        }
+        offset += record.len();
+    }
+    panic!("no worktree owns {branch}");
+}
+
+#[test]
+fn resume_attaches_the_owning_checkout_with_an_oversized_worktree_listing() {
+    let repo = TestGitRepository::candidate();
+    oversized_worktree_listing(&repo);
+    #[cfg(unix)]
+    let retained = repo.root.child("zz retained checkout\nwith newline");
+    #[cfg(not(unix))]
+    let retained = repo.root.child("zz retained checkout");
+    let branch = "zeroshot/large-list-owner";
+    git(
+        &repo.workspace,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            branch,
+            retained.to_str().assert_value(),
+        ],
+    );
+    // Equivalent directory spellings must identify the owning checkout.
+    attach_run_branch(&retained.join("."), Path::new("git"), branch).assert_value();
+    git(&retained, &["checkout", "--detach"]);
+    assert!(source::verified_detached_branch(
+        &retained,
+        Path::new("git"),
+        branch
+    ));
+    attach_run_branch(&retained, Path::new("git"), branch).assert_value();
+    assert_eq!(
+        git_output(&retained, &["symbolic-ref", "--short", "HEAD"]),
+        branch
+    );
+}
+
+#[test]
+fn missing_registered_checkouts_still_own_their_branches() {
+    let repo = TestGitRepository::candidate();
+    let owner = repo.root.child("missing owner");
+    let branch = "zeroshot/missing-owner";
+    git(
+        &repo.workspace,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            branch,
+            owner.to_str().assert_value(),
+        ],
+    );
+    let (_, listed_owner) = listed_worktree_owner(&worktree_listing(&repo), branch);
+    assert_eq!(
+        std::fs::canonicalize(&listed_owner).assert_value(),
+        std::fs::canonicalize(&owner).assert_value()
+    );
+    std::fs::remove_dir_all(&owner).assert_value();
+    assert_eq!(
+        crate::native_v2_local::workspace::branch_owner_elsewhere(
+            &repo.workspace,
+            Path::new("git"),
+            branch
+        )
+        .assert_value(),
+        Some(listed_owner),
+    );
+    assert!(!source::verified_detached_branch(
+        &repo.workspace,
+        Path::new("git"),
+        branch
+    ));
+    assert!(matches!(
+        attach_run_branch(&repo.workspace, Path::new("git"), branch),
+        Err(LocalCompositionError::Worktree(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_ownership_drains_fragmented_output_and_preserves_git_failures() {
+    use crate::native_v2_local::workspace::branch_owner_elsewhere;
+    use openengine_cluster_testkit::fixture::{python3_script, write_executable};
+    let root = TestDirectory::new("streaming-worktree-git");
+    let program = root.child("git-fixture");
+    let marker = root.child("drained");
+    let owner = root.child("other checkout\nwith newline");
+    for exit in [0, 1] {
+        let script = python3_script(&format!(
+            r#"#!/usr/bin/env python3
+import os
+from pathlib import Path
+record = b'worktree ' + os.fsencode({owner:?}) + b'\0branch refs/heads/run\0\0'
+for byte in record:
+    os.write(1, bytes([byte]))
+for _ in range(10000):
+    os.write(1, b'worktree /unused\0detached\0\0')
+Path({marker:?}).write_text('finished')
+raise SystemExit({exit})
+"#,
+            owner = owner.to_str().assert_value(),
+            marker = marker.to_str().assert_value()
+        ));
+        write_executable(&program, script.as_bytes(), 0o700).assert_value();
+        let result = branch_owner_elsewhere(root.path(), &program, "run");
+        assert_eq!(std::fs::read_to_string(&marker).assert_value(), "finished");
+        if exit == 0 {
+            assert_eq!(result.assert_value(), Some(owner.clone()));
+        } else {
+            assert!(matches!(result, Err(LocalCompositionError::Workspace)));
+        }
+        std::fs::remove_file(&marker).assert_value();
+    }
+    assert!(matches!(
+        branch_owner_elsewhere(root.path(), &root.child("missing-git"), "run"),
+        Err(LocalCompositionError::Workspace)
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_ownership_rejects_malformed_records_and_drains_before_returning() {
+    use crate::native_v2_local::workspace::branch_owner_elsewhere;
+    use openengine_cluster_testkit::fixture::{python3_script, write_executable};
+    let root = TestDirectory::new("malformed-worktree-git");
+    let program = root.child("git-fixture");
+    let marker = root.child("drained");
+    for invalid in [
+        b"HEAD invalid\0\0".to_vec(),
+        b"worktree \0\0".to_vec(),
+        b"worktree /other\0branch refs/heads/run\0\0invalid\0\0".to_vec(),
+        b"worktree /\xff\0\0".to_vec(),
+        vec![b'x'; MAX_GIT_OUTPUT_BYTES + 1],
+    ] {
+        let script = python3_script(&format!(
+            r#"#!/usr/bin/env python3
+import os
+from pathlib import Path
+os.write(1, bytes({invalid:?}))
+for _ in range(10000):
+    os.write(1, b'worktree /unused\0detached\0\0')
+Path({marker:?}).write_text('finished')
+"#,
+            marker = marker.to_str().assert_value()
+        ));
+        write_executable(&program, script.as_bytes(), 0o700).assert_value();
+        assert!(branch_owner_elsewhere(root.path(), &program, "run").is_err());
+        assert_eq!(std::fs::read_to_string(&marker).assert_value(), "finished");
+        std::fs::remove_file(&marker).assert_value();
+    }
+}
+
 async fn assert_overlapping_worktree_root_is_untouched(repo: &TestGitRepository, state: &Path) {
     let snapshot = || {
         [
@@ -377,20 +578,40 @@ fn resume_refuses_a_branch_owned_by_another_checkout_without_changing_either() {
             ],
         );
         git(&retained, &["checkout", "--detach"]);
+        if !main_checkout {
+            oversized_worktree_listing(&repo);
+        }
         let owner = if main_checkout {
             git(&repo.workspace, &["checkout", branch]);
             repo.workspace.clone()
         } else {
             #[cfg(unix)]
-            let owner = repo.root.child("other checkout\nwith newline");
+            let owner = repo.root.child("zz other checkout\nwith newline");
             #[cfg(not(unix))]
-            let owner = repo.root.child("other checkout");
+            let owner = repo.root.child("zz other checkout");
             git(
                 &repo.workspace,
                 &["worktree", "add", owner.to_str().assert_value(), branch],
             );
             owner
         };
+        if !main_checkout {
+            let listing = worktree_listing(&repo);
+            let (offset, listed_owner) = listed_worktree_owner(&listing, branch);
+            assert_eq!(
+                std::fs::canonicalize(&listed_owner).assert_value(),
+                std::fs::canonicalize(&owner).assert_value()
+            );
+            assert!(
+                offset > MAX_GIT_OUTPUT_BYTES,
+                "owner record starts at {offset}"
+            );
+            assert!(!source::verified_detached_branch(
+                &retained,
+                Path::new("git"),
+                branch
+            ));
+        }
         // The other checkout can advance the shared tip while the run remains detached.
         std::fs::write(owner.join("README.md"), "later shared commit\n").assert_value();
         git(

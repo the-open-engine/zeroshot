@@ -5,17 +5,21 @@
 //! effort, session scope, input, and declared environment remain per-node admitted values.
 //! Provider sessions are harness-owned runtime state and never enter the durable runner contract.
 
+mod chatgpt;
+pub use chatgpt::DirectChatGpt;
+pub(crate) use chatgpt::auth_conflict;
 mod command;
 pub(crate) mod conversation;
+mod failure;
 pub(crate) mod memory;
 mod native_config;
+pub(crate) use native_config::is_chatgpt;
 mod output;
 mod permissions;
 mod process;
-mod schema_file;
+mod protocol;
 #[path = "session.rs"]
 mod session;
-mod turn;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,26 +29,24 @@ use openengine_cluster_protocol::WorkerOutcome;
 use crate::execution::driver::WorkspaceCapability;
 use crate::execution::process::{HostedProcessPool, ProcessSessionCommand};
 use crate::native_v2_capsule::provider_process::{
-    ClosedSessionFailure, ProviderFailure, ProviderFailureRetry, ProviderProcessRunners,
-    ProviderExecution, ProviderFilesystemConfig, LocalHarnessEnvironment, agent_workspace_access,
-    provider_redactions, redaction_values, with_driver_detail,
+    ClosedSessionFailure, ProviderTurnFailure, ProviderFailureRetry, ProviderProcessRunners,
+    ProviderExecution, ProviderExecutionFiles, ProviderFilesystemConfig, LocalHarnessEnvironment,
+    agent_workspace_access, provider_redactions, with_driver_detail,
 };
 use crate::native_v2_contract::CodexProvider;
 use crate::native_v2_runner::{
     AgentResponse, AgentResponseState, DriverControl, DriverInvocation, LiveOutput,
     LiveOutputStream, NodeRunnerError, ProviderSchemaDialect, ResolvedEnvironment,
-    resolve_agent_response_with_dialect,
+    resolve_agent_response_with_dialect, RetryHint,
 };
 
 use command::{
-    LOCAL_ENVIRONMENT, add_node_args, add_provider_args, add_resume_command, add_session_target,
-    agent_selection, configure_provider_auth, process_environment, path_text,
+    LOCAL_ENVIRONMENT, add_node_args, add_provider_args, agent_selection, configure_provider_auth,
+    process_environment, path_text,
 };
 use output::CodexOutput;
-use process::{ProcessOpen, ProcessTurnContext, exchange_turn, open_process};
-use schema_file::CodexSchemaFile;
+use process::{ProcessTurnContext, exchange_turn, open_process};
 use session::CodexSession;
-use turn::{CodexCommandInput, CodexTurnProcess, CodexTurnProcessOpen};
 
 /// Runtime capabilities required to launch Codex. None of these paths are durable run data.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,6 +74,7 @@ pub struct NativeV2CodexUser {
 /// Codex adapter for one provider lane.
 pub struct NativeV2CodexAdapter {
     config: NativeV2CodexConfig,
+    chatgpt: Option<std::sync::Arc<DirectChatGpt>>,
     runners: ProviderProcessRunners,
     local_environment: BTreeMap<String, String>,
     active_memory: Option<std::sync::Arc<crate::active_memory::hooks::ActiveMemoryHooks>>,
@@ -89,6 +92,7 @@ impl NativeV2CodexAdapter {
         let process_pool = config.process_pool;
         Self {
             config,
+            chatgpt: None,
             runners: ProviderProcessRunners::hosted(process_pool),
             #[cfg(test)]
             test_permission_policy: None,
@@ -106,6 +110,7 @@ impl NativeV2CodexAdapter {
         }
         Self {
             config,
+            chatgpt: None,
             runners: ProviderProcessRunners::local(),
             #[cfg(test)]
             test_permission_policy: None,
@@ -126,7 +131,7 @@ impl NativeV2CodexAdapter {
     fn command(
         &self,
         turn: &CodexTurn<'_>,
-        input: CodexCommandInput<'_>,
+        files: &ProviderExecutionFiles,
     ) -> Result<ProcessSessionCommand, NodeRunnerError> {
         let invocation = turn.invocation;
         let (model, effort) = agent_selection(&invocation.node.binding).map_err(|error| {
@@ -138,26 +143,28 @@ impl NativeV2CodexAdapter {
         let executable = path_text(&self.config.executable).map_err(|error| {
             with_driver_detail(error, "Codex executable path is not valid on this platform")
         })?;
-        let workspace = input.files.workspace.clone();
+        let workspace = files.workspace.clone();
         let mut environment = self
-            .provider_environment(&invocation.environment, input.files.home())
+            .turn_environment(
+                &invocation.environment,
+                files.home(),
+                invocation
+                    .node
+                    .binding
+                    .harness_config()
+                    .is_some_and(is_chatgpt),
+            )
             .map_err(|error| with_driver_detail(error, "Codex provider environment is invalid"))?;
-        let mut argv = vec!["exec".to_owned()];
-        add_resume_command(&mut argv, input.resume);
+        let mut argv = vec![
+            "app-server".to_owned(),
+            "--listen".to_owned(),
+            "stdio://".to_owned(),
+        ];
         // Local OpenAI-compatible routing belongs to the user's Codex configuration.
         if !(self.config.local_user.is_some() && self.config.provider == CodexProvider::OpenAi) {
             add_provider_args(&mut argv, self.config.provider, &environment)?;
         }
         add_node_args(&mut argv, model.as_str(), effort.copied());
-        argv.extend([
-            "--output-schema".to_owned(),
-            path_text(input.schema_path).map_err(|error| {
-                with_driver_detail(
-                    error,
-                    "Codex response schema path is not valid on this platform",
-                )
-            })?,
-        ]);
         let native = crate::harnesses::native_config::invocation_args(
             invocation,
             "codex",
@@ -168,12 +175,10 @@ impl NativeV2CodexAdapter {
                 crate::harnesses::native_config::failure(invocation, "codex", &detail)
             })?;
         }
-        argv.extend(native);
-        add_session_target(&mut argv, input.resume);
+        argv.extend(command::app_server_args(native));
 
         environment.entry("TMPDIR".to_owned()).or_insert(
-            input
-                .files
+            files
                 .scratch_text()
                 .map_err(|error| NodeRunnerError::DriverDetail(error.to_string()))?,
         );
@@ -195,9 +200,8 @@ impl NativeV2CodexAdapter {
             &mut command,
             crate::active_memory::hooks::HookInstallation {
                 invocation,
-                home: input.files.home(),
-                // Codex runs in exec mode with no channel for a further user message; its hook
-                // context arrives as a developer message and stays in the thread.
+                home: files.home(),
+                // Native hooks retain their context in the Codex thread.
                 steers: crate::active_memory::hooks::SteerRoute::HookContext,
             },
         );
@@ -214,10 +218,20 @@ impl NativeV2CodexAdapter {
         }
     }
 
+    #[cfg(test)]
     fn provider_environment(
         &self,
         environment: &ResolvedEnvironment,
         runtime_home: &Path,
+    ) -> Result<BTreeMap<String, String>, NodeRunnerError> {
+        self.turn_environment(environment, runtime_home, false)
+    }
+
+    fn turn_environment(
+        &self,
+        environment: &ResolvedEnvironment,
+        runtime_home: &Path,
+        subscription: bool,
     ) -> Result<BTreeMap<String, String>, NodeRunnerError> {
         let (home, codex_home) = match &self.config.local_user {
             Some(local) => (
@@ -252,17 +266,28 @@ impl NativeV2CodexAdapter {
         })?;
         values.extend(self.config.base_environment.clone());
         merge_local_environment(&mut values, environment, &self.local_environment);
-        configure_provider_auth(
-            &mut values,
-            self.config.provider,
-            self.config.local_user.is_some(),
-        )
-        .map_err(|error| {
-            with_driver_detail(
-                error,
-                "Codex provider credentials are missing or conflict with reserved credentials",
+        if subscription {
+            if self.config.provider != CodexProvider::OpenAi
+                || self.chatgpt.is_none()
+                || !self.runners.is_hosted()
+                || values.keys().any(|key| auth_conflict(key))
+            {
+                return Err(NodeRunnerError::DriverDetail("ChatGPT requires a direct Docker or Helm target without conflicting credentials or endpoints".into()));
+            }
+        } else {
+            configure_provider_auth(
+                &mut values,
+                self.config.provider,
+                self.config.local_user.is_some(),
             )
-        })?;
+            .map_err(|error| {
+                with_driver_detail(
+                    error,
+                    "Codex provider credentials are missing or conflict with reserved credentials",
+                )
+            })?;
+        }
+        disable_remote_control(&mut values);
         Ok(values)
     }
 
@@ -327,26 +352,45 @@ impl NativeV2CodexAdapter {
                 .finish_steers(turn.invocation.node.reference.execution.get(), false)
                 .await;
         }
-        match advance {
-            Ok(CodexTurnAdvance::Response(response)) => state.accept_response(turn, response).await,
-            Ok(CodexTurnAdvance::ProviderFailure(detail)) => {
-                state.retry_provider_failure(turn, Some(&detail)).await?;
-                Ok(None)
-            }
-            Err(NodeRunnerError::Driver) => {
-                state.retry_provider_failure(turn, None).await?;
-                Ok(None)
+        let advance = match advance {
+            Err(NodeRunnerError::Driver) => CodexTurnAdvance::unclassified(String::new()),
+            Err(NodeRunnerError::DriverDetail(detail)) if state.verify_account.is_some() => {
+                return Err(NodeRunnerError::provider_stopped(detail));
             }
             Err(NodeRunnerError::DriverDetail(detail))
-                if turn.invocation.node.binding.harness_config().is_some() =>
+                if turn.invocation.node.binding.harness_config().is_none() =>
             {
-                Err(NodeRunnerError::DriverDetail(detail))
+                CodexTurnAdvance::unclassified(detail)
             }
-            Err(NodeRunnerError::DriverDetail(detail)) => {
-                state.retry_provider_failure(turn, Some(&detail)).await?;
+            other => other?,
+        };
+        match advance {
+            CodexTurnAdvance::Response(response) => state.accept_response(turn, response).await,
+            CodexTurnAdvance::Failed {
+                hint,
+                diagnostic,
+                accepted,
+                account,
+            } => {
+                let session_id = turn.session.thread_id.lock().await.clone();
+                let prompt = state
+                    .retry
+                    .after_turn_failure(
+                        turn.control,
+                        ProviderTurnFailure {
+                            hint,
+                            session_id,
+                            diagnostic,
+                        },
+                    )
+                    .await?;
+                // A rejected turn/start RPC never accepted the prompt, including a correction.
+                if accepted {
+                    state.response.replace_prompt(prompt);
+                }
+                state.verify_account = account;
                 Ok(None)
             }
-            Err(error) => Err(error),
         }
     }
 
@@ -359,14 +403,13 @@ impl NativeV2CodexAdapter {
         turn.session
             .core
             .ensure_live(ClosedSessionFailure::Driver)?;
-        let files = match turn.execution.prepare(turn.control).await {
-            Ok(files) => files,
-            Err(error) => {
-                return Ok(CodexTurnAdvance::ProviderFailure(format!(
-                    "provider process setup failed: {error}"
-                )));
-            }
-        };
+        let files = turn
+            .execution
+            .prepare(turn.control)
+            .await
+            .map_err(|error| {
+                NodeRunnerError::provider_stopped(format!("provider process setup failed: {error}"))
+            })?;
         let home = self
             .config
             .local_user
@@ -402,7 +445,9 @@ impl NativeV2CodexAdapter {
             .execute_turn(
                 turn,
                 CodexTurnExecution {
+                    files,
                     resume: resume.as_deref(),
+                    verify_account: state.verify_account.as_deref(),
                     prompt: &prompt,
                     retry: &mut state.retry,
                 },
@@ -413,9 +458,9 @@ impl NativeV2CodexAdapter {
             .record_attempt_thread(&output, resume.as_deref())
             .await
         {
-            return Ok(CodexTurnAdvance::ProviderFailure(detail.to_owned()));
+            return Ok(CodexTurnAdvance::unclassified(detail.to_owned()));
         }
-        resolve_codex_output(turn, output, state).await
+        resolve_codex_output(turn, output, state, resume.is_some()).await
     }
 
     async fn execute_turn(
@@ -423,72 +468,74 @@ impl NativeV2CodexAdapter {
         turn: &CodexTurn<'_>,
         execution: CodexTurnExecution<'_>,
     ) -> Result<CodexOutput, NodeRunnerError> {
-        let mut turn_process = match self
-            .open_turn_process(turn, execution.resume, execution.retry)
-            .await?
-        {
-            CodexTurnProcessOpen::Ready(process) => process,
-            CodexTurnProcessOpen::ProviderFailure(detail) => {
-                return Ok(CodexOutput::provider_failure(detail));
+        let mut process = self
+            .open_turn_process(turn, execution.files, execution.retry)
+            .await?;
+        process.limits = match execution.verify_account {
+            Some(account) => protocol::Limits::Verify(account.to_owned()),
+            None if self.config.provider == CodexProvider::OpenAi
+                && (self.config.local_user.is_some() || process.login.is_some())
+                && turn.control.subscription_wait_enabled() =>
+            {
+                protocol::Limits::Inspect
             }
+            None => protocol::Limits::Disabled,
         };
-        let mut redactions =
-            provider_redactions(&turn.invocation.environment, &self.local_environment);
-        redactions.extend(turn_process.native_redactions.iter().cloned());
-        let redactions = redaction_values(redactions.iter().map(String::as_str));
+        let mut redactions = execution.retry.redactions().to_vec();
         let context = ProcessTurnContext {
             control: turn.control,
             session: turn.session,
             resumed: execution.resume.is_some(),
+            resume: execution.resume,
+            invocation: turn.invocation,
         };
-        exchange_turn(
-            &mut turn_process.process,
-            execution.prompt,
-            &context,
-            &redactions,
-        )
-        .await
+        let result = exchange_turn(&mut process, execution.prompt, &context, &mut redactions).await;
+        execution.retry.extend_redactions(&redactions);
+        result
     }
 
     async fn open_turn_process(
         &self,
         turn: &CodexTurn<'_>,
-        resume: Option<&str>,
+        files: std::sync::Arc<ProviderExecutionFiles>,
         retry: &mut ProviderFailureRetry,
-    ) -> Result<CodexTurnProcessOpen, NodeRunnerError> {
-        let files = match turn.execution.prepare(turn.control).await {
-            Ok(resources) => resources,
-            Err(error) => {
-                return Ok(CodexTurnProcessOpen::ProviderFailure(format!(
-                    "provider process setup failed: {error}"
-                )));
+    ) -> Result<process::CodexProcess, NodeRunnerError> {
+        let mut command = self.command(turn, &files).map_err(|error| {
+            match crate::harnesses::native_config::context_error(turn.invocation, "codex", error) {
+                NodeRunnerError::DriverDetail(detail) => NodeRunnerError::provider_stopped(detail),
+                error => error,
             }
-        };
-        let schema = match CodexSchemaFile::create(
-            files.home(),
-            &turn
-                .invocation
-                .response
-                .provider_schema(ProviderSchemaDialect::OpenAiStrict),
-        ) {
-            Ok(schema) => schema,
-            Err(error) => {
-                return Ok(CodexTurnProcessOpen::ProviderFailure(error.to_string()));
+        })?;
+        let login = if turn
+            .invocation
+            .node
+            .binding
+            .harness_config()
+            .is_some_and(is_chatgpt)
+        {
+            if command.environment.keys().any(|key| auth_conflict(key)) {
+                return Err(NodeRunnerError::DriverDetail(
+                    "ChatGPT conflicts with a provider credential or endpoint".into(),
+                ));
             }
+            command.argv.extend([
+                "--config".into(),
+                "cli_auth_credentials_store=\"ephemeral\"".into(),
+            ]);
+            Some(
+                self.chatgpt
+                    .as_ref()
+                    .ok_or(NodeRunnerError::Driver)?
+                    .login()?,
+            )
+        } else {
+            None
         };
-        let mut command = self.command(
-            turn,
-            CodexCommandInput {
-                resume,
-                files: &files,
-                schema_path: schema.path(),
-            },
-        )?;
         let network_capability = command
             .environment
             .get("ZEROSHOT_STEERING_CAPABILITY")
             .cloned();
-        let native_redactions = self
+        let mut native_redactions = self
             .apply_permission_default(
                 crate::harnesses::native_config::PermissionInput {
                     files: files.clone(),
@@ -513,19 +560,23 @@ impl NativeV2CodexAdapter {
                 network_capability.as_deref().map(Path::new),
             );
         }
+        native_redactions.extend(command.environment.get("CODEX_API_KEY").cloned());
+        if let Some(login) = &login {
+            native_redactions.push(login.token().to_owned());
+        }
         retry.extend_redactions(&native_redactions);
-        let process = match open_process(files, command, turn.control).await? {
-            ProcessOpen::Ready(process) => process,
-            ProcessOpen::ProviderFailure(detail) => {
-                return Ok(CodexTurnProcessOpen::ProviderFailure(detail));
-            }
-        };
-        Ok(CodexTurnProcessOpen::Ready(CodexTurnProcess {
-            process,
-            native_redactions,
-            _schema: schema,
-        }))
+        let mut process = open_process(files, command, turn.control).await?;
+        process.login = login;
+        Ok(process)
     }
+}
+
+fn disable_remote_control(environment: &mut BTreeMap<String, String>) {
+    const MARKER: &str = "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED";
+    // Stdio still resolves saved preferences. Windows treats environment names as
+    // case-insensitive, so remove aliases before forcing this owned child to stay private.
+    environment.retain(|name, _| !name.eq_ignore_ascii_case(MARKER));
+    environment.insert(MARKER.to_owned(), "1".to_owned());
 }
 
 fn merge_local_environment(
@@ -551,12 +602,15 @@ struct CodexTurn<'a> {
 }
 
 struct CodexTurnExecution<'a> {
+    files: std::sync::Arc<ProviderExecutionFiles>,
     resume: Option<&'a str>,
+    verify_account: Option<&'a str>,
     prompt: &'a str,
     retry: &'a mut ProviderFailureRetry,
 }
 
 struct CodexRunState {
+    verify_account: Option<String>,
     response: AgentResponseState,
     retry: ProviderFailureRetry,
 }
@@ -564,6 +618,7 @@ struct CodexRunState {
 impl CodexRunState {
     fn new(prompt: String, redactions: Vec<String>) -> Self {
         Self {
+            verify_account: None,
             retry: ProviderFailureRetry::new("Codex", prompt.clone(), redactions),
             response: AgentResponseState::new(prompt),
         }
@@ -577,44 +632,77 @@ impl CodexRunState {
         self.retry.report_response(turn.control, &response).await?;
         self.response.accept("Codex", turn.control, response).await
     }
-
-    async fn retry_provider_failure(
-        &mut self,
-        turn: &CodexTurn<'_>,
-        detail: Option<&str>,
-    ) -> Result<(), NodeRunnerError> {
-        let has_session = turn.session.thread_id.lock().await.is_some();
-        let prompt = self
-            .retry
-            .after_failure(
-                turn.control,
-                ProviderFailure {
-                    detail,
-                    retryable: true,
-                    has_session,
-                },
-            )
-            .await?;
-        self.response.replace_prompt(prompt);
-        Ok(())
-    }
 }
 
 enum CodexTurnAdvance {
+    Failed {
+        hint: Option<RetryHint>,
+        diagnostic: String,
+        accepted: bool,
+        account: Option<String>,
+    },
     Response(AgentResponse),
-    ProviderFailure(String),
+}
+
+impl CodexTurnAdvance {
+    fn unclassified(diagnostic: String) -> Self {
+        Self::Failed {
+            hint: Some(RetryHint::Unclassified),
+            diagnostic,
+            accepted: true,
+            account: None,
+        }
+    }
 }
 
 async fn resolve_codex_output(
     turn: &CodexTurn<'_>,
     output: CodexOutput,
     state: &CodexRunState,
+    resumed: bool,
 ) -> Result<CodexTurnAdvance, NodeRunnerError> {
+    let accepted = output.accepted();
+    if let Some(reset) = &output.reset {
+        return Ok(CodexTurnAdvance::Failed {
+            hint: Some(RetryHint::ResetAt(reset.at)),
+            diagnostic: output
+                .failure_message()
+                .unwrap_or("Codex usage exhausted")
+                .to_owned(),
+            accepted,
+            account: Some(reset.account.clone()),
+        });
+    }
+    if let Some(error) = output.rejection() {
+        return match error {
+            NodeRunnerError::ProviderFailure(hint, diagnostic) if hint != RetryHint::Permanent => {
+                Ok(CodexTurnAdvance::Failed {
+                    hint: Some(hint),
+                    diagnostic,
+                    accepted,
+                    account: None,
+                })
+            }
+            error => Err(error),
+        };
+    }
     if let Some(failure) = output.failure_message() {
         if turn.invocation.node.binding.harness_config().is_some() && !output.task_started {
             return Err(NodeRunnerError::DriverDetail(failure.to_owned()));
         }
-        return Ok(CodexTurnAdvance::ProviderFailure(failure.to_owned()));
+        // A resumed process that disconnects without a terminal response can use
+        // the graph's fresh-session crash attempt. Rejections were handled above.
+        let lost_session = resumed
+            && accepted
+            && output.disconnected()
+            && state.verify_account.is_none()
+            && !turn.control.provider_tool_seen();
+        return Ok(CodexTurnAdvance::Failed {
+            hint: (!lost_session).then_some(RetryHint::Unclassified),
+            diagnostic: failure.to_owned(),
+            accepted: true,
+            account: None,
+        });
     }
     let response = resolve_agent_response_with_dialect(
         &turn.invocation.response,
@@ -635,7 +723,7 @@ async fn resolve_codex_output(
         .missing_required_thread(turn.invocation, &response)
         .await
     {
-        return Ok(CodexTurnAdvance::ProviderFailure(diagnostic.to_owned()));
+        return Ok(CodexTurnAdvance::unclassified(diagnostic.to_owned()));
     }
     if matches!(response, AgentResponse::Correction { .. }) {
         turn.control
@@ -648,6 +736,9 @@ async fn resolve_codex_output(
     Ok(CodexTurnAdvance::Response(response))
 }
 
+#[cfg(test)]
+#[path = "tests/environment_portable.rs"]
+mod environment_tests;
 #[cfg(test)]
 mod tests;
 

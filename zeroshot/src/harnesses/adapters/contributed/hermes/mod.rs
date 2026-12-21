@@ -166,7 +166,8 @@ crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
         core: ProviderSessionCore::new(),
         id: uuid::Uuid::now_v7().to_string(),
         restored_id: Mutex::new(None)
-    }
+    },
+    conversation::FORMAT
 );
 
 #[async_trait]

@@ -426,10 +426,96 @@ fn read_copy_symlink(source: &fs::File) -> io::Result<PathBuf> {
     Ok(std::ffi::OsString::from_vec(buffer[..length].to_vec()).into())
 }
 
-#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WorkspaceCopyOptions<'a> {
+    pub(crate) skip_socket: Option<&'a dyn Fn(&Path)>,
+    pub(crate) skip_cache_directories: bool,
+}
+
 struct CopySpecification<'a> {
+    #[cfg(target_os = "linux")]
     identity: Option<HostedProcessIdentity>,
     cancellation: &'a DriverCancellation,
+    options: WorkspaceCopyOptions<'a>,
+    root: &'a Path,
+}
+
+impl CopySpecification<'_> {
+    fn cache_tag_applies(&self, destination: &Path) -> bool {
+        self.options.skip_cache_directories
+            && destination.strip_prefix(self.root).is_ok_and(|relative| {
+                !relative.as_os_str().is_empty()
+                    && !relative.components().any(|part| {
+                        let name = part.as_os_str();
+                        name == ".git"
+                            || (cfg!(any(target_os = "macos", windows))
+                                && name.eq_ignore_ascii_case(".git"))
+                    })
+            })
+    }
+}
+
+const CACHE_TAG_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
+
+fn valid_cache_tag(mut file: fs::File) -> io::Result<bool> {
+    let mut signature = [0; 43];
+    match file.read_exact(&mut signature) {
+        Ok(()) => Ok(&signature == CACHE_TAG_SIGNATURE),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn tagged_cache_directory(source: &fs::File) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    let marker = match open_copy_source(source.as_raw_fd(), Path::new("CACHEDIR.TAG")) {
+        Ok(marker) => marker,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    // O_PATH pins the marker without following symlinks or opening special files for I/O.
+    if !marker.metadata()?.is_file() {
+        return Ok(false);
+    }
+    valid_cache_tag(fs::File::open(copy_source_path(&marker))?)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tagged_cache_directory(source: &Path) -> io::Result<bool> {
+    let marker = source.join("CACHEDIR.TAG");
+    let metadata = match fs::symlink_metadata(&marker) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Ok(false);
+    }
+    valid_cache_tag(open_workspace_file(&marker)?)
+}
+
+fn skip_socket(
+    metadata: &fs::Metadata,
+    destination: &Path,
+    notice: Option<&dyn Fn(&Path)>,
+) -> bool {
+    #[cfg(unix)]
+    let is_socket = {
+        use std::os::unix::fs::FileTypeExt;
+        metadata.file_type().is_socket()
+    };
+    #[cfg(not(unix))]
+    let is_socket = {
+        let _ = metadata;
+        false
+    };
+    if is_socket && let Some(notice) = notice {
+        notice(destination);
+        return true;
+    }
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -440,6 +526,15 @@ fn copy_owned_entry(
 ) -> io::Result<()> {
     check_cancelled(specification.cancellation)?;
     let metadata = source.metadata()?;
+    if skip_socket(&metadata, destination, specification.options.skip_socket) {
+        return Ok(());
+    }
+    if metadata.is_dir()
+        && specification.cache_tag_applies(destination)
+        && tagged_cache_directory(&source)?
+    {
+        return Ok(());
+    }
     copy_contents(&source, destination, &metadata, specification)?;
     set_owner(destination, specification.identity)?;
     preserve_times(destination, &metadata)
@@ -570,11 +665,27 @@ pub(crate) fn copy_workspace_entry(source: &Path, destination: &Path) -> io::Res
     copy_workspace_entry_until_stopped(source, destination, &DriverCancellation::new(receiver))
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn copy_workspace_entry_until_stopped(
     source: &Path,
     destination: &Path,
     cancellation: &DriverCancellation,
+) -> io::Result<()> {
+    copy_workspace_entry_with_options(
+        source,
+        destination,
+        cancellation,
+        WorkspaceCopyOptions::default(),
+    )
+}
+
+/// Only workspace checkpoint capture opts into socket and cache omission. Notices name destinations;
+/// the caller strips its private staging root before publishing workspace-relative paths.
+#[cfg(target_os = "linux")]
+pub(crate) fn copy_workspace_entry_with_options(
+    source: &Path,
+    destination: &Path,
+    cancellation: &DriverCancellation,
+    options: WorkspaceCopyOptions<'_>,
 ) -> io::Result<()> {
     use std::os::fd::AsRawFd;
 
@@ -594,23 +705,49 @@ pub(crate) fn copy_workspace_entry_until_stopped(
         &CopySpecification {
             identity: None,
             cancellation,
+            options,
+            root: destination,
         },
     )
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn copy_workspace_entry_until_stopped(
+pub(crate) fn copy_workspace_entry_with_options(
     source: &Path,
     destination: &Path,
     cancellation: &DriverCancellation,
+    options: WorkspaceCopyOptions<'_>,
 ) -> io::Result<()> {
-    check_cancelled(cancellation)?;
+    copy_workspace_entry_with_specification(
+        source,
+        destination,
+        &CopySpecification {
+            cancellation,
+            options,
+            root: destination,
+        },
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn copy_workspace_entry_with_specification(
+    source: &Path,
+    destination: &Path,
+    specification: &CopySpecification<'_>,
+) -> io::Result<()> {
+    check_cancelled(specification.cancellation)?;
     let metadata = fs::symlink_metadata(source)?;
+    if skip_socket(&metadata, destination, specification.options.skip_socket) {
+        return Ok(());
+    }
     if metadata.file_type().is_symlink() {
         return copy_workspace_symlink(source, destination, &metadata);
     }
     if metadata.is_dir() {
-        return copy_workspace_directory(source, destination, &metadata, cancellation);
+        if specification.cache_tag_applies(destination) && tagged_cache_directory(source)? {
+            return Ok(());
+        }
+        return copy_workspace_directory(source, destination, &metadata, specification);
     }
     if !metadata.is_file() {
         return Err(io::Error::other(format!(
@@ -618,7 +755,7 @@ pub(crate) fn copy_workspace_entry_until_stopped(
             source.file_name().unwrap_or_default()
         )));
     }
-    copy_workspace_file(source, destination, &metadata, cancellation)
+    copy_workspace_file(source, destination, &metadata, specification.cancellation)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -626,15 +763,15 @@ fn copy_workspace_directory(
     source: &Path,
     destination: &Path,
     metadata: &fs::Metadata,
-    cancellation: &DriverCancellation,
+    specification: &CopySpecification<'_>,
 ) -> io::Result<()> {
     create_private_directory(destination)?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
-        copy_workspace_entry_until_stopped(
+        copy_workspace_entry_with_specification(
             &entry.path(),
             &destination.join(entry.file_name()),
-            cancellation,
+            specification,
         )?;
     }
     fs::set_permissions(destination, metadata.permissions())

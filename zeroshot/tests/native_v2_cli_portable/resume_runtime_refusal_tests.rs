@@ -61,7 +61,7 @@ async def main():
     with open("runtime.json", encoding="utf-8") as file:
         exact = RuntimePlan(json.load(file))
     uniform = UniformRuntime(harness="codex", provider="openai", model="fixture-owned-model")
-    async with Client(target=LocalTarget(state_dir=sys.argv[1])) as client:
+    async with Client(target=LocalTarget(state_dir=sys.argv[1], controller="contained")) as client:
         for runtime in (None, exact, uniform):
             try:
                 await client.get_run(sys.argv[2]).resume(runtime=runtime)

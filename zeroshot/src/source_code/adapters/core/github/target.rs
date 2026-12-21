@@ -63,22 +63,32 @@ async fn queue_owns_integration(
         .repository
         .split_once('/')
         .filter(|(owner, name)| !owner.is_empty() && !name.is_empty() && !name.contains('/'))
-        .ok_or(SourceDeliveryError::Rejected)?;
+        .ok_or_else(|| {
+            SourceDeliveryError::Rejected
+                .with_context("GitHub target queue policy: repository must be owner/name")
+        })?;
     let variables = json!({"owner": owner, "name": name, "branch": target.target_branch});
     let value = authority
         .graphql(TARGET_QUEUE_QUERY, &variables, credential)
-        .await?;
-    let response: TargetQueueResponse = authority.decode_response(value, credential)?;
+        .await
+        .map_err(|error| error.with_context("GitHub target queue policy"))?;
+    let response: TargetQueueResponse = authority
+        .decode_response(value, credential)
+        .map_err(|error| error.with_context("GitHub target queue policy"))?;
     if response.data.repository.name_with_owner != target.repository {
-        return Err(SourceDeliveryError::Rejected);
+        return Err(SourceDeliveryError::Rejected
+            .with_context("GitHub target queue policy: repository differs"));
     }
     let queue = response.data.repository.merge_queue;
     if queue.is_null() {
         return Ok(false);
     }
-    let queue: TargetQueue = authority.decode_response(queue, credential)?;
+    let queue: TargetQueue = authority
+        .decode_response(queue, credential)
+        .map_err(|error| error.with_context("GitHub target queue policy"))?;
     if queue.id.trim().is_empty() {
-        return Err(SourceDeliveryError::Rejected);
+        return Err(SourceDeliveryError::Rejected
+            .with_context("GitHub target queue policy: queue ID is empty"));
     }
     Ok(true)
 }

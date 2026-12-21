@@ -187,33 +187,182 @@ pub(super) fn add_provider_args(
             "model_providers.foundry.wire_api=\"responses\"".to_owned(),
             "--config".to_owned(),
             "model_providers.foundry.requires_openai_auth=false".to_owned(),
+            // Codex otherwise nests its own request and stream retries inside each turn.
+            "--config".to_owned(),
+            "model_providers.foundry.request_max_retries=0".to_owned(),
+            "--config".to_owned(),
+            "model_providers.foundry.stream_max_retries=0".to_owned(),
         ]);
     }
     Ok(())
 }
 
-pub(super) fn add_resume_command(argv: &mut Vec<String>, resume: Option<&str>) {
-    if resume.is_some() {
-        argv.push("resume".to_owned());
-    }
-}
-
 pub(super) fn add_node_args(argv: &mut Vec<String>, model: &str, effort: Option<ReasoningEffort>) {
-    argv.extend(["--json".to_owned(), "--model".to_owned(), model.to_owned()]);
+    argv.extend([
+        "--config".to_owned(),
+        format!("model={}", serde_json::json!(model)),
+    ]);
     if let Some(effort) = effort {
         argv.extend([
             "--config".to_owned(),
             format!("model_reasoning_effort=\"{}\"", effort_token(effort)),
         ]);
     }
-    argv.push("--skip-git-repo-check".to_owned());
 }
 
-pub(super) fn add_session_target(argv: &mut Vec<String>, resume: Option<&str>) {
-    if let Some(session_id) = resume {
-        argv.push(session_id.to_owned());
+/// Exec/TUI convenience options are configuration overrides on app-server. Preserve native TOML
+/// options verbatim; the selected native configuration stack still resolves profiles and policy.
+pub(super) fn app_server_args(args: Vec<String>) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut auto_review = false;
+    let mut sandbox = None;
+    let mut bypass = false;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let (flag, inline) = arg.split_once('=').map_or_else(
+            || {
+                ["-s", "-a"]
+                    .into_iter()
+                    .find_map(|short| {
+                        arg.strip_prefix(short)
+                            .filter(|value| !value.is_empty())
+                            .map(|value| (short, Some(value.to_owned())))
+                    })
+                    .unwrap_or((arg.as_str(), None))
+            },
+            |(flag, value)| (flag, Some(value.to_owned())),
+        );
+        let key = match flag {
+            "--sandbox" | "-s" => Some("sandbox_mode"),
+            "--ask-for-approval" | "-a" => Some("approval_policy"),
+            _ => None,
+        };
+        if let Some(key) = key {
+            if let Some(value) = inline.or_else(|| iter.next()) {
+                if key == "sandbox_mode" {
+                    sandbox = Some(value);
+                } else {
+                    result.extend([
+                        "--config".to_owned(),
+                        format!("{key}={}", serde_json::json!(value)),
+                    ]);
+                }
+            }
+        } else if matches!(
+            flag,
+            "--color" | "--add-dir" | "--thread-source" | "--cyber-access-program"
+        ) {
+            let _ = inline.or_else(|| iter.next()); // conveyed through the native RPC below
+        } else if arg == "--skip-git-repo-check" {
+            // app-server starts threads in plain folders without an exec-specific trust check.
+        } else if matches!(
+            arg.as_str(),
+            "--dangerously-bypass-approvals-and-sandbox" | "--yolo"
+        ) {
+            bypass = true;
+        } else if matches!(arg.as_str(), "--approve-for-me" | "--not-so-yolo") {
+            auto_review = true;
+        } else if arg == "--full-auto" {
+            result.extend([
+                "--config".to_owned(),
+                "approval_policy=\"on-request\"".to_owned(),
+                "--config".to_owned(),
+                "sandbox_mode=\"workspace-write\"".to_owned(),
+            ]);
+        } else {
+            let separate_value =
+                matches!(arg.as_str(), "--config" | "-c" | "--enable" | "--disable");
+            result.push(arg);
+            if separate_value && let Some(value) = iter.next() {
+                result.push(value);
+            }
+        }
     }
-    argv.push("-".to_owned());
+    if auto_review {
+        // Native exec applies this shorthand after the authored TOML overrides.
+        result.extend([
+            "--config".to_owned(),
+            "approvals_reviewer=\"auto_review\"".to_owned(),
+            "--config".to_owned(),
+            "approval_policy=\"on-request\"".to_owned(),
+            "--config".to_owned(),
+            "sandbox_mode=\"workspace-write\"".to_owned(),
+        ]);
+    }
+    // Native dedicated sandbox options override TOML, with bypass taking precedence.
+    if bypass {
+        result.extend([
+            "--config".to_owned(),
+            "approval_policy=\"never\"".to_owned(),
+        ]);
+        sandbox = Some("danger-full-access".to_owned());
+    }
+    if let Some(sandbox) = sandbox {
+        result.extend([
+            "--config".to_owned(),
+            format!("sandbox_mode={}", serde_json::json!(sandbox)),
+        ]);
+    }
+    result
+}
+
+pub(super) fn rpc_options(
+    binding: &NodeRuntimeBinding,
+    thread: &mut serde_json::Value,
+    turn: &mut serde_json::Value,
+) -> Result<(), NodeRunnerError> {
+    let NodeRuntimeBinding::Agent {
+        harness_config: Some(config),
+        ..
+    } = binding
+    else {
+        return Ok(());
+    };
+    let args = super::native_config::args(config).map_err(|_| NodeRunnerError::Driver)?;
+    let mut iter = args.iter();
+    let mut directories = Vec::new();
+    while let Some(arg) = iter.next() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(flag, value)| (flag, Some(value)));
+        if matches!(
+            flag,
+            "--thread-source" | "--add-dir" | "--cyber-access-program"
+        ) && let Some(value) = inline.or_else(|| iter.next().map(String::as_str))
+        {
+            if flag == "--thread-source" {
+                thread["threadSource"] = serde_json::json!(value);
+            } else if flag == "--cyber-access-program" {
+                turn["cyberAccessProgram"] = serde_json::json!(match value {
+                    "daybreak_blue" => "daybreakBlue",
+                    "daybreak_red" => "daybreakRed",
+                    value => value,
+                });
+            } else {
+                directories.push(value);
+            }
+        } else if inline.is_none()
+            && matches!(
+                flag,
+                "--config"
+                    | "-c"
+                    | "--enable"
+                    | "--disable"
+                    | "--color"
+                    | "--sandbox"
+                    | "-s"
+                    | "--ask-for-approval"
+                    | "-a"
+            )
+        {
+            let _ = iter.next();
+        }
+    }
+    if !directories.is_empty() {
+        // The protocol appends these to the native thread's resolved roots before turn/start.
+        turn["runtimeWorkspaceRoots"] = serde_json::json!(directories);
+    }
+    Ok(())
 }
 
 pub(super) fn path_text(path: &Path) -> Result<String, NodeRunnerError> {
@@ -231,3 +380,7 @@ pub(super) fn agent_selection(
     };
     Ok((model, effort.as_ref()))
 }
+
+#[cfg(test)]
+#[path = "command/tests.rs"]
+mod tests;

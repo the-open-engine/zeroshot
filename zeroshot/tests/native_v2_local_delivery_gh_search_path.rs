@@ -336,10 +336,10 @@ impl DeliveryFixture {
         }));
         openengine_cluster_testkit::fixture::write_executable(
             &self.bin.join("codex"),
-            format!(
+            openengine_cluster_testkit::fixture::codex_app_server_script(&format!(
                 r#"#!/bin/sh
-if [ "$*" = --version ]; then printf 'codex-cli 0.155.0\n'; exit 0; fi
-if test "${{1-}}" = app-server; then
+if [ "$*" = --version ]; then printf 'codex-cli 0.178.0\n'; exit 0; fi
+if test "${{CODEX_FIXTURE_INSPECTION-}}" = true; then
   while IFS= read -r request; do
     case "$request" in
       *'"method":"initialize"'*) printf '%s\n' '{{"id":1,"result":{{}}}}' ;;
@@ -349,7 +349,7 @@ if test "${{1-}}" = app-server; then
   done
   exit 0
 fi
-schema=
+schema=$CODEX_FIXTURE_SCHEMA
 previous=
 for argument in "$@"; do
   test "$previous" = --output-schema && schema="$argument"
@@ -369,7 +369,7 @@ else
 fi
 printf '%s\n' '{{"type":"turn.completed"}}'
 "#
-            ),
+            )),
             0o755,
         )
         .assert_value_with("write fake Codex");

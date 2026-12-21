@@ -138,25 +138,20 @@ function readme(value, client) {
       : `claude plugin marketplace add the-open-engine/zeroshot\nclaude plugin install ${value.name}@${value.marketplace}`;
   const browserSetup =
     client === 'openai'
-      ? 'ChatGPT testing uses a local or workspace plugin source; public directory listings\nrequire separate approval.\n'
+      ? 'In ChatGPT desktop, restart the app and install zeroshot from The Open Engine under Plugins.\nFor a workspace install, follow the installation guide below.\n'
       : 'In Claude chat or Cowork, add this repository under Customize > Plugins > Add marketplace,\nthen connect the bundled connector from its Connectors tab.\n';
   return Buffer.from(
     `# ${value.displayName}\n\n${value.description}\n\n` +
-      `This package contains the shared run, planning, and graph-design skills and the hosted\n` +
-      `Zeroshot MCP connection. The Zeroshot CLI is optional for these Platform workflows.\n\n` +
       `## Install and connect\n\n\`\`\`sh\n${installation}\n\`\`\`\n\n` +
       `Start a new session after installation and authorize the Zeroshot MCP connection.\n` +
       `${browserSetup}\n` +
-      `Ask to plan a change, design a reusable workflow, or run an existing Platform profile.\n` +
-      `Execution requires your request and an exact repository commit. Configure provider\n` +
-      `credentials in Platform; never paste secrets into a conversation. Local history\n` +
-      `initialization and stacks require the CLI and are outside this package's MCP scope.\n\n` +
+      `The package includes the run, planning and graph-design skills. To start a run over MCP,\n` +
+      `request execution and supply the exact repository commit. Enter provider credentials only\n` +
+      `in Platform. Use the Zeroshot CLI for local history initialization and stacks.\n\n` +
       `See the [installation and upgrade guide](${value.documentationURL}) for client setup.\n` +
-      `The package connects to ${endpoint}; Platform processes the task data sent through\n` +
+      `The package connects to ${endpoint}. Platform processes the task data sent through\n` +
       `that connection under its [privacy notice](${value.privacyPolicyURL}) and\n` +
-      `[terms](${value.termsOfServiceURL}). [Support](${value.supportURL}).\n\n` +
-      `Generated from the canonical skills in this repository. Edit their sources rather\n` +
-      `than these generated copies. Update the shared plugin version when package content changes.\n`
+      `[terms](${value.termsOfServiceURL}). [Support](${value.supportURL}).\n`
   );
 }
 

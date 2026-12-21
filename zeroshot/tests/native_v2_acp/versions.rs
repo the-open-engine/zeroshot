@@ -102,7 +102,7 @@ async fn acp_session_refuses_older_and_unreadable_cli_versions_before_model_work
             "lane codex/openai",
             "codex",
             reported,
-            "0.155.0 or newer",
+            "0.178.0 or newer",
             "npm install -g @openai/codex@latest",
         ] {
             assert!(

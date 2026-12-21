@@ -39,9 +39,9 @@ An unwritable installation or rejected archive ends with an npm reinstall comman
 release being installed. A release lookup refused with HTTP 403 or 429 instead names
 `npm install --global @the-open-engine-company/zeroshot@latest`, because no release version was
 resolved. The updater uses anonymous GitHub requests.
-Unchanged managed skill copies are installed or refreshed for Codex, GitHub Copilot, Pi, and Claude
-Code. A user-edited or conflicting skill is preserved, and the command fails with its exact path
-after completing any safe updates.
+Unchanged managed skill copies are installed or refreshed for Codex, GitHub Copilot, Pi,
+Antigravity, and Claude Code. A user-edited or conflicting skill is preserved, and the command
+fails with its exact path after completing any safe updates.
 
 Older updaters install only the skills they know. If `zeroshot-graph-design` or `zeroshot-plan` is
 missing after an executable upgrade, run `zeroshot update` again. The current updater refreshes all
@@ -61,21 +61,22 @@ these:
 
 | When                                  | What it contacts                                                                                                    |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| npm install                           | GitHub release downloads, for the platform executable                                                              |
+| npm install                           | GitHub release downloads, for the platform executable                                                               |
 | `zeroshot update`                     | The GitHub API for the latest release, then its downloads. Requests are anonymous. Nothing checks in the background |
-| A run                                 | The model providers, gateways and connections in your runtime plan, through the agents and scripts it starts       |
+| A run                                 | The model providers, gateways and connections in your runtime plan, through the agents and scripts it starts        |
 | Delivery and review                   | The GitHub or GitLab host of the repository                                                                         |
 | `--target` or `zeroshot target login` | That target only, self-hosted or zeroshot Platform                                                                  |
 
-zeroshot starts Pi with `PI_TELEMETRY=0` and Copilot with session telemetry off. Claude Code and
-Codex follow their own settings. Agents and scripts can also reach whatever their own tools reach.
+zeroshot starts Pi with `PI_TELEMETRY=0` and Copilot with session telemetry off. Claude Code,
+Codex, and Antigravity follow their own settings. Agents and scripts can also reach whatever their
+own tools reach.
 `zeroshot ui` serves the workspace UI from your machine and loads nothing from other hosts.
 
 ## Managed skills
 
 The package installs the `zeroshot`, `zeroshot-memory-init`, `zeroshot-graph-design`, and
-[`zeroshot-plan`](../guides/planning.md) skills for Codex, GitHub Copilot, and Pi under
-`$HOME/.agents/skills/<name>`, and for Claude Code under
+[`zeroshot-plan`](../guides/planning.md) skills for Codex, GitHub Copilot, Pi, and Antigravity
+under `$HOME/.agents/skills/<name>`, and for Claude Code under
 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/<name>`. No agent selection or
 per-project installation is needed. npm 7 and newer do not run uninstall hooks; after removing the
 package, remove only unmodified managed skill directories from these locations.

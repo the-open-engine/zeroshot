@@ -108,6 +108,38 @@ fn list_keeps_all_runs_with_a_low_descriptor_limit() {
 }
 
 #[tokio::test]
+async fn force_uses_the_first_connection_without_a_status_read_or_reconnect() {
+    let fixture = Fixture::new(false, false).await;
+    let recorded = fixture
+        .backend
+        .read_recorded_status(RunStatusParams::new(fixture.id.clone()))
+        .await
+        .unwrap();
+    let controller = LiveController::new(None, &recorded);
+    let endpoint = ServedEndpoint::start(
+        &fixture.backend.paths(&fixture.id).unwrap(),
+        controller.clone(),
+    );
+    let result = tokio::time::timeout(
+        LIMIT,
+        fixture
+            .backend
+            .force_once(RunForceParams::new(fixture.id.clone())),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        result.status,
+        RunStatus::Finished { terminal_result: TerminalResult::Failed { reason, .. }, .. }
+            if reason.as_str() == "force_stopped"
+    ));
+    assert!(controller.forced.load(Ordering::SeqCst));
+    // The private force request must use the accepted channel even without a status reply.
+    assert_eq!(endpoint.connections(), 1);
+}
+
+#[tokio::test]
 async fn force_reply_has_one_deadline_and_names_the_queued_request() {
     let fixture = Fixture::new(false, false).await;
     let recorded = fixture
@@ -137,7 +169,8 @@ async fn force_reply_has_one_deadline_and_names_the_queued_request() {
     .expect("force-stop must return within one request deadline")
     .unwrap_err();
     let message = error.to_string();
-    assert!(message.contains(fixture.id.as_str()), "{message}");
+    assert!(!message.contains(fixture.id.as_str()), "{message}");
+    assert!(message.contains("force-stop"), "{message}");
     assert!(
         message.contains(&std::process::id().to_string()),
         "{message}"

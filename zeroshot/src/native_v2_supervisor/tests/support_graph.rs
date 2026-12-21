@@ -1,7 +1,7 @@
 use super::*;
 pub(super) use crate::native_v2_candidate::test_support::success_node_named as succeed;
 
-pub(super) async fn stored_run(ledger: &FakeRunLedger) -> StoredRun {
+pub(super) async fn stored_run(ledger: &Arc<impl RunLedger + ?Sized>) -> StoredRun {
     ledger
         .get(&RunId::new("run-supervisor-test"))
         .await
@@ -220,11 +220,7 @@ pub(super) async fn dispatch_initial(harness: &Harness) -> ActiveDispatches {
     let mut active = ActiveDispatches::default();
     harness
         .supervisor
-        .dispatch(
-            &program,
-            dispatch_decisions(&harness.supervisor.run_id, reduction.decisions),
-            &mut active,
-        )
+        .dispatch_frontier(&program, reduction, &mut active)
         .await
         .assert_value();
     active

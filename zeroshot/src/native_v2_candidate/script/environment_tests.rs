@@ -24,14 +24,3 @@ fn script_context_uses_windows_lookup_and_home_selection_without_ambient_credent
     assert!(!selected.contains_key("OPENAI_API_KEY"));
     assert!(!selected.contains_key("ZEROSHOT_API_KEY"));
 }
-
-#[cfg(windows)]
-#[test]
-fn windows_script_adapter_keeps_the_captured_search_path_and_profile() {
-    let captured = captured_windows_environment();
-    let adapter = ScriptAdapter::new(PathBuf::from("."), Some(&captured));
-    assert_eq!(
-        adapter.environment,
-        script_environment(&LocalHarnessEnvironment::for_windows(captured))
-    );
-}

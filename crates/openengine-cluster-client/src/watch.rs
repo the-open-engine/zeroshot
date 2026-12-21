@@ -44,6 +44,7 @@ pub enum EventOrClosed {
 /// subscription framing is bound by a later issue.
 pub struct WatchClient<B> {
     dispatcher: Dispatcher<B>,
+    initialized: tokio::sync::OnceCell<()>,
 }
 
 impl<B> WatchClient<B>
@@ -52,13 +53,17 @@ where
 {
     #[must_use]
     pub const fn new(dispatcher: Dispatcher<B>) -> Self {
-        Self { dispatcher }
+        Self {
+            dispatcher,
+            initialized: tokio::sync::OnceCell::const_new(),
+        }
     }
 
     pub async fn watch(
         &self,
         params: WatchParams,
     ) -> Result<(WatchResult, ReconnectingEventStream, WatchHandle), BackendError> {
+        initialize_dispatcher(&self.dispatcher, &self.initialized).await?;
         let (result, stream, handle) = self.dispatcher.watch(params.clone()).await?;
         let reconnecting = ReconnectingEventStream {
             stream,
@@ -142,4 +147,26 @@ impl ReconnectingEventStream {
     pub fn last_delivered_cursor(&self) -> Option<&Cursor> {
         self.last_delivered.as_ref()
     }
+}
+
+/// Negotiate the same contract before any in-process subscription is admitted.
+pub(crate) async fn initialize_dispatcher<B: ClusterBackend>(
+    dispatcher: &Dispatcher<B>,
+    initialized: &tokio::sync::OnceCell<()>,
+) -> Result<(), BackendError> {
+    initialized
+        .get_or_try_init(|| async {
+            crate::ClusterClient::new(crate::InProcessTransport::new(dispatcher.clone()))
+                .initialize()
+                .await
+                .map(|_| ())
+                .map_err(|error| {
+                    BackendError::new(
+                        openengine_cluster_protocol::UNSUPPORTED_PROTOCOL_VERSION,
+                        error.to_string(),
+                    )
+                })
+        })
+        .await?;
+    Ok(())
 }

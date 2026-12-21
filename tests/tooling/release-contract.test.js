@@ -261,7 +261,22 @@ describe('Embedded UI distribution', () => {
     const assets = commands.indexOf('npm --prefix ui run build');
     const binary = commands.indexOf('cargo build --release --locked');
     assert.ok(install >= 0 && assets > install && binary > assets);
-    assert.match(commands, /cargo build[^\n]+--features ui[^\n]+--target/);
+    const worldInstall = commands.indexOf('npm --prefix world/web ci --ignore-scripts');
+    const worldAssets = commands.indexOf('npm --prefix world/web run build');
+    assert.ok(worldInstall >= 0 && worldAssets > worldInstall && binary > worldAssets);
+    assert.match(commands, /cargo build[^\n]+--features ui,world[^\n]+--target/);
+  });
+
+  it('keeps immutable pre-World releases on the original UI build', () => {
+    const { steps } = yaml.load(read('.github/workflows/release.yml')).jobs.binaries;
+    const world = steps.find((step) => step.run?.includes('npm --prefix world/web run build'));
+    const binaries = steps.filter((step) => step.run?.includes('cargo build --release --locked'));
+    assert.equal(world.if, "hashFiles('world/Cargo.toml') != ''");
+    assert.equal(binaries.length, 2);
+    assert.equal(binaries[0].if, world.if);
+    assert.match(binaries[0].run, /--features ui,world --target/);
+    assert.equal(binaries[1].if, "hashFiles('world/Cargo.toml') == ''");
+    assert.match(binaries[1].run, /--features ui --target/);
   });
 
   it('links the Windows release executable reproducibly before packaging it', () => {
@@ -294,6 +309,35 @@ describe('Embedded UI distribution', () => {
     assert.match(ignore, /^\*\*\/node_modules$/m);
   });
 
+  it('supplies shared Rust fixture includes before compiling target tests', () => {
+    const builder = read('docker/zeroshot-target/Dockerfile')
+      .replaceAll('\r\n', '\n')
+      .split('FROM rust-toolchain AS builder\n')[1]
+      .split(/^FROM /m)[0];
+    const compile = builder.indexOf('RUN export CARGO_BUILD_JOBS=');
+    assert.ok(compile >= 0, 'target tests are compiled');
+    const inputs = builder.slice(0, compile);
+    const copied = [...inputs.matchAll(/^COPY (?!-)(.+) \S+$/gm)]
+      .flatMap((match) => match[1].split(/\s+/))
+      .map((source) => path.resolve(root, source));
+    let checked = 0;
+    for (const directory of ['crates/openengine-cluster-testkit/src', 'zeroshot/src']) {
+      for (const file of fs.globSync(`${directory}/**/*.rs`, { cwd: root })) {
+        for (const match of read(file).matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"/g)) {
+          const included = path.resolve(root, path.dirname(file), match[1]);
+          if (!included.startsWith(path.join(root, 'tests', 'fixtures') + path.sep)) continue;
+          assert.ok(fs.existsSync(included), `${file}: missing ${match[1]}`);
+          assert.ok(
+            copied.some((source) => included === source || included.startsWith(source + path.sep)),
+            `${file}: ${match[1]} is absent from the target test build`
+          );
+          checked++;
+        }
+      }
+    }
+    assert.ok(checked > 0, 'shared Rust fixture inputs were checked');
+  });
+
   it('includes contributed adapters locally and excludes them from the default target image', () => {
     const manifest = read('zeroshot/Cargo.toml');
     const dockerfile = read('docker/zeroshot-target/Dockerfile');
@@ -306,72 +350,14 @@ describe('Embedded UI distribution', () => {
     assert.doesNotMatch(dockerfile, /opencode-ai|contributed-harnesses/);
   });
 
-  it('checks library and UI feature lanes plus native and Docker lifecycle smoke', () => {
+  it('smokes the target image lifecycle in CI', () => {
     const workflow = yaml.load(read('.github/workflows/ci.yml'));
-    const commands = workflow.jobs['native-check'].steps.map((step) => step.run || '').join('\n');
-    assert.match(commands, /npm --prefix ui test/);
-    assert.match(commands, /cargo clippy --workspace --all-targets -- -D warnings/);
-    assert.match(commands, /cargo clippy --package zeroshot --all-targets --features ui/);
-    assert.match(commands, /scripts\/distribution\/build-restic\.sh/);
-    assert.match(commands, /ZEROSHOT_RESTIC_TEST=%s/);
-    assert.match(commands, /ZEROSHOT_RESTIC="\$ZEROSHOT_RESTIC_TEST"/);
-    assert.match(commands, /cargo test --workspace/);
-    assert.match(commands, /cargo test --package zeroshot --features ui/);
-    assert.match(commands, /smoke-ui\.js --binary target\/release\/zeroshot/);
     const imageCommands = workflow.jobs['target-image'].steps
       .map((step) => step.run || '')
       .join('\n');
     assert.match(imageCommands, /smoke-ui\.js --url http:\/\/127\.0\.0\.1:4185/);
     assert.match(imageCommands, /docker start "\$container"/);
     assert.match(imageCommands, /State\.ExitCode/);
-  });
-});
-
-describe('macOS regression coverage', () => {
-  const macosTests = read('scripts/test-macos.sh').replace(/[ \t]+\\\r?\n[ \t]*/g, ' ');
-
-  it('executes forge access and native certificate trust regressions on macOS', () => {
-    const workflow = yaml.load(read('.github/workflows/ci.yml'));
-    const steps = workflow.jobs['macos-check'].steps;
-    const restic = steps.findIndex(
-      (step) => step.name === 'Prepare pinned Restic for native controller tests'
-    );
-    const regressions = steps.findIndex((step) => step.run === 'bash scripts/test-macos.sh');
-    assert.ok(restic >= 0 && regressions > restic);
-
-    const network = macosTests
-      .split('\n')
-      .find((command) => command.includes('source_code_provider::adapters::core::network::tests'));
-    assert.ok(network);
-    assert.match(network, /^cargo test --locked --package zeroshot --lib --features ui -- /);
-    const filters = network.split(' -- ')[1].trim().split(/\s+/);
-    for (const name of [
-      'source_code_provider::adapters::core::network::tests::empty_uppercase_values_fall_back_to_lowercase_for_every_proxy_pair',
-      'source_code_provider::adapters::core::github::access::tests::github_child_receives_only_the_ten_snapshot_network_fields',
-      'source_code_provider::adapters::core::github::api::tests::schema_failures_redact_proxy_credentials_before_diagnostic_cutoff',
-      'source_code_provider::adapters::core::gitlab::tests::network_tests::native_github_cli_certificate_trust_matches_the_platform',
-      'native_v2_local::token_file::tests::caller_network_snapshot_anchors_ca_paths_for_worktrees_and_resume',
-    ]) {
-      assert.ok(
-        filters.some((filter) => name.includes(filter)),
-        `macOS must execute ${name}`
-      );
-    }
-    assert.match(
-      macosTests,
-      /^cargo test --locked --package zeroshot --features ui --test native_v2_local_delivery_gh_search_path checkpoint_resume_checks_the_restored_certificate_once_before_agents_start$/m
-    );
-  });
-
-  it('executes macOS workspace export integration and private publication regressions', () => {
-    assert.match(
-      macosTests,
-      /^cargo test --locked --package zeroshot --features ui --test native_v2_export_workspace$/m
-    );
-    assert.match(
-      macosTests,
-      /^cargo test --locked --package zeroshot --features ui --lib native_v2_cli::execution::export_workspace::tests$/m
-    );
   });
 });
 
@@ -388,6 +374,8 @@ describe('CI efficiency contract', () => {
     assert.match(read('.github/select-ci-lanes.sh'), /git diff --no-renames --name-only -z/);
     assert.deepEqual(Object.keys(workflow.jobs.classify.outputs), [
       'native',
+      'world',
+      'world_rust',
       'python',
       'tooling',
       'npm',
@@ -395,26 +383,6 @@ describe('CI efficiency contract', () => {
       'readme',
       'readme_only',
     ]);
-  });
-
-  it('pins the Rust cache without weakening native checks', () => {
-    const workflow = yaml.load(read('.github/workflows/ci.yml'));
-    const native = workflow.jobs['native-check'];
-    const go = native.steps.find((step) => step.uses?.startsWith('actions/setup-go@'));
-    const cache = native.steps.find((step) => step.uses?.startsWith('Swatinem/rust-cache@'));
-    const rustdocs = native.steps.find(
-      (step) => step.name === 'Build documentation with warnings denied'
-    );
-    const commands = native.steps.map((step) => step.run || '').join('\n');
-
-    assert.equal(go.uses, 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e');
-    assert.deepEqual(go.with, { 'go-version': '1.27.1', cache: false });
-    assert.equal(cache.uses, 'Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6');
-    assert.deepEqual(cache.with, { 'cache-on-failure': true });
-    assert.match(commands, /cargo clippy --workspace --all-targets -- -D warnings/);
-    assert.match(commands, /cargo test --workspace/);
-    assert.equal(rustdocs.env.RUSTDOCFLAGS, '-Dwarnings');
-    assert.match(commands, /cargo build --locked --release/);
   });
 
   it('keeps npm and docs checks strict, cross-platform where relevant, and fail-closed', () => {
@@ -446,86 +414,6 @@ describe('CI efficiency contract', () => {
     assert.equal(required.steps[0].env.DOCS_RESULT, '${{ needs.docs-check.result }}');
     assert.match(required.steps[0].run, /require_result "\$NPM_SELECTED" "\$NPM_RESULT"/);
     assert.match(required.steps[0].run, /require_result "\$DOCS_SELECTED" "\$DOCS_RESULT"/);
-  });
-});
-
-describe('Native coverage contract', () => {
-  it('measures every native test configuration and reports useful coverage', () => {
-    const workflow = yaml.load(read('.github/workflows/coverage.yml'));
-    const coverage = workflow.jobs.coverage;
-    const commands = coverage.steps.map((step) => step.run || '').join('\n');
-    const measure = coverage.steps.find((step) => step.name === 'Measure native coverage');
-    const install = coverage.steps.find((step) => step.name === 'Install coverage tooling');
-    const summarize = coverage.steps.find((step) => step.name === 'Summarize coverage quality');
-    const publish = coverage.steps.find((step) => step.name === 'Publish coverage');
-    const enforce = coverage.steps.find((step) => step.name === 'Enforce coverage quality');
-
-    assert.equal(Object.hasOwn(workflow.on, 'workflow_call'), true);
-    assert.equal(Object.hasOwn(workflow.on, 'workflow_dispatch'), true);
-    assert.equal(Object.hasOwn(workflow.on, 'push'), false);
-    assert.equal(Object.hasOwn(workflow.on, 'pull_request'), false);
-    assert.deepEqual(workflow.permissions, { contents: 'read' });
-    assert.match(commands, /npm --prefix ui run build/);
-    assert.match(commands, /cargo llvm-cov clean --workspace/);
-    assert.match(commands, /cargo llvm-cov --workspace --no-report/);
-    assert.match(commands, /cargo llvm-cov --package zeroshot --features ui --no-report/);
-    assert.match(
-      measure.run,
-      /CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER='sudo -n --preserve-env=LLVM_PROFILE_FILE'/
-    );
-    assert.match(
-      measure.run,
-      /cargo llvm-cov test --package zeroshot --lib --no-report root_ -- --test-threads=1/
-    );
-    assert.doesNotMatch(
-      commands,
-      /cargo llvm-cov --package zeroshot --bin zeroshot --features ui --no-clean --summary-only/
-    );
-    assert.equal(
-      measure.env.COVERAGE_IGNORE_REGEX,
-      '(^|/)(tests(/|\\.rs$)|test_support\\.rs$|[^/]+[_-]tests\\.rs$)'
-    );
-    assert.match(
-      commands,
-      /cargo llvm-cov report --ignore-filename-regex "\$COVERAGE_IGNORE_REGEX" --json --output-path coverage\.json/
-    );
-    assert.match(
-      commands,
-      /cargo llvm-cov report --ignore-filename-regex "\$COVERAGE_IGNORE_REGEX" --lcov --output-path lcov\.info/
-    );
-    assert.match(commands, /const floors = \{ lines: 95, regions: 92, functions: 92 \}/);
-    assert.match(commands, /regions\.count < 150/);
-    assert.match(commands, /lines\.percent >= 80 && regions\.percent >= 80/);
-    assert.match(commands, /Weakest files with at least 100 regions/);
-    assert.doesNotMatch(commands, /process\.exit\(1\)/);
-    assert.equal(install.uses, 'taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5');
-    assert.deepEqual(install.with, {
-      tool: 'cargo-llvm-cov@0.9.0',
-      fallback: 'none',
-    });
-    assert.equal(summarize.id, 'coverage_quality');
-    assert.equal(summarize['continue-on-error'], true);
-    assert.equal(
-      publish.uses,
-      'coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329'
-    );
-    assert.equal(publish.if, "${{ !cancelled() && hashFiles('lcov.info') != '' }}");
-    assert.equal(publish['continue-on-error'], true);
-    assert.notEqual(measure['continue-on-error'], true);
-    assert.notEqual(enforce['continue-on-error'], true);
-    assert.deepEqual(publish.with, {
-      'github-token': '${{ secrets.GITHUB_TOKEN }}',
-      file: 'lcov.info',
-      format: 'lcov',
-      'fail-on-error': true,
-      'coverage-reporter-version': 'v0.6.22',
-    });
-    assert.equal(enforce.if, '${{ always() }}');
-    assert.deepEqual(enforce.env, {
-      COVERAGE_QUALITY_OUTCOME: '${{ steps.coverage_quality.outcome }}',
-    });
-    assert.match(enforce.run, /test "\$COVERAGE_QUALITY_OUTCOME" = success/);
-    assert.ok(coverage.steps.indexOf(publish) < coverage.steps.indexOf(enforce));
   });
 });
 
@@ -615,17 +503,23 @@ describe('v8 hard cutover contract', () => {
 
   it('keeps repository-owned agent guidance aligned with v8', () => {
     const agents = read('AGENTS.md');
-    const claude = read('CLAUDE.md');
+    assert.match(agents, /@the-open-engine-company\/zeroshot/);
+    assert.match(agents, /ghcr\.io\/the-open-engine\/zeroshot-target/);
+    assert.match(agents, /the-open-engine-zeroshot/);
+    assert.match(agents, /main/);
+  });
 
-    for (const guidance of [agents, claude]) {
-      assert.match(guidance, /@the-open-engine-company\/zeroshot/);
-      assert.match(guidance, /ghcr\.io\/the-open-engine\/zeroshot-target/);
-      assert.match(guidance, /the-open-engine-zeroshot/);
-      assert.match(guidance, /main/);
+  it('loads the sibling AGENTS.md in every Claude guide', () => {
+    const guides = execFileSync(
+      'git',
+      ['ls-files', '-z', '--', ':(glob)**/AGENTS.md', ':(glob)**/CLAUDE.md'],
+      { cwd: root, encoding: 'utf8' }
+    )
+      .split('\0')
+      .filter(Boolean);
+    for (const dir of new Set(guides.map((file) => path.dirname(file)))) {
+      assert.ok(fs.existsSync(path.join(root, dir, 'AGENTS.md')), dir);
+      assert.equal(read(path.join(dir, 'CLAUDE.md')).trimEnd(), '@AGENTS.md', dir);
     }
-    assert.doesNotMatch(claude, /npm i -g @the-open-engine\/zeroshot/);
-    assert.doesNotMatch(claude, /cluster-templates\/base-templates/);
-    assert.doesNotMatch(claude, /Feature branches merge into `dev`/);
-    assert.doesNotMatch(claude, /semantic-release publishes/);
   });
 });

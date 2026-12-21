@@ -147,7 +147,7 @@ fn node_runtime_lanes_marker_alone_makes_extensions_non_empty() {
 fn run_history_discovery_uses_the_versioned_camel_case_wire_shape() {
     let document = TargetDiscoveryDocument::direct(TargetAuthentication::None).with_run_history(
         TargetRunHistoryDiscovery {
-            kind: RUN_HISTORY_KIND.to_owned(),
+            kind: RUN_HISTORY_TIMELINE_KIND.to_owned(),
             base_url: "http://127.0.0.1:8080".to_owned(),
             route_templates: TargetRunHistoryRoutes {
                 list: "/native-v2/run-history{?after}".to_owned(),
@@ -157,10 +157,11 @@ fn run_history_discovery_uses_the_versioned_camel_case_wire_shape() {
         },
     );
     let value = serde_json::to_value(document).assert_value();
+    assert!(value["extensions"].get("run_history").is_none());
     assert_eq!(
-        value["extensions"]["run_history"],
+        value["extensions"]["run_history_timeline"],
         serde_json::json!({
-            "kind": "zeroshot.run-history/v1",
+            "kind": "zeroshot.run-history-timeline/v2",
             "baseUrl": "http://127.0.0.1:8080",
             "routeTemplates": {
                 "list": "/native-v2/run-history{?after}",
@@ -349,7 +350,7 @@ fn commit_identity_rejects_values_that_are_not_one_exact_git_identity() {
 
 #[test]
 fn resume_params_carry_an_optional_commit_identity_and_co_author() {
-    let older = serde_json::json!({"runId": "run-1", "partId":"run-1", "successorPartId": "run-2"});
+    let older = serde_json::json!({"runId": "run-1"});
     let resume = serde_json::from_value::<crate::RunResumeParams>(older.clone()).assert_value();
     assert_eq!(
         (&resume.commit_identity, &resume.commit_co_author),
@@ -485,6 +486,21 @@ fn decision_capability_has_its_own_strict_marker_and_preserves_unknown_extension
             .extensions
             .is_empty()
     );
+}
+
+#[test]
+fn issue_reference_capability_has_its_own_strict_marker() {
+    let document =
+        TargetDiscoveryDocument::direct(TargetAuthentication::None).with_issue_references();
+    assert!(!document.extensions.is_empty());
+    let value = serde_json::to_value(document).unwrap();
+    assert_eq!(
+        value["extensions"]["issue_references"],
+        serde_json::json!({"kind":ISSUE_REFERENCES_KIND})
+    );
+    let mut changed = value;
+    changed["extensions"]["issue_references"]["unexpected"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<TargetDiscoveryDocument>(changed).is_err());
 }
 
 fn size_descriptor(id: &str, description: &str) -> RunSizeDescriptor {
@@ -728,7 +744,7 @@ fn hosted_run_controls_leave_the_strict_v1_routes_unchanged() {
     });
     let value = serde_json::json!({
         "hosted_runs":{
-            "kind":"zeroshot.hosted-runs/v4", "base_url":"https://target.example",
+            "kind":"zeroshot.hosted-runs/v6", "base_url":"https://target.example",
             "route_templates":routes
         },
         "hosted_run_controls":controls
@@ -775,7 +791,9 @@ fn request_marker_is_an_independent_exact_discovery_capability() {
     ] {
         let base = TargetDiscoveryDocument::direct(auth).with_run_suspension();
         assert!(base.extensions.request_ask.is_none());
-        let enabled = base.with_request_ask();
+        let serial = base.with_request_ask();
+        assert!(serial.extensions.request_ids.is_none());
+        let enabled = serial.with_request_ids();
         let mut value = serde_json::to_value(&enabled).assert_value();
         assert_eq!(
             value["extensions"]["request_ask"],

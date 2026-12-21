@@ -8,7 +8,7 @@ use crate::native_v2_capsule::provider_process::{
 };
 use crate::native_v2_contract::NodeRuntimeBinding;
 use crate::native_v2_runner::{DriverInvocation, NodeRunnerError};
-use super::{CopilotConfig, auth, provider};
+use super::{CopilotConfig, auth, provider, rpc::Protocol};
 
 pub(super) const LOCAL_ENVIRONMENT: &[&str] = &[
     "OPENAI_API_KEY",
@@ -364,6 +364,7 @@ fn extend_declared_environment(
 pub(super) struct SessionProvider<'a> {
     pub authentication: &'a auth::CopilotAuthentication<'a>,
     pub local: Option<&'a provider::LocalProvider>,
+    pub protocol: Protocol,
 }
 
 pub(super) fn session_parameters(
@@ -386,7 +387,7 @@ pub(super) fn session_parameters(
         "mcpServers":{}, "customAgents":[], "excludedTools":["ask_user"],
         "enableConfigDiscovery":false, "enableFileHooks":false,
         "enableHostGitOperations":false, "enableSkills":false,
-        "enableSessionTelemetry":false, "streaming":false,
+        "enableSessionTelemetry":false, "streaming":true,
         "envValueMode":"direct", "clientName":"zeroshot",
     });
     params
@@ -401,7 +402,10 @@ pub(super) fn session_parameters(
         params["reasoningEffort"] = json!(effort_token(*effort));
     }
     if let Some(local) = provider.local {
-        local.configure(&mut params);
+        match provider.protocol {
+            Protocol::V3 => local.configure(&mut params),
+            Protocol::V4 => local.configure_inference(&mut params, session_model),
+        }
         if !local.bypasses_github_auth() {
             provider.authentication.configure(&mut params)?;
         }

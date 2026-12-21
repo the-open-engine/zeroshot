@@ -46,7 +46,10 @@ impl ImpactEvidence {
                 .entry(observation.node_id.clone())
                 .or_default()
                 .tool_references
-                .insert(format!("hook:{}", observation.seq));
+                .insert(super::evidence::public_reference(
+                    &request,
+                    &format!("hook:{}", observation.seq),
+                ));
             evidence.tools.push(observation);
         }
         for node in request.snapshot.executions.values() {
@@ -58,7 +61,7 @@ impl ImpactEvidence {
                     .entry(node.reference.node.as_str().to_owned())
                     .or_default()
                     .completion_references
-                    .insert(reference);
+                    .insert(super::evidence::public_reference(&request, &reference));
             }
         }
         evidence
@@ -84,10 +87,11 @@ pub(super) fn main_execution(request: &MainRunFacts<'_>, execution: ExecutionId)
         .executions
         .get(&execution)
         .is_some_and(|node| {
-            matches!(
-                request.admitted.runtime.nodes().get(&node.reference.node),
-                Some(NodeRuntimeBinding::Agent { .. })
-            )
+            node.reference.run_id == *request.run_id
+                && matches!(
+                    request.admitted.runtime.nodes().get(&node.reference.node),
+                    Some(NodeRuntimeBinding::Agent { .. })
+                )
         })
 }
 

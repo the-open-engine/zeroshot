@@ -55,8 +55,8 @@ production-verifier responsibilities, not parser claims. Omitting `timeoutMs` le
 completion or cancellation. On a request verifier (`builtin.request.ask@1`), `timeoutMs` is the
 request deadline from creation: omission means 7 days, with a maximum of 30 days. Other explicit
 node deadlines accept the `PositiveInteger` wire range.
-Built-in graphs omit deadlines for every node; provider processes have no separate execution
-deadline. Custom graphs may still declare a node deadline.
+Built-in graphs omit node deadlines. The [provider retry budget](#provider-recovery) still
+bounds a stalled connection or agent. An explicit node deadline includes time spent waiting.
 
 After a step or verifier uses its crash retry attempts, a final worker error ends its path as a
 `fail` with reason `unhandled` unless a guard anywhere in the graph reads that node's `error`
@@ -109,48 +109,65 @@ nor another node attempt. Active Memory skips its postmortem, with an explanatio
 when the selected source node's final outcome is an authentication or model rejection, including
 restored checkpoint prerequisites.
 
-Classification uses each harness's native signals, without a Zeroshot model catalog or matching
-human-readable error wording:
+Each harness supplies the signals used to classify credential and model errors.
 
-| Harness  | Rejected credential                                                                                                                         | Model not accepted                                                                                                                                                                                 |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude   | `authentication_failed` on `system/api_retry` or an assistant error, or numeric `api_error_status: 401`, followed by a failed result        | A failed result with the native stderr marker `[claude-code:unrecognized_model]` and its JSON `model` field. A successful result keeps its answer despite this warning.                            |
-| Codex    | No distinct signal in exec JSON: `error` and `turn.failed.error` expose only `message`; remains `crash`/`declared_failure`.                 | Same message-only exec error; remains `crash`/`declared_failure`.                                                                                                                                  |
-| Copilot  | `session.error.data.errorType: authentication`, including the equivalent request-correlated RPC error data                                  | Generic `query` errors do not distinguish model rejection; remains `crash`/`declared_failure` when no specific signal is available.                                                                |
-| Pi       | Failed assistant messages expose `stopReason` and `errorMessage`, without a credential rejection class; remains `crash`/`declared_failure`. | Native model selection and failed assistant messages provide no distinct model rejection class; remains `crash`/`declared_failure`.                                                                |
-| OpenCode | Native `ProviderAuthError`, or `APIError.data.statusCode: 401`                                                                              | Native `ProviderModelNotFoundError`, or `APIError.data.responseBody` containing JSON `error.code: model_not_found`. A bare 404 or a message-only startup error remains `crash`/`declared_failure`. |
-| Hermes   | Failed native result `failure_reason: auth` or `auth_permanent`                                                                             | Failed native result `failure_reason: model_not_found` or `model_entitlement`. Older native results without `failure_reason` remain `crash`/`declared_failure` for either case.                    |
+| Harness     | Rejected credential                                                                                                                                          | Model not accepted                                                                                                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude      | `authentication_failed` on `system/api_retry` or an assistant error, or numeric `api_error_status: 401`, followed by a failed result                         | A failed result with the native stderr marker `[claude-code:unrecognized_model]` and its JSON `model` field. A successful result keeps its answer despite this warning.         |
+| Codex       | Terminal app-server `codexErrorInfo: unauthorized`.                                                                                                          | Terminal app-server `codexErrorInfo: modelNotFound`.                                                                                                                            |
+| Copilot     | `session.error.data.errorType: authentication`, including the equivalent request-correlated RPC error data                                                   | Generic `query` errors do not distinguish model rejection; remains `crash`/`declared_failure` when no specific signal is available.                                             |
+| Pi          | Failed assistant messages expose `stopReason` and `errorMessage`, without a credential rejection class; remains `crash`/`declared_failure`.                  | Native model selection and failed assistant messages provide no distinct model rejection class; remains `crash`/`declared_failure`.                                             |
+| OpenCode    | Native `provider.auth` or status 401                                                                                                                         | Native `provider.no-route` with the `Model unavailable:` prefix, or `provider.invalid-request` with status 404 and JSON response code `model_not_found`.                        |
+| Hermes      | Failed native result `failure_reason: auth` or `auth_permanent`                                                                                              | Failed native result `failure_reason: model_not_found` or `model_entitlement`. Older native results without `failure_reason` remain `crash`/`declared_failure` for either case. |
+| Antigravity | Startup error `authentication failed`, or the `AGY_ERROR` status `UNAUTHENTICATED`, `PERMISSION_DENIED`, or `INVALID_ARGUMENT` with reason `API_KEY_INVALID` | Startup error `invalid model selection`, or the `AGY_ERROR` status `NOT_FOUND`.                                                                                                 |
 
 These mappings apply locally and through hosted capsule transport. A cut or malformed provider
 response stream remains `crash`/`declared_failure` and retains the harness's existing continuation
 policy and the node's crash attempts. A malformed **worker response contract** instead remains
 `malformed`/`malformed_result` after its allowed corrections.
 
-Claude account/session quota exhaustion uses `refusal` with the existing `declared_failure` reason
-when a native `rate_limit_event` has `rate_limit_info.status: rejected` and the native turn ends
-with an explicitly failed native result. Confirmed quota exhaustion bypasses adapter continuation
-and automatic crash attempts. Missing, wrongly typed or unrecognized result subtypes cannot
-confirm quota exhaustion; their existing failure handling stays in place. The ordinary
-failure context identifies the affected node and retains available reset information plus manual
-resume guidance. Whole-second numeric reset timestamps are displayed in UTC; other numeric hints
-and ambiguous text such as `5:08 PM` retain their values without an inferred date or timezone.
-Missing or malformed reset data does not hide a
-confirmed quota failure. Allowed events, warnings (including `overageStatus: rejected` with an
-allowed status), and rejected limits followed by a successful result do not fail a node. Ordinary
-transient throttling without that confirmed rejection keeps its existing retry behavior.
+## Provider recovery
 
-Codex exec usage-limit failures remain `crash`/`declared_failure`: its native `error` and
-`turn.failed.error` expose only `message`, including in
-[Codex 0.166.0](https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/exec/src/exec_events.rs).
-That interface has no machine-readable quota class or reset timestamp. Zeroshot does not classify
-the message wording, so these failures retain continue-once and authored crash attempts. The
-provider's reset hint remains in its diagnostic.
+Each agent waits independently in its existing execution. Other nodes can keep working.
+A retry keeps the node attempt and session. A harness may repeat the original prompt only
+when it can do so safely. A restored conversation or an unfinished tool blocks replay.
+A successful turn wins over earlier rate-limit warnings.
 
-Built-in graphs take their existing failure route for a confirmed quota refusal. Custom guards
-and loops retain control of recovery; there is no global abort, cooldown, waiting until reset, or
-automatic resumption. After usage becomes available,
-[resume the failed run](../../guides/observe-and-control.md#restart-or-resume-a-failed-run) using its
-retained workspace or an available checkpoint.
+For a recognized throttle or temporary failure, Zeroshot adds up to five retries with jitter
+around 5, 10, 20, 40 and 60 seconds, capped at 60 seconds. A trustworthy provider delay takes
+precedence and can exceed 60 seconds. A delay outside the remaining budget stops recovery.
+Native retries within a turn count toward elapsed time. Some harnesses allow one continuation
+when a native turn fails without an exact cause. Arbitrary tool output and model text never
+authorize a retry.
+
+The default time budget is five minutes. Connection lookup has its own bounded retry window.
+A stalled agent gets the same time limit since its last progress. Known running tools can
+take longer, but an explicit provider outage still starts the clock. A harness that reports only
+completed tools, such as OpenCode, cannot distinguish a long silent tool from a stalled connection.
+Use a longer [controller timeout](../../guides/runtime-environments.md#provider-timeouts)
+for those jobs.
+
+| Harness     | Recovery evidence                                                                                                                                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex       | Terminal app-server errors identify throttling and temporary transport failures. A local or direct-target ChatGPT login can wait on a confirmed blocked Codex window and recheck the same account before continuing. |
+| Claude      | A failed result can confirm an API throttle, overload or a rejected subscription window. Only supported first-party windows with explicit reset seconds qualify. Spend controls and overage do not qualify.          |
+| Copilot     | Session and correlated RPC errors identify throttles. A subscription wait requires one exhausted, non-overage chat or premium bucket with an exact reset from the same session.                                      |
+| Pi          | Native retry evidence can permit a single continuation. Its error text alone cannot establish a reset.                                                                                                               |
+| Antigravity | A retryable native error can identify resource exhaustion or temporary unavailability. An unqualified exhausted quota has no safe reset.                                                                             |
+| OpenCode    | Structured provider errors can supply a status, a normalized retry delay or a hard account limit.                                                                                                                    |
+| Hermes      | Native failure reasons separate retryable throttles, overload and timeouts from billing, policy and configuration errors.                                                                                            |
+
+A confirmed subscription reset can extend the wait beyond the ordinary retry budget on local
+and direct Docker or Helm targets with supported credentials. The default maximum is 24 hours.
+The execution retains its workspace and slot. It can continue once at the reset. Cancellation
+interrupts the wait. Stopping the controller loses the timer. Managed targets and auxiliary
+Active Memory turns skip these long waits.
+
+A permanent rejection, an exhausted retry budget or a quota without a usable reset returns
+`refusal` through the graph's existing failure route. Crash attempts cannot multiply those
+retries. An authored guard or loop can still handle the refusal. For an unrecovered quota,
+[resume the failed run](../../guides/observe-and-control.md#restart-or-resume-a-failed-run)
+once usage is available.
 
 ## Profile imports
 
@@ -173,7 +190,32 @@ bindings. The run's initial input still supplies input-driven loop limits throug
 
 A `succeed` in the imported body ends that body and then continues in the caller. Existing
 early-exit and cancellation rules apply within the body. Its output payload is the result for
-standalone execution. A `fail` still propagates, and the outer graph authors the run's terminal.
+standalone execution and can be exported to the caller with optional `writeBindings`:
+
+```json
+{
+  "kind": "profile",
+  "name": "replies",
+  "profile": "ticket-replies",
+  "writeBindings": [
+    { "target": ["reply"], "value": { "node": "replies", "channel": "out", "path": ["reply"] } }
+  ]
+}
+```
+
+The target must exist in the caller's state. Every successful completion in the imported scope
+must return the selected field as required, with a type compatible with that target. Nested
+profiles' completions belong to their own scopes. The actual terminating completion supplies the
+value; writes follow the usual loop, map indexing and promotion rules. The editor offers these
+result fields as sources for later inputs. Selecting a record or array preserves its complete value
+type, including optional descendants. A compatible nested field remains selectable when another
+field makes its containing record incompatible across completions. Saving retains the reference
+and bindings; admission and recovery freeze the linked definition.
+
+Bindings select only that profile node's `out` channel. Child outputs, state, signals, errors and
+completion artifacts remain private; a profile has no controls for caller conditions. Omitting
+bindings preserves the existing behavior and graph identity. Engines predating result bindings
+reject graphs using the new field. A `fail` still propagates, and the outer graph authors the run's terminal.
 Resolved graph views include the imported `body` and its `initialInput` schema.
 
 ## Peer networks
@@ -205,7 +247,7 @@ nor publication context.
 
 A publisher may address several networks in one message. Membership overlap yields one delivery
 per recipient, and the originating node instance stays excluded across provider sessions and
-successors. Other mapped instances of the same logical node can receive it. The message's `once`
+run continuations. Other mapped instances of the same logical node can receive it. The message's `once`
 mode consumes one receipt per recipient node instance; `standing` consumes one receipt per
 provider conversation. Message publication supplements private agent context without changing
 authored instructions, routing, bindings or scheduling. See [Send a peer message](../../guides/observe-and-control.md#send-a-peer-message).

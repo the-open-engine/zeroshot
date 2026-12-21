@@ -720,6 +720,7 @@ fn mutation_rejection(value: &Value, mutation: &str) -> Option<MutationRejection
         && errors.iter().all(|error| {
             error["message"]
                 .as_str()
+                .map(|message| message.strip_prefix("Pull request ").unwrap_or(message))
                 .and_then(|message| message.strip_prefix("Required status check \""))
                 .and_then(|name| name.strip_suffix("\" is queued."))
                 .is_some_and(|name| !name.is_empty())

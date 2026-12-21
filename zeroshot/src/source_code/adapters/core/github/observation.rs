@@ -66,15 +66,18 @@ async fn find_identity(
             request.include_terminal_reviews,
             credential,
         )
-        .await?;
-    let reviews: Vec<PullRequestWire> = authority.decode_response(value, credential)?;
+        .await
+        .map_err(|error| error.with_context("GitHub discover PR"))?;
+    let reviews: Vec<PullRequestWire> = authority
+        .decode_response(value, credential)
+        .map_err(|error| error.with_context("GitHub discover PR"))?;
     let mut identities = reviews
         .into_iter()
         .map(|wire| read_review_receipt(wire, request.target, request.head_branch))
         .collect::<Result<Vec<_>, _>>()?;
     if identities.len() > 1 {
         return Err(SourceDeliveryError::identity(
-            "multiple PRs match the run branch",
+            "GitHub discover PR: multiple PRs match the run branch",
         ));
     }
     Ok(identities.pop())
@@ -87,14 +90,18 @@ async fn observe_review(
     credential: SourceDeliveryCredential<'_>,
 ) -> Result<SourceReviewObservation, SourceDeliveryError> {
     let path = repository_path(&request.target.repository, &["pulls", &identity.review_id])?;
-    let value = authority.rest(Request::get(&path), credential).await?;
-    let wire: ObservedReview = authority.decode_response(value, credential)?;
+    let value = authority
+        .rest(Request::get(&path), credential)
+        .await
+        .map_err(|error| error.with_context("GitHub observe PR"))?;
+    let wire: ObservedReview = authority
+        .decode_response(value, credential)
+        .map_err(|error| error.with_context("GitHub observe PR"))?;
     let receipt = read_review_receipt(wire.identity, request.target, request.head_branch)?;
     if receipt.review_id != identity.review_id {
-        return Err(SourceDeliveryError::identity(format!(
-            "expected PR {}; observed PR {}",
-            identity.review_id, receipt.review_id,
-        )));
+        return Err(SourceDeliveryError::identity(
+            "GitHub observe PR: PR number differs from the bound review",
+        ));
     }
     let state = observed_state(&wire.state, wire.merged, wire.merge_commit_sha)?;
     Ok(receipt.observation(state))
@@ -115,7 +122,16 @@ fn observed_state(
         ("open", false, _) => Ok(SourceReviewState::Open {
             checks: SourceChecks::Pending,
         }),
-        _ => Err(SourceDeliveryError::Rejected),
+        ("closed", true, None) => Err(SourceDeliveryError::Rejected
+            .with_context("GitHub observe PR: merge revision is missing")),
+        ("closed", true, Some(_)) => Err(SourceDeliveryError::Rejected
+            .with_context("GitHub observe PR: merge revision is invalid")),
+        (_, true, _) => Err(SourceDeliveryError::Rejected
+            .with_context("GitHub observe PR: merged PR state is inconsistent")),
+        _ => {
+            Err(SourceDeliveryError::Rejected
+                .with_context("GitHub observe PR: unrecognized PR state"))
+        }
     }
 }
 

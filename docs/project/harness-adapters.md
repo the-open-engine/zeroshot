@@ -6,14 +6,15 @@ description: 'Available harnesses, local and target support, and the contract fo
 
 Official local builds include every adapter below. Install each native CLI separately for local use.
 
-| Harness ID | Providers                                                                                      | Distribution |
-| ---------- | ---------------------------------------------------------------------------------------------- | ------------ |
-| `codex`    | `openai`, `openrouter`, `gateway`, `bedrock`, `foundry`                                        | Core         |
-| `claude`   | `anthropic`, `openrouter`, `gateway`, `bedrock`, `foundry`                                     | Core         |
-| `copilot`  | `github`, `openai`, `anthropic`, `openrouter`, `gateway`, `bedrock`                            | Core         |
-| `pi`       | `anthropic`, `openai`, `openrouter`, `gateway`, `bedrock`, `github`                            | Core         |
-| `opencode` | `openai`, `anthropic`, `openrouter`, `bedrock`, `gateway`, `github`, `opencode`, `opencode-go` | Contributed  |
-| `hermes`   | `openai`, `anthropic`, `openrouter`, `gateway`, `github`, `bedrock`                            | Contributed  |
+| Harness ID    | Providers                                                                                      | Distribution |
+| ------------- | ---------------------------------------------------------------------------------------------- | ------------ |
+| `codex`       | `openai`, `openrouter`, `gateway`, `bedrock`, `foundry`                                        | Core         |
+| `claude`      | `anthropic`, `openrouter`, `gateway`, `bedrock`, `foundry`                                     | Core         |
+| `copilot`     | `github`, `openai`, `anthropic`, `openrouter`, `gateway`, `bedrock`                            | Core         |
+| `pi`          | `anthropic`, `openai`, `openrouter`, `gateway`, `bedrock`, `github`, `google`                  | Core         |
+| `antigravity` | `google`                                                                                       | Core         |
+| `opencode`    | `openai`, `anthropic`, `openrouter`, `bedrock`, `gateway`, `github`, `opencode`, `opencode-go` | Contributed  |
+| `hermes`      | `openai`, `anthropic`, `openrouter`, `gateway`, `github`, `bedrock`                            | Contributed  |
 
 Each adapter owns its CLI version range. Local `run`, checkpoint `resume` and ACP sessions check
 all agent lanes before any node starts, using the captured launch search path and native environment.
@@ -25,19 +26,56 @@ Workspace replacement finishes once begun; the CLI's extra stop grace allows cle
 ACP retains an independent 60-second limit per probe. An older, incompatible or unreadable version
 is refused with the lane, executable, reported version, supported range and installation step.
 
-| Harness    | Minimum | First unsupported release | Basis                                                                     |
-| ---------- | ------- | ------------------------- | ------------------------------------------------------------------------- |
-| `claude`   | 2.1.310 | Open                      | Per-result usage and stopped-subagent fields                              |
-| `codex`    | 0.155.0 | Open                      | Verified adapter fixtures                                                 |
-| `copilot`  | 1.0.70  | Open                      | Oldest CLI explicitly handled by the adapter                              |
-| `pi`       | 1.4.0   | Open                      | Tested hosted release                                                     |
-| `hermes`   | 0.22.5  | 0.22.6                    | Live memory/session/verifier contract; 0.22.6 breaks native agent cleanup |
-| `opencode` | None    | None                      | Version 2 compatibility and its minimum belong to the version 2 port      |
+| Harness       | Minimum | Tested  | First unsupported release | Basis                                                    |
+| ------------- | ------- | ------- | ------------------------- | -------------------------------------------------------- |
+| `claude`      | 2.1.310 | 2.1.353 | Open                      | Per-result usage and stopped-subagent fields             |
+| `codex`       | 0.178.0 | 0.179.0 | Open                      | Private stdio app-server turns and native typed failures |
+| `copilot`     | 1.0.70  | 1.0.129 | Open                      | RPC protocols 3 and 4                                    |
+| `pi`          | 1.4.0   | 1.10.0  | Open                      | Earliest tested hosted release                           |
+| `antigravity` | 1.5.20  | 1.6.1   | Open                      | Session settings and stream-json input in headless mode  |
+| `hermes`      | 1.0.7   | 1.0.7   | 1.0.8                     | Private persistence, delegation and process cleanup APIs |
+| `opencode`    | 2.4.0   | 2.6.4   | Open                      | Declared Copilot token and native plugin hooks           |
 
-An open upper bound accepts newer releases; an exclusive upper bound marks a known incompatibility.
-Copilot also checks its RPC protocol at session connection. Claude retains its first-turn check using
-the same range declaration. Contained Claude launches disable the native auto-updater to preserve the
-image's exact tested pin.
+The target image pins the five core CLIs to the tested releases. For local contributed adapters,
+use [OpenCode 2.6.4](https://github.com/anomalyco/opencode/releases/tag/v2.6.4) and
+[Hermes 1.0.7](https://github.com/NousResearch/hermes-agent/tree/v1.0.7).
+
+An open upper bound accepts newer releases at version preflight. An exclusive upper bound limits
+admission to versions covered by the adapter. Version preflight requires a stable numeric `MAJOR.MINOR.PATCH` release and
+rejects prerelease builds such as `-alpha` or `-beta`. Claude retains its first-turn check using
+the same range declaration.
+Contained Claude launches disable the native auto-updater to preserve the image's exact tested pin.
+
+Codex is tested with the official CLI and bundled app-server at **0.179.0**. Install it with
+`npm install -g @openai/codex@0.179.0` and verify `codex --version`.
+Codex uses one private `codex app-server --listen stdio://` process per turn attempt. It
+initializes the protocol, starts or resumes the exact native thread, and correlates turn events
+by thread and turn ID. Native configuration, credentials and hooks retain their existing owner. API keys use the private
+login RPC with ephemeral native storage; saved user logins are preserved.
+Remote control is disabled for every owned child, including configuration inspection, without
+changing saved preferences. `--remote-control` is reserved by Zeroshot.
+Codex app-server cannot selectively skip user configuration or user/project rules. Zeroshot rejects
+`--ignore-user-config` and `--ignore-rules` in `harnessConfig.args` before launching a child;
+remove the named option from the reported node's configuration. Neither option is dropped or emulated.
+The adapter constrains output with `turn/start.outputSchema`; there is no exec fallback. On
+cancellation it requests `turn/interrupt`, then confirms contained descendant cleanup with the
+existing bounded kill fallback. Protocol records are bounded to 64 MiB and request exchanges
+have a 30-second deadline. Native cumulative token updates replace provisional observations;
+settlement records one reconciled delta. Durable live totals and status/watch visibility are
+tracked separately in #1404. See the [official app-server protocol](https://developers.openai.com/codex/app-server).
+
+Copilot must report the integer `3` or `4` in `protocolVersion` when it connects. CLI version
+preflight alone cannot establish RPC compatibility. Copilot 1.0.103 uses protocol 3 and accepts
+top-level provider settings. Copilot 1.0.129 uses protocol 4. On that protocol, Zeroshot sends
+custom connections and model settings in `inference.providers` and `inference.models` when
+creating or resuming a session. Keep the original provider model ID in the runtime plan.
+
+Install `npm install -g @github/copilot@1.0.129` and check `copilot --no-auto-update --version`
+using the same executable selected for Zeroshot.
+
+The Copilot launcher can select a newer, previously downloaded runtime from its cache, even after
+installing an older npm package. Zeroshot passes `--no-auto-update` and sets
+`COPILOT_AUTO_UPDATE=false` to retain the installed runtime without deleting shared user caches.
 
 Local builds enable `contributed-harnesses` by default. Platform and the default target image disable
 default features and independently admit only the core registry. Targets advertise enabled pairs
@@ -59,27 +97,78 @@ Codex and Claude `foundry` lanes share one Microsoft Foundry connection; see
 [Microsoft Foundry](../concepts/runtimes-and-connections.md#microsoft-foundry).
 
 Local native login works for Codex/OpenAI, Claude/Anthropic, Copilot/GitHub and its OpenAI,
-Anthropic and OpenRouter BYOK lanes, and Pi/Anthropic, OpenAI and GitHub. OpenCode and Hermes retain
-native authentication for every supported provider except gateway, including the native AWS
+Anthropic and OpenRouter BYOK lanes, Pi/Anthropic, OpenAI, GitHub and Google, and Antigravity/Google. OpenCode and
+Hermes retain native authentication for every supported provider except gateway, including the native AWS
 credential chain for Bedrock. OpenCode's `opencode` (Zen) and `opencode-go` (Go) lanes reuse the
 native OpenCode account login; a declared `OPENCODE_API_KEY` serves both. Other lanes require
 declared connections. GitHub connections use
-`COPILOT_GITHUB_TOKEN`; each harness owns its native exchange and refresh behavior. Declared
-credentials use private runtime state and preserve saved logins.
+`COPILOT_GITHUB_TOKEN`; each harness owns its native exchange and refresh behavior. OpenCode sends
+a declared GitHub token unchanged as a bearer token; without one, OpenCode's `github` lane uses the
+native GitHub Copilot login. Declared credentials use private runtime state and preserve saved
+logins.
 
 Local OpenCode and Hermes runs preserve native configuration discovery with declared credentials.
 Their declared authentication takes precedence over ambient authentication for the selected lane,
-while native settings and plugins continue to apply. OpenCode keeps its original HOME/XDG paths and native
-permission policy. Its declared authentication uses a private plugin, so `OPENCODE_PURE=true`
-conflicts with that setup. Native plugins and custom transport code run with the native CLI's authority.
-Local OpenCode adds no `--auto` flag and skips configuration inspection
-because that inspection can start background dependency work.
+while native settings and plugins continue to apply. OpenCode keeps `HOME`, its configuration
+directory and its native permission policy, while its data, state and cache (database, saved
+logins, sessions, logs) live in a private directory per node session that is removed when the
+session closes.
+
+File-defined OpenCode model mappings, display names and non-authentication headers still apply.
+Without a declared credential, the adapter copies the integration's active saved login, if present.
+Go follows the native provider's account selection, including a legacy standalone Go key.
+Keys and logins without an expiry are copied once per node session. OpenCode renews expiring
+OAuth logins in the user's profile as needed. The private copy receives only the access token
+and account metadata. Later turns recheck for renewal, account switches and logout. A turn that
+outlasts its access token can fail authentication.
+
+The managed-session plugin removes `opencode_session_move` from the tool registry, so a session
+keeps its assigned working directory. Renaming stays available. The plugin fails the turn if a
+model request conflicts with its declared authentication or endpoint. Each session starts with a
+private model ID and the plugin selects the authored model before the prompt runs. A new
+session uses the node name as its title unless a native
+`--title` was supplied. Resumed sessions keep their title. Managed sessions skip automatic title
+generation. If the managed-session plugin fails to load, OpenCode cannot select the authored
+model. Native plugins and custom transports run with the CLI's authority. Local OpenCode skips
+configuration inspection because it can start background dependency work, and leaves `--auto` unset.
 
 Hermes uses the interpreter from its installed canonical executable and native configuration
 factories without attaching to its shared gateway. Local profiles, plugins, MCP and permissions
 remain native. Declared connections override native dotenv values. Remote backends retain native
 containment limits. Missing native acknowledgement makes cleanup unconfirmed and fails execution;
 unreported child usage makes totals incomplete.
+
+Hermes 1.0.7 provides GitHub authentication through its `github-copilot` plugin. For
+`hermes/github`, run `hermes plugins install github-copilot` and enable the plugin in-process
+in the selected Hermes profile. Other connections do not require it. When restoring an older
+checkpoint, Zeroshot uses SQLite to commit the private write-ahead log to `hermes.sqlite`
+before renaming that database to `state.db`. Conflicting databases or leftover legacy
+sidecars stop the restore. The user's profile database stays separate.
+
+Antigravity's `google` lane runs `agy` as its user set it up when no connection is declared: the
+saved Google sign-in, or the user's own Gemini API key setting. A declared `GEMINI_API_KEY` selects
+the Gemini API for that run through a session-only setting, so the user's settings file and sign-in
+stay as they are. Contained targets always need the key. Antigravity accepts the model names of
+its own catalog and of `customModelsConfig`, which a node can pass as inline `--settings`.
+Local runs keep the user's native settings, rules, skills and MCP servers. zeroshot grants every
+tool permission only when the node has no native arguments and the user's `settings.json` sets
+no `toolPermission`, `agentMode` or ask rule; Antigravity's deny rules and terminal sandbox apply
+either way. Without the grant nobody can approve a tool call in a run, and a turn that ends
+at a denied call fails the node: add `--dangerously-skip-permissions` to the node's native
+arguments or allow the calls in Antigravity's settings. The adapter reads tool calls from the
+event stream. Antigravity loads hooks only from its home and project configuration, and a run
+never writes into the user's home or workspace, so the adapter installs a hook only on a target,
+where each node session has its own home. That hook hands each model call the memory lessons
+selected since the previous one and the steers due by then: the lessons as system messages, each
+steer as user messages, split where Antigravity would cut a longer message. Antigravity silently
+cuts any user message after about 192 KB, so a node whose prompt is longer fails before Antigravity
+starts; shorten its instructions or input. On a local run, and for anything no model call took,
+each steer and the turn's lessons, joined into one message, go to Antigravity's stream-json stdin.
+Antigravity takes such a message only after the turn in progress ends: it starts a further turn in
+the same process, and that turn's result is the node's answer. A native subagent reports neither
+its tool calls nor its token usage, so the totals of a turn that used one are
+incomplete. Every launch turns off Antigravity's self-update, so no turn replaces the release its
+run checked.
 
 ## Execution environment
 
@@ -140,9 +229,12 @@ that reports uncertainty when totals are incomplete.
 
 Install the native Active Memory hook, plugin or bridge in the adapter. Shared memory owns recall
 budgets, receipts and maintenance; missing acknowledgement means unknown delivery evidence. Declare
-how the harness takes a steer at a tool call (`SteerRoute`): as a user message through its own
-message channel where it has one, confirmed with `ActiveMemoryHooks::steer_shown` when the harness
-reports the message in the conversation, and inside hook context only otherwise. Place neither a
+how the harness takes a steer at a tool call (`SteerRoute`). For a native message channel, confirm
+delivery with `ActiveMemoryHooks::steer_shown` when the harness reports the message in the conversation.
+OpenCode's plugin acknowledges after it stores the message (`Extension { stored: true }`).
+A harness whose hook runs before each model call is handed what the tool calls selected and the
+steers due by then (`NextCall`); that hand-over shows the steers. Harnesses without a message channel carry the
+steer in hook context. Place neither a
 steer nor a lesson inside a tool result, and say whether the harness keeps tool-call context in its
 session (`HookQuery::context_kept`).
 
@@ -151,11 +243,24 @@ Run focused fixtures and shared registry/session tests. The ignored contract in
 `ZEROSHOT_LIVE_PROVIDER`, `ZEROSHOT_LIVE_MODEL` and `ZEROSHOT_LIVE_WORKSPACE` values. Set
 `ZEROSHOT_LIVE_CLI_BINARY` to a separately built CLI's absolute path for memory callbacks. Optional
 `ZEROSHOT_LIVE_CONNECTION_FIELDS` lists additional declared field names, separated by commas.
-Test native bridges too, and check the core-only library:
+For the Hermes bridge tests, set `HERMES_SOURCE` to the Hermes source directory and
+`HERMES_COPILOT_PLUGIN` to the installed plugin directory. With the Hermes Python environment
+active, run the native suite and check the core-only library from the repository root.
 
 ```bash
+python -m unittest discover -s zeroshot/src/harnesses/adapters/contributed/hermes/tests -p 'native_*_test.py'
 cargo check --locked --package zeroshot --lib --no-default-features
 ```
+
+## Provider recovery
+
+Keep native error parsing, credential eligibility, account checks and session continuation in
+the adapter. Pass a single semantic `RetryHint` to the runner only after a failed turn. Use
+`Unclassified` only when one safe continuation is supported. Leave the hint absent for ordinary
+process failures. Report native retries and tool lifecycles through `DriverControl`. The runner
+owns elapsed time, jitter, cancellation and wait reporting. A reset requires evidence from the
+active account, a blocking limit and an exact timestamp. Exercise ambiguous evidence, success
+after warnings and unsafe replay with native protocol fixtures.
 
 ## Native configuration ownership
 
@@ -174,9 +279,12 @@ must cover forwarding, isolation, reuse and rejection for every registered adapt
 
 ## Conversations in checkpoints
 
-Adapters select only the files belonging to a conversation identifier and name their destination
-under the successor's provider session storage. They never split, redact or pack transcripts, and
-change one only where the provider records its working directory inside it.
+Adapters select the files belonging to a conversation identifier and name their destination under
+the successor's provider session storage. Before carrying an unvisited conversation into another
+checkpoint, the runner calls the admitted adapter's `SessionFactory::validate_conversation`.
+The default accepts a custom factory's existing format. Adapters never
+split, redact or pack transcripts, and change one only where the provider records its working
+directory inside it.
 Capture includes the identifier and Codex's cumulative usage baseline as one complete unit, bounded
 at 1 GiB. Shared checkpoint code copies raw files beside `workspace` into the lineage's deduplicating
 repository and rejects absolute, escaping or symlink names. Checkpoint deletion removes this data.
@@ -193,11 +301,16 @@ session directory under the cwd-specific project, relocating them for the succes
 captures the named session JSONL. Pi finds a session ID only among the sessions of its working
 directory, which the file's first line names, so restore writes that line again with the successor
 workspace and copies every later line unchanged; a first line that is no such header starts a new
-conversation. Copilot captures the named `session-state` directory. Hermes
-captures the private node's SQLite database and sidecars. Contained OpenCode captures its exclusively
-owned database; **local OpenCode's shared database is not captured** because it contains other
-conversations. Local OpenCode and older OpenCode layouts without the private SQLite database
-therefore take the logged fallback.
+conversation. Copilot captures the named `session-state` directory. Antigravity
+captures the conversation's database and artifact directory, which it resumes by ID from any
+working directory. Hermes captures the private node's SQLite database and sidecars. When the run
+enables workspace checkpoints
+and the host attaches a checkpoint store, OpenCode exports the session's settled messages to a
+private file after each completed node-instance turn. The credential database stays in private
+session storage. On restore, OpenCode imports the export into the successor's private store for its workspace
+and confirms the session ID before steering receipts carry over. A missing export, a legacy
+database snapshot or a failed import starts a fresh conversation and logs the reason when the
+node runs. Local and contained OpenCode use the same transfer.
 
 Hosts implementing workspace storage receive `ConversationFiles` through the optional
 `RunCheckpointStore::retain_conversations` method. Store the files outside the exported workspace
@@ -205,16 +318,16 @@ and return the selected files through `restored_conversations`, including contin
 retained workspace. Existing hosts compile without these methods and use the logged fallback.
 
 The ignored `checkpoint_conversation_live_contract` in `harnesses/live_tests.rs` verifies recall
-after capture and restoration with a new workspace and empty provider storage. OpenCode uses its
-private home layout; its shared local storage is covered by the fallback regression. It uses the
-same `ZEROSHOT_LIVE_*` settings as the shared live contract. The local CLI's ignored
+after capture and restoration with a new workspace and empty provider storage. It uses the same
+`ZEROSHOT_LIVE_*` settings as the shared live contract. The local CLI's ignored
 `live_suspended_conversation` checks recall through the built binary. Before release, run the adapter
 contract with each supported CLI/provider lane; the owner also checks suspended hosted runs after
 installing conversation storage support on that host.
 
 Authored node `instructions` accept up to 262,144 UTF-8 bytes. Steering uses the same bound. The
 native tool-call carrier on every agent conversation, whether Active Memory is on or off, picks a
-steer up at a tool call. From there it travels as a user message through Claude Code's stream-json
-stdin, Copilot's `session.send` in `immediate` mode, Pi's steering queue or a stored OpenCode
+steer up at a tool call. From there it travels as a user message through Claude Code's
+stream-json stdin, Antigravity's hook before its next model call (its stream-json stdin on a local
+run), Copilot's `session.send` in `immediate` mode, Pi's steering queue or a stored OpenCode
 session message, and inside hook context on Codex and Hermes. The host supplies the shared carrier
 frame bound to each adapter; adapters retain installation and acknowledgement ownership.

@@ -371,7 +371,7 @@ fn permission_environment_script(
 
 fn assert_harness_arguments(harness: &str, args: &str, bypass: bool) {
     let resume = if harness == "codex" {
-        "resume"
+        "rpc=thread/resume"
     } else {
         "--resume"
     };
@@ -381,7 +381,7 @@ fn assert_harness_arguments(harness: &str, args: &str, bypass: bool) {
     assert!(!args.contains("sandbox_workspace_write.network_access="));
     assert!(!args.contains("--setting-sources"));
     let bypass_flag = if harness == "codex" {
-        "--dangerously-bypass-approvals-and-sandbox"
+        "sandbox_mode=\"danger-full-access\""
     } else {
         "--dangerously-skip-permissions"
     };
@@ -395,9 +395,12 @@ fn assert_harness_arguments(harness: &str, args: &str, bypass: bool) {
             .lines()
             .any(|line| line == "--sandbox" || line == "--permission-mode")
     );
-    assert!(!args.contains("approval_policy="));
+    assert_eq!(
+        args.contains("approval_policy=\"never\""),
+        harness == "codex" && bypass
+    );
     assert!(!args.contains("--safe-mode"));
-    assert!(!args.contains("app-server"));
+    assert_eq!(args.contains("app-server"), harness == "codex");
 }
 
 const CODEX_SCRIPT: &str = r#"#!/bin/sh
@@ -410,6 +413,7 @@ test "$OPENAI_API_BASE" = http://localhost:4002/v1
 test -z "${UNDECLARED_SECRET+x}"
 cat "$CODEX_HOME/config.toml" >> config-capture
 printf '%s\n' "$@" >> harness-args
+printf 'rpc=%s\n' "$CODEX_FIXTURE_REQUEST" >> harness-args
 cat > prompt-capture
 printf '%s\n' '{"type":"thread.started","thread_id":"local-thread"}'
 if test -f first-turn; then

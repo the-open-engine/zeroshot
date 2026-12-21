@@ -1,7 +1,5 @@
 use crate::harnesses::adapters::core::tool_activity::ToolActivity;
 use std::collections::BTreeSet;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,40 +14,10 @@ use crate::native_v2_capsule::provider_process::{
     redact_provider_error, report_provider_error, safe_provider_text,
 };
 use crate::native_v2_runner::{
-    AgentResponseState, DriverControl, DriverInvocation, NodeRunnerError, ProviderSchemaDialect,
-    resolve_agent_response_with_dialect,
+    RetryHint, AgentResponseState, DriverControl, DriverInvocation, NodeRunnerError,
+    ProviderSchemaDialect, resolve_agent_response_with_dialect,
 };
 use super::{auth, command, events, framing::Frames, provider, session::CopilotSession};
-
-const GRAMMAR_COMPILATION_RATE_LIMIT_MESSAGE: &str = "grammar compilation rate limit exceeded";
-
-pub(super) fn is_grammar_compilation_rate_limit(message: &str) -> bool {
-    message
-        .to_ascii_lowercase()
-        .contains(GRAMMAR_COMPILATION_RATE_LIMIT_MESSAGE)
-}
-
-pub(super) fn grammar_rate_limit_retry_delay(retry_index: usize, session_id: &str) -> Duration {
-    let base_millis = 1_000_u64
-        .checked_shl(retry_index.min(3) as u32)
-        .unwrap_or(8_000)
-        .min(8_000);
-    let mut hasher = DefaultHasher::new();
-    session_id.hash(&mut hasher);
-    retry_index.hash(&mut hasher);
-    Duration::from_millis(base_millis + hasher.finish() % 1_000)
-}
-
-pub(super) async fn wait_for_grammar_rate_limit_retry(
-    control: &DriverControl,
-    delay: Duration,
-) -> Result<(), NodeRunnerError> {
-    let mut cancellation = control.cancellation();
-    tokio::select! {
-        () = cancellation.cancelled() => Err(NodeRunnerError::Cancelled),
-        () = tokio::time::sleep(delay) => Ok(()),
-    }
-}
 
 pub(super) fn failure(message: impl Into<String>) -> NodeRunnerError {
     NodeRunnerError::DriverDetail(message.into())
@@ -123,7 +91,9 @@ pub(super) struct CopilotRpc<'a> {
     steer_requests: BTreeSet<u64>,
     pub(super) session_id: String,
     pub(super) response: Option<String>,
-    pub(super) initialized: bool,
+    pub(super) sending: Option<u64>,
+    pub(super) message_id: Option<String>,
+    pub(super) prompt_accepted: bool,
     pub(super) redactions: Vec<String>,
     pub(super) tools: ToolActivity,
     authentication: auth::CopilotAuthentication<'a>,
@@ -170,7 +140,9 @@ impl<'a> CopilotRpc<'a> {
             steer_requests: BTreeSet::new(),
             session_id: String::new(),
             response: None,
-            initialized: false,
+            sending: None,
+            message_id: None,
+            prompt_accepted: false,
             redactions,
             tools: ToolActivity::default(),
             authentication: native.authentication,
@@ -206,7 +178,7 @@ impl<'a> CopilotRpc<'a> {
         turn: CopilotRpcTurn<'_>,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         self.workspace = turn.files.workspace.clone();
-        self.connect().await?;
+        let protocol = self.connect().await?;
         let resume = turn.session.id.lock().await.clone();
         self.session_id = resume
             .clone()
@@ -218,6 +190,7 @@ impl<'a> CopilotRpc<'a> {
             command::SessionProvider {
                 authentication: &self.authentication,
                 local: self.provider,
+                protocol,
             },
         )?;
         if self.active_memory.is_some() {
@@ -230,7 +203,6 @@ impl<'a> CopilotRpc<'a> {
         };
         let created = self.request(method, params).await?;
         validate_session_identity(&created, &self.session_id)?;
-        self.initialized = true;
         *turn.session.id.lock().await = Some(self.session_id.clone());
         let outcome = self.run_response(turn.agent_response).await?;
         self.detach().await?;
@@ -260,7 +232,7 @@ impl<'a> CopilotRpc<'a> {
         report_provider_error("Copilot", &error, &self.redactions, self.control).await
     }
 
-    async fn connect(&mut self) -> Result<(), NodeRunnerError> {
+    async fn connect(&mut self) -> Result<Protocol, NodeRunnerError> {
         let connected = self
             .request(
                 "connect",
@@ -284,13 +256,20 @@ impl<'a> CopilotRpc<'a> {
                 }
                 None => state.prompt().to_owned(),
             };
-            self.request("session.send", json!({
+            self.message_id = None;
+            self.prompt_accepted = false;
+            let sent = self.request("session.send", json!({
                 "sessionId":self.session_id, "prompt":prompt, "wait":true,
                 "responseFormat":{"type":"json_schema", "jsonSchema":{
                     "name":"zeroshot_response", "strict":true,
                     "schema":self.invocation.response.provider_schema(ProviderSchemaDialect::OpenAiStrict),
                 }},
-            })).await?;
+            })).await;
+            if let Err(NodeRunnerError::QuotaExhausted(detail)) = sent {
+                return Err(self.quota_error(detail).await);
+            }
+            sent?;
+            self.sending = None;
             let text = self
                 .response
                 .take()
@@ -299,6 +278,31 @@ impl<'a> CopilotRpc<'a> {
                 return Ok(outcome);
             }
         }
+    }
+
+    // Session-scoped quota uses the same authenticated identity and doesn't send a
+    // second copy of the user's token or consult a different ambient account.
+    async fn quota_error(&mut self, detail: String) -> NodeRunnerError {
+        if self.provider.is_none() && self.control.subscription_wait_enabled() {
+            let params = json!({"sessionId":self.session_id});
+            let query = self.request("session.quota.get", params);
+            match tokio::time::timeout(Duration::from_secs(3), query).await {
+                Ok(Ok(result)) => {
+                    if let Some(reset) = super::recovery::reset_seconds(&result) {
+                        return NodeRunnerError::ProviderFailure(RetryHint::ResetAt(reset), detail);
+                    }
+                }
+                Ok(Err(
+                    error @ (NodeRunnerError::Cancelled
+                    | NodeRunnerError::DurableOutputClosed
+                    | NodeRunnerError::AuthenticationRequired(_)),
+                )) => return error,
+                _ => {}
+            }
+        }
+        NodeRunnerError::QuotaExhausted(format!(
+            "Copilot quota exhausted. Resume with `zeroshot resume RUN_ID` when usage is available. {detail}"
+        ))
     }
 
     async fn accept_response(
@@ -360,12 +364,27 @@ impl<'a> CopilotRpc<'a> {
         params: Value,
     ) -> Result<RpcReply, NodeRunnerError> {
         let expected = self.send_request(method, params)?;
+        if method == "session.send" {
+            self.sending = Some(expected);
+        }
         while let Some(message) = self.next().await? {
             if message.get("method").is_some() {
                 self.dispatch(&message).await?;
             } else if self.steer_reply(&message) {
                 // Copilot reports the steer itself when it enters the conversation. A refused
                 // one is never reported, so it stays due for the next prompt.
+            } else if method == "session.quota.get"
+                && let Some(sent) = self.sending
+                && message["id"].as_u64() == Some(sent)
+                && matches!(
+                    response_payload(&message)?,
+                    RpcReply::Rejected(NodeRunnerError::QuotaExhausted(_))
+                )
+                && self.pending.remove(&sent)
+            {
+                // session.error can precede a second report of the same quota
+                // failure in the session.send reply.
+                continue;
             } else if let Some(reply) =
                 resolve_response_message(&mut self.pending, &message, expected)?
             {
@@ -539,10 +558,29 @@ fn dispatch_action(message: &Value) -> DispatchAction {
     }
 }
 
-fn validate_protocol_version(connected: &Value) -> Result<(), NodeRunnerError> {
-    (connected["protocolVersion"].as_u64() == Some(3))
-        .then_some(())
-        .ok_or_else(|| failure("Copilot RPC protocol version is incompatible; install CLI 1.0.86"))
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Protocol {
+    V3,
+    V4,
+}
+
+fn validate_protocol_version(connected: &Value) -> Result<Protocol, NodeRunnerError> {
+    let detail = match connected.as_object() {
+        Some(result) => match result.get("protocolVersion") {
+            Some(version) => match version.as_u64() {
+                Some(3) => return Ok(Protocol::V3),
+                Some(4) => return Ok(Protocol::V4),
+                Some(version) => format!("received protocol {version}"),
+                None => "protocolVersion is malformed (expected an unsigned integer)".to_owned(),
+            },
+            None => "protocolVersion is missing".to_owned(),
+        },
+        None => "connect result is malformed (expected an object)".to_owned(),
+    };
+    Err(failure(format!(
+        "Copilot requires RPC protocol 3 or 4; {detail}. {}",
+        super::registration::CLI_VERSION.upgrade,
+    )))
 }
 
 fn validate_session_identity(created: &Value, expected: &str) -> Result<(), NodeRunnerError> {
@@ -594,24 +632,23 @@ fn resolve_response_message(
     if id == expected {
         return Ok(Some(reply));
     }
-    reply.into_value("outstanding request")?;
+    // Only a correlated send failure can authorize retrying the prompt.
+    reply
+        .into_value("outstanding request")
+        .map_err(|error| NodeRunnerError::provider_stopped(error.to_string()))?;
     Ok(None)
 }
 
 fn response_payload(message: &Value) -> Result<RpcReply, NodeRunnerError> {
     match (message.get("result"), message.get("error")) {
         (Some(result), None) => Ok(RpcReply::Result(result.clone())),
-        (None, Some(error))
-            if error["data"]["errorType"] == "authentication"
-                && error["code"].as_i64().is_some()
-                && error["message"].as_str().is_some() =>
-        {
-            Ok(RpcReply::Rejected(NodeRunnerError::AuthenticationRequired(
-                error["message"].as_str().unwrap_or_default().to_owned(),
-            )))
-        }
         (None, Some(error)) => match (error["code"].as_i64(), error["message"].as_str()) {
-            (Some(_), Some(message)) => Ok(RpcReply::Error(message.to_owned())),
+            (Some(_), Some(message)) => {
+                Ok(match super::recovery::classify(&error["data"], message) {
+                    Some(error) => RpcReply::Rejected(error),
+                    None => RpcReply::Error(message.to_owned()),
+                })
+            }
             _ => Err(failure("Copilot RPC error is invalid")),
         },
         _ => Err(failure(

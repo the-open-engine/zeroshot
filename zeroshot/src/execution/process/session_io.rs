@@ -101,6 +101,7 @@ pub(super) fn spawn_stderr_pump(
     stderr: Option<ChildStderr>,
     tail: Arc<Mutex<TailBuffer>>,
     failures: mpsc::UnboundedSender<IoFailure>,
+    output: Option<mpsc::Sender<Option<ProcessOutputChunk>>>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let Some(stderr) = stderr else {
@@ -109,13 +110,17 @@ pub(super) fn spawn_stderr_pump(
             ));
             return;
         };
-        if let Err(failure) = read_stderr(stderr, tail).await {
+        if let Err(failure) = read_stderr(stderr, tail, output).await {
             let _ = failures.send(failure);
         }
     })
 }
 
-async fn read_stderr<R>(mut stderr: R, tail: Arc<Mutex<TailBuffer>>) -> Result<(), IoFailure>
+async fn read_stderr<R>(
+    mut stderr: R,
+    tail: Arc<Mutex<TailBuffer>>,
+    mut output: Option<mpsc::Sender<Option<ProcessOutputChunk>>>,
+) -> Result<(), IoFailure>
 where
     R: AsyncRead + Unpin,
 {
@@ -126,6 +131,9 @@ where
             .await
             .map_err(|error| IoFailure::from_io("process stderr read failed", &error))?;
         if read == 0 {
+            if let Some(sender) = output {
+                let _ = sender.send(None).await;
+            }
             return Ok(());
         }
         let bytes = chunk.get(..read).ok_or_else(|| {
@@ -134,6 +142,15 @@ where
         tail.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .append(bytes);
+        if let Some(sender) = &output
+            && sender
+                .send(Some(ProcessOutputChunk::from_bytes(bytes.to_vec())))
+                .await
+                .is_err()
+        {
+            // A stopped observer must never prevent draining the child's stderr pipe.
+            output = None;
+        }
     }
 }
 

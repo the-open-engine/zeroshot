@@ -1,0 +1,49 @@
+@import "./fonts/fonts.css";
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./map.css";
+@import "./hud.css";
+@import "./skin-chrome.css";
+
+@theme inline {
+  --color-background: var(--surface-solid);
+  --color-foreground: var(--ink);
+  --color-foreground-muted: var(--ink-2);
+  --color-muted: var(--inset);
+  --color-muted-foreground: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-card: var(--surface-solid);
+  --color-card-lit: var(--surface-lit);
+  --color-popover: var(--surface-solid);
+  --color-popover-foreground: var(--ink);
+  --color-border: var(--line);
+  --color-border-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-border: var(--accent-border);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-border: var(--ok-border);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-border: var(--warn-border);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-bad-border: var(--bad-border);
+  --color-meta: var(--meta);
+  --color-meta-soft: var(--meta-soft);
+  --color-meta-border: var(--meta-border);
+  --color-beam: var(--beam);
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+}
+
+#recording-save-status {
+  position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+  max-width: min(620px, 90vw); padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface-solid); color: var(--ink);
+  font-size: 12px; overflow-wrap: anywhere; z-index: 30;
+}

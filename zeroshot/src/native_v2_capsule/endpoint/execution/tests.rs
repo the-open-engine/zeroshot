@@ -180,6 +180,8 @@ async fn boundary_contract_completion_and_reservation_helpers_fail_closed_withou
 
 fn reference() -> ExecutionRef {
     ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: RunId::new("run-endpoint-reducer"),
         node: NodeName::new("worker").assert_value(),
         node_instance: crate::native_v2_contract::NodeInstanceId::new(1).assert_value(),
@@ -353,13 +355,23 @@ fn cancellation_retains_latest_delivery_receipts_before_terminal_failure() {
         serde_json::json!({"revision":"verified", "reply":7}),
         2,
     );
+    let progress = crate::native_v2_runner::test_support::delivery_progress();
+    let mut old = progress.clone();
+    old.head_revision = "a".repeat(40);
+    metadata.retain(CapsuleNodeEvent::DeliveryProgress { status: old });
+    metadata.retain(CapsuleNodeEvent::DeliveryProgress {
+        status: progress.clone(),
+    });
     metadata.retain(CapsuleNodeEvent::DeliveryState {
         state: latest.clone(),
     });
     let events = metadata.into_events(Err(NodeRunnerError::Cancelled));
+    let encoded = serde_json::to_vec(&events).assert_value();
+    let decoded: Vec<CapsuleNodeEvent> = serde_json::from_slice(&encoded).assert_value();
     assert_eq!(
-        events,
+        decoded,
         vec![
+            CapsuleNodeEvent::DeliveryProgress { status: progress },
             CapsuleNodeEvent::DeliveryState { state: latest },
             CapsuleNodeEvent::Failed {
                 failure: CapsuleNodeFailure::Cancelled

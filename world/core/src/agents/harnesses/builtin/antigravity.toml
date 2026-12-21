@@ -1,0 +1,18 @@
+# Local tool descriptor. Paths are relative to home unless absolute.
+id = "antigravity"
+order = 3
+format = "antigravity"
+name = "Antigravity"
+label = "agy"
+models = ["gemini", "antigravity"]
+
+[style]
+color = "#3b6fd4"
+cloak = "#274e9c"
+glow = "rgba(59,111,212,.26)"
+
+[transcript]
+root = "~/.gemini/antigravity-cli/brain"
+pattern = "{session}/.system_generated/logs/transcript.jsonl"
+key = "session"
+titles = "~/.gemini/antigravity-cli/conversation_summaries.db"

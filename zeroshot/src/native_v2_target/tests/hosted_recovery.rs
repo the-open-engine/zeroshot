@@ -36,6 +36,10 @@ async fn hosted_recovery_uses_authenticated_http_without_the_deleted_capsules_tr
             .run_resume(
                 Some("prod"),
                 RunResumeParams {
+                    if_revision: None,
+                    public_answer: None,
+                    answer_actor: None,
+                    discard_workspace_changes: None,
                     runtime: None,
                     part_id: run_id.clone(),
                     run_id: run_id.clone(),
@@ -46,6 +50,7 @@ async fn hosted_recovery_uses_authenticated_http_without_the_deleted_capsules_tr
                     github_token: None,
                     git_credentials: None,
                     commit_identity: None,
+                    answer_vector_id: None,
                     commit_co_author: None,
                 },
                 false,
@@ -53,8 +58,10 @@ async fn hosted_recovery_uses_authenticated_http_without_the_deleted_capsules_tr
             .await
             .assert_value();
         assert_eq!(result.run_id, run_id);
-        assert_eq!(result.current_part_id, RunId::new("successor"));
-        assert_eq!(result.resumed_from, run_id);
+        assert_eq!(
+            serde_json::to_value(result).assert_value(),
+            json!({"runId":run_id})
+        );
     }
     let checkpoints = backend
         .run_checkpoints(
@@ -163,10 +170,10 @@ pub(super) fn response(request: &CapturedHttpRequest) -> Option<String> {
     let body: Value = serde_json::from_str(&request.body).assert_value();
     Some(
         match suffix {
-            "resume" => json!({"runId": body["runId"], "currentPartId": body["successorPartId"], "resumedFromPartId": body["partId"]}),
-            "checkpoints" => json!({"runId": body["runId"], "partId": body["runId"], "checkpoints": []}),
-            "discard-workspace" => json!({"runId": body["runId"], "partId": body["runId"], "discarded": true}),
-            "vectors" => json!({"runId": body["runId"], "partId": body["runId"], "vectors":[vector()], "nextAfter":"entry"}),
+            "resume" => json!({"runId": body["runId"]}),
+            "checkpoints" => json!({"runId": body["runId"], "checkpoints": []}),
+            "discard-workspace" => json!({"runId": body["runId"], "discarded": true}),
+            "vectors" => json!({"runId": body["runId"], "vectors":[vector()], "nextAfter":"entry"}),
             "vector" => vector(),
             _ => return None,
         }
@@ -175,7 +182,7 @@ pub(super) fn response(request: &CapturedHttpRequest) -> Option<String> {
 }
 
 fn vector() -> Value {
-    json!({"id":"entry", "kind":"suspend_request", "runId":"run-recoverable", "partId":"run-recoverable", "createdAt":1})
+    json!({"id":"entry", "kind":"suspend_request", "runId":"run-recoverable", "createdAt":1})
 }
 
 #[tokio::test]

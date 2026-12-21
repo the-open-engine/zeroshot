@@ -39,6 +39,7 @@ pub(super) struct DeliveryState {
     pub(super) published: Option<SourceReviewReceipt>,
     // Diagnostic evidence only; never grants reconciliation or withdrawal authority.
     pub(super) publication: Option<SourceReviewReceipt>,
+    pub(super) last_progress: Option<Arc<openengine_cluster_protocol::DeliveryStatus>>,
     pub(super) intended_push: Option<String>,
     // Controller-local only: resume gives the retained candidate a fresh attempt.
     pub(super) last_rejected_push: Option<(String, String, [u8; 32])>,
@@ -216,6 +217,8 @@ impl NativeV2DeliveryAdapter {
         };
         let snapshot = self.observe_before_delivery(request, preparation).await?;
         if let Some(review) = &snapshot.review {
+            self.report_discovery(preparation.control, review, known.known_review())
+                .await?;
             let review = receipt_from_observation(review);
             self.record_publication(review.clone());
             if self.config.local_branch.is_some() {

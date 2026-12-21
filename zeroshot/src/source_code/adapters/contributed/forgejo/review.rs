@@ -267,16 +267,6 @@ fn literal_body(body: &str) -> String {
         .join("\n")
 }
 
-fn review_read(request: &SourceReviewRequest) -> SourceDeliveryRead<'_> {
-    SourceDeliveryRead {
-        target: &request.target,
-        head_branch: &request.head_branch,
-        known_review: request.known_review.as_ref(),
-        include_review: true,
-        include_terminal_reviews: request.include_terminal_reviews,
-    }
-}
-
 pub(super) async fn open_or_update(
     authority: &ForgejoDeliveryAuthority,
     request: &SourceReviewRequest,
@@ -286,7 +276,7 @@ pub(super) async fn open_or_update(
     let request = normalized_request(request)?;
     let request = &request;
     let description = generated_description(request)?;
-    let (found, _) = consistent_review_ref(authority, review_read(request), credential).await?;
+    let (found, _) = consistent_review_ref(authority, request.review_read(), credential).await?;
     if let Some(found) = found {
         return update(authority, (request, &found, &description), credential).await;
     }
@@ -402,7 +392,7 @@ async fn reconcile_creation(
     original: SourceDeliveryError,
     credential: SourceDeliveryCredential<'_>,
 ) -> Result<PullRequest, SourceDeliveryError> {
-    match observed_review(authority, review_read(request), credential).await? {
+    match observed_review(authority, request.review_read(), credential).await? {
         Some(pull) if pull.head.sha == request.head_revision => Ok(pull),
         Some(_) => Err(original),
         None if matches!(original.api_status(), Some(400..=499)) => {

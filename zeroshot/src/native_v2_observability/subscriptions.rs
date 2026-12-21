@@ -20,8 +20,17 @@ impl RunWatchSubscription {
             .ledger
             .snapshot_and_tail(&self.run_id, Some(&self.scanned_through))
             .await?;
+        let mut tail = tail;
+        clip_tail(self.follow.as_ref(), &self.run_id, &mut tail)?;
         self.enqueue(&tail.events)?;
-        replay_progress(&self.runtime, &tail, &mut self.scanned_through)
+        replay_progress(
+            &self.runtime,
+            &tail,
+            &mut self.scanned_through,
+            self.follow
+                .as_ref()
+                .and_then(|scope| scope.through(&self.run_id)),
+        )
     }
 }
 
@@ -42,6 +51,8 @@ impl RunLogsSubscription {
             .ledger
             .snapshot_and_tail(&self.run_id, Some(&self.scanned_through))
             .await?;
+        let mut tail = tail;
+        clip_tail(self.follow.as_ref(), &self.run_id, &mut tail)?;
         for stored in &tail.events {
             if let Some(notification) = log_notification(
                 &self.subscription_id,
@@ -52,8 +63,28 @@ impl RunLogsSubscription {
                 self.pending.push_back(notification);
             }
         }
-        replay_progress(&self.runtime, &tail, &mut self.scanned_through)
+        replay_progress(
+            &self.runtime,
+            &tail,
+            &mut self.scanned_through,
+            self.follow
+                .as_ref()
+                .and_then(|scope| scope.through(&self.run_id)),
+        )
     }
+}
+
+pub(super) fn clip_tail(
+    scope: Option<&RunFollow>,
+    part: &RunId,
+    tail: &mut crate::v2_run_ledger::SnapshotAndTail,
+) -> Result<(), NativeV2ObservationError> {
+    if let Some(through) = scope.and_then(|scope| scope.through(part)) {
+        let upper = cursor_sequence(through)?;
+        tail.events
+            .retain(|record| cursor_sequence(&record.cursor).is_ok_and(|at| at <= upper));
+    }
+    Ok(())
 }
 
 struct ReplayProgress {
@@ -66,12 +97,14 @@ fn replay_progress(
     runtime: &RuntimeObservation,
     tail: &crate::v2_run_ledger::SnapshotAndTail,
     scanned_through: &mut Cursor,
+    through: Option<&Cursor>,
 ) -> Result<ReplayProgress, NativeV2ObservationError> {
     if let Some(last) = tail.events.last() {
         *scanned_through = last.cursor.clone();
     }
-    let caught_up = *scanned_through == tail.snapshot.cursor;
-    let finished = runtime.observe_finished(&tail.snapshot)? && caught_up;
+    let caught_up = scanned_through == through.unwrap_or(&tail.snapshot.cursor);
+    let physically_finished = runtime.observe_finished(&tail.snapshot)?;
+    let finished = (through.is_some() || physically_finished) && caught_up;
     Ok(ReplayProgress {
         caught_up,
         finished,
@@ -84,6 +117,9 @@ trait DurableSubscription {
     type Notification: Send;
 
     fn pending(&mut self) -> &mut VecDeque<Self::Notification>;
+    fn obsolete_settlement(&self, _event: &Self::Notification) -> bool {
+        false
+    }
     async fn refresh_subscription(&mut self) -> Result<ReplayProgress, NativeV2ObservationError>;
 }
 
@@ -112,10 +148,12 @@ macro_rules! durable_subscription {
             pub async fn read_available(
                 &mut self,
             ) -> Result<Vec<$notification>, NativeV2ObservationError> {
+                self.refresh_follow().await?;
                 if self.pending.is_empty() {
                     self.refresh_subscription().await?;
                 }
                 let mut events: Vec<_> = self.pending.drain(..).collect();
+                events.retain(|event| !self.obsolete_settlement(event));
                 for event in &mut events {
                     self.project_identity(event);
                 }
@@ -126,6 +164,7 @@ macro_rules! durable_subscription {
             pub async fn recv(
                 &mut self,
             ) -> Result<Option<$notification>, NativeV2ObservationError> {
+                self.refresh_follow().await?;
                 let mut event = recv_durable(self).await?;
                 if let Some(event) = &mut event {
                     self.project_identity(event);
@@ -133,12 +172,31 @@ macro_rules! durable_subscription {
                 Ok(event)
             }
 
-            fn project_identity(&self, event: &mut $notification) {
-                if let Some(scope) = &self.follow {
+            async fn refresh_follow(&mut self) -> Result<(), NativeV2ObservationError> {
+                let Some(scope) = &mut self.follow else {
+                    return Ok(());
+                };
+                let restart = match scope.refresh().await {
+                    // Drain already readable evidence before reporting source unavailability.
+                    // A confirmed rewind must still retire buffered notifications immediately.
+                    Err(error) if !self.pending.is_empty()
+                        && !matches!(error, NativeV2ObservationError::HistoryReset) => return Ok(()),
+                    result => result?,
+                };
+                if let Some((part, cursor)) = restart {
+                    self.restart_after(part, cursor).await?;
+                }
+                Ok(())
+            }
+
+            fn project_identity(&mut self, event: &mut $notification) {
+                if let Some(scope) = &mut self.follow {
+                    scope.delivered(&event.part_id, &event.cursor);
                     event.run_id = scope.root.clone();
                     if scope.qualify {
-                        event.cursor = lineage::part_cursor(&event.part_id, &event.cursor);
-                        $(lineage::scope_diagnostic_cursors(&event.part_id, &mut event.$status);)?
+                        event.cursor = lineage::run_position(&scope.root, &event.part_id, &event.cursor);
+                        $(lineage::scope_diagnostic_cursors(&scope.root, &event.part_id, &mut event.$status);
+                          lineage::scope_publications(&scope.root, &mut event.$status);)?
                     }
                 }
             }
@@ -151,16 +209,28 @@ macro_rules! durable_subscription {
             fn pending(&mut self) -> &mut VecDeque<Self::Notification> {
                 &mut self.pending
             }
+            $(fn obsolete_settlement(&self, event: &Self::Notification) -> bool {
+                self.follow.as_ref().and_then(|scope| scope.through(&self.run_id)).is_some()
+                    && matches!(&event.$status, RunStatus::Finished { .. } | RunStatus::Suspended { .. })
+            })?
+
 
             async fn refresh_subscription(
                 &mut self,
             ) -> Result<ReplayProgress, NativeV2ObservationError> {
+                // A rewind can retire a source that never reached a terminal marker. Check
+                // before reading more of that source, including execution-filtered streams.
+                self.refresh_follow().await?;
+                let next = match &self.follow {
+                    Some(scope) => scope.advance(&self.run_id)?,
+                    None => None,
+                };
                 let mut progress = self.refresh().await?;
                 if progress.finished
                     && self.pending.is_empty()
                     && let Some(scope) = &self.follow
                 {
-                    if let Some(next) = scope.advance(&self.run_id).await? {
+                    if let Some(next) = next {
                         self.enter_part(next).await?;
                         progress.finished = false;
                         progress.caught_up = false;
@@ -185,10 +255,16 @@ where
 {
     loop {
         if let Some(event) = subscription.pending().pop_front() {
+            if subscription.obsolete_settlement(&event) {
+                continue;
+            }
             return Ok(Some(event));
         }
         let progress = subscription.refresh_subscription().await?;
         if let Some(event) = subscription.pending().pop_front() {
+            if subscription.obsolete_settlement(&event) {
+                continue;
+            }
             return Ok(Some(event));
         }
         if progress.finished {

@@ -74,7 +74,7 @@ impl Fixture {
         success(
             &Command::new("git")
                 .current_dir(&fixture.workspace)
-                .args(["add", "."])
+                .args(["add", "--", "seed"])
                 .output()
                 .unwrap(),
         );
@@ -108,11 +108,12 @@ impl Fixture {
         let node = String::from_utf8(node.stdout).unwrap();
         let script = format!("tool-{harness}.cjs");
         std::fs::write(bin.join(&script), include_str!("tool_activity.cjs")).unwrap();
-        install_shim(&bin, node.trim(), harness, &script);
-        let (provider, key) = match harness {
-            "claude" => ("anthropic", "ANTHROPIC_API_KEY"),
-            _ => ("openai", "OPENAI_API_KEY"),
+        let (executable, provider, key) = match harness {
+            "claude" => (harness, "anthropic", "ANTHROPIC_API_KEY"),
+            "antigravity" => ("agy", "google", "GEMINI_API_KEY"),
+            _ => (harness, "openai", "OPENAI_API_KEY"),
         };
+        install_shim(&bin, node.trim(), executable, &script);
         self.write("runtime.json", &json!({"harness":harness,"provider":provider,"size":"host",
             "workspaceCheckpoints":false,
             "activeMemory":{"repository":false,"graph":false},"globalAgents":{"postmortem":{"enabled":false}},
@@ -122,8 +123,20 @@ impl Fixture {
 
     pub(super) fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_zeroshot"));
+        if let Some((subcommand, options)) = args.split_first() {
+            command.arg(subcommand);
+            // A Windows CI Job permits contained controllers. Keep explicit policies and target requests intact.
+            if cfg!(windows)
+                && matches!(*subcommand, "run" | "resume" | "answer")
+                && !options
+                    .iter()
+                    .any(|opt| matches!(*opt, "--target" | "--controller" | "--validate-only"))
+            {
+                command.args(["--controller", "contained"]);
+            }
+            command.args(options);
+        }
         command
-            .args(args)
             .current_dir(self.launch_directory.as_ref().unwrap_or(&self.workspace))
             .env_clear()
             .env("PATH", &self.path)
@@ -169,11 +182,47 @@ impl Fixture {
         command
     }
 
+    pub(super) fn sdk_command(&self, script: &str) -> Command {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let python = root.join(if cfg!(windows) {
+            ".venv/Scripts/python.exe"
+        } else {
+            ".venv/bin/python"
+        });
+        let python = if python.is_file() {
+            python
+        } else {
+            PathBuf::from(if cfg!(windows) { "python" } else { "python3" })
+        };
+        let environment = self.command(&[]);
+        let mut command = Command::new(python);
+        command
+            .env_clear()
+            .envs(
+                environment
+                    .get_envs()
+                    .filter_map(|(key, value)| value.map(|value| (key, value))),
+            )
+            .env("PYTHONPATH", root.join("sdks/python/src"))
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env(
+                "ZEROSHOT_PYTHON_NATIVE_BINARY",
+                env!("CARGO_BIN_EXE_zeroshot"),
+            )
+            .current_dir(&self.workspace)
+            .args(["-c", script]);
+        command
+    }
+
     pub(super) fn run(&self, mode: &str, detach: bool) -> Output {
         self.run_command(mode, detach).output().unwrap()
     }
 
     pub(super) fn run_command(&self, mode: &str, detach: bool) -> Command {
+        self.run_command_with(mode, detach, &[])
+    }
+
+    pub(super) fn run_command_with(&self, mode: &str, detach: bool, options: &[&str]) -> Command {
         if mode == "volume" {
             let mut graph = local_graph::graph();
             let payload = json!({"kind":"record","fields":{"blob":{"type":{"kind":"string"},"required":true}}});
@@ -186,7 +235,9 @@ impl Fixture {
             self.write("graph.json", &graph);
             self.write("input.json", &json!({"blob":"x".repeat(256 * 1024)}));
         }
-        let mut command = self.command(&["run", "--title", "Native portability fixture"]);
+        let mut args = vec!["run", "--title", "Native portability fixture"];
+        args.extend_from_slice(options);
+        let mut command = self.command(&args);
         if self.launch_directory.is_some() {
             command.arg("--cwd").arg(&self.workspace);
         }
@@ -210,6 +261,19 @@ impl Fixture {
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
+    pub(super) fn checkpoint_for_node(&self, run: &str, node: &str) -> String {
+        let points = self.json(&["checkpoints", run]);
+        points["checkpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|point| point["node"] == node)
+            .unwrap()["checkpointId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
     pub(super) fn write(&self, file: &str, value: &Value) {
         std::fs::write(self.root.path(file), serde_json::to_vec(value).unwrap()).unwrap();
     }
@@ -222,13 +286,15 @@ impl Fixture {
     }
 
     pub(super) fn start_blocked(&self) -> (String, u32) {
-        let output = self.run("block", true);
-        success(&output);
-        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
-        (
-            receipt["runId"].as_str().unwrap().to_owned(),
-            self.await_child(),
-        )
+        self.start_blocked_with(&[])
+    }
+
+    pub(super) fn start_blocked_with(&self, options: &[&str]) -> (String, u32) {
+        let output = self
+            .run_command_with("block", true, options)
+            .output()
+            .unwrap();
+        (receipt(&output), self.await_child())
     }
 
     pub(super) fn await_child(&self) -> u32 {
@@ -245,6 +311,25 @@ impl Fixture {
     }
 }
 
+pub(super) fn receipt(output: &Output) -> String {
+    success(output);
+    serde_json::from_slice::<Value>(&output.stdout).unwrap()["runId"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+pub(super) fn settled(fixture: &Fixture, id: &str, phase: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let status = fixture.json(&["status", id]);
+        if status["status"]["phase"] == phase {
+            return status;
+        }
+        assert_ne!(status["status"]["phase"], "finished", "{status}");
+        assert!(Instant::now() < deadline, "{status}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
 pub(super) fn success(output: &Output) {
     assert!(
         output.status.success(),
@@ -283,3 +368,16 @@ fn install_shim(bin: &Path, node: &str, name: &str, script: &str) {
 
 #[path = "../support/local_graph.rs"]
 mod local_graph;
+
+mod private_identity {
+    include!("../support/run_identity.rs");
+}
+
+impl Fixture {
+    pub(super) fn execution(&self, run: &str) -> String {
+        private_identity::current(&self.root.path("state"), run)
+    }
+    pub(super) fn private_snapshot(&self, run: &str) -> Value {
+        private_identity::snapshot(&self.root.path("state"), run)
+    }
+}

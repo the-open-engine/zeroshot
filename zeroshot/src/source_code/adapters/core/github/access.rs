@@ -42,14 +42,15 @@ pub(super) async fn check(
             .get("x-github-enterprise-version")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| {
-                super::instance::server_version(
+                super::instance::require_version(
                     value
                         .trim()
                         .strip_prefix("enterprise-server@")
                         .unwrap_or(value.trim()),
                 )
+                .ok()
             });
-        if !version.is_some_and(|version| version >= (3, 22, 2)) {
+        if version.is_none() {
             return Err(SourceDeliveryError::identity(
                 "GitHub server version check failed: Enterprise Server 3.22.2 or newer is required; version is unsupported or unavailable",
             ));

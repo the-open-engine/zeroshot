@@ -66,6 +66,17 @@ pub(crate) fn workspace_files(
     })
 }
 
+pub(crate) fn run_input_files(
+    root: &std::path::Path,
+    live: bool,
+) -> Result<Option<crate::native_v2_files::WorkspaceFiles>, NativeV2CliError> {
+    if live {
+        workspace_files(root).map(Some)
+    } else {
+        input_files_if_present(root)
+    }
+}
+
 /// Scalar-only local runs need no file service or private input state.
 pub(crate) fn input_files_if_present(
     root: &std::path::Path,

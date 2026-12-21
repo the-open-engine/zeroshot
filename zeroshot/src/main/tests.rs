@@ -104,6 +104,14 @@ fn assert_run_routing_follows_the_authored_target() {
         (&["watch", "run-1"], &["watch", "run-1", "--target", "prod"]),
         (&["logs", "run-1"], &["logs", "run-1", "--target", "prod"]),
         (
+            &["history", "run-1"],
+            &["history", "run-1", "--target", "prod"],
+        ),
+        (
+            &["history", "run-1", "--definition"],
+            &["history", "run-1", "--definition", "--target", "prod"],
+        ),
+        (
             &["attach", "run-1", "exec-1"],
             &["attach", "run-1", "exec-1", "--target", "prod"],
         ),
@@ -112,6 +120,7 @@ fn assert_run_routing_follows_the_authored_target() {
 
 fn assert_management_routing_follows_the_authored_target() {
     assert_route_pairs(&[
+        (&["memory", "list"], &["memory", "list", "--target", "prod"]),
         (
             &["connection", "list"],
             &["connection", "list", "--target", "prod"],
@@ -502,4 +511,89 @@ async fn service_dispatch_preserves_public_listener_and_origin_refusals() {
         ProcessError::Serve(TargetServeError::InvalidOrigin(_))
     ));
     assert!(!root.path("storage").exists());
+}
+
+#[test]
+fn world_command_parses_target_flag_and_hosted_only_default_scope() {
+    let parse = |args: &[&str]| {
+        parse_native_v2_args(args.iter().copied().map(OsString::from)).assert_value()
+    };
+
+    match parse(&["world", "--target", "platform"]) {
+        NativeV2CliCommand::World {
+            path,
+            all,
+            target,
+            factory_feeds,
+            ..
+        } => {
+            assert_eq!(path, None);
+            assert!(!all);
+            assert_eq!(target.as_deref(), Some("platform"));
+            assert!(factory_feeds.is_empty());
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+
+    match parse(&["world", ".", "--target", "platform"]) {
+        NativeV2CliCommand::World {
+            path, all, target, ..
+        } => {
+            assert_eq!(path, Some(PathBuf::from(".")));
+            assert!(!all);
+            assert_eq!(target.as_deref(), Some("platform"));
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+
+    match parse(&["world", "--all", "--target", "platform"]) {
+        NativeV2CliCommand::World {
+            path, all, target, ..
+        } => {
+            assert_eq!(path, None);
+            assert!(all);
+            assert_eq!(target.as_deref(), Some("platform"));
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+
+    match parse(&["world"]) {
+        NativeV2CliCommand::World {
+            path, all, target, ..
+        } => {
+            assert_eq!(path, Some(PathBuf::from(".")));
+            assert!(!all);
+            assert_eq!(target, None);
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
+}
+
+#[test]
+fn world_command_accepts_repeated_agent_sources_without_enabling_local_transcripts() {
+    let command = parse_native_v2_args(
+        [
+            "world",
+            "--agent-feed",
+            "one.json",
+            "--agent-feed",
+            "local-adapter",
+        ]
+        .into_iter()
+        .map(OsString::from),
+    )
+    .assert_value();
+    match command {
+        NativeV2CliCommand::World {
+            agent_feeds,
+            include_agents,
+            all,
+            ..
+        } => {
+            assert_eq!(agent_feeds, ["one.json", "local-adapter"]);
+            assert!(!include_agents);
+            assert!(!all);
+        }
+        other => panic!("expected World command, got {other:?}"),
+    }
 }

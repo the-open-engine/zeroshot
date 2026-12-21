@@ -42,12 +42,19 @@ pub(crate) async fn check_controller_with_timeout(
     let mut timed_out = false;
     if ready.is_some() {
         let response = tokio::time::timeout(timeout, async {
-            let transport = connect_transport(paths).await.ok()?;
-            let status = ClusterClient::new(transport.as_ref())
+            let transport = connect_available(paths).await?;
+            let mut status = ClusterClient::new(transport.as_ref())
                 .run_status(RunStatusParams::new(id.clone()))
                 .await
                 .ok()?;
-            (status.run_id == *id).then_some((transport, status))
+            if status.run_id != *id {
+                return None;
+            }
+            // Readiness and the connection are already bound to this private controller.
+            // Public v5 replies deliberately carry no physical routing selectors.
+            status.part_id = id.clone();
+            status.current_part_id = id.clone();
+            Some((transport, status))
         })
         .await;
         timed_out = response.is_err();
@@ -85,10 +92,16 @@ pub(crate) async fn connect_controller(
     id: &RunId,
 ) -> Option<Arc<PortableControllerTransport>> {
     read_ready(paths).ok().filter(|ready| ready.run_id == *id)?;
-    tokio::time::timeout(PROBE_TIMEOUT, connect_transport(paths))
+    tokio::time::timeout(PROBE_TIMEOUT, connect_available(paths))
         .await
         .ok()?
-        .ok()
+}
+
+async fn connect_available(
+    paths: &PortableControllerPaths,
+) -> Option<Arc<PortableControllerTransport>> {
+    let transport = connect_transport(paths).await.ok()?;
+    Some(transport)
 }
 
 fn confirmed_absence(

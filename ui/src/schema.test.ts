@@ -7,6 +7,7 @@ import {
   flatType,
   removeField,
   renameField,
+  smallestValue,
   typeSummary,
 } from './schema';
 const fixture = () => ({
@@ -84,4 +85,25 @@ test('node summaries handle unknown and malformed schemas without recursive rend
     typeSummary({ kind: 'record', fields: { x: { type: { kind: 'string' }, required: false } } }),
     'x?: string'
   );
+});
+
+test('a smallest value fits its type, with only the required fields of a record', () => {
+  assert.deepEqual(
+    smallestValue({
+      kind: 'record',
+      fields: {
+        approved: { type: { kind: 'boolean' }, required: true },
+        reason: { type: { kind: 'string' }, required: true },
+        size: { type: { kind: 'enum', values: ['small', 'large'] }, required: true },
+        tags: { type: { kind: 'array', items: { kind: 'string' } }, required: true },
+        report: { type: { kind: 'filepath' }, required: true },
+        score: { type: { kind: 'number' }, required: false },
+      },
+    }),
+    { approved: false, reason: '', size: 'small', tags: [], report: 'file.txt' }
+  );
+  assert.equal(smallestValue({ kind: 'null' }), null);
+  assert.equal(smallestValue({ kind: 'integer' }), 0);
+  assert.equal(smallestValue(undefined), undefined);
+  assert.equal(smallestValue({ kind: 'something new' }), undefined);
 });

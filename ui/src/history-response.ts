@@ -1,6 +1,13 @@
+import { parseLosslessJson } from './lossless-json';
+import { readV5Page } from './history-v5';
 import { ApiError } from './api';
 import type { HistoryPage } from './run-history';
-import { readObservation, readPageRuntimeFailure } from './history-contract';
+import {
+  readObservation,
+  readPageRuntimeFailure,
+  readHistoryRevision,
+  validateLedgerRanges,
+} from './history-contract';
 
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const MAX_PROBLEM_BYTES = 64 * 1024;
@@ -19,7 +26,8 @@ export function historyRetryDelay(error: unknown): number | undefined {
 export async function readHistoryResponse(
   response: Response,
   signal: AbortSignal,
-  page: (value: HistoryPage) => void
+  page: (value: HistoryPage) => void,
+  revision?: (value: number) => void
 ): Promise<void> {
   if (
     response.headers.get('content-type')?.split(';')[0].trim() !== 'text/event-stream' ||
@@ -35,7 +43,7 @@ export async function readHistoryResponse(
     void reader.cancel().catch(() => {});
   };
   signal.addEventListener('abort', abort, { once: true });
-  const frames = new HistoryFrames(page);
+  const frames = new HistoryFrames(page, revision);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   try {
     while (!signal.aborted) {
@@ -56,7 +64,10 @@ class HistoryFrames {
   private id = '';
   private data: string[] = [];
   private bytes = 0;
-  constructor(private readonly page: (value: HistoryPage) => void) {}
+  constructor(
+    private readonly page: (value: HistoryPage) => void,
+    private readonly revision?: (value: number) => void
+  ) {}
   push(text: string, signal: AbortSignal) {
     this.pending += text;
     let newline: number;
@@ -88,7 +99,13 @@ class HistoryFrames {
   private dispatch() {
     const value = this.data.join('\n');
     if (this.event === 'history') this.page(readHistoryPage(value, this.id));
-    else if (this.event === 'history_error') throw historyProblem(parseJson(value), 200);
+    else if (this.event === 'history_revision') {
+      const revision = readHistoryRevision(
+        (parseJson(value) as { historyRevision?: unknown })?.historyRevision
+      );
+      if (revision === undefined) throw invalidHistory('History revision is missing.');
+      this.revision?.(revision);
+    } else if (this.event === 'history_error') throw historyProblem(parseJson(value), 200);
     this.event = '';
     this.id = '';
     this.data = [];
@@ -125,7 +142,7 @@ export async function readHistoryProblem(
 }
 function parseJson(text: string): unknown {
   try {
-    return JSON.parse(text);
+    return parseLosslessJson(text);
   } catch {
     return undefined;
   }
@@ -172,6 +189,8 @@ function readHistoryPage(data: string, id: string): HistoryPage {
   const result = page as HistoryPage;
   readPageRuntimeFailure(result);
   readObservation(result.observation);
+  if (result.version === 2) return readV5Page(result, result.runId ?? '');
+  validateLedgerRanges(result.ledgerRanges, result.historyRevision);
   return result;
 }
 function invalidHistory(

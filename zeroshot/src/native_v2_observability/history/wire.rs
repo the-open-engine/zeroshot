@@ -165,6 +165,11 @@ pub struct RunHistoryList {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunDefinition {
+    /// Saved selection text captured at launch; never resolved again during observation/recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<openengine_cluster_protocol::RunLaunchName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_name: Option<openengine_cluster_protocol::RunLaunchName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspension: Option<openengine_cluster_protocol::RunSuspension>,
     #[serde(default)]
@@ -200,6 +205,16 @@ pub struct RunDefinition {
     pub observation: Observation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_failure: Option<RuntimeFailure>,
+}
+
+impl RunDefinition {
+    /// Keeps the original closed v1 response for readers that have not opted into launch names.
+    #[must_use]
+    pub fn without_launch_names(mut self) -> Self {
+        self.profile_name = None;
+        self.environment_name = None;
+        self
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

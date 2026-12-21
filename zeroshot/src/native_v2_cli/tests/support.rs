@@ -232,6 +232,7 @@ pub(in crate::native_v2_cli) struct FakeBackend {
     runtime_failure_before_terminal: bool,
     unanswered_status: Option<tokio::sync::watch::Sender<()>>,
     error_logs: usize,
+    unrecorded_log_history: bool,
     pending_logs: bool,
     queued_lifecycle: bool,
     context_sources: Vec<openengine_cluster_protocol::ResolvedSource>,
@@ -241,11 +242,17 @@ pub(in crate::native_v2_cli) struct FakeBackend {
     resume_requirements: Option<RunConnectionRequirements>,
     resume_source: Option<Value>,
     resume_part_id: Option<RunId>,
+    due_inventory: Option<Vec<CliRunStatusResult>>,
+    due_statuses: std::collections::BTreeMap<RunId, CliRunStatusResult>,
+    due_refusals: std::collections::BTreeMap<RunId, String>,
+    hosted_recovery: Option<openengine_cluster_protocol::HostedRecoveryVersion>,
     checkpoint_pages: Option<Vec<RunCheckpointsResult>>,
     trusted_resume_requirements: Option<RunConnectionRequirements>,
     resource_scope: Option<openengine_cluster_protocol::ConnectionScope>,
     unavailable_machine_identity: bool,
     review: Option<crate::native_v2_review::PreparedReview>,
+    /// Retry snapshot namespaces named after the target and the reading credential.
+    cache_namespaces: bool,
     review_file_change: Option<(std::path::PathBuf, String)>,
     workspace_export: Arc<Mutex<Option<WorkspaceExportStream>>>,
 }
@@ -257,6 +264,30 @@ pub(super) enum CursorCallKind {
 }
 
 impl FakeBackend {
+    pub(in crate::native_v2_cli) fn with_due_inventory(runs: Vec<CliRunStatusResult>) -> Self {
+        Self {
+            due_inventory: Some(runs),
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::native_v2_cli) fn with_due_status(mut self, status: CliRunStatusResult) -> Self {
+        self.due_statuses.insert(status.run_id.clone(), status);
+        self
+    }
+
+    pub(in crate::native_v2_cli) fn with_due_refusal(mut self, run: &str, reason: &str) -> Self {
+        self.due_refusals.insert(RunId::new(run), reason.into());
+        self
+    }
+
+    pub(in crate::native_v2_cli) fn with_hosted_recovery(
+        mut self,
+        version: openengine_cluster_protocol::HostedRecoveryVersion,
+    ) -> Self {
+        self.hosted_recovery = Some(version);
+        self
+    }
     pub(super) fn with_resume_part(mut self, part: &str) -> Self {
         self.resume_part_id = Some(RunId::new(part));
         self
@@ -284,6 +315,13 @@ impl FakeBackend {
     pub(crate) fn with_review(review: crate::native_v2_review::PreparedReview) -> Self {
         Self {
             review: Some(review),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_cache_namespaces() -> Self {
+        Self {
+            cache_namespaces: true,
             ..Self::default()
         }
     }
@@ -542,6 +580,19 @@ impl NativeV2CliBackend for FakeBackend {
     type Logs = FakeSubscription<RunLogEventNotification>;
     type Attach = FakeSubscription<RunAttachEventNotification>;
 
+    async fn review_cache_namespace(
+        &self,
+        target: Option<&str>,
+        credential: Option<&str>,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        Ok(match target {
+            None => Some("local".to_owned()),
+            Some(target) => self
+                .cache_namespaces
+                .then(|| format!("{target}|{}", credential.unwrap_or_default())),
+        })
+    }
+
     async fn resolve_review(
         &self,
         target: Option<&str>,
@@ -706,6 +757,18 @@ impl NativeV2CliBackend for FakeBackend {
             target: target.map(str::to_owned),
             selector: selector.clone(),
         });
+        if selector.name.as_str() == "missing" {
+            return Err(NativeV2CliError::Target(
+                "profile missing was not found".into(),
+            ));
+        }
+        if self.resource_scope == Some(openengine_cluster_protocol::ConnectionScope::Org)
+            && selector.scope == RunProfileScope::User
+        {
+            return Err(NativeV2CliError::Target(
+                "user profile scope is unavailable".into(),
+            ));
+        }
         Ok(routed_profile(selector.name, selector.scope))
     }
 
@@ -832,6 +895,9 @@ impl NativeV2CliBackend for FakeBackend {
         self.calls.lock().assert_value().push(Call::List {
             target: target.map(str::to_owned),
         });
+        if let Some(runs) = &self.due_inventory {
+            return Ok(CliRunListResult { runs: runs.clone() });
+        }
         let runs = self
             .queued_lifecycle
             .then(|| status("run-public", "queued"))
@@ -849,6 +915,14 @@ impl NativeV2CliBackend for FakeBackend {
             target: target.map(str::to_owned),
             run_id: params.run_id.as_str().to_owned(),
         });
+        if let Some(status) = self.due_statuses.get(&params.run_id).or_else(|| {
+            self.due_inventory
+                .as_ref()?
+                .iter()
+                .find(|entry| entry.run_id == params.run_id)
+        }) {
+            return Ok(status.clone());
+        }
         if let Some(started) = &self.unanswered_status {
             let _ = started.send(());
             return std::future::pending().await;
@@ -858,8 +932,6 @@ impl NativeV2CliBackend for FakeBackend {
         }
         if let Some(requirements) = &self.resume_requirements {
             return serde_json::from_value(json!({
-                "partId":self.resume_part_id.as_ref().unwrap_or(&params.run_id),
-                "currentPartId":self.resume_part_id.as_ref().unwrap_or(&params.run_id),
                 "runId":params.run_id,
                 "title":"Repair checkout",
                 "source":self.resume_source.as_ref().cloned().unwrap_or_else(source),
@@ -927,7 +999,7 @@ impl NativeV2CliBackend for FakeBackend {
                 CliSubscriptionItem::Event(
                     serde_json::from_value(json!({
                         "subscriptionId":"watch-1",
-                        "partId":params.run_id,"runId":params.run_id,
+                        "runId":params.run_id,
                         "title":"Repair checkout",
                         "source":source(),
                         "size":"medium",
@@ -946,7 +1018,7 @@ impl NativeV2CliBackend for FakeBackend {
         Ok(FakeSubscription::items(vec![CliSubscriptionItem::Event(
             serde_json::from_value(json!({
                 "subscriptionId":"watch-1",
-                "partId":params.run_id,"runId":params.run_id,
+                "runId":params.run_id,
                 "title":"Repair checkout",
                 "source":source(),
                 "size":"medium",
@@ -972,6 +1044,12 @@ impl NativeV2CliBackend for FakeBackend {
                 execution: params.execution.as_ref(),
             },
         );
+        if self.unrecorded_log_history && attempt == 1 {
+            return Err(crate::v2_run_ledger::RunLedgerError::InvalidEvent(
+                "legacy recovery has no exact history boundary",
+            )
+            .into());
+        }
         if let Some(outage) = self.observation_outage.filter(|_| attempt > 1) {
             return outage.reopen().await;
         }
@@ -990,7 +1068,7 @@ impl NativeV2CliBackend for FakeBackend {
             let event = CliSubscriptionItem::Event(
                 serde_json::from_value(json!({
                     "subscriptionId":format!("logs-{attempt}"),
-                    "partId":params.run_id,"runId":params.run_id,
+                    "runId":params.run_id,
                     "cursor":cursor,
                     "timestamp":1_725_000_000_123_u64,
                     "record":{"level":"info","target":"agent","message":message}
@@ -1082,7 +1160,7 @@ impl NativeV2CliBackend for FakeBackend {
             run_id: params.run_id.as_str().to_owned(),
         });
         serde_json::from_value(json!({
-            "partId":params.run_id,"currentPartId":params.run_id,"runId":params.run_id,
+            "runId":params.run_id,
             "title":"Repair checkout",
             "source":source(),
             "size":"medium",
@@ -1095,17 +1173,23 @@ impl NativeV2CliBackend for FakeBackend {
     async fn authorize_resume_connection_requirements(
         &self,
         target: Option<&str>,
-        _run_id: &RunId,
+        run_id: &RunId,
         requirements: RunConnectionRequirements,
     ) -> Result<RunConnectionRequirements, NativeV2CliError> {
         if target.is_none() {
             return Ok(requirements);
         }
-        let trusted = self.trusted_resume_requirements.as_ref().ok_or_else(|| {
-            NativeV2CliError::Target(
-                "local authorization for workspace recovery is unavailable".to_owned(),
-            )
-        })?;
+        let trusted = self
+            .due_inventory
+            .as_ref()
+            .and_then(|runs| runs.iter().find(|entry| &entry.run_id == run_id))
+            .map(|entry| &entry.workspace_recovery.connection_requirements)
+            .or(self.trusted_resume_requirements.as_ref())
+            .ok_or_else(|| {
+                NativeV2CliError::Target(
+                    "local authorization for workspace recovery is unavailable".to_owned(),
+                )
+            })?;
         if trusted != &requirements {
             return Err(NativeV2CliError::Target(
                 "workspace-recovery connection requirements do not match the original run"
@@ -1166,11 +1250,25 @@ impl NativeV2CliBackend for FakeBackend {
             params: Box::new(params.clone()),
             discard_workspace_changes,
         });
+        if let Some(reason) = self.due_refusals.get(&params.run_id) {
+            return Err(NativeV2CliError::Remote {
+                code: openengine_cluster_protocol::RUN_CONFLICT.into(),
+                message: reason.clone(),
+                details: None,
+            });
+        }
         Ok(openengine_cluster_protocol::RunResumeResult {
             current_part_id: params.successor_run_id,
             run_id: params.run_id,
             resumed_from: params.part_id,
         })
+    }
+
+    async fn hosted_recovery_version(
+        &self,
+        _target: Option<&str>,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, NativeV2CliError> {
+        Ok(self.hosted_recovery)
     }
 
     async fn run_discard_workspace(
@@ -1221,4 +1319,12 @@ pub(super) async fn execute_with_environment(
         &mut Vec::new(),
     )
     .await
+}
+
+pub(in crate::native_v2_cli) fn future_wait_status() -> openengine_cluster_protocol::RunStatus {
+    serde_json::from_value(json!({
+        "phase":"suspended", "reason":"wait", "node":"approval", "createdAt":1000,
+        "wait":{"dueAt":openengine_cluster_protocol::MAX_SAFE_GENERATION}
+    }))
+    .assert_value()
 }

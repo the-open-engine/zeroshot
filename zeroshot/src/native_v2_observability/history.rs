@@ -9,11 +9,19 @@ use crate::v2_run_ledger::{cursor_sequence, initial_cursor, RunLedger, RunLedger
 
 mod contract;
 pub(crate) mod control;
+#[cfg(test)]
+#[path = "history/legacy_v1_definition.rs"]
+pub(crate) mod legacy_v1_definition;
 pub mod parts;
+pub mod public;
 pub(crate) mod status;
+pub mod timeline;
 mod wire;
 pub use control::ControlRecord;
-pub use contract::{validate_history_page, validate_run_definition, RunHistoryContractError};
+pub use contract::{
+    validate_history_page, validate_run_definition, RunHistoryContractError,
+    validate_canonical_definition, validate_canonical_page, validate_canonical_timeline,
+};
 pub use status::RuntimeFailure;
 pub use wire::{
     HistoryMetadata, HistoryPage, HistoryProblemCode, Observation, ObservationState, RunDefinition,
@@ -80,7 +88,7 @@ impl RunHistoryService {
             "suspension":stored.snapshot.suspension.as_ref().map(super::public_suspension),"suspendRequested":stored.snapshot.suspend_requested,
             "terminal":stored.snapshot.terminal,"metadata":super::run_metadata(&stored.snapshot),"historyAvailable":true,
             "graph":graph, "runtime":stored.admitted.runtime,
-            "initialInput":stored.admitted.initial_input,"source":stored.admitted.source,
+            "initialInput":stored.admitted.original_input.as_ref().unwrap_or(&stored.admitted.initial_input),"source":stored.admitted.source,
             "observation":observation,
             "history":{
                 "initialCursor":initial_cursor(),"cursor":stored.snapshot.cursor,
@@ -88,6 +96,12 @@ impl RunHistoryService {
                 "limitations":["control_flow_projected_by_reducer","retained_provider_output_only"]
             }
         });
+        if let Some(name) = stored.admitted.profile_name {
+            value["profileName"] = json!(name);
+        }
+        if let Some(name) = stored.admitted.environment_name {
+            value["environmentName"] = json!(name);
+        }
         if !stored.admitted.context_sources.is_empty() {
             value["contextSources"] = json!(stored.admitted.context_sources);
         }
@@ -105,6 +119,42 @@ impl RunHistoryService {
             failure.apply(&mut value);
         }
         serde_json::from_value(value).map_err(|_| unavailable())
+    }
+
+    /// Read one authenticated canonical range using the same standalone ledger producer.
+    /// The host freezes the timeline and validates the reader's revision before this read;
+    /// readers re-open on revision change rather than reusing removed positions.
+    pub async fn timeline_page(
+        &self,
+        timeline: &timeline::RunHistoryTimeline,
+        request: timeline::TimelinePageRequest<'_>,
+    ) -> Result<Value, HistoryError> {
+        if !timeline.validate() {
+            return Err(unavailable());
+        }
+        let range = timeline.range_at(&request).ok_or_else(unavailable)?;
+        let page = if request.offset.0 == timeline.ranges.len() {
+            // The implicit queued head has no ledger to read yet. This caught-up page lets the
+            // viewer finish pagination and subscribe while observation remains collecting.
+            HistoryPage {
+                events: Vec::new(),
+                next_cursor: initial_cursor(),
+                head_cursor: initial_cursor(),
+                complete: true,
+                finished: false,
+                observation: Observation {
+                    state: ObservationState::Collecting,
+                    code: None,
+                },
+                runtime_failure: None,
+                control: Vec::new(),
+                control_error: None,
+            }
+        } else {
+            self.page(&range.part_id, Some(request.offset.1.clone()))
+                .await?
+        };
+        timeline.page(request, page).ok_or_else(unavailable)
     }
 
     /// Returns one bounded native page. Execution cursors never use host status cursors.
@@ -158,12 +208,18 @@ async fn read_page(
     source: &RunHistoryService,
 ) -> Result<HistoryPage, HistoryError> {
     let start = cursor_sequence(&after).map_err(ledger_error)?;
-    let observation = ledger
+    let mut observation = ledger
         .snapshot_and_tail(id, Some(&after))
         .await
         .map_err(ledger_error)?;
+    for stored in &mut observation.events {
+        if let crate::v2_run_ledger::RunEvent::Vector { vector } = &mut stored.event {
+            crate::v2_run_ledger::vectors::project_public_answer(ledger, id, vector).await;
+        }
+    }
     let head = cursor_sequence(&observation.snapshot.cursor).map_err(ledger_error)?;
-    let (events, next, sequence) = project_page(observation.events, after, head)?;
+    let (events, next, sequence) =
+        project_page(observation.events, after, head, &observation.snapshot)?;
     let controls = source.control.project(ledger, id, start..sequence).await;
     let runtime = status::runtime_observation(source.status.as_ref(), &observation.snapshot).await;
     let runtime_available = runtime.is_ok();
@@ -189,6 +245,7 @@ fn project_page(
     source: Vec<crate::v2_run_ledger::StoredRunEvent>,
     after: Cursor,
     head: u64,
+    snapshot: &RunSnapshot,
 ) -> Result<(Vec<Value>, Cursor, u64), HistoryError> {
     let mut next = after;
     let mut sequence = cursor_sequence(&next).map_err(ledger_error)?;
@@ -220,6 +277,17 @@ fn project_page(
         }
         let mut value = serde_json::to_value(stored).map_err(|_| unavailable())?;
         project_event(&mut value["event"]);
+        for key in ["execution", "delivery_execution"] {
+            if let Some(id) = value["event"][key]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .and_then(|n| crate::native_v2_contract::ExecutionId::new(n).ok())
+                && let Some(node) = snapshot.executions.get(&id)
+                && let Ok(execution) = node.reference.public_execution()
+            {
+                value["event"][key] = json!(execution);
+            }
+        }
         events.push(value);
     }
     if events.is_empty() && sequence < head {
@@ -250,7 +318,24 @@ fn stringify_identifiers(value: &mut Value, keys: &[&str]) {
 
 fn project_event(event: &mut Value) {
     match event["kind"].as_str() {
+        Some("vector") if event["vector"]["kind"] == "continuation" => {
+            if let Some(fields) = event["vector"].as_object_mut() {
+                fields.remove("resumedFrom");
+                fields.remove("historyThrough");
+            }
+        }
+        Some("answer_actor_recorded") => {
+            *event = serde_json::json!({"kind": "private_record"});
+        }
         // Keep the cursor position, but never expose an uncommitted request or its selected paths.
+        Some("branch_parked") => {
+            *event = json!({
+                "kind": "branch_parked",
+                "execution": event["execution"],
+                "node": event["checkpoint"]["suspension"]["node"],
+            });
+            stringify_identifiers(event, &["execution"]);
+        }
         Some("request_prepared") => *event = json!({"kind":"request_prepared"}),
         Some("node_started" | "execution_voided" | "wait_deferred" | "request_deferred") => {
             stringify_identifiers(&mut event["reference"], &["execution", "nodeInstance"]);
@@ -262,7 +347,13 @@ fn project_event(event: &mut Value) {
             );
         }
         Some("prior_execution") => {
-            stringify_identifiers(&mut event["execution"], &["execution", "node_instance"]);
+            // The branch checkpoint belongs to forward recovery and can contain inbox-only
+            // attachment references. Ordinary history needs only the imported execution.
+            let prior = &mut event["execution"];
+            if let Some(fields) = prior.as_object_mut() {
+                fields.remove("branch");
+            }
+            stringify_identifiers(prior, &["execution", "node_instance"]);
         }
         Some("primary_graph_completed") => {
             stringify_identifiers(event, &["delivery_execution"]);
@@ -320,3 +411,6 @@ pub(crate) fn invalid_cursor() -> HistoryError {
         message: "The history cursor is invalid or ahead of this run.".into(),
     }
 }
+
+#[cfg(test)]
+mod launch_names_tests;

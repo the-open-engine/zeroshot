@@ -8,26 +8,27 @@ description: 'Target discovery, local harness configuration, permissions and wor
 
 ## Wire compatibility
 
-Clients and targets must implement the same current wire contract. OECP initialization requires
-`openengine.cluster/v4`; target discovery requires `zeroshot.native-v2-target/v5`; hosted run
-observation requires `zeroshot.hosted-runs/v4`. These are wire identifiers, independent of package
-versions. The discovery URL, HTTP routes and JSON-RPC method names are unchanged.
+Clients and targets implement `openengine.cluster/v6` at OECP initialization and
+`zeroshot.hosted-runs/v6` for run operations. The discovery envelope is
+`zeroshot.native-v2-target/v7`. Affected HTTP writes advertise version-specific URLs;
+obsolete write URLs return an upgrade problem before admitting work or publishing files.
+Initialize before any OECP operation, including the first message or concurrent writes.
 
-Upgrade Zeroshot clients (including Python wheels), targets and hosted gateways together to
-releases implementing these wire identifiers. Gateway operators must update discovery and protocol
-dependencies in the same rollout. Incompatibility stops the operation before submission or
-observation, without automatic submission retries; existing runs continue executing. Workspace
-observation requires these newer gates even when the peer already supports run parts. Stored run
-metadata and artifact identities remain readable; this upgrade changes only peer negotiation.
+Upgrade the shared contracts, clients, targets and hosted gateways together. Incompatibility stops
+before effects. Stored ledgers use storage-specific readers and retain independently known facts.
 
-Run status returns the original `runId`, the selected `partId` and `currentPartId`.
-Resume includes the observed `partId` and the proposed `successorPartId`. A stale source
-returns `RUN_CONFLICT` with the current part ID. Log and watch cursors include the
-originating part and can be passed back unchanged.
+All public operations use the original submission `runId`. Mutation receipts contain only that
+identity. The authority selects and guards the current execution. Questions use `requestId`,
+checkpoints use `checkpointId`, and logs or attach may select an actual execution ID. Stream
+positions are opaque and run-scoped; pass them back unchanged. A removed replay suffix requires
+reset, while a retained position continues strictly after its event.
 
-Hosted run routes use `zeroshot.hosted-runs/v4` for status, watch, logs and force in every phase.
-For attach and steer, the CLI opens an OECP session scoped to the selected physical part.
-A guarded steer must still address the current part when the host accepts it.
+Named answered requests return the exact accepted `{signals, output}`, `answeredBy` and
+`answeredAt`. The answer-time display label comes from the trusted ingress, independently of the
+submitter or current viewer. Local callers without person identity display “Unidentified local
+caller”; legacy unknown attribution displays “Answerer unknown.” Identical authorized retries by
+the same question ID return the original success; conflicting answers fail without new work.
+Caller-supplied attribution and retired physical selectors are invalid.
 
 Active execution `startedAt` and watch notification `recordedAt` are Unix
 milliseconds when known. Python users upgrade the native client by upgrading the
@@ -90,7 +91,7 @@ lands at its basename in the fresh root, with folders preserving their descendan
 folders. Duplicate or unrepresentable root names fail admission. Local `copyRoot` instead freezes
 the selected working folder's contents at the new root. These forms require managed placement.
 
-Validation follows saved-profile expansion and rejects delivery nodes, Git source options and
+Validation follows saved-profile expansion and rejects Git delivery, Git source options and
 environment `contextRepositories` before source access or allocation. Setup/startup remain owned
 by the run environment; inputs are installed before startup. Status and history carry workspace
 identity independently of the optional Git source. Workspace runs use graph memory only.
@@ -254,8 +255,8 @@ For Copilot login, provider configuration and token refresh, see [GitHub Copilot
 
 ### Local Pi
 
-Local Pi runs use the current user's `~/.pi/agent` for a `pi/anthropic`, `pi/openai` or `pi/github` lane, which
-reuses a stored Pi login. Any other Pi lane, a declared credential, or a caller-owned endpoint
+Local Pi runs use the current user's `~/.pi/agent` for a `pi/anthropic`, `pi/openai`, `pi/github` or
+`pi/google` lane, which reuses a stored Pi login. Any other Pi lane, a declared credential, or a caller-owned endpoint
 instead receives a private agent directory so no ambient catalog or credential is inherited. A
 declared or ambient `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, or `OPENAI_API_BASE` becomes a Pi
 provider override that keeps that provider's own protocol, and `pi/gateway` carries
@@ -336,6 +337,22 @@ that name. zeroshot also supplies `CODEX_API_KEY` for native OpenAI authenticati
 Values discovered from local configuration are not persisted or sent to hosted targets. See
 [Runtimes and connections](../concepts/runtimes-and-connections.md).
 
+## Antigravity
+
+Local Antigravity runs use the current user's home: the Google sign-in saved in the system
+credential store, and the settings, rules, skills and MCP servers under `~/.gemini`. Without a
+declared connection Antigravity authenticates the way that user set it up. A declared
+`GEMINI_API_KEY` selects the Gemini API for the run through a session-only setting and outranks an
+ambient key; nothing is written to the user's settings. An ambient `GOOGLE_GEMINI_BASE_URL` is
+preserved. Conversations of local runs are stored with the user's own under
+`~/.gemini/antigravity-cli`. Every launch sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so
+Antigravity does not update itself during a run.
+
+Contained targets give every node session a private home, require the `google` connection's
+`GEMINI_API_KEY`, grant every tool permission inside the disposable capsule and run the image's
+pinned `agy` release. That home also holds the hook that hands each model call the memory
+lessons selected since the previous one and the steers due by then.
+
 ## GitHub Copilot
 
 Copilot's `github` lane uses your GitHub user identity and Copilot entitlement. Local runs on that
@@ -398,7 +415,7 @@ outer discovery extension alongside the existing `hosted_runs` extension:
 
 `TargetWorkspaceExportDiscovery` is the authoritative Rust type. The extension object is strict;
 unknown outer extension keys remain compatible with older clients. Do not add export fields to
-`zeroshot.hosted-runs/v4` or `openengine.hosted-workspace-recovery/v1`. Export requires the exact
+`zeroshot.hosted-runs/v6` or `openengine.hosted-workspace-recovery/v1`. Export requires the exact
 kind above; an absent or unfamiliar kind disables it without a fallback operation.
 
 The route uses the same-origin `hosted_runs.base_url`, including any installation path prefix,
@@ -434,3 +451,110 @@ The client consumes the entire transfer before publishing a private file without
 HTTP/body errors, truncated framing and cancellation remove temporary output. It does not trust a
 server filename, extract files, resume a run or receive storage keys. This is an HTTP streaming
 contract, not a new OECP method. The generated protocol schema includes its request body.
+
+## Hosted run-wide recovery v2
+
+Discover `extensions.hosted_workspace_recovery.kind` before reading recovery status, choosing a
+physical head or enumerating checkpoints. `openengine.hosted-workspace-recovery/v1` uses native
+payloads; v2 delegates run-wide selection and operation replay to the host.
+`openengine.hosted-workspace-recovery/v2` uses the same advertised routes with
+`HostedRunResumeParams` and `HostedRunCheckpointsResult`. Overall native discovery, hosted-runs and
+OECP versions stay unchanged. Missing/unknown recovery capabilities refuse recovery before writes;
+a failed or ambiguous v2 response never causes a v1 retry. Workspace export remains independent.
+
+A public `runId` is permanent. Parts identify private executions, not additional public runs.
+V2 checkpoints form one ordered, paginated inventory of surviving graph history. IDs are stable and
+never reused. Rewinding to C1 removes C2/C3 from that history; later progress can create C4 and a
+later intentional rewind can select C1 again. Removed or stale selections fail without substitution.
+Operational logs, usage and delivery receipts may retain evidence outside surviving graph state.
+
+Generic v2 recovery sends, for example:
+
+```json
+{
+  "runId": "R",
+  "operationKey": "caller-retained-key",
+  "from": { "kind": "checkpoint", "checkpointId": "C1" }
+}
+```
+
+Omit `from` for server selection: latest eligible failure point or the held state of an eligible
+pause/due wait. `from.kind=restart` selects the original graph entry. The authority selects the current execution; clients keep using the original run ID. Receipt lookup for the identical operation key
+and request precedes head/eligibility preconditions, including after the run advances. A lost
+rewind reply followed by C4 and an identical retry must preserve C4. A new key is a deliberate new
+operation; reusing a key for another request is rejected. The CLI prints its generated key before
+the first write, or accepts `--operation-key`. The Python SDK requires a caller-retained
+`operation_key` on v2 and refuses omission before writing, so a lost native response cannot hide it.
+
+Addressed answers use the same route with `from.kind=answer`, `requestId`, `signals` and `output`,
+without a generic operation key. The gateway owns request resolution across handoffs, expiry,
+eligibility and the caller's winning receipt. A resolved request by itself is insufficient evidence
+that this caller's answer won. The authority retains stale-write preconditions internally. Private file staging,
+runtime replacement and authenticated credential selection retain their existing contracts.
+Success receipts contain `runId`; validate it against the original handle.
+No compatibility adapter for old clients on a v2 host is provided.
+
+### Engine and history host interfaces
+
+`RunCheckpointStore::prepared_root` is C0: after original file-input staging and startup, before the
+first node. The host retains the original admitted graph, input values, workspace and mutable-input
+bytes. Root restart admits that original definition. Recovery returns
+`HostedWorkspace::workspace_prepared` for retained or restored bytes; the engine skips original input
+materialization and runs startup again. Checkpoint opt-out keeps the current workspace and takes zero snapshots.
+Graph selection keeps the exact current workspace unless file discard is explicit.
+`extensions.workspace_preservation` with kind `openengine.workspace-preservation/v1` admits
+`discardWorkspaceChanges` on native and hosted resume payloads. Send the field only after discovery;
+false keeps the current workspace, true restores selected files or C0 at root. Refuse an unsupported
+keep choice before mutation. `extensions.run_history_timeline`, kind `zeroshot.run-history-timeline/v2`,
+uses the existing bounded list/detail/page route-template shape for canonical envelopes. Forward
+those envelopes intact, including `historyRevision` and opaque positions; never reconstruct them
+from the physical v1 routes after a canonical error.
+
+At the settled pre-node hook, `enter_settled` receives `SettledCheckpoint` with the exact inclusive
+ledger cursor, boundary and complete durable execution seed. That prefix includes structural/control
+progress. No provider is active. The host must reuse a restored selected boundary until actual graph
+progress; importing prerequisites into another physical ledger is not progress. Private forward
+snapshots for parked parallel/map branches remain private. Storage transactions, admission,
+authentication and immutable snapshot references are host responsibilities.
+
+`native_v2_observability::history::timeline::RunHistoryTimeline` projects authenticated surviving
+ledger ranges. Each range includes private `partId`, exclusive `afterCursor`, inclusive
+`throughCursor`; these remain internal authorization/stream keys. Stamp the shared viewer's
+list/detail/pages with `historyRevision` and opaque run-scoped positions. Keep ranges private. Increment the monotonic revision on
+rewind before the next execution starts. Send `event: history_revision` with
+`data: {"historyRevision":2}` on an open history stream even while that execution is queued.
+The shared viewer immediately aborts old reads, drops old buffers and invalidates saved playback,
+then reloads surviving ranges under the same run URL. The implicit queued head serves an empty,
+complete page with collecting observation at its initial cursor, so pagination can finish and live
+observation can attach before its ledger exists. Steps keeps original surviving transcripts;
+Graph projects only the surviving graph state. Profile/environment names remain recorded launch
+values. The interface adds no action buttons. V1 histories remain readable but their part links do
+not prove a canonical rewind boundary.
+
+These contracts are verified with frozen v1 and v2 fixtures. They do not imply that a deployed host
+advertises v2; tools must inspect the deployed discovery/tool schema.
+
+## Resource resolution before submission
+
+A target advertises `extensions.resourceResolution` with kind `openengine.resource-resolution/v1` and
+its resolution endpoint. A client posts a `ResourceRequest` containing the HTTPS resource `url`, the
+graph's `input` schema and optionally `connection`, `submissionKey`, `branch` or `revision`. Branch
+and revision select an issue's checkout. A PR supplies its own immutable comparison. The result
+contains the canonical `url`, resource `kind`, projected `initialInput`, optional `source` and `warnings`.
+The CLI combines disjoint authored fields with that projection before applying the complete input schema.
+
+An embedded host receives the authenticated principal and tenant at `TargetControllerFactory::resolve_resource`.
+It selects the authorized connection in that scope and passes its private values and operator network
+settings to `native_v2_review::resource::resolve_connection`. `ResourceNetwork` accepts the host’s
+proxy and CA settings or a DNS resolver that vets the addresses used for direct connections. The
+host must also authorize literal IP endpoints and configure any proxy to enforce its egress policy.
+Hosts can call `resource_origins` with the installation fields to obtain the credential field,
+its authenticated HTTPS origins and any additional anonymous verification origin. This includes
+the API hosts derived from GitHub Enterprise Cloud and Azure DevOps Services installations.
+A host accepting keyed requests must retain
+the result for retries within that authority. `source.comparison` travels with the run even when the graph
+has no publisher. Git transport uses the source connection. Nodes select their own write credentials.
+The original GitHub task-resolution extension continues to serve clients using its request and response.
+[Resource request schema](https://github.com/the-open-engine/zeroshot/blob/main/protocol/openengine-cluster/v1/resource-request.schema.json) · [Prepared resource schema](https://github.com/the-open-engine/zeroshot/blob/main/protocol/openengine-cluster/v1/prepared-resource.schema.json)
+
+A target implementing destination-bound issue and comment nodes advertises `extensions.resourceDelivery` with kind `openengine.resource-delivery/v1`. Clients check this before collecting connection fields. The host provides the native node with exactly its declared fields at execution and uses a durable publication store across controller restarts. Source-independent writes also work in file workspaces. [Delivery bindings](runtime-plan.md#issue_delivery)

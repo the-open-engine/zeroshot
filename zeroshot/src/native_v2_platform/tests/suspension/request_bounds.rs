@@ -39,6 +39,8 @@ async fn seed_request(ledger: &FakeRunLedger, event: usize) -> RunId {
         .await
         .assert_value();
     let reference = ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run_id.clone(),
         node: node.clone(),
         node_instance: NodeInstanceId::new(1).assert_value(),
@@ -46,6 +48,7 @@ async fn seed_request(ledger: &FakeRunLedger, event: usize) -> RunId {
     };
     let request = openengine_cluster_protocol::RunRequest {
         artifacts: Default::default(),
+        values: Default::default(),
         id: VectorId::new("q".repeat(64)).assert_value(),
         text: "Approve?".to_owned(),
         signals: serde_json::from_value(json!({"decision":["approved","rejected"]})).assert_value(),
@@ -74,6 +77,7 @@ async fn seed_request(ledger: &FakeRunLedger, event: usize) -> RunId {
                         created_at: UnixTimestampMillis::MIN,
                         content: RunVectorContent::Request {
                             artifacts: Default::default(),
+                            values: Default::default(),
                             node: node.clone(),
                             text: request.text.clone(),
                             signals: request.signals.clone(),
@@ -101,6 +105,19 @@ fn resolution_events(snapshot: &RunSnapshot, run_id: &RunId, output: &Value) -> 
         panic!("request fixture required");
     };
     let resolution = RequestResolution::Answer {
+        accepted: Some(Box::new(
+            openengine_cluster_protocol::AcceptedRequestAnswer {
+                answer: openengine_cluster_protocol::RequestAnswer {
+                    signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
+                    output: output.clone(),
+                },
+                answered_by: openengine_cluster_protocol::AnsweredBy::local(),
+                answered_at: UnixTimestampMillis::new(1999).assert_value(),
+                subject: None,
+            },
+        )),
+        request_id: None,
+        answer_vector_id: None,
         answer: openengine_cluster_protocol::RequestAnswer {
             signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
             output: output.clone(),
@@ -177,6 +194,7 @@ async fn successor_event_bounds_are_checked_before_admission() {
             crate::v2_run_ledger::validate_event(&event).assert_value();
         }
         params.from = Some(RunResumeFrom::Answer {
+            request_id: None,
             signals: serde_json::from_value(json!({"decision":"approved"})).assert_value(),
             output: output.clone(),
         });

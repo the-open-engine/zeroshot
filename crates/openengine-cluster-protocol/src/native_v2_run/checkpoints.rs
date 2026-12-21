@@ -38,23 +38,37 @@ impl fmt::Display for CheckpointId {
     }
 }
 
-/// A successor restarts a failed run where it started, or continues from a selected checkpoint or
-/// suspension. Checkpoint continuations, including suspended successors, restore captured
-/// node-instance provider conversations, and so does the restart of such a successor; the restart
-/// of a submitted run starts new ones. Suspended local/direct continuations retain workspace files.
+/// Select graph state independently of workspace files. Restart begins at the original graph
+/// entry; a checkpoint restores its exact saved prerequisites. Ordinary suspension continues.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RunResumeFrom {
     Restart {},
     Answer {
+        #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
+        #[schemars(required, with = "crate::VectorId")]
+        request_id: Option<crate::VectorId>,
         signals: std::collections::BTreeMap<crate::FieldName, crate::EnumLabel>,
         output: serde_json::Value,
     },
-    Expiry {},
+    Expiry {
+        #[serde(default, rename = "requestId", skip_serializing_if = "Option::is_none")]
+        #[schemars(required, with = "crate::VectorId")]
+        request_id: Option<crate::VectorId>,
+    },
     Checkpoint {
         #[serde(rename = "checkpointId")]
         checkpoint_id: CheckpointId,
     },
+}
+
+impl RunResumeFrom {
+    pub fn request_id(&self) -> Option<&crate::VectorId> {
+        match self {
+            Self::Answer { request_id, .. } | Self::Expiry { request_id } => request_id.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// A durable entry point immediately before the named node or outer concurrent group starts.
@@ -78,12 +92,14 @@ pub struct RunCheckpoint {
 
 /// Lists retained entry checkpoints in increasing sequence order. `after` is exclusive and must
 /// identify a checkpoint in this run. Omitted `limit` means 50; accepted limits are 1 through 100.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunCheckpointsParams {
     pub run_id: RunId,
-    /// Select one physical part of this run. Omission addresses the logical run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[schemars(skip)]
     pub part_id: Option<RunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<CheckpointId>,
@@ -97,6 +113,16 @@ pub struct RunCheckpointsParams {
 }
 
 impl RunCheckpointsParams {
+    /// Read the first page of retained checkpoints.
+    pub fn new(run_id: RunId) -> Self {
+        Self {
+            run_id,
+            part_id: None,
+            after: None,
+            limit: None,
+        }
+    }
+
     #[must_use]
     pub fn page_limit(&self) -> u32 {
         self.limit.unwrap_or(DEFAULT_CHECKPOINT_PAGE_SIZE)
@@ -109,11 +135,14 @@ impl RunCheckpointsParams {
 }
 
 /// One bounded page. `nextAfter` is the last returned checkpoint identity only when more remain.
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunCheckpointsResult {
     pub run_id: RunId,
-    /// Part that owns this record.
+    /// Host-only execution routing; never part of the public run contract.
+    #[doc(hidden)]
+    #[serde(skip, default = "crate::private_run_id")]
+    #[schemars(skip)]
     pub part_id: RunId,
     /// Local controller availability, separate from retained checkpoint history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,7 +185,9 @@ where
         .map(|values| values.into_iter().map(Generation::get).collect())
 }
 
-fn deserialize_checkpoints<'de, D>(deserializer: D) -> Result<Vec<RunCheckpoint>, D::Error>
+pub(crate) fn deserialize_checkpoints<'de, D>(
+    deserializer: D,
+) -> Result<Vec<RunCheckpoint>, D::Error>
 where
     D: Deserializer<'de>,
 {

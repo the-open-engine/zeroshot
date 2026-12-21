@@ -79,6 +79,9 @@ pub(in crate::native_v2_delivery) struct FakeGitHub {
     pub(super) commit_message_authority: Option<Arc<dyn SourceDeliveryAuthority>>,
     pub(super) feedback_authority: Option<(tokio::sync::Mutex<GhCliDeliveryAuthority>, PathBuf)>,
     pub(super) policy_authority: Option<GhCliDeliveryAuthority>,
+    pub(super) observation_authority: Option<GhCliDeliveryAuthority>,
+    pub(super) head_update_authority: Option<GhCliDeliveryAuthority>,
+    pub(super) review_sync_authority: Option<GhCliDeliveryAuthority>,
     remote: PathBuf,
     script: Script,
     pub(super) pushed: AtomicBool,
@@ -108,6 +111,9 @@ impl FakeGitHub {
             commit_message_authority: None,
             feedback_authority: None,
             policy_authority: None,
+            observation_authority: None,
+            head_update_authority: None,
+            review_sync_authority: None,
             remote,
             script,
             pushed: AtomicBool::new(false),
@@ -385,6 +391,10 @@ fn failed_checks() -> SourceChecks {
 
 #[async_trait]
 impl SourceDeliveryAuthority for FakeGitHub {
+    fn forge_provider(&self) -> Option<&'static str> {
+        Some(crate::source_code_provider::adapters::core::GITHUB_PROVIDER_ID)
+    }
+
     async fn review_conversation_state(&self) -> Result<Option<Value>, SourceDeliveryError> {
         match &self.feedback_authority {
             Some((authority, _)) => authority.lock().await.review_conversation_state().await,
@@ -418,7 +428,7 @@ impl SourceDeliveryAuthority for FakeGitHub {
     async fn observe_delivery(
         &self,
         request: SourceDeliveryRead<'_>,
-        _credential: SourceDeliveryCredential<'_>,
+        credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceDeliverySnapshot, SourceDeliveryError> {
         let read = self.delivery_reads.fetch_add(1, Ordering::SeqCst);
         self.delivery_read_reviews
@@ -429,6 +439,9 @@ impl SourceDeliveryAuthority for FakeGitHub {
             .lock()
             .assert_value()
             .push(request.head_branch.to_owned());
+        if let Some(authority) = &self.observation_authority {
+            return authority.observe_delivery(request, credential).await;
+        }
         if matches!(self.script, Script::PreflightRefusedAfterTransientRead) && read == 0 {
             return Err(SourceDeliveryError::Unavailable);
         }
@@ -663,6 +676,9 @@ impl SourceDeliveryAuthority for FakeGitHub {
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceReviewReceipt, SourceDeliveryError> {
         assert!(self.pushed.load(Ordering::SeqCst));
+        if let Some(authority) = &self.review_sync_authority {
+            return authority.open_or_update_review(request, credential).await;
+        }
         let attempt = self.review_sync_attempts.fetch_add(1, Ordering::SeqCst) + 1;
         if self.reject_review_sync.load(Ordering::SeqCst) {
             return Err(SourceDeliveryError::api(
@@ -746,6 +762,20 @@ impl SourceDeliveryAuthority for FakeGitHub {
             observation.head_branch = "zeroshot/unowned-head".to_owned();
         }
         Ok(observation)
+    }
+
+    async fn inspect_review_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(SourceReviewObservation, Option<bool>), SourceDeliveryError> {
+        if let Some(authority) = &self.policy_authority {
+            return authority
+                .inspect_review_with_queue(review, credential)
+                .await;
+        }
+        let observed = self.inspect_review(review, credential).await?;
+        Ok((observed, Some(self.queue_live.load(Ordering::SeqCst))))
     }
 
     async fn inspect_review_feedback(
@@ -857,6 +887,25 @@ impl SourceDeliveryAuthority for FakeGitHub {
         Ok(SourceMergeRequestOutcome::Accepted)
     }
 
+    async fn request_merge_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+        checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
+    ) -> Result<(SourceMergeRequestOutcome, bool), SourceDeliveryError> {
+        match self.policy_authority.as_ref() {
+            Some(github) => {
+                github
+                    .request_merge_with_queue(review, credential, checkpoint)
+                    .await
+            }
+            None => {
+                let outcome = self.request_merge(review, credential, checkpoint).await?;
+                Ok((outcome, self.queue_live.load(Ordering::SeqCst)))
+            }
+        }
+    }
+
     async fn withdraw_merge_request(
         &self,
         review: &SourceReviewReceipt,
@@ -923,6 +972,11 @@ impl SourceDeliveryAuthority for FakeGitHub {
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
         assert_eq!(credential.expose(), "test-token");
+        if let Some(authority) = &self.head_update_authority {
+            return authority
+                .update_review_head(workspace, review, credential)
+                .await;
+        }
         if let Some(outcome) = self.immediate_head_update_outcome() {
             return outcome;
         }

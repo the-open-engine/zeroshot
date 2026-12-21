@@ -2,12 +2,11 @@ use async_trait::async_trait;
 use openengine_cluster_protocol::{RunId, WorkerOutcome};
 use tokio::sync::Mutex;
 
-use crate::execution::SessionScope;
 use crate::native_v2_capsule::provider_process::{
-    ProviderExecution, ProviderFilesystemConfig, ProviderFailure, ProviderFailureRetry,
-    ProviderSessionCore, impl_provider_node_session, provider_redactions,
+    ProviderExecution, ProviderFilesystemConfig, ProviderFailureRetry, ProviderSessionCore,
+    impl_provider_node_session, provider_redactions, reuses_session,
 };
-use crate::native_v2_contract::{NodeInvocation, NodeRuntimeBinding};
+use crate::native_v2_contract::NodeInvocation;
 use crate::native_v2_runner::{
     AgentResponse, AgentResponseState, DriverControl, DriverInvocation, NodeDriver, NodeRunnerError,
 };
@@ -35,7 +34,8 @@ impl_provider_node_session!(ClaudeSession);
 
 crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
     ClaudeAdapter,
-    ClaudeSession::new()
+    ClaudeSession::new(),
+    super::conversation::FORMAT
 );
 
 #[async_trait]
@@ -112,20 +112,17 @@ impl ClaudeAdapter {
         }
         match advance {
             Ok(ClaudeTurnAdvance::Response(response)) => {
-                if requires_session(&turn.invocation.node) && state.resume_id.is_none() {
-                    state
-                        .retry_provider_failure(turn, false, MISSING_REUSABLE_SESSION)
-                        .await?;
+                if reuses_session(&turn.invocation.node.binding) && state.resume_id.is_none() {
+                    return Err(NodeRunnerError::DriverDetail(
+                        MISSING_REUSABLE_SESSION.to_owned(),
+                    ));
                 }
                 state.accept_response(control, response).await
             }
-            Ok(ClaudeTurnAdvance::ProviderFailure {
-                retryable,
-                diagnostic,
-            }) => {
-                state
-                    .retry_provider_failure(turn, retryable, &diagnostic)
-                    .await?;
+            Ok(ClaudeTurnAdvance::ProviderFailure(mut failure)) => {
+                failure.session_id.clone_from(&state.resume_id);
+                let prompt = state.retry.after_turn_failure(control, failure).await?;
+                state.response.replace_prompt(prompt);
                 Ok(None)
             }
             Err(error) => Err(error),
@@ -161,27 +158,6 @@ impl ClaudeRunState {
         self.retry.report_response(control, &response).await?;
         self.response.accept("Claude", control, response).await
     }
-
-    async fn retry_provider_failure(
-        &mut self,
-        turn: &ClaudeTurn<'_>,
-        retryable: bool,
-        detail: &str,
-    ) -> Result<(), NodeRunnerError> {
-        let prompt = self
-            .retry
-            .after_failure(
-                turn.control,
-                ProviderFailure {
-                    detail: Some(detail),
-                    retryable,
-                    has_session: self.resume_id.is_some(),
-                },
-            )
-            .await?;
-        self.response.replace_prompt(prompt);
-        Ok(())
-    }
 }
 
 async fn retain_session(
@@ -189,7 +165,7 @@ async fn retain_session(
     session: &ClaudeSession,
     observed: Option<&str>,
 ) -> Result<(), NodeRunnerError> {
-    if !requires_session(invocation) {
+    if !reuses_session(&invocation.binding) {
         return Ok(());
     }
     let observed = observed
@@ -197,16 +173,6 @@ async fn retain_session(
     let mut retained = session.resume_id.lock().await;
     observe_session(&mut retained, Some(observed))
         .map_err(|detail| NodeRunnerError::DriverDetail(detail.to_owned()))
-}
-
-fn requires_session(invocation: &NodeInvocation) -> bool {
-    matches!(
-        invocation.binding,
-        NodeRuntimeBinding::Agent {
-            session_scope: SessionScope::NodeInstance,
-            ..
-        }
-    )
 }
 
 pub(super) fn attempt_session_id(attempt: &ClaudeAttempt) -> Option<&str> {

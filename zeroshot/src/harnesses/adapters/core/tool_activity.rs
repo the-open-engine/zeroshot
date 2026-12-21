@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::native_v2_capsule::provider_process::{ProviderEmission, text::ProviderText};
-use crate::native_v2_runner::LiveOutputStream;
+use crate::native_v2_runner::{DriverControl, LiveOutputStream};
 
 pub(crate) const TOOL_ENTRY_BYTES: usize = 8 * 1024;
 const TRUNCATED: &str = "\n...[truncated]...\n";
@@ -19,9 +19,41 @@ pub(crate) struct ToolIdentity {
 #[derive(Default)]
 pub(crate) struct ToolActivity {
     seen: BTreeMap<String, (String, bool, bool)>,
+    anonymous: usize,
 }
 
 impl ToolActivity {
+    /// An end-only receipt must never settle another tool or reopen on a late start.
+    pub(crate) fn observe(
+        &mut self,
+        identity: ToolIdentity,
+        completed: bool,
+        control: Option<&DriverControl>,
+    ) -> Option<ToolIdentity> {
+        let receipt_only = match (&identity.id, completed) {
+            (Some(id), true) => !self.seen.contains_key(id),
+            (None, true) if self.anonymous == 0 => true,
+            (None, true) => {
+                self.anonymous -= 1;
+                false
+            }
+            (None, false) => {
+                self.anonymous += 1;
+                false
+            }
+            _ => false,
+        };
+        let identity = self.record(identity, completed)?;
+        if let Some(control) = control {
+            if receipt_only {
+                control.provider_tool_receipt();
+            } else {
+                control.provider_tool(completed);
+            }
+        }
+        Some(identity)
+    }
+
     pub(crate) fn record(
         &mut self,
         mut identity: ToolIdentity,
@@ -36,6 +68,9 @@ impl ToolActivity {
                 identity.name.clone_from(name);
             } else if name == "unknown" {
                 name.clone_from(&identity.name);
+            }
+            if !completed && *completion_seen {
+                return None;
             }
             let seen = if completed {
                 completion_seen
@@ -60,6 +95,10 @@ pub(crate) struct ToolEntry {
 }
 
 impl ToolEntry {
+    pub(crate) fn is_completed(&self) -> bool {
+        self.phase == "completed"
+    }
+
     pub(crate) fn call(harness: &'static str, identity: ToolIdentity, input: Value) -> Self {
         Self {
             harness,

@@ -2,7 +2,7 @@ use super::*;
 use crate::native_v2_contract::{DeliveryCheckpoint, ExecutionId, ExecutionRef, NodeInstanceId};
 use crate::native_v2_runner::test_support::{delivery_checkpoint, node_started};
 use crate::native_v2_supervisor::checkpoints::{
-    CheckpointError, CheckpointRestoreSelection, DeliveryCheckpointStore, RunCheckpointStore,
+    CheckpointError, DeliveryCheckpointStore, RunCheckpointStore,
 };
 use crate::v2_run_ledger::RunEvent;
 
@@ -19,10 +19,9 @@ struct RecoveryAllocator {
 impl CapsuleAllocator for RecoveryAllocator {
     async fn reserve_retained_workspace(
         &self,
-        _source: &RunId,
-        successor: &RunId,
-        _selection: &CheckpointRestoreSelection,
+        request: RetainedWorkspaceReservation<'_>,
     ) -> Result<(), RetainedAllocationUnavailable> {
+        let successor = request.run_id;
         assert_eq!(successor, &self.successor);
         assert_eq!(self.retained.load(Ordering::SeqCst), 1);
         Ok(())
@@ -117,6 +116,8 @@ async fn dead_controller_reconciles_delivery_before_successor_claim_and_generati
         let submitted = request_with_key(Value::Null, "dead-receipt");
         persist_request(ledger.as_ref(), &submitted).await;
         let reference = ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: submitted.run_id.clone(),
             node: NodeName::new("deliver").assert_value(),
             node_instance: NodeInstanceId::new(1).assert_value(),
@@ -160,6 +161,10 @@ async fn dead_controller_reconciles_delivery_before_successor_claim_and_generati
             .assert_value();
         let result = controller
             .resume(RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: submitted.run_id.clone(),
                 run_id: submitted.run_id,
@@ -173,6 +178,7 @@ async fn dead_controller_reconciles_delivery_before_successor_claim_and_generati
                 github_token: None,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
             })
             .await;

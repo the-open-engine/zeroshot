@@ -271,6 +271,10 @@ fn validate_connection_key(value: &str) -> Result<(), NativeV2RunValueError> {
     )
 }
 
+fn validate_launch_name(value: &str) -> Result<(), NativeV2RunValueError> {
+    validate_non_control_bytes(value, 128, "launch name must be 1..=128 non-control bytes")
+}
+
 fn validate_profile_name(value: &str) -> Result<(), NativeV2RunValueError> {
     let mut bytes = value.bytes();
     let valid = value.len() <= 64
@@ -399,9 +403,20 @@ native_v2_string_kind!(
     })
 );
 
+// Display snapshots, independent of the saved resource's identity or lifetime.
+native_v2_string_kind!(
+    RunLaunchNameKind,
+    RunLaunchName,
+    validate_launch_name,
+    json_schema!({ "type": "string", "minLength": 1, "maxLength": 128,
+        "pattern": r"^[^\u0000-\u001f\u007f-\u009f]+$" })
+);
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "ResolvedSourceWire", rename_all = "camelCase")]
 pub struct ResolvedSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<crate::SourceComparison>,
     pub repository: SourceRepositoryId,
     pub branch: SourceBranchId,
     pub revision: SourceRevisionId,
@@ -412,6 +427,8 @@ pub struct ResolvedSource {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ResolvedSourceWire {
+    #[serde(default)]
+    comparison: Option<crate::SourceComparison>,
     repository: SourceRepositoryId,
     branch: SourceBranchId,
     revision: SourceRevisionId,
@@ -423,10 +440,15 @@ impl TryFrom<ResolvedSourceWire> for ResolvedSource {
     type Error = NativeV2RunValueError;
 
     fn try_from(wire: ResolvedSourceWire) -> Result<Self, Self::Error> {
+        if let Some(comparison) = &wire.comparison {
+            // Comparison URLs are canonical HTTPS web locators and must never carry authority.
+            crate::SourceForgeBaseUrl::new(&comparison.url)?;
+        }
         if wire.remote.is_none() {
             validate_legacy_repository(wire.repository.as_str())?;
         }
         Ok(Self {
+            comparison: wire.comparison,
             repository: wire.repository,
             branch: wire.branch,
             revision: wire.revision,
@@ -532,6 +554,7 @@ pub enum PiProvider {
     OpenRouter,
     Gateway,
     Bedrock,
+    Google,
 }
 
 impl PiProvider {
@@ -540,7 +563,10 @@ impl PiProvider {
     /// environment, so native reuse means exactly that stored credential.
     #[must_use]
     pub const fn natively_authenticated(self) -> bool {
-        matches!(self, Self::Anthropic | Self::OpenAi | Self::Github)
+        matches!(
+            self,
+            Self::Anthropic | Self::OpenAi | Self::Github | Self::Google
+        )
     }
 }
 
@@ -633,6 +659,7 @@ native_provider_names!(PiProvider, {
     PiProvider::OpenRouter => "openrouter",
     PiProvider::Gateway => "gateway",
     PiProvider::Bedrock => "bedrock",
+    PiProvider::Google => "google",
 });
 
 impl fmt::Display for RuntimeLane {
@@ -684,7 +711,7 @@ mod runtime;
 pub use runtime::{
     DeclaredConnections, DeclaredEnvironment, MAX_MODEL_CONTEXT_WINDOW, MAX_MODEL_MAX_TOKENS,
     MIN_MODEL_CONTEXT_WINDOW, MIN_MODEL_MAX_TOKENS, NodeRuntimeBinding, PullRequestFeedback,
-    deserialize_optional_model_limit,
+    ScriptEffect, deserialize_optional_model_limit,
 };
 
 mod checkpoints;
@@ -719,3 +746,5 @@ mod workspace;
 pub use workspace::{
     RunWorkspacesDiscovery, RunWorkspace, WorkspacePlacement, RUN_WORKSPACES_KIND, seed_name,
 };
+
+pub(crate) use checkpoints::deserialize_checkpoints;

@@ -13,6 +13,53 @@ const DIRECT_REVIEW_NEEDS_GH_TOKEN: &str =
     "direct task resolution needs GH_TOKEN; pass --forward-gh-token to send it";
 
 impl TargetHttpControlAuthority {
+    pub(super) async fn resolve_resource_request(
+        &self,
+        target: &TargetRecord,
+        request: openengine_cluster_protocol::ResourceRequest,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, TargetAuthorityError> {
+        // A standalone target with no named connection retains its client-authorized intake path.
+        if request.connection.is_none() && matches!(target.access, TargetAccess::Direct) {
+            return Ok(None);
+        }
+        let (controller, access) = self
+            .controller_access_inner(
+                target,
+                TargetSessionPurpose::General,
+                RequestCapabilities {
+                    runtime: Some(runtime),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let Some(url) = controller.resource_resolution else {
+            return Ok(None);
+        };
+        let builder = self
+            .with_access(self.client.post(url.clone()), access.as_deref())?
+            .header(ACCEPT, "application/json")
+            .header(CACHE_CONTROL, "no-store")
+            .json(&request);
+        if let Some(access) = access.as_ref() {
+            return self
+                .hosted_json(
+                    (builder, access),
+                    "resource resolution",
+                    Some(2 * 1024 * 1024),
+                )
+                .await
+                .map(Some);
+        }
+        let response = builder
+            .send()
+            .await
+            .map_err(|e| TargetAuthorityError::request_failed("resource resolution", &e))?;
+        read_success_json_with_limit(response, &url, "resource resolution", 2 * 1024 * 1024)
+            .await
+            .map(Some)
+    }
+
     pub(super) async fn resolve_review_request(
         &self,
         target: &TargetRecord,

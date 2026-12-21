@@ -66,6 +66,12 @@ impl NativeV2DeliveryAdapter {
             previous,
             updated: Some(drive.review.clone()),
         });
+        self.report_progress(
+            drive.control,
+            &drive.review,
+            Progress::state(DeliveryReviewState::Open),
+        )
+        .await?;
         emit(
             drive.control,
             "delivery: forge authorized updated pull request head",
@@ -167,6 +173,36 @@ impl NativeV2DeliveryAdapter {
         }
     }
 
+    pub(super) async fn settle_pending_head(&self) -> Result<(), NodeRunnerError> {
+        let Some(mut pending) = self.delivery_state().pending_head else {
+            return Ok(());
+        };
+        if pending.updated.is_some() {
+            return Ok(());
+        }
+        match self
+            .authority
+            .settle_review_head_update(&pending.previous)
+            .await
+        {
+            Ok(Some(updated)) if valid_head_update(&pending.previous, &updated) => {
+                // A validated CAS receipt grants cleanup authority, independently of local adoption.
+                self.record_publication(updated.clone());
+                pending.updated = Some(updated);
+                self.state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pending_head = Some(pending);
+            }
+            Err(error) if error.cleanup_unconfirmed() => {
+                return Err(NodeRunnerError::CleanupUnconfirmed);
+            }
+            // Issuance, observation and an uncertain response grant no new head authority.
+            _ => {}
+        }
+        Ok(())
+    }
+
     async fn observe_updated_head(
         &self,
         drive: &mut ReviewDrive<'_, '_>,
@@ -188,6 +224,8 @@ impl NativeV2DeliveryAdapter {
             {
                 Ok(snapshot) => {
                     if let Some(review) = &snapshot.review {
+                        self.report_discovery(drive.control, review, Some(&drive.review))
+                            .await?;
                         self.record_publication(preflight::receipt_from_observation(review));
                     }
                     return Ok(snapshot);

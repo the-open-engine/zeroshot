@@ -145,6 +145,8 @@ impl<'a> SettledSpec<'a> {
 
 fn settled(spec: SettledSpec<'_>, outcome: WorkerOutcome) -> DurableExecution {
     DurableExecution {
+        origin_run_id: None,
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(
             spec.dispatched
@@ -168,6 +170,8 @@ fn settled(spec: SettledSpec<'_>, outcome: WorkerOutcome) -> DurableExecution {
 
 fn active(execution: u64, node_instance: u64, node: &str, position: u64) -> DurableExecution {
     DurableExecution {
+        origin_run_id: None,
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(position).assert_value(),
         node_instance: NodeInstanceId::new(node_instance).assert_value(),

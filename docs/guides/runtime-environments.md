@@ -4,6 +4,11 @@ description: 'Configure setup commands, startup commands and environment variabl
 
 # Prepare a runtime environment
 
+Local controllers can suspend long waits with the host-only
+[`ZEROSHOT_WAIT_IN_PLACE_THRESHOLD` setting](observe-and-control.md#restart-or-resume-a-failed-run).
+Supply it when launching or resuming a local controller, independently of runtime definitions
+and the environment available to graph workers.
+
 Run submissions accept an `environment` field alongside `runtime`. This example uses a Docker target:
 
 ```json
@@ -43,10 +48,23 @@ to discover additional secrets in your shell.
 For a delivery-free file run, select `--workspace`. Locally, setup and startup run in the selected
 in-place folder or the prepared managed workspace. On targets, setup runs in the run root before
 workspace inputs are materialized; startup runs in the workspace after the inputs are ready. An
-empty environment is supported; workspace mode refuses `contextRepositories`. In-place resume
-reruns local hooks against the folder's current contents without restoring a snapshot. A managed
-fresh restart without checkpoints reconstructs the original pinned inputs before startup. See
+empty environment is supported; workspace mode refuses `contextRepositories`. Recovery keeps the current folder or managed workspace by default. Explicit file restoration requires checkpoint support and discard consent. See
 [File workspaces](../concepts/execution.md#file-workspaces) for placement and cleanup behavior.
+
+## Provider timeouts
+
+Set these variables on the controller process when launching or resuming locally, or on the
+direct target service for Docker and Helm. The Helm chart exposes `providerRetryTimeout` and
+`subscriptionWaitTimeout`. A graph's environment variables cannot override them.
+
+- `ZEROSHOT_PROVIDER_RETRY_TIMEOUT` defaults to `5m` for a temporary provider outage, a stalled
+  agent or a connection lookup. An invalid or zero value keeps that default.
+- `ZEROSHOT_SUBSCRIPTION_WAIT_TIMEOUT` defaults to `24h` on eligible targets. Set it to `0` to
+  disable automatic waits for a subscription reset. Invalid nonempty values also disable them.
+
+Use whole seconds or append `s`, `m` or `h`. The maximum is `720h`. See
+[provider recovery](../reference/cluster/graph.md#provider-recovery) for harness coverage
+and the effects of explicit node deadlines.
 
 ## Read-only context repositories
 
@@ -84,9 +102,9 @@ Runs without context repositories receive no `ZEROSHOT_CONTEXT`.
 
 ## Local scripts and services
 
-On Linux and macOS, pass a JSON file with `--environment FILE` to a local run. After selecting
-the worktree or restoring a checkpoint, zeroshot runs `setup` and then `startup` in the final
-checkout. Both run as the invoking user before the graph starts. Hooks receive the local shell's
+On Linux and macOS, pass a JSON file with `--environment FILE` to a local run. In every attempt,
+zeroshot runs `setup` and then `startup` in the final checkout. Both run as the invoking user
+before the graph starts. Hooks receive the local shell's
 basic environment, public `variables`, declared hook `connections`, and `ZEROSHOT_RUN_ID`.
 Install harness prerequisites before submitting the run. Each preparation script has 15 minutes
 within the run's preparation budget.
@@ -95,11 +113,13 @@ Start native background services in `startup` and wait for readiness before the 
 The service processes belong to the run and survive agent steps. Keep them in the startup
 process tree. Run cleanup stops them after the optional `teardown` script.
 
-Local `teardown` runs once per attempt after environment preparation begins. It runs after
-success, setup or startup failure, graph failure, force-stop, and suspension. It gets a separate
-60-second deadline, and a failure is reported in the run logs while preserving the original result.
-A controller crash or machine loss can interrupt cleanup. On resume, the new attempt reuses the
-saved scripts in a fresh part of the same run and reruns setup and startup.
+`teardown` runs once per attempt after environment preparation begins, locally and on Docker
+targets of this release or newer. It runs after success, setup or startup failure, graph failure,
+force-stop, and suspension. It gets a separate 60-second deadline; a failure is reported in the run
+logs and keeps the original result.
+A controller crash or machine loss can interrupt cleanup. On resume, the new execution reuses the
+saved scripts under the same run ID and runs setup and startup again in the retained
+workspace. Startup must tolerate the files an earlier attempt prepared.
 
 Docker Compose resources belong to the Docker daemon. To clean up a disposable stack, use the same
 per-run project name in both hooks:
@@ -112,7 +132,10 @@ per-run project name in both hooks:
 ```
 
 Use the same Compose file and settings in both hooks. Use project-scoped volumes for this example.
-Omit `--volumes` to retain data, and use distinct host ports when parallel attempts publish ports.
+`$ZEROSHOT_RUN_ID` stays the same through recovery and restart, so these hooks reuse the same Compose
+project. If teardown was interrupted, its containers and volumes can still exist. Make startup and
+cleanup idempotent; run the matching `down --remove-orphans --volumes` command before startup when
+the stack requires empty volumes. Use distinct host ports when independent runs publish ports.
 
 ## Example: pinned Node and npm dependencies
 
@@ -146,7 +169,7 @@ node --version
 ```
 
 Save the workspace preparation as `startup.sh`. `npm ci` rebuilds `node_modules` from the lockfile,
-so this also works after restoring a workspace:
+so it is safe to run again over existing files in each attempt:
 
 ```bash
 set -euo pipefail
@@ -196,10 +219,17 @@ can escape that group, so this is not containment for untrusted root code. The t
 suppress Debian package service autostart. Parallel graph branches share mutable state, so scripts
 and graphs must coordinate concurrent writes.
 
-Both hooks run again on resume: setup, restore workspace files, startup, then restart or continue
-the graph. Startup must be idempotent with respect to existing workspace files. Checkpoints restore supported node-instance agent conversations on checkpoint continuations and
-suspended successors. Running services, Docker images or volumes, and database transactions are not
-restored.
+Hooks receive `ZEROSHOT_RUN_ID`, the original run ID retained through recovery and restart. On Docker targets of this release or
+newer, teardown runs as the workspace user in the workspace after agents stop, with the variables,
+hook connections and `ZEROSHOT_*` values that startup received. It lacks `ZEROSHOT_INPUTS` and
+`ZEROSHOT_CONTEXT` when startup never began. Credentials are not fetched again. Its own process
+tree stops when it exits. Zeroshot Platform and older target images refuse `teardown` for now.
+
+Setup prepares the execution environment before recovery. Recovery reuses prepared workspace and
+mutable-input bytes, then runs startup again, so services come back in every attempt. Startup must
+tolerate files and inputs an earlier attempt prepared. Checkpoint and suspended
+continuations restore supported node-instance agent conversations. Root restart starts new
+conversations. Running services, Docker images or volumes, and database transactions are not restored.
 A background process may change files while a checkpoint is captured; use application-managed
 exports for consistent database recovery.
 
@@ -209,10 +239,10 @@ requirements. The target must have a writable root for package installation. Doc
 an operator-provided daemon endpoint. Detached Docker containers belong to that daemon and are not
 terminated by the target's process cleanup. Direct target operators or scripts must manage their
 names, reuse, and removal. When the daemon runs inside a disposable run machine, destroying that
-machine removes its Docker resources. The `teardown` field is for local execution.
+machine removes its Docker resources. A `teardown` script can remove what startup created.
 
 When a run accepts explicit filepath inputs, startup hooks and node processes receive
 `ZEROSHOT_INPUTS`, the run-owned input location outside the working folder. The input JSON contains
 the individual file/folder paths. Startup may prepare these copies; checkpoints retain changes and
-checkpoint-free restarts restore the originally accepted bytes. Input copies follow recovery
+recovery keeps their current bytes unless file discard is explicit. Input copies follow recovery
 lifetime independently of workspace placement and published outputs.

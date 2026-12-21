@@ -4,6 +4,7 @@ import {
   children,
   clone,
   executable,
+  dataProducer,
   findNode,
   isGroup,
   pathTo,
@@ -99,7 +100,7 @@ function selectedOutput(document: Document, value: any): { type?: Payload; requi
   if (!object(value) || typeof value.node !== 'string' || !validPath(value.path))
     return { required: false };
   const node = findNode(document.graph.root, value.node);
-  if (!node || !executable(node)) return { required: false };
+  if (!node || !dataProducer(node)) return { required: false };
   if (value.channel === 'signal' && node.kind === 'verifier' && value.path.length === 1) {
     const labels =
       object(node.signals) && Object.hasOwn(node.signals, value.path[0])
@@ -110,6 +111,12 @@ function selectedOutput(document: Document, value: any): { type?: Payload; requi
       labels.every((label) => typeof label === 'string')
       ? { type: { kind: 'enum', values: clone(labels) }, required: true }
       : { required: false };
+  }
+  if (node.kind === 'profile' && value.channel === 'out') {
+    const type = document.profileOutputs?.[node.name]?.find(
+      (field) => bindingKey(field.path) === bindingKey(value.path)
+    )?.type;
+    return { type, required: type !== undefined };
   }
   const schema =
     value.channel === 'out'
@@ -195,7 +202,7 @@ function authoredRoutes(
     // A competing write means the selected producer is not an unambiguous source for this path.
     if (
       allNodes(document.graph.root)
-        .filter(executable)
+        .filter(dataProducer)
         .some((writer) =>
           list(writer.writeBindings).some(
             (other) =>
@@ -215,14 +222,14 @@ const parallelRouteReason =
 
 export function dataProducerChoices(document: Document, consumer: GraphNode): ProducerChoice[] {
   return allNodes(document.graph.root)
-    .filter(executable)
+    .filter(dataProducer)
     .flatMap((node) => {
       const route = routeStructure(document, node.name, consumer.name);
       const scope = pathTo(document.graph.root, node.name)
         .slice(0, -1)
         .map((group) => group.name)
         .join(' / ');
-      return outputChoices(node).flatMap(({ value, label }) => {
+      return outputChoices(node, document.profileOutputs).flatMap(({ value, label }) => {
         const selected = selectedOutput(document, value);
         if (!selected.type) return [];
         const paths = authoredRoutes(document, value, consumer.name);
@@ -414,7 +421,7 @@ export function connectData(document: Document, request: DataConnectionRequest):
 function existingProducers(document: Document, consumer: GraphNode, value: any) {
   if (!object(value) || value.source !== 'state' || !validPath(value.path)) return [];
   const sources: { name: string; label: string }[] = [];
-  for (const writer of allNodes(document.graph.root).filter(executable)) {
+  for (const writer of allNodes(document.graph.root).filter(dataProducer)) {
     const route = routeStructure(document, writer.name, consumer.name);
     if (!route.common || route.common.kind !== 'seq' || route.reasons.length) continue;
     if (!route.producerScopes.every((group) => promotes(group, value.path))) continue;
@@ -489,7 +496,7 @@ function isUntouchedRunInput(document: Document, consumer: GraphNode, value: any
   )
     return false;
   return !allNodes(document.graph.root)
-    .filter(executable)
+    .filter(dataProducer)
     .some((writer) => {
       const writes = writer.writeBindings;
       const mayWrite =

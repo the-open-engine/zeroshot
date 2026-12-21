@@ -1,3 +1,4 @@
+use crate::harnesses::adapters::core::stdin_messages::TurnSignal;
 use crate::harnesses::adapters::core::tool_activity::{
     ToolActivity, ToolIdentity, ToolEntry, error_status,
 };
@@ -6,13 +7,15 @@ use crate::native_v2_capsule::{
     provider_process::{
         text::{LIVE_CHUNK_BYTES, ProviderText},
         turn::ProviderTranscript,
-        ProviderProcessFailure,
+        ProviderProcessFailure, ProviderProcessFailureKind,
     },
 };
 use serde_json::Value;
 
 use crate::native_v2_contract::TokenUsageDelta;
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError, bounded_log_text};
+use crate::native_v2_runner::{
+    DriverControl, LiveOutputStream, NodeRunnerError, RetryHint, bounded_log_text,
+};
 
 #[path = "transcript/diagnostic.rs"]
 mod diagnostic;
@@ -23,6 +26,8 @@ mod session_id;
 #[path = "transcript/usage.rs"]
 mod usage;
 
+#[path = "transcript/recovery.rs"]
+mod recovery;
 #[path = "transcript/rejection.rs"]
 mod rejection;
 
@@ -59,7 +64,11 @@ pub(super) struct ClaudeTranscript {
     retryable_failure_seen: bool,
     authentication_rejected: bool,
     unavailable_model: Option<String>,
-    quota_rejection: Option<String>,
+    quota_rejection: Option<(String, Option<i64>)>,
+    assistant_hint: Option<RetryHint>,
+    result_hint: Option<RetryHint>,
+    control: Option<DriverControl>,
+    subscription: bool,
     visible_text_emitted: bool,
     result_usage: ResultUsage,
     /// Streamed message usage since the last result, or since the start without one.
@@ -71,7 +80,7 @@ pub(super) struct ClaudeTranscript {
     pending: ProviderText,
     tools: ToolActivity,
     /// Tells the turn's stdin side what stdout shows of it; closed when stdout ends.
-    input: Option<tokio::sync::mpsc::UnboundedSender<super::input::TurnSignal>>,
+    input: Option<tokio::sync::mpsc::UnboundedSender<TurnSignal>>,
     memory: Option<(
         std::sync::Arc<crate::active_memory::hooks::ActiveMemoryHooks>,
         crate::native_v2_contract::ExecutionRef,
@@ -80,15 +89,21 @@ pub(super) struct ClaudeTranscript {
 }
 
 impl ClaudeTranscript {
+    pub(super) fn with_recovery(mut self, control: &DriverControl, subscription: bool) -> Self {
+        self.control = Some(control.clone());
+        self.subscription = subscription && control.subscription_wait_enabled();
+        self
+    }
+
     pub(super) fn reporting_input(
         mut self,
-        input: tokio::sync::mpsc::UnboundedSender<super::input::TurnSignal>,
+        input: tokio::sync::mpsc::UnboundedSender<TurnSignal>,
     ) -> Self {
         self.input = Some(input);
         self
     }
 
-    fn signal(&self, signal: super::input::TurnSignal) {
+    fn signal(&self, signal: TurnSignal) {
         if let Some(input) = &self.input {
             let _ = input.send(signal);
         }
@@ -104,6 +119,10 @@ impl ClaudeTranscript {
             authentication_rejected: false,
             unavailable_model: None,
             quota_rejection: None,
+            assistant_hint: None,
+            result_hint: None,
+            control: None,
+            subscription: false,
             visible_text_emitted: false,
             result_usage: ResultUsage::default(),
             provisional_usage: ProvisionalUsage::default(),
@@ -166,7 +185,7 @@ impl ProviderTranscript for ClaudeTranscript {
                 diagnostic,
                 native_failure,
             }) => Some(match &self.quota_rejection {
-                Some(limit) if *native_failure => quota_diagnostic(limit, diagnostic),
+                Some((limit, _)) if *native_failure => quota_diagnostic(limit, diagnostic),
                 _ => diagnostic.clone(),
             }),
             _ => None,
@@ -185,6 +204,9 @@ impl ProviderTranscript for ClaudeTranscript {
         mut self,
         process_failure: Option<ProviderProcessFailure>,
     ) -> Result<ClaudeAttempt, NodeRunnerError> {
+        let incomplete_input = process_failure
+            .as_ref()
+            .is_some_and(|failure| failure.kind == ProviderProcessFailureKind::IncompleteInput);
         let process_failure = process_failure
             .as_ref()
             .map(|failure| failure.detail.as_str())
@@ -210,12 +232,26 @@ impl ProviderTranscript for ClaudeTranscript {
                             "model {model}: {diagnostic}"
                         )));
                     }
-                    if let Some(limit) = self.quota_rejection.as_ref().filter(|_| native_failure) {
-                        return Err(NodeRunnerError::QuotaExhausted(quota_diagnostic(
-                            limit,
-                            &diagnostic,
-                        )));
+                    if let Some((limit, reset)) =
+                        self.quota_rejection.as_ref().filter(|_| native_failure)
+                    {
+                        let detail = quota_diagnostic(limit, &diagnostic);
+                        if self.subscription
+                            && !incomplete_input
+                            && matches!(self.result_hint, None | Some(RetryHint::Throttled))
+                            && let Some(reset) = *reset
+                        {
+                            self.result_hint = Some(RetryHint::ResetAt(reset));
+                            return Ok(self.finish_failed(detail, process_failure));
+                        }
+                        return Err(NodeRunnerError::QuotaExhausted(detail));
                     }
+                }
+                if !native_failure || self.session_failure.is_some() || incomplete_input {
+                    self.result_hint = None;
+                }
+                if self.session_failure.is_some() || incomplete_input {
+                    self.retryable_failure_seen = false;
                 }
                 Ok(self.finish_failed(diagnostic, process_failure))
             }
@@ -232,14 +268,16 @@ impl ClaudeTranscript {
         if let Some(session_failure) = self.session_failure.as_deref() {
             return Ok(ClaudeAttempt::Failed(ClaudeFailure {
                 session_id: self.session_id,
-                retryable: self.retryable_failure_seen,
+                hint: None,
                 diagnostic: combine_failure_detail(session_failure, process_failure),
             }));
         }
         if let Some(process_failure) = process_failure {
             return Ok(ClaudeAttempt::Failed(ClaudeFailure {
                 session_id: self.session_id,
-                retryable: self.retryable_failure_seen,
+                hint: self
+                    .retryable_failure_seen
+                    .then_some(RetryHint::Unclassified),
                 diagnostic: process_failure.trim().to_owned(),
             }));
         }
@@ -262,7 +300,9 @@ impl ClaudeTranscript {
         };
         ClaudeAttempt::Failed(ClaudeFailure {
             session_id: self.session_id,
-            retryable: self.retryable_failure_seen,
+            hint: self.result_hint.or(self
+                .retryable_failure_seen
+                .then_some(RetryHint::Unclassified)),
             diagnostic: combine_failure_detail(&diagnostic, process_failure),
         })
     }
@@ -301,7 +341,7 @@ impl ClaudeTranscript {
         if event_type == "user" && object.get("isReplay").and_then(Value::as_bool) == Some(true) {
             // Replay acknowledges stdin delivery; ordinary user records contain native tool results.
             if let Some(text) = object.get("message").and_then(replayed_text) {
-                self.signal(super::input::TurnSignal::Replayed(text));
+                self.signal(TurnSignal::Replayed(text));
             }
             return;
         }
@@ -338,7 +378,7 @@ impl ClaudeTranscript {
             "rate_limit_event" => self.parse_rate_limit_event(object, emissions),
             "result" => {
                 self.parse_result(object, emissions);
-                self.signal(super::input::TurnSignal::Result);
+                self.signal(TurnSignal::Result);
             }
             _ => {}
         }
@@ -358,6 +398,9 @@ impl ClaudeTranscript {
         } else {
             self.retryable_failure_seen = true;
         }
+        if let Some(control) = &self.control {
+            control.provider_retrying();
+        }
         let attempt = event.get("attempt").and_then(Value::as_u64).unwrap_or(0);
         let maximum = event
             .get("max_retries")
@@ -374,9 +417,15 @@ impl ClaudeTranscript {
             }
             _ => error.to_owned(),
         };
+        // This is a delay already owned by Claude, never a second wait for Zeroshot.
+        let delay = event
+            .get("retry_delay_ms")
+            .and_then(Value::as_u64)
+            .map(|ms| format!(" in {ms} ms"))
+            .unwrap_or_default();
         self.pending.emit_progress(
             emissions,
-            &format!("Claude API retry {attempt}/{maximum}: {error}"),
+            &format!("Claude API retry {attempt}/{maximum}{delay}: {error}"),
         );
     }
 
@@ -447,7 +496,9 @@ impl ClaudeTranscript {
         }
         let summary = fields.join(", ");
         match info.get("status").and_then(Value::as_str) {
-            Some("rejected") => self.quota_rejection = Some(summary.clone()),
+            Some("rejected") => {
+                self.quota_rejection = Some((summary.clone(), recovery::reset_seconds(info)));
+            }
             Some("allowed" | "allowed_warning") => self.quota_rejection = None,
             _ => {}
         }
@@ -495,13 +546,25 @@ impl ClaudeTranscript {
         let (field, stream) = match delta.get("type").and_then(Value::as_str) {
             Some("text_delta") => ("text", LiveOutputStream::Output),
             Some("thinking_delta") => ("thinking", LiveOutputStream::System),
+            Some("input_json_delta") => {
+                if let Some(control) = &self.control
+                    && delta
+                        .get("partial_json")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty())
+                {
+                    control.provider_progress();
+                }
+                return;
+            }
             _ => return,
         };
         if let Some(text) = delta.get(field).and_then(Value::as_str) {
             if field == "text" {
                 self.visible_text_emitted = true;
             }
-            self.pending.push(emissions, stream, text);
+            self.pending
+                .push_delta(emissions, (stream, text), self.control.as_ref());
         }
     }
 
@@ -550,6 +613,9 @@ impl ClaudeTranscript {
         if event.get("error").and_then(Value::as_str) == Some("authentication_failed") {
             self.authentication_rejected = true;
         }
+        if event.get("parent_tool_use_id").is_none_or(Value::is_null) {
+            self.assistant_hint = recovery::api_hint(event);
+        }
         self.record_assistant_usage(event, message);
         let visible_text_emitted = self.visible_text_emitted;
         let Some(content) = message.get("content").and_then(Value::as_array) else {
@@ -568,7 +634,7 @@ impl ClaudeTranscript {
                         .into(),
                     id: block.get("id").and_then(Value::as_str).map(str::to_owned),
                 };
-                if let Some(identity) = self.tools.record(identity, false) {
+                if let Some(identity) = self.tools.observe(identity, false, self.control.as_ref()) {
                     self.pending.boundary(emissions);
                     ToolEntry::call(
                         "Claude",
@@ -580,7 +646,11 @@ impl ClaudeTranscript {
             }
             if !visible_text_emitted && block.get("type").and_then(Value::as_str) == Some("text") {
                 if let Some(text) = block.get("text").and_then(Value::as_str) {
-                    self.pending.push(emissions, LiveOutputStream::Output, text);
+                    self.pending.push_delta(
+                        emissions,
+                        (LiveOutputStream::Output, text),
+                        self.control.as_ref(),
+                    );
                     self.pending.boundary(emissions);
                     self.visible_text_emitted = true;
                 }
@@ -611,7 +681,7 @@ impl ClaudeTranscript {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
             };
-            if let Some(identity) = self.tools.record(identity, true) {
+            if let Some(identity) = self.tools.observe(identity, true, self.control.as_ref()) {
                 self.pending.boundary(emissions);
                 ToolEntry::completed(
                     "Claude",
@@ -672,7 +742,10 @@ impl ClaudeTranscript {
         self.provisional_usage = ProvisionalUsage::default();
         let unsuccessful = event.get("subtype").and_then(Value::as_str) != Some("success")
             || event.get("is_error").and_then(Value::as_bool) == Some(true);
+        let assistant = self.assistant_hint.take();
+        self.result_hint = None;
         if unsuccessful {
+            self.result_hint = recovery::result_hint(event, assistant);
             self.authentication_rejected |=
                 event.get("api_error_status").and_then(Value::as_u64) == Some(401);
             let diagnostic = event

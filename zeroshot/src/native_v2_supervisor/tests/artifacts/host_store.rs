@@ -92,10 +92,6 @@ async fn custom_host_recovers_request_and_final_files_after_workspace_loss() {
             FakeDriver::default(),
         )
         .await;
-        if is_request {
-            harness.supervisor =
-                super::super::checkpoint_tests::RecordingCheckpointStore::attach(&harness).0;
-        }
         let workspace = temp.path().join("workspace");
         std::fs::create_dir(&workspace).unwrap();
         let bytes = b"report\0\xff";
@@ -114,6 +110,10 @@ async fn custom_host_recovers_request_and_final_files_after_workspace_loss() {
             .unwrap();
         let ledger = Arc::new(ledger);
         harness.supervisor.ledger = ledger.clone();
+        if is_request {
+            harness.supervisor =
+                super::super::checkpoint_tests::RecordingCheckpointStore::attach(&harness).0;
+        }
         harness.supervisor = harness
             .supervisor
             .with_file_publisher(config.file_publisher(&workspace));

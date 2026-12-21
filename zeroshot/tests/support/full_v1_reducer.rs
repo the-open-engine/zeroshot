@@ -51,7 +51,9 @@ impl WorkerRegistry for TestWorkers {
             "graphProfiles":["openengine.graph.full/v1"],
             "binding":{"protocol":"fixture","version":"1","profile":"fixture.worker/v1"},
             "contract":{
-                "input":{"kind":"null"},"output":output,"verifier":verifier,
+                "input":if worker.as_str() == "worker.consume@1" {
+                    json!({"kind":"record","fields":{"value":{"type":{"kind":"integer"},"required":true}}})
+                } else { json!({"kind":"null"}) },"output":output,"verifier":verifier,
                 "errors":["timeout","crash","malformed","refusal"]
             },
             "capabilityPolicy":{"autonomy":"strict","permissionPolicy":"policy.strict@1"},

@@ -1,7 +1,7 @@
 //! Tests for `native_v2_pi/session_id.rs`.
 //!
 //! Kept outside the production-named source file so production coverage totals exclude them
-//! (`AGENTS.md`, `COVERAGE_IGNORE_REGEX` in `.github/workflows/coverage.yml`).
+//! (`AGENTS.md`).
 
 use super::{agent_directory, observe_session, pi_session_id, session_directory};
 use std::path::Path;

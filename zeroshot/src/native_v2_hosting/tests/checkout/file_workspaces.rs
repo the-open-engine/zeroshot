@@ -18,7 +18,7 @@ async fn fixture(storage: Option<Arc<dyn HostedWorkspaceStorage>>) -> CheckoutFi
     fixture
 }
 
-fn rebuild(fixture: &mut CheckoutFixture) {
+pub(super) fn rebuild(fixture: &mut CheckoutFixture) {
     fixture.allocator =
         ProductionCapsuleAllocator::new(fixture.config.clone(), fixture.diagnostics.clone())
             .assert_value()
@@ -26,6 +26,17 @@ fn rebuild(fixture: &mut CheckoutFixture) {
                 fixture._repository.remote.clone(),
                 portable_filesystem,
             );
+}
+
+fn freeze_workspace(files: &WorkspaceFiles, fixture: &CheckoutFixture) {
+    files
+        .freeze(FreezeWorkspace {
+            run_id: &fixture.run_id,
+            submission_key: &IdempotencyKey::new("workspace-admission").assert_value(),
+            workspace: fixture.admitted.workspace.as_ref().unwrap(),
+            local_root: None,
+        })
+        .assert_value();
 }
 
 fn upload(files: &WorkspaceFiles, selection: &FileSelection, source: &Path, operation: &str) {
@@ -86,14 +97,7 @@ async fn exercise_workspace_recovery(startup: bool, exit: RunRuntimeExit) {
         .unwrap()
         .seeds
         .push(selection.clone());
-    files
-        .freeze(FreezeWorkspace {
-            run_id: &fixture.run_id,
-            submission_key: &IdempotencyKey::new("workspace-admission").assert_value(),
-            workspace: fixture.admitted.workspace.as_ref().unwrap(),
-            local_root: None,
-        })
-        .assert_value();
+    freeze_workspace(&files, &fixture);
     let frozen = files
         .freeze_file_inputs(crate::native_v2_files::inputs::InputAdmission {
             run_id: &fixture.run_id,
@@ -259,6 +263,8 @@ impl HostedWorkspaceStorage for SourceFreeStorage {
             b"hosted adapter without source",
         )?;
         Ok(HostedWorkspace {
+            history_through: None,
+            workspace_prepared: false,
             resumed_from: None,
             vector_seed: vec![],
             comment_publications: None,
@@ -269,14 +275,30 @@ impl HostedWorkspaceStorage for SourceFreeStorage {
             ),
             execution_seed: vec![],
             request_continuation: None,
-            delivery_run_id: None,
+            delivery_run_id: Some(RunId::new("logical-delivery-owner")),
         })
     }
 }
 
 #[tokio::test]
-async fn hosted_workspace_adapter_and_empty_environment_need_no_source() {
+async fn hosted_file_inputs_follow_the_physical_capsule_with_a_restored_delivery_identity() {
     let mut fixture = fixture(Some(Arc::new(SourceFreeStorage))).await;
+    let files =
+        crate::native_v2_cli::files::workspace_files(&fixture.root.child("library")).assert_value();
+    freeze_workspace(&files, &fixture);
+    let source = fixture.root.write("input-file", "accepted file");
+    let value = json!(source);
+    let accepted = files
+        .freeze_file_inputs(crate::native_v2_files::inputs::InputAdmission {
+            run_id: &fixture.run_id,
+            owner: &fixture.run_id,
+            key: &IdempotencyKey::new("initial").assert_value(),
+            schema: &openengine_cluster_protocol::PayloadType::Filepath,
+            value: &value,
+            local_root: Some(fixture.root.path()),
+        })
+        .assert_value();
+    Arc::make_mut(&mut fixture.config).workspace_files = Some(files.clone());
     fixture.admitted.runtime.workspace_checkpoints = false;
     fixture.admitted.environment = Some(serde_json::from_value(json!({})).assert_value());
     Arc::make_mut(&mut fixture.config).workspace_checkpoint_opt_out = true;
@@ -304,6 +326,21 @@ async fn hosted_workspace_adapter_and_empty_environment_need_no_source() {
         fs::read(fixture.root.child("git-script.attempts")).assert_value(),
         b""
     );
+    assert_eq!(
+        fs::read(accepted.value.as_str().unwrap()).unwrap(),
+        b"accepted file"
+    );
+    check_refused_live_file(&fixture, capsule.cleanup.as_ref(), &value).await;
+    assert_eq!(
+        fs::read(accepted.value.as_str().unwrap()).unwrap(),
+        b"accepted file"
+    );
+    assert!(
+        files
+            .file_input_roots(&RunId::new("logical-delivery-owner"))
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         fixture
             .checkpoints(&fixture.run_id)
@@ -316,4 +353,253 @@ async fn hosted_workspace_adapter_and_empty_environment_need_no_source() {
         .destroy_or_confirm_absent(RunRuntimeExit::Completed)
         .await
         .assert_value();
+}
+
+async fn check_refused_live_file(
+    fixture: &CheckoutFixture,
+    cleanup: &dyn crate::native_v2_platform::CapsuleCleanup,
+    value: &serde_json::Value,
+) {
+    let live = fixture
+        .allocator
+        .accept_answer_files(crate::native_v2_files::inputs::InputAdmission {
+            run_id: &RunId::new("live-answer"),
+            owner: &fixture.run_id,
+            key: &IdempotencyKey::new("live-key").assert_value(),
+            schema: &openengine_cluster_protocol::PayloadType::Filepath,
+            value,
+            local_root: Some(fixture.root.path()),
+        })
+        .await
+        .assert_value();
+    let roots = fixture
+        .allocator
+        .materialize_answer_files(&fixture.run_id)
+        .await
+        .assert_value();
+    let live_path = Path::new(live.value.as_str().unwrap());
+    assert!(roots.iter().any(|root| live_path.starts_with(root)));
+    assert_eq!(fs::read(live_path).unwrap(), b"accepted file");
+    let live_root = live_path.parent().unwrap();
+    let moved = fixture.root.child("missing-live-answer");
+    fs::rename(live_root, &moved).unwrap();
+    assert!(
+        fixture
+            .allocator
+            .materialize_answer_files(&fixture.run_id)
+            .await
+            .is_err()
+    );
+    fixture
+        .allocator
+        .release_live_answer(&fixture.run_id, live.claim.as_ref().unwrap())
+        .await;
+    assert!(
+        cleanup
+            .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+            .await
+            .is_err()
+    );
+    fs::rename(moved, live_root).unwrap();
+    fixture
+        .allocator
+        .release_live_answer(&fixture.run_id, live.claim.as_ref().unwrap())
+        .await;
+    assert!(!live_path.exists());
+}
+
+type PreparedRootSnapshot = (Vec<u8>, Vec<u8>, serde_json::Value);
+
+#[derive(Default)]
+struct PreparedRootStorage {
+    input: std::sync::Mutex<PathBuf>,
+    saved: Arc<std::sync::Mutex<Option<PreparedRootSnapshot>>>,
+    captures: Arc<std::sync::atomic::AtomicUsize>,
+}
+struct PreparedRootStore {
+    storage: Arc<PreparedRootStorage>,
+    workspace: PathBuf,
+    input: PathBuf,
+}
+#[async_trait::async_trait]
+impl crate::native_v2_supervisor::checkpoints::RunCheckpointStore for PreparedRootStore {
+    async fn prepared_root(
+        &self,
+        admitted: &native_v2_contract::AdmittedRun,
+    ) -> Result<(), crate::native_v2_supervisor::checkpoints::CheckpointError> {
+        let bytes = (
+            fs::read(self.workspace.join("prepared"))?,
+            fs::read(&self.input)?,
+            serde_json::to_value(admitted).unwrap(),
+        );
+        let mut saved = self.storage.saved.lock().unwrap();
+        assert!(
+            saved.is_none(),
+            "C0 must not be recaptured over prepared bytes"
+        );
+        *saved = Some(bytes);
+        self.storage
+            .captures
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    async fn retain_delivery_state(
+        &self,
+        _: &native_v2_contract::DeliveryCheckpoint,
+    ) -> Result<(), crate::native_v2_supervisor::checkpoints::CheckpointError> {
+        Ok(())
+    }
+    async fn delivery_state(
+        &self,
+    ) -> Result<
+        Option<native_v2_contract::DeliveryCheckpoint>,
+        crate::native_v2_supervisor::checkpoints::CheckpointError,
+    > {
+        Ok(None)
+    }
+    async fn enter(
+        &self,
+        _: &ExecutionBoundary,
+        _: &[crate::full_v1_reducer::DurableExecution],
+    ) -> Result<(), crate::native_v2_supervisor::checkpoints::CheckpointError> {
+        Ok(())
+    }
+    async fn finish(
+        &self,
+        _: &[crate::full_v1_reducer::DurableExecution],
+    ) -> Result<(), crate::native_v2_supervisor::checkpoints::CheckpointError> {
+        Ok(())
+    }
+}
+#[async_trait::async_trait]
+impl HostedWorkspaceStorage for Arc<PreparedRootStorage> {
+    async fn retain_delivery_state(
+        &self,
+        _: &RunId,
+        _: &native_v2_contract::DeliveryCheckpoint,
+    ) -> Result<(), crate::native_v2_supervisor::checkpoints::CheckpointError> {
+        Ok(())
+    }
+    async fn prepare(
+        &self,
+        request: HostedWorkspaceRequest<'_>,
+    ) -> Result<HostedWorkspace, crate::native_v2_supervisor::checkpoints::CheckpointError> {
+        let input = self.input.lock().unwrap().clone();
+        let restored = self.saved.lock().unwrap().clone();
+        if let Some((workspace, bytes, _)) = &restored {
+            fs::write(request.workspace.join("prepared"), workspace)?;
+            fs::create_dir_all(input.parent().unwrap())?;
+            fs::write(&input, bytes)?;
+        }
+        Ok(HostedWorkspace {
+            history_through: None,
+            workspace_prepared: restored.is_some(),
+            resumed_from: None,
+            vector_seed: vec![],
+            comment_publications: None,
+            execution_seed: vec![],
+            request_continuation: None,
+            delivery_run_id: None,
+            checkpoints: Arc::new(PreparedRootStore {
+                storage: self.clone(),
+                workspace: request.workspace.to_owned(),
+                input,
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn root_c0_captures_mutating_startup_once_and_runs_it_again_over_restored_bytes() {
+    if unsafe { libc::geteuid() } == 0 {
+        exercise_prepared_root(false).await;
+    }
+}
+
+#[tokio::test]
+async fn c0_restore_keeps_prepared_bytes_and_inputs_without_a_second_capture() {
+    // A fixture host restores C0. Unprivileged hosts cannot run hooks, so this restore has none,
+    // which still exercises the engine's restore path on every host.
+    exercise_prepared_root(true).await;
+}
+
+async fn exercise_prepared_root(restored: bool) {
+    let storage = Arc::new(PreparedRootStorage::default());
+    let mut fixture = fixture(Some(Arc::new(storage.clone()))).await;
+    let mut files =
+        crate::native_v2_cli::files::workspace_files(&fixture.root.child("root-library")).unwrap();
+    files.directory = fixture.config.storage_root.join("workspace-inputs");
+    freeze_workspace(&files, &fixture);
+    let source = fixture.root.write("payload", "original-input");
+    let frozen = files
+        .freeze_file_inputs(crate::native_v2_files::inputs::InputAdmission {
+            run_id: &fixture.run_id,
+            owner: &fixture.run_id,
+            key: &IdempotencyKey::new("root-input").unwrap(),
+            schema: &openengine_cluster_protocol::PayloadType::Filepath,
+            value: &json!(source),
+            local_root: Some(fixture.root.path()),
+        })
+        .unwrap();
+    let input = PathBuf::from(frozen.value.as_str().unwrap());
+    fixture.admitted.initial_input = frozen.value.clone();
+    fixture.admitted.graph.initial_input = openengine_cluster_protocol::PayloadType::Filepath;
+    *storage.input.lock().unwrap() = input.clone();
+    fixture.admitted.environment = (!restored).then(|| serde_json::from_value(json!({
+        "startup":"printf startup >> prepared; find \"$ZEROSHOT_INPUTS\" -type f -exec sh -c 'printf prepared >> \"$1\"' sh {} \\;"
+    })).unwrap());
+    Arc::make_mut(&mut fixture.config).workspace_files = Some(files);
+    rebuild(&mut fixture);
+    let initial = serde_json::to_value(&fixture.admitted).unwrap();
+    if restored {
+        *storage.saved.lock().unwrap() = Some((
+            b"startup".to_vec(),
+            b"original-inputprepared".to_vec(),
+            initial.clone(),
+        ));
+        storage
+            .captures
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    let capsule = fixture.allocate().await.unwrap_or_else(|error| {
+        panic!(
+            "{error:?}: {:?}",
+            fixture.diagnostics.snapshot(&fixture.run_id)
+        )
+    });
+    let workspace = fixture
+        .allocator
+        .run_path(&fixture.run_id)
+        .join("workspace");
+    assert_eq!(fs::read(workspace.join("prepared")).unwrap(), b"startup");
+    assert_eq!(fs::read(&input).unwrap(), b"original-inputprepared");
+    // Startup runs on every attempt, also over the restored prepared bytes.
+    let (again, inputs_again): (&[u8], &[u8]) = if restored {
+        (b"startup", b"original-inputprepared")
+    } else {
+        (b"startupstartup", b"original-inputpreparedprepared")
+    };
+    fs::write(workspace.join("prepared"), "worker-edited").unwrap();
+    fs::write(&input, "worker-edited-input").unwrap();
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Suspended)
+        .await
+        .unwrap();
+    drop(capsule);
+    // One allocator admits each physical execution once. Model a host reopening the saved root.
+    rebuild(&mut fixture);
+    let capsule = fixture.allocate().await.unwrap();
+    assert_eq!(fs::read(workspace.join("prepared")).unwrap(), again);
+    assert_eq!(fs::read(&input).unwrap(), inputs_again);
+    assert_eq!(storage.saved.lock().unwrap().as_ref().unwrap().2, initial);
+    assert_eq!(
+        storage.captures.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+        .await
+        .unwrap();
 }

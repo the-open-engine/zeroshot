@@ -1,3 +1,5 @@
+#[path = "support/initialize.rs"]
+mod initialized;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -46,7 +48,7 @@ impl ClusterBackend for CheckpointBackend {
         );
         assert_eq!(params.page_limit(), 1);
         Ok(serde_json::from_value(json!({
-            "runId": params.run_id, "partId": params.run_id,
+            "runId": params.run_id,
             "checkpoints": [{
                 "checkpointId": "entry-2", "sequence": 2, "node": "writers",
                 "mapIndices": [], "loopIterations": [0], "createdAt": 42
@@ -85,6 +87,7 @@ async fn call<B: ClusterBackend>(dispatcher: &Dispatcher<B>, method: &str, param
 async fn checkpoint_listing_and_selected_resume_reach_the_backend() {
     let backend = Arc::new(CheckpointBackend::default());
     let dispatcher = Dispatcher::from_shared(Arc::clone(&backend), ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     let response = call(
         &dispatcher,
         "run/checkpoints",
@@ -100,15 +103,12 @@ async fn checkpoint_listing_and_selected_resume_reach_the_backend() {
         &dispatcher,
         "run/resume",
         json!({
-            "runId": "prior", "partId":"prior", "successorPartId": "successor",
+            "runId": "prior",
             "from": {"kind": "checkpoint", "checkpointId": "entry-2"}
         }),
     )
     .await;
-    assert_eq!(
-        resumed["result"],
-        json!({"runId":"prior","currentPartId":"successor","resumedFromPartId":"prior"})
-    );
+    assert_eq!(resumed["result"], json!({"runId":"prior"}));
     assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
 }
 
@@ -116,6 +116,7 @@ async fn checkpoint_listing_and_selected_resume_reach_the_backend() {
 async fn invalid_wire_and_typed_queries_are_rejected_before_backend_dispatch() {
     let backend = Arc::new(CheckpointBackend::default());
     let dispatcher = Dispatcher::from_shared(Arc::clone(&backend), ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     for params in [
         json!({"runId": "prior", "limit": 0}),
         json!({"runId": "prior", "limit": 101}),
@@ -142,6 +143,7 @@ async fn invalid_wire_and_typed_queries_are_rejected_before_backend_dispatch() {
 #[tokio::test]
 async fn legacy_backends_explicitly_reject_checkpoints() {
     let dispatcher = Dispatcher::new(EmptyBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     let response = call(&dispatcher, "run/checkpoints", json!({"runId": "prior"})).await;
     assert_eq!(response["error"]["code"], APPLICATION_ERROR);
     assert_eq!(response["error"]["data"]["code"], INVALID_PHASE);

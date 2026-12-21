@@ -191,6 +191,8 @@ pub(super) fn shipping_graph(kind: RuntimePlanKind) -> GraphSpec {
 pub(super) async fn admitted(kind: RuntimePlanKind) -> AdmittedRun {
     NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -199,6 +201,7 @@ pub(super) async fn admitted(kind: RuntimePlanKind) -> AdmittedRun {
             initial_input: json!({}),
             runtime: runtime(kind),
             source: Some(ResolvedSource {
+                comparison: None,
                 remote: None,
 
                 repository: SourceRepositoryId::new("acme/project").assert_value_with("repository"),
@@ -281,6 +284,7 @@ pub(super) fn harness_config(
             search_path: "/usr/bin:/bin".to_owned(),
             base_environment: BTreeMap::new(),
             host: crate::harnesses::HarnessHost::Contained {
+                chatgpt: None,
                 process_pool: HostedProcessPool::new(10_002, 10_002, 20_000)
                     .assert_value_with("pool"),
             },

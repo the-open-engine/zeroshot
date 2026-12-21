@@ -11,7 +11,7 @@ mod script_signals;
 #[test]
 fn core_tool_activity_reaches_durable_cli_logs_and_node_transcript_data() {
     const NUMERIC_CREDENTIAL: &str = "8675309123";
-    for harness in ["codex", "claude", "copilot", "pi"] {
+    for harness in ["codex", "claude", "copilot", "pi", "antigravity"] {
         let fixture = Fixture::new();
         fixture.tool_harness(harness);
         let result = fixture
@@ -25,6 +25,7 @@ fn core_tool_activity_reaches_durable_cli_logs_and_node_transcript_data() {
                 },
             )
             .env("ANTHROPIC_API_KEY", "fixture-key")
+            .env("GEMINI_API_KEY", "fixture-key")
             .output()
             .unwrap();
         success(&result);

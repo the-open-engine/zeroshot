@@ -265,3 +265,157 @@ async fn profile_discards_the_child_state_and_terminal_output() {
         })
     );
 }
+
+fn integer_record(name: &str) -> Value {
+    json!({"kind":"record","fields":{name:{"type":{"kind":"integer"},"required":true}}})
+}
+
+fn return_integer(name: &str, source: &str) -> Value {
+    json!({"kind":"succeed","name":name,"output":integer_record("value"),
+        "bindings":[{"target":["value"],"value":{"source":"state","path":[source]}}]})
+}
+
+fn exporting_profile(body: Value, input: Value, target: &str) -> Value {
+    let mut call = profile(body, input);
+    call["writeBindings"] =
+        json!([{"target":[target],"value":{"node":"call","channel":"out","path":["value"]}}]);
+    call
+}
+
+#[tokio::test]
+async fn profile_exports_the_actual_completion_to_a_consumer_and_frozen_replay() {
+    let input = json!({"kind":"record","fields":{
+        "seed":{"type":{"kind":"integer"},"required":true},
+        "alternate":{"type":{"kind":"integer"},"required":true}
+    }});
+    let child = json!({"kind":"seq","name":"child","state":input,"promotedStatePaths":[],"children":[
+        promoted_integer_step("child_work", "seed"), verifier("gate", 1),
+        {"kind":"choice","name":"route","state":input,"promotedStatePaths":[],
+            "branches":[{"when":{"kind":"in","value":{"source":"signal","name":"gate","field":"verdict"},"labels":["accepted"]},"node":return_integer("first_done","seed")}],
+            "otherwise":return_integer("other_done","alternate")}
+    ]});
+    let mut parent_state = input.clone();
+    parent_state["fields"]["result"] = json!({"type":{"kind":"integer"},"required":false});
+    let mut consumer = step("consumer", 1);
+    consumer["worker"] = json!("worker.consume@1");
+    consumer["input"] = integer_record("value");
+    consumer["inputBindings"] =
+        json!([{"target":["value"],"value":{"source":"state","path":["result"]}}]);
+    let root = json!({"kind":"seq","name":"root","state":parent_state,"promotedStatePaths":[],"children":[
+        exporting_profile(child, input, "result"), consumer, return_integer("run_done","result")
+    ]});
+    let graph = verified(root, json!({})).await;
+    // Recovery uses the frozen compiled definition; it never resolves the saved name again.
+    let mut restored = graph.clone();
+    restored.compiled_ir =
+        serde_json::from_slice(&serde_json::to_vec(&graph.compiled_ir).assert_value())
+            .assert_value();
+    let input = json!({"seed":1,"alternate":7});
+    for (label, expected) in [("accepted", 99), ("rejected", 7)] {
+        let history = [
+            settled(
+                SettledSpec::new(11, 1, "child_work")
+                    .dispatched(1)
+                    .position(2),
+                success(99),
+            ),
+            settled(
+                SettledSpec::new(21, 2, "gate").dispatched(3).position(4),
+                verdict(label),
+            ),
+        ];
+        for reducer in [
+            FullV1Reducer::new(&restored),
+            FullV1Reducer::native_v2(&restored),
+        ] {
+            let reduction_input = || ReductionInput {
+                initial_input: &input,
+                executions: &history,
+                next_execution: 22,
+                next_node_instance: 3,
+            };
+            let plain = reducer.reduce(reduction_input()).assert_value();
+            let traced = reducer.reduce_with_trace(reduction_input()).assert_value();
+            assert_eq!(plain, traced.reduction);
+            assert!(plain.decisions.iter().any(|decision| matches!(decision,
+                Decision::Dispatch { occurrence, input, .. } if occurrence.node.as_str()=="consumer" && *input==json!({"value":expected})
+            )), "{plain:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn profile_result_writes_reexport_through_nested_profiles_and_maps_in_loops() {
+    let seed = integer_record("seed");
+    let child = json!({"kind":"seq","name":"leaf","state":seed,"promotedStatePaths":[],"children":[
+        promoted_integer_step("child_work","seed"),return_integer("leaf_done","seed")
+    ]});
+    let mut inner = exporting_profile(child, seed.clone(), "seed");
+    inner["name"] = json!("inner_call");
+    inner["writeBindings"][0]["value"]["node"] = json!("inner_call");
+    let outer_body = json!({"kind":"seq","name":"middle","state":seed,"promotedStatePaths":[],"children":[inner,return_integer("middle_done","seed")]});
+    let mut state = seed.clone();
+    state["fields"]["items"] =
+        json!({"type":{"kind":"array","items":{"kind":"null"}},"required":true});
+    state["fields"]["results"] =
+        json!({"type":{"kind":"array","items":{"kind":"integer"}},"required":false});
+    let root = json!({"kind":"seq","name":"root","state":state,"promotedStatePaths":[],"children":[
+        {"kind":"loop","name":"repeat","state":state,"maxIterations":2,"promotedStatePaths":[["results"]],
+            "body":{"kind":"map","name":"mapped","state":state,"maxItems":1,"over":{"source":"state","path":["items"]},"promotedStatePaths":[["results"]],
+                "body":exporting_profile(outer_body,seed,"results")}},
+        {"kind":"succeed","name":"run_done","output":{"kind":"record","fields":{"values":{"type":{"kind":"array","items":{"kind":"integer"}},"required":true}}},
+            "bindings":[{"target":["values"],"value":{"source":"state","path":["results"]}}]}
+    ]});
+    let graph = verified(root, json!({})).await;
+    for (items, expected) in [
+        (json!([]), json!([])),
+        (json!([null, null]), json!([21, 22])),
+    ] {
+        let input = json!({"seed":0,"items":items});
+        let mut history = Vec::new();
+        for value in
+            [11, 12, 21, 22]
+                .into_iter()
+                .take(if items.as_array().assert_value().is_empty() {
+                    0
+                } else {
+                    4
+                })
+        {
+            let reduction = replay_profile(&graph, &input, &history);
+            let Decision::Dispatch {
+                execution,
+                node_instance,
+                occurrence,
+                iteration,
+                ..
+            } = reduction
+                .decisions
+                .iter()
+                .find(|decision| matches!(decision, Decision::Dispatch { .. }))
+                .assert_value()
+            else {
+                panic!("missing dispatch");
+            };
+            assert_eq!(*iteration, if value < 20 { 1 } else { 2 });
+            let position = history.len() as u64 * 2 + 1;
+            history.push(settled(
+                SettledSpec::new(
+                    execution.get(),
+                    node_instance.get(),
+                    occurrence.node.as_str(),
+                )
+                .map_indices(occurrence.map_indices.clone())
+                .dispatched(position)
+                .position(position + 1),
+                success(value),
+            ));
+        }
+        assert_eq!(
+            replay_profile(&graph, &input, &history).terminal,
+            Some(TerminalProjection::Succeeded {
+                output: json!({"values":expected})
+            })
+        );
+    }
+}

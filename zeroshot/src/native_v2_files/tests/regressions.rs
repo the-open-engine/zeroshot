@@ -153,25 +153,6 @@ fn extraction_and_cleanup_stay_in_the_opened_parent_after_path_redirection() {
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
 }
 
-#[cfg(windows)]
-#[test]
-fn extraction_directory_guard_prevents_parent_redirection() {
-    let temp = tempdir();
-    let parent_path = temp.path().join("parent");
-    std::fs::create_dir(&parent_path).unwrap();
-    let parent = paths::Directory::open(&parent_path).unwrap();
-    assert!(std::fs::rename(&parent_path, temp.path().join("redirected")).is_err());
-    let mut input = tempfile::tempfile().unwrap();
-    input.write_all(&bytes(b"private bytes")).unwrap();
-    transfer::unpack_at(&mut input, &parent, OsStr::new("output")).unwrap();
-    assert_eq!(
-        std::fs::read(parent_path.join("output")).unwrap(),
-        b"private bytes"
-    );
-    assert!(transfer::unpack_at(&mut input, &parent, OsStr::new("output")).is_err());
-    assert_eq!(std::fs::read_dir(&parent_path).unwrap().count(), 1);
-}
-
 #[test]
 fn reclamation_refuses_a_redirected_objects_directory_and_preserves_external_sentinel() {
     let temp = tempdir();

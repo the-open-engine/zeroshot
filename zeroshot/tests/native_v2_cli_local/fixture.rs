@@ -32,7 +32,9 @@ pub(super) struct LocalFixture {
 
 impl LocalFixture {
     pub(super) fn new() -> Self {
-        let root = TemporaryDirectory::for_test("zv2l");
+        let root =
+            TemporaryDirectory::new_in("zv2l", &std::env::temp_dir().canonicalize().assert_value())
+                .assert_value();
         let repository = root.path("repository");
         let state = root.path("state");
         let bin = root.path("bin");
@@ -313,10 +315,8 @@ impl LocalFixture {
         interrupt_after_observation(child, expected).await
     }
 
-    pub(super) async fn assert_version_log(&self, run_id: &str) {
-        let logs = self
-            .output(&["logs", run_id, "--part", run_id], "finish")
-            .await;
+    pub(super) async fn assert_version_logs(&self, run_id: &str, count: usize) {
+        let logs = self.output(&["logs", run_id], "finish").await;
         assert_success(&logs, "finished run version logs");
         let records = json_lines(&logs.stdout);
         let expected = concat!("Zeroshot version: ", env!("CARGO_PKG_VERSION"));
@@ -331,9 +331,13 @@ impl LocalFixture {
         assert_eq!(
             records
                 .iter()
-                .filter(|log| log.assert_key("record").assert_key("message") == expected)
+                .filter(|log| log
+                    .get("record")
+                    .and_then(|record| record.get("message"))
+                    .and_then(Value::as_str)
+                    == Some(expected))
                 .count(),
-            1
+            count
         );
     }
 
@@ -452,11 +456,17 @@ impl LocalFixture {
     }
 
     pub(super) fn ready_pid(&self, run_id: &str) -> u32 {
-        let bytes = fs::read(self.run_storage(run_id).join("controller.ready.json"))
-            .assert_value_with("controller ready file");
+        let bytes = fs::read(
+            self.run_storage(&self.execution(run_id))
+                .join("controller.ready.json"),
+        )
+        .assert_value_with("controller ready file");
         let ready: Value =
             serde_json::from_slice(&bytes).assert_value_with("controller ready JSON");
-        assert_eq!(ready.assert_key("runId"), run_id);
+        assert_eq!(
+            ready.assert_key("runId").as_str().assert_value(),
+            self.execution(run_id)
+        );
         let pid = ready
             .assert_key("pid")
             .as_u64()
@@ -680,6 +690,7 @@ test "${CODEX_API_KEY-}" = "local-declared-key" || exit 41
 test -z "${OPENAI_API_KEY+x}" || exit 42
 test -z "${UNDECLARED_SECRET+x}" || exit 43
 {
+  printf 'rpc=%s\nthread=%s\n' "$CODEX_FIXTURE_REQUEST" "$CODEX_FIXTURE_THREAD"
   printf 'mode=%s\n' "${FAKE_CODEX_MODE-}"
   for argument in "$@"; do printf 'arg=%s\n' "$argument"; done
   printf '%s\n' '---'
@@ -734,7 +745,12 @@ fn with_configuration_probe(script: &[u8], harness: &str, response: &ProbeRespon
         "claude" => claude_configuration_probe(response),
         _ => unreachable!(),
     };
-    script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{probe}\n"), 1)
+    let source = script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{probe}\n"), 1);
+    if harness == "codex" {
+        openengine_cluster_testkit::fixture::codex_app_server_script(&source)
+    } else {
+        source
+    }
 }
 
 fn codex_configuration_probe(response: &ProbeResponse) -> String {
@@ -760,8 +776,8 @@ fn codex_configuration_probe(response: &ProbeResponse) -> String {
         }
     };
     format!(
-        r#"if test "$*" = --version; then printf '%s\n' 'codex-cli 0.155.0'; exit 0; fi
-if test "${{1-}}" = app-server; then
+        r#"if test "$*" = --version; then printf '%s\n' 'codex-cli 0.178.0'; exit 0; fi
+if test "${{CODEX_FIXTURE_INSPECTION-}}" = true; then
   while IFS= read -r request; do
     case "$request" in
       *'"method":"initialize"'*) printf '%s\n' '{{"id":1,"result":{{}}}}' ;;
@@ -965,3 +981,16 @@ mod conversations;
 
 #[path = "live_conversations.rs"]
 mod live_conversations;
+
+mod private_identity {
+    include!("../support/run_identity.rs");
+}
+
+impl LocalFixture {
+    pub(super) fn execution(&self, run: &str) -> String {
+        private_identity::current(&self.state, run)
+    }
+    pub(super) fn private_snapshot(&self, run: &str) -> Value {
+        private_identity::snapshot(&self.state, run)
+    }
+}

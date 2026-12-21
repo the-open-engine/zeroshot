@@ -72,6 +72,12 @@ while (message := read()) is not None:
         with open(os.environ["CAPTURE_PATH"], "a", encoding="utf-8") as capture:
             capture.write(json.dumps(message) + "\n")
     if method == "connect":
+        if mode == "protocol_eof":
+            break
+        if mode == "protocol_truncated":
+            sys.stdout.buffer.write(b"Content-Length: 100\r\n\r\n{")
+            sys.stdout.buffer.flush()
+            break
         if mode == "version":
             print("launch note: gho_fake-secret", file=sys.stderr, flush=True)
         if mode == "http_400_stderr_grammar":
@@ -81,13 +87,22 @@ while (message := read()) is not None:
                 flush=True,
             )
         result = {"protocolVersion": 99 if mode == "version" else 3}
+        if mode == "inference":
+            result = {"protocolVersion": 4}
+        if mode == "connect_reply_fixture":
+            result = json.loads(os.environ["PROTOCOL_RESULT"])
     elif method in ("session.create", "session.resume"):
         assert "COPILOT_GITHUB_TOKEN" not in os.environ
         assert "COPILOT_GITHUB_TOKEN_EXPIRES_AT" not in os.environ
         assert "GH_TOKEN" not in os.environ
+        resumed = method == "session.resume"
         session = params["sessionId"]
-        assert params["model"] == expected_session_model
+        if mode == "inference":
+            assert params["model"] == "zeroshot/" + expected_session_model
+        else:
+            assert params["model"] == expected_session_model
         assert params["requestPermission"] is True
+        assert params["streaming"] is True
         registration = params.get("gitHubTokenProviderRegistrationId")
         if params.get("gitHubTokenProviderRegistrationId"):
             send({"id": "auth-1", "method": "gitHubToken.getToken", "params": {
@@ -96,7 +111,15 @@ while (message := read()) is not None:
             auth = read()
             assert auth["result"]["kind"] == "token"
             assert auth["result"]["expiresIn"] > 3600
-        elif mode in ("explicit_provider", "explicit_provider_grammar_once"):
+        elif mode == "inference":
+            assert not {"provider", "providers", "models", "gitHubToken"}.intersection(params)
+            assert "OPENROUTER_API_KEY" not in os.environ
+            assert params["inference"]["models"] == [{"provider": "zeroshot", "id": expected_session_model}]
+            assert params["inference"]["providers"] == [{
+                "name": "zeroshot", "baseUrl": "https://openrouter.ai/api/v1", "type": "openai",
+                "wireApi": "completions", "apiKey": "declared-provider-secret",
+            }]
+        elif mode in ("explicit_provider", "explicit_provider_grammar_once", "external_quota"):
             assert "gitHubToken" not in params
             assert "gitHubTokenProviderRegistrationId" not in params
             assert "provider" in params
@@ -195,8 +218,35 @@ while (message := read()) is not None:
         else:
             assert params["gitHubToken"] == "gho_fake-secret"
         result = {"sessionId": "wrong" if mode == "identity" else session}
+    elif method == "session.quota.get":
+        assert params["sessionId"] == session
+        result = {"snapshots": {"chat": {
+            "hasQuota": False, "resetDateEpochMs": int(time.time() + 2) * 1000,
+            "isUnlimitedEntitlement": False, "resetDateEstimated": mode == "quota_estimated",
+            "usageAllowedWithExhaustedQuota": False, "overageAllowedWithExhaustedQuota": False}}}
     elif method == "session.send":
         turn += 1
+        if not resumed and mode in ("quota_once", "quota_estimated", "unrelated_quota", "external_quota"):
+            user = {"content": params["prompt"]}
+            if mode != "quota_once":
+                user["messageId"] = "root"
+            event("user.message", user)
+            error = {"errorType": "quota", "errorCode": "quota_exceeded",
+                     "message": "quota gho_fake-secret",
+                     "originatingMessageId": "old" if mode == "unrelated_quota" else "root"}
+            event("session.error", error)
+            if mode != "unrelated_quota":
+                send({"id": message["id"], "error": {
+                    "message": error["message"], "code": -32000, "data": error}})
+                continue
+        if not resumed and mode in ("throttle_rpc", "billing_rpc", "active_tool_rpc"):
+            if mode == "active_tool_rpc":
+                event("tool.execution_start", {"toolName": "shell", "toolCallId": "local"})
+            send({"id": message["id"], "error": {
+                "message": "limited gho_fake-secret", "code": -32000, "data": {
+                    "errorType": "rate_limit", "statusCode": 429,
+                    "errorCode": "insufficient_quota" if mode == "billing_rpc" else None}}})
+            continue
         if mode in ("steer", "steer_refused"):
             # Copilot reports every user message that enters the conversation, the prompt included.
             event("user.message", {"content": params["prompt"], "delivery": "idle"})
@@ -234,7 +284,7 @@ while (message := read()) is not None:
             )
             if should_rate_limit:
                 event("session.error", {
-                    "message": "400 Grammar compilation rate limit exceeded. You can try again later."
+                    "statusCode": 400, "message": "400 Grammar compilation rate limit exceeded. You can try again later."
                 })
                 if mode == "grammar_rate_limit_drain_error":
                     event("assistant.usage", {

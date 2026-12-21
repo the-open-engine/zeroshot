@@ -1,5 +1,13 @@
 use super::*;
 
+/// Host-proven public admission facts, separate from a private worker's runtime input.
+/// Only the authenticating host may construct these facts; never populate them from public
+/// submission fields. `run_id` does not replace the private task or its file ownership.
+pub struct RunAdmissionOrigin {
+    pub run_id: RunId,
+    pub original_input: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlatformRunReceipt {
     pub run_id: RunId,
@@ -80,6 +88,8 @@ pub trait CapsuleCleanup: Send + Sync {
 }
 
 pub struct AllocatedCapsule {
+    /// Private acceptance context for the host-restored answer in `vector_seed`.
+    pub request_continuation: Option<crate::native_v2_hosting::HostedRequestContinuation>,
     pub file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
     pub vector_seed: Vec<openengine_cluster_protocol::RunVector>,
     pub checkpoints: Option<Arc<dyn crate::native_v2_supervisor::checkpoints::RunCheckpointStore>>,
@@ -98,6 +108,7 @@ impl AllocatedCapsule {
         cleanup: Arc<dyn CapsuleCleanup>,
     ) -> Self {
         Self {
+            request_continuation: None,
             runner,
             file_publisher: None,
             loss,
@@ -108,6 +119,12 @@ impl AllocatedCapsule {
             vector_seed: Vec::new(),
         }
     }
+}
+
+/// Existing workspace checkpoint authority held exclusively for the recovery handoff.
+pub struct RecoveredBranchCheckpoints {
+    pub checkpoints: Arc<dyn crate::native_v2_supervisor::checkpoints::RunCheckpointStore>,
+    pub workspace_claim: Option<Box<dyn ExclusiveControllerClaim>>,
 }
 
 /// Host-confirmed committed files and the existing checkpoint authority for startup replay.
@@ -184,7 +201,16 @@ pub struct CapsuleAllocationRequest<'a> {
     pub preparation: CapsulePreparation,
 }
 
+/// A retained workspace handoff must validate the file choice before changing ownership.
+pub struct RetainedWorkspaceReservation<'a> {
+    pub source_run_id: &'a RunId,
+    pub run_id: &'a RunId,
+    pub selection: &'a crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
+    pub restore_workspace: bool,
+}
+
 pub struct RetainedAllocationRequest<'a> {
+    pub restore_workspace: bool,
     pub preparation: CapsulePreparation,
     pub selection: crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
     pub source_run_id: &'a RunId,
@@ -204,6 +230,15 @@ pub trait ExclusiveControllerClaim: Send + Sync {}
 
 #[async_trait]
 pub trait CapsuleAllocator: Send + Sync {
+    /// Seal wake intake before starting the graph once the restored part has prepared all answers.
+    async fn try_seal_request_answers(
+        &self,
+        _run_id: &RunId,
+        _expected_count: usize,
+    ) -> Result<crate::native_v2_hosting::HostedWakeAnswers, CapsuleAllocationUnavailable> {
+        Ok(crate::native_v2_hosting::HostedWakeAnswers::Sealed)
+    }
+
     /// Whether the allocator runs an environment teardown script as part of cleanup.
     fn supports_environment_teardown(&self) -> bool {
         false
@@ -230,6 +265,14 @@ pub trait CapsuleAllocator: Send + Sync {
         })
     }
 
+    /// Make frozen answer inputs available to a branch continuing in its current workspace.
+    async fn materialize_answer_files(
+        &self,
+        _run_id: &RunId,
+    ) -> Result<Vec<std::path::PathBuf>, String> {
+        Err("host does not support live file answers".into())
+    }
+
     /// Reclaim private upload handles after acceptance or refusal; accepted bytes have own pins.
     async fn release_answer_uploads(
         &self,
@@ -245,9 +288,23 @@ pub trait CapsuleAllocator: Send + Sync {
     ) {
     }
 
+    /// A refused same-part answer may already have transferred its input root to a live writer.
+    async fn release_live_answer(
+        &self,
+        _part: &RunId,
+        claim: &crate::native_v2_files::inputs::FileInputClaim,
+    ) {
+        self.release_unadmitted_answer(claim).await;
+    }
+
     /// None refuses suspension and wait plans; hosts with remote storage explicitly opt in.
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
         None
+    }
+
+    /// How long a newly issued human request can keep an otherwise idle capsule running.
+    fn request_grace(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
     }
 
     /// Whether suspension leaves this controller's ledger authoritative for continuation.
@@ -280,6 +337,15 @@ pub trait CapsuleAllocator: Send + Sync {
         exit: RunRuntimeExit,
     ) -> Result<CapsuleDestroyed, CapsuleCleanupUnavailable>;
 
+    /// Reopen the workspace of an exclusively claimed, provably parked run without
+    /// launching workers. The caller keeps the workspace claim through durable suspension.
+    async fn recover_parked_checkpoints(
+        &self,
+        _stored: &crate::v2_run_ledger::StoredRun,
+    ) -> Result<Option<RecoveredBranchCheckpoints>, CapsuleAllocationUnavailable> {
+        Ok(None)
+    }
+
     /// Recover only an already committed logical breakpoint, without recapturing current bytes.
     async fn recover_file_publication(
         &self,
@@ -293,9 +359,7 @@ pub trait CapsuleAllocator: Send + Sync {
     /// This performs the existing ownership handoff without credentials or runtime preparation.
     async fn reserve_retained_workspace(
         &self,
-        _source_run_id: &RunId,
-        _run_id: &RunId,
-        _selection: &crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection,
+        _request: RetainedWorkspaceReservation<'_>,
     ) -> Result<(), RetainedAllocationUnavailable> {
         Err(CapsuleAllocationUnavailable::Runtime.into())
     }
@@ -336,6 +400,28 @@ pub trait CapsuleAllocator: Send + Sync {
             "delivery recovery storage is unavailable",
         )
         .into())
+    }
+
+    async fn surviving_checkpoints(
+        &self,
+        _timeline: &crate::native_v2_observability::history::timeline::RunHistoryTimeline,
+        params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<
+        openengine_cluster_protocol::RunCheckpointsResult,
+        crate::native_v2_supervisor::checkpoints::CheckpointError,
+    > {
+        self.checkpoints(params).await
+    }
+
+    async fn checkpoint_history_through(
+        &self,
+        _run_id: &RunId,
+        _id: &openengine_cluster_protocol::CheckpointId,
+    ) -> Result<
+        openengine_cluster_protocol::Cursor,
+        crate::native_v2_supervisor::checkpoints::CheckpointError,
+    > {
+        Err(std::io::Error::other("exact checkpoint history is unavailable").into())
     }
 
     async fn checkpoints(

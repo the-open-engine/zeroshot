@@ -81,6 +81,13 @@ async fn logs_session() -> Vec<LogEventNotification> {
     )
     .with_log_store(Arc::clone(&store) as Arc<dyn LogStore>);
     let dispatcher = Dispatcher::new(backend, ConnectionContext::default());
+    dispatcher
+        .dispatch(
+            &serde_json::json!({"jsonrpc":"2.0","id":"logs-initialize","method":"initialize",
+        "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}})
+            .to_string(),
+        )
+        .await;
 
     let (result, mut stream, _handle) = dispatcher
         .logs(LogsParams::default())

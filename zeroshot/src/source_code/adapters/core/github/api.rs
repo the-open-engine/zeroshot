@@ -79,8 +79,12 @@ impl GhCliDeliveryAuthority {
     ) -> Result<GitReferenceWire, SourceDeliveryError> {
         let mut path = repository_path(repository, &["git", "ref", "heads"])?;
         path.extend(branch.split('/'));
-        let value = self.rest(Request::get(&path), credential).await?;
+        let value = self
+            .rest(Request::get(&path), credential)
+            .await
+            .map_err(|error| error.with_context("GitHub read ref"))?;
         self.decode_response(value, credential)
+            .map_err(|error| error.with_context("GitHub read ref"))
     }
 
     pub(super) fn decode_response<T: serde::de::DeserializeOwned>(

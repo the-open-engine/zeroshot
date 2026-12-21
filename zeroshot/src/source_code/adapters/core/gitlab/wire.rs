@@ -255,6 +255,7 @@ pub(super) struct Note {
     pub id: u64,
     pub author: Actor,
     pub body: String,
+    pub created_at: Option<String>,
     pub noteable_type: String,
     pub noteable_id: u64,
     pub project_id: u64,
@@ -297,11 +298,7 @@ pub(super) struct Discussion {
 }
 
 pub(super) fn valid_number(value: &str) -> bool {
-    !value.is_empty()
-        && value.bytes().all(|b| b.is_ascii_digit())
-        && value
-            .parse::<u64>()
-            .is_ok_and(|id| id > 0 && id.to_string() == value)
+    super::super::positive_id(value).is_some()
 }
 
 fn nullable_revision<'de, D: serde::Deserializer<'de>>(

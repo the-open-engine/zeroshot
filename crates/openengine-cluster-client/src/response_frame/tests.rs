@@ -7,7 +7,7 @@ use tokio::io::BufReader;
 
 fn status(text: String) -> serde_json::Value {
     json!({
-        "runId":"run-1","partId":"run-1","currentPartId":"run-1","title":"Inventory request",
+        "runId":"run-1","title":"Inventory request",
         "source":{"repository":"open-engine/zeroshot","branch":"main",
             "revision":"0123456789abcdef0123456789abcdef01234567"},
         "size":"small","atCursor":"v2:1",
@@ -23,7 +23,7 @@ async fn read(bytes: &[u8]) -> io::Result<Option<String>> {
 
 #[tokio::test]
 async fn collection_bounds_follow_typed_statuses_across_chunks_and_escaped_strings() {
-    let request = status("question []{}\"\\".repeat(60_000));
+    let request = status("question []{}\"\\".repeat(160_000));
     let frame = json!({"id":1,"result":{"runs":[request.clone(),request.clone(),request.clone(),request]},"jsonrpc":"2.0"}).to_string();
     assert!(frame.len() > crate::MAX_FRAME_BYTES);
     assert_eq!(
@@ -72,7 +72,7 @@ async fn collection_entries_and_non_collection_frames_keep_explicit_bounds() {
     for frame in [
         json!({"jsonrpc":"2.0","id":1,"result":{"runs":[oversized]}}),
         json!({"jsonrpc":"2.0","id":1,"result":"x".repeat(crate::MAX_FRAME_BYTES)}),
-        json!({"jsonrpc":"2.0","id":1,"other":{"runs":vec![status("x".repeat(800_000)); 5]}}),
+        json!({"jsonrpc":"2.0","id":1,"other":{"runs":vec![status("x".repeat(800_000)); crate::MAX_FRAME_BYTES / 800_000 + 1]}}),
     ] {
         assert_eq!(
             read(frame.to_string().as_bytes()).await.unwrap_err().kind(),

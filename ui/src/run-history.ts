@@ -34,7 +34,10 @@ export type RuntimeFailure = {
   reason: 'runtime_failed' | 'runtime_lost';
   context?: FailureContext | null;
 };
+export type SurvivingLedgerRange = { partId: string; afterCursor: string; throughCursor: string };
 export type RunSummary = {
+  historyRevision?: number;
+  ledgerRanges?: SurvivingLedgerRange[];
   currentPartId?: string;
   partId?: string;
   partView?: boolean;
@@ -51,6 +54,7 @@ export type RunSummary = {
     request?: {
       id: string;
       text: string;
+      values?: Record<string, unknown>;
       signals: Record<string, string[]>;
       output: unknown;
       expiresAt: number;
@@ -67,9 +71,15 @@ export type RunSummary = {
   example?: boolean;
 };
 export type RunDetail = Omit<RunSummary, 'cursor' | 'terminal'> & {
+  definitionPosition?: string;
+  definitionId?: string;
+  profileName?: string;
+  environmentName?: string;
   parts?: string[];
-  version: 1;
-  projectionVersion: 1;
+  /** The authenticated host resolved this bookmark to runId; it is not a replay part. */
+  requestedRunId?: string;
+  version: 1 | 2;
+  projectionVersion: 1 | 2;
   cursor: string;
   terminal?: RunTerminal | null;
   metadata?: { deliveryReceipt?: unknown; tokenUsage?: unknown; artifacts?: PublishedFiles };
@@ -95,6 +105,7 @@ export type Outcome = {
   artifacts?: unknown[];
 };
 export type HistoryEvent = {
+  definitionPosition?: string;
   partId?: string;
   partCursor?: string;
   runCursor?: string;
@@ -108,6 +119,9 @@ export type HistoryEvent = {
   recordedAt?: number;
   event: {
     kind: string;
+    active?: boolean;
+    outcome?: Outcome;
+    node?: string;
     reference?: Reference;
     occurrence?: { node: string; mapIndices: number[] };
     attempt?: number;
@@ -125,6 +139,13 @@ export type HistoryEvent = {
   };
 };
 export type HistoryPage = {
+  version?: number;
+  projectionVersion?: number;
+  definitionPosition?: string;
+  headDefinitionPosition?: string;
+  afterCursor?: string;
+  historyRevision?: number;
+  ledgerRanges?: SurvivingLedgerRange[];
   runId?: string;
   currentPartId?: string;
   partId?: string;
@@ -158,8 +179,20 @@ function runtimeFailureTerminal(failure: RuntimeFailure): RunTerminal {
 export function finishRunHistory(
   run: RunDetail,
   events: readonly HistoryEvent[],
-  page: Pick<HistoryPage, 'headCursor' | 'runtimeFailure' | 'observation'>
+  page: Pick<
+    HistoryPage,
+    'headCursor' | 'runtimeFailure' | 'observation' | 'headDefinitionPosition'
+  >
 ): RunDetail {
+  const sameOccurrence =
+    run.version !== 2 ||
+    !page.headDefinitionPosition ||
+    page.headDefinitionPosition === run.definitionPosition;
+  if (run.version === 2)
+    events = events.filter(
+      (entry) =>
+        entry.definitionPosition === (page.headDefinitionPosition ?? run.definitionPosition)
+    );
   if (run.parts && !run.partView)
     events = events.filter((entry) => entry.partId === run.currentPartId);
   let recordedTerminal: RunTerminal | undefined;
@@ -171,17 +204,24 @@ export function finishRunHistory(
   }
   const suspended =
     [...events].reverse().find(({ event }) => event.kind === 'suspended')?.event.suspension ??
-    (run.phase === 'suspended' ? run.suspension : undefined);
-  const runtimeFailure = recordedTerminal ? undefined : (page.runtimeFailure ?? run.runtimeFailure);
+    (sameOccurrence && run.phase === 'suspended' ? run.suspension : undefined);
+  const runtimeFailure = recordedTerminal
+    ? undefined
+    : (page.runtimeFailure ?? (sameOccurrence ? run.runtimeFailure : undefined));
   return {
     ...run,
     observation: page.observation ?? run.observation,
     phase: suspended && !recordedTerminal ? 'suspended' : 'finished',
-    suspension: suspended ?? run.suspension,
+    suspension: suspended,
     suspendRequested: false,
     cursor: page.headCursor,
     terminal:
-      recordedTerminal ?? (runtimeFailure ? runtimeFailureTerminal(runtimeFailure) : run.terminal),
+      recordedTerminal ??
+      (runtimeFailure
+        ? runtimeFailureTerminal(runtimeFailure)
+        : sameOccurrence
+          ? run.terminal
+          : null),
     runtimeFailure,
     history: {
       ...run.history,
@@ -194,12 +234,16 @@ export function finishRunHistory(
 export type NodeState = 'idle' | 'running' | 'suspended' | 'succeeded' | 'failed' | 'skipped';
 export type Invocation = {
   partId?: string;
+  /** Definition occurrences that explicitly restored this same execution. */
+  restoredIn?: string[];
   /** The original step represented by this part’s checkpoint prerequisite. */
   originalId?: string;
   id: ExecutionId;
   node: string;
   instance: string;
   attempt: number;
+  /** The attempt this one retries, which can have run in an earlier part of the run. */
+  retries?: ExecutionId;
   mapIndices: number[];
   visit: number;
   start: number;
@@ -226,6 +270,7 @@ export type PersonRequest = {
   id: string;
   node: string;
   text: string;
+  values?: Record<string, unknown>;
   /** The labels each answer signal allows. */
   signals: Record<string, string[]>;
   output: unknown;
@@ -236,12 +281,13 @@ export type PersonRequest = {
   resolution?:
     | {
         kind: 'answer';
+        answeredBy?: AnsweredBy;
         signals: Record<string, string>;
         output: unknown;
         at?: number;
         runId?: string;
       }
-    | { kind: 'expiry'; at?: number; runId?: string };
+    | { kind: 'expiry' | 'unavailable'; at?: number; runId?: string };
 };
 /** Where this run continued an earlier one, at the index of its continuation record. */
 export type RunHandoff = { kind: 'continued'; index: number; from: string; label?: string };
@@ -253,6 +299,9 @@ type PriorExecution = {
   input?: unknown;
   state: 'Active' | { Settled: { outcome: Outcome } } | { Voided: { reason: string } };
 };
+export type AnsweredBy = { kind: 'person' | 'service' | 'unknown'; displayName: string };
+const unknownAnswerer: AnsweredBy = { kind: 'unknown', displayName: 'Answerer unknown' };
+
 type VectorRecord = {
   id: string;
   runId?: string;
@@ -260,11 +309,14 @@ type VectorRecord = {
   kind: string;
   node?: string;
   text?: string;
+  values?: Record<string, unknown>;
   signals?: Record<string, string[]>;
   output?: unknown;
   expiresAt?: number;
   requestId?: string;
   answer?: { signals: Record<string, string>; output: unknown };
+  answeredBy?: AnsweredBy;
+  answeredAt?: number;
   reason?: string;
   resumedFrom?: string;
   checkpointId?: string;
@@ -330,6 +382,7 @@ export const stateLabel = (state: NodeState) =>
   })[state];
 export function eventNode(event: HistoryEvent['event']): string | undefined {
   return (
+    event.node ??
     event.reference?.node ??
     event.completion?.reference.node ??
     priorExecution(event)?.occurrence.node ??
@@ -373,6 +426,7 @@ export function eventLabel(event: HistoryEvent['event']): string {
       const signals = Object.values(outcome?.signals ?? {});
       return `${humanize(node ?? 'Node')} · ${signals.length ? signals.join(', ') : 'completed'}`;
     }
+    case 'branch_parked':
     case 'wait_deferred':
     case 'request_deferred':
       return `${humanize(node ?? 'Wait')} suspended`;
@@ -387,7 +441,7 @@ export function eventLabel(event: HistoryEvent['event']): string {
     case 'safe_log':
       return 'Recorded output';
     case 'prior_execution':
-      return `${humanize(node ?? 'Node')} carried over from an earlier run`;
+      return `${humanize(node ?? 'Node')} restored from saved history`;
     case 'vector':
       return vectorLabel(event.vector);
     default:
@@ -406,7 +460,7 @@ function vectorLabel(vector: VectorRecord | undefined): string {
     case 'suspension':
       return 'Run paused';
     case 'continuation':
-      return 'Continued from an earlier run';
+      return 'Execution continued';
     default:
       return 'Run record';
   }
@@ -429,25 +483,33 @@ function continuationLabel(record: HistoryEvent): string | undefined {
         ? `Restored checkpoint ${vector.checkpointId}`
         : 'Restored checkpoint';
     default:
-      return 'Continued in a new part';
+      return 'Continuing';
   }
 }
 
 const quietVectors = new Set(['suspend_request', 'wait']);
 
+function quietHistoryMoment(event: HistoryEvent['event'], index: number, pinnedIndex?: number) {
+  return (
+    (['safe_log', 'token_usage_observed', 'prior_execution', 'control_position'].includes(
+      event.kind
+    ) ||
+      (event.kind === 'vector' && quietVectors.has(event.vector?.kind ?? ''))) &&
+    index !== pinnedIndex
+  );
+}
+
 /** Timeline stops are durable lifecycle facts. Logs between stops belong to the next stop. */
 export function historyMoments(events: readonly HistoryEvent[], pinnedIndex?: number): Moment[] {
   const moments: Moment[] = [{ index: -1, cursor: 'v2:0', label: 'Before the run' }];
+  let started = false;
   events.forEach((record, index) => {
     const { event, cursor } = record;
-    if (
-      (['safe_log', 'token_usage_observed', 'prior_execution', 'control_position'].includes(
-        event.kind
-      ) ||
-        (event.kind === 'vector' && quietVectors.has(event.vector?.kind ?? ''))) &&
-      index !== pinnedIndex
-    )
-      return;
+    if (event.kind === 'run_started') {
+      if (started && index !== pinnedIndex) return;
+      started = true;
+    }
+    if (quietHistoryMoment(event, index, pinnedIndex)) return;
     moments.push({
       index,
       cursor,
@@ -570,9 +632,10 @@ export function projectHistory(
   for (let index = 0; index <= Math.min(through, events.length - 1); index++) {
     const record = events[index];
     const { event, recordedAt } = record;
-    if (record.partId !== projection.partId) {
+    const scope = record.definitionPosition ?? record.partId;
+    if (scope !== projection.partId) {
       if (suspended) holdRunning(invocations.slice(partStart));
-      beginPart(projection, record.partId);
+      beginPart(projection, scope);
       partStart = invocations.length;
       terminal = undefined;
       suspended = false;
@@ -582,6 +645,21 @@ export function projectHistory(
     else {
       if (!untimedStart) clock.first ??= recordedAt;
       clock.at = recordedAt;
+    }
+    if (
+      record.definitionPosition &&
+      event.kind === 'vector' &&
+      event.vector?.kind === 'continuation'
+    ) {
+      terminal = undefined;
+      suspended = false;
+      suspension = undefined;
+      handoffs.push({
+        kind: 'continued',
+        index,
+        from: record.definitionPosition,
+        label: 'Run continued',
+      });
     }
     if (event.kind === 'terminal') terminal = event.result;
     else {
@@ -596,7 +674,9 @@ export function projectHistory(
   }
   // A run that ended suspended runs nothing: its open groups and held-back work wait with it.
   const held = suspended && !terminal;
-  const partInvocations = invocations.slice(partStart);
+  const partInvocations = [
+    ...new Set([...invocations.slice(partStart), ...projection.byId.values()]),
+  ];
   const allControls = projectControlHistory(control, events, through);
   const controls = settleControlVisits(
     document.graph.root,
@@ -703,7 +783,7 @@ function readHistoryEvent(
   projection: HistoryProjection,
   recordedAt?: number
 ) {
-  const { byId, systemLogs } = projection;
+  const { byId } = projection;
   const prior = priorExecution(event);
   if (event.kind === 'node_started' && event.reference) {
     const invocation = startInvocation(projection, index, {
@@ -720,6 +800,8 @@ function readHistoryEvent(
   } else if (event.kind === 'suspended' && event.suspension?.request) {
     const { request, node, createdAt } = event.suspension;
     recordRequest(projection, { ...request, node, createdAt });
+  } else if (event.kind === 'execution_restored' && event.reference) {
+    restoreExecution(event, index, projection, recordedAt);
   } else if (event.kind === 'node_completed' && event.completion) {
     const invocation = openInvocation(projection, event.completion.reference);
     if (!invocation) return;
@@ -740,19 +822,74 @@ function readHistoryEvent(
     invocation.reason = event.reason;
     // The question this execution asked is recorded right after its deferral.
     if (event.kind === 'request_deferred') projection.asking = invocation;
+    if (event.kind === 'execution_voided') settleImported(invocation, projection);
+  } else if (event.kind === 'branch_parked') {
+    parkInvocation(projection, event);
   } else if (event.kind === 'safe_log') {
-    const log = {
-      index,
-      timestamp: event.timestamp,
-      stream: event.stream ?? 'output',
-      text: event.line ?? '',
-    };
-    const invocation = event.execution == null ? undefined : byId.get(identity(event.execution));
-    (invocation?.logs ?? systemLogs).push(log);
+    readHistoryLog(event, index, projection);
   } else if (event.kind === 'token_usage_observed' && event.execution != null) {
     const invocation = byId.get(identity(event.execution));
     if (invocation) invocation.usage = accumulateUsage(invocation.usage, event.usage);
   }
+}
+
+function readHistoryLog(
+  event: HistoryEvent['event'],
+  index: number,
+  projection: HistoryProjection
+) {
+  const log = {
+    index,
+    timestamp: event.timestamp,
+    stream: event.stream ?? 'output',
+    text: event.line ?? '',
+  };
+  const invocation =
+    event.execution == null ? undefined : projection.byId.get(identity(event.execution));
+  (invocation?.logs ?? projection.systemLogs).push(log);
+}
+
+function restoreExecution(
+  event: HistoryEvent['event'],
+  index: number,
+  projection: HistoryProjection,
+  recordedAt?: number
+) {
+  const reference = event.reference;
+  if (!reference) return;
+  const id = identity(reference.execution);
+  const restored = projection.byId.get(id) ?? projection.previousPart.get(id);
+  if (
+    !restored ||
+    restored.node !== reference.node ||
+    restored.instance !== identity(reference.nodeInstance)
+  )
+    return;
+  projection.byId.set(id, restored);
+  if (projection.partId && projection.partId !== restored.partId)
+    (restored.restoredIn ??= []).push(projection.partId);
+  projection.references.set(id, reference);
+  projection.latestVisit.set(JSON.stringify([restored.node, restored.mapIndices]), restored);
+  if (event.active) {
+    restored.state = 'suspended';
+    delete restored.end;
+    delete restored.endedAt;
+  } else if (event.outcome) {
+    restored.outcome = event.outcome;
+    restored.state = event.outcome.status === 'error' ? 'failed' : 'succeeded';
+    restored.end ??= index;
+    restored.endedAt ??= recordedAt;
+  }
+}
+
+/** A parked execution can still receive a completion or cancellation in this part. */
+function parkInvocation(projection: HistoryProjection, event: HistoryEvent['event']) {
+  if (event.execution == null) return;
+  const invocation = projection.byId.get(identity(event.execution));
+  if (!invocation || invocation.node !== event.node) return;
+  invocation.state = 'suspended';
+  delete invocation.end;
+  delete invocation.endedAt;
 }
 
 /** The still-open execution a settling event names, when its reference matches how it started. */
@@ -821,14 +958,16 @@ function linkOriginal(work: Invocation, projection: HistoryProjection, execution
   const original = projection.origins.get(earlier) ?? earlier;
   projection.origins.set(work, original);
   work.originalId = original.id;
+  if (projection.partId) (original.restoredIn ??= []).push(projection.partId);
   work.request = original.request;
 }
 
 function settleImported(work: Invocation, projection: HistoryProjection) {
   const original = projection.origins.get(work);
-  if (original?.state === 'suspended' && work.outcome) {
+  if (original?.state === 'suspended' && (work.outcome || work.state === 'skipped')) {
     original.state = work.state;
     original.outcome = work.outcome;
+    original.reason = work.reason;
     original.end = work.end;
     original.endedAt = work.endedAt;
   }
@@ -862,6 +1001,8 @@ function startInvocation(
     state: 'running',
     logs: [],
   };
+  // A part that continues the run carries the earlier attempt over; the retry is of the original.
+  if (retry) invocation.retries = (projection.origins.get(previous) ?? previous).id;
   latestVisit.set(scope, invocation);
   references.set(id, start.reference);
   byId.set(id, invocation);
@@ -883,6 +1024,7 @@ function readVector(vector: VectorRecord, index: number, projection: HistoryProj
       id: vector.id,
       node: vector.node,
       text: vector.text,
+      values: vector.values,
       signals: vector.signals ?? {},
       output: vector.output,
       createdAt: at,
@@ -894,8 +1036,14 @@ function readVector(vector: VectorRecord, index: number, projection: HistoryProj
     if (!request) return;
     request.resolution =
       vector.kind === 'answer' && vector.answer
-        ? { kind: 'answer', ...vector.answer, at, runId: vector.runId }
-        : { kind: 'expiry', at, runId: vector.runId };
+        ? {
+            kind: 'answer',
+            ...vector.answer,
+            answeredBy: vector.answeredBy ?? unknownAnswerer,
+            at: vector.answeredAt ?? at,
+            runId: vector.runId,
+          }
+        : { kind: vector.kind === 'expiry' ? 'expiry' : 'unavailable', at, runId: vector.runId };
   } else if (vector.kind === 'continuation' && vector.resumedFrom) {
     handoffs.push({ kind: 'continued', index, from: vector.resumedFrom });
   }

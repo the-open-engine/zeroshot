@@ -53,6 +53,9 @@ pub fn comment_input_schema() -> Result<PayloadType, ContractValueError> {
 }
 
 pub fn comment_result_schema() -> Result<PayloadType, ContractValueError> {
+    result_schema(true)
+}
+fn result_schema(named: bool) -> Result<PayloadType, ContractValueError> {
     let mut fields = [
         "version",
         "mode",
@@ -68,6 +71,18 @@ pub fn comment_result_schema() -> Result<PayloadType, ContractValueError> {
     .into_iter()
     .map(|name| field(name, PayloadType::String, true))
     .collect::<Result<BTreeMap<_, _>, _>>()?;
+    if named {
+        let binding = ["requestedUrl", "provider", "baseUrl"]
+            .into_iter()
+            .map(|name| field(name, PayloadType::String, true))
+            .collect::<Result<_, _>>()?;
+        let (key, value) = field(
+            "destinationBinding",
+            PayloadType::Record { fields: binding },
+            false,
+        )?;
+        fields.insert(key, value);
+    }
     fields.insert(
         FieldName::new("sourceRevision")?,
         RecordField {
@@ -106,7 +121,8 @@ pub fn validate_comment_contract(response: &NodeResponseContract) -> Result<(), 
     else {
         return Err(NodeRunnerError::InvalidRole);
     };
-    let matches = output == &comment_result_schema().map_err(|_| NodeRunnerError::Driver)?
+    let matches = (output == &comment_result_schema().map_err(|_| NodeRunnerError::Driver)?
+        || output == &result_schema(false).map_err(|_| NodeRunnerError::Driver)?)
         && signals == &comment_signal_labels().map_err(|_| NodeRunnerError::Driver)?
         && diagnostic == &comment_diagnostic_schema().map_err(|_| NodeRunnerError::Driver)?;
     if matches {
@@ -144,6 +160,44 @@ struct Receipt {
     url: String,
     body_hash: String,
     source_revision: Option<String>,
+    destination_binding: Option<DestinationBinding>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DestinationBinding {
+    requested_url: String,
+    provider: String,
+    base_url: openengine_cluster_protocol::SourceForgeBaseUrl,
+}
+
+pub(crate) fn matches_named_receipt(
+    output: &Value,
+    requested_url: &str,
+    revision: Option<&str>,
+) -> bool {
+    let Ok(CommentOutput { receipt }) = serde_json::from_value(output.clone()) else {
+        return false;
+    };
+    let Some(binding) = &receipt.destination_binding else {
+        return false;
+    };
+    if binding.requested_url != requested_url {
+        return false;
+    }
+    let dest = crate::native_v2_issue_delivery::access::tracker_comment(&receipt.destination_url)
+        .or_else(|| {
+            crate::source_code_provider::adapters::core::discussion_at(
+                &receipt.destination_url,
+                &binding.provider,
+                &binding.base_url,
+            )
+            .ok()
+        });
+    dest.is_some_and(|d| {
+        d.provider.id().as_str() == binding.provider
+            && d.base_url.as_deref() == Some(binding.base_url.as_str())
+            && is_matching_success_receipt_for(output, &d, revision)
+    })
 }
 
 pub fn is_matching_success_receipt(
@@ -151,8 +205,10 @@ pub fn is_matching_success_receipt(
     expected_url: &str,
     source_revision: Option<&str>,
 ) -> bool {
-    let Ok(destination) =
-        crate::source_code_provider::adapters::core::comment_destination(expected_url)
+    let Some(destination) = crate::native_v2_issue_delivery::access::tracker_comment(expected_url)
+        .or_else(|| {
+            crate::source_code_provider::adapters::core::comment_destination(expected_url).ok()
+        })
     else {
         return false;
     };
@@ -168,7 +224,7 @@ pub fn is_matching_success_receipt_for(
     let Ok(CommentOutput { receipt }) = serde_json::from_value(output.clone()) else {
         return false;
     };
-    crate::source_code_provider::adapters::core::valid_comment_destination(destination)
+    super::valid_destination(destination)
         && valid_receipt_fields(&receipt)
         && receipt.destination_url == destination.url
         && receipt_matches_destination(&receipt, destination)

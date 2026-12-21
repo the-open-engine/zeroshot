@@ -29,9 +29,9 @@ pub(super) fn templates(workspace_checkpoint_opt_out: bool) -> Result<Vec<Value>
             BuiltinGraphTemplate::IssueReview => {
                 &[TemplateDelivery::Comment, TemplateDelivery::None][..]
             }
-            BuiltinGraphTemplate::PrReview | BuiltinGraphTemplate::CodeReview => {
-                &[TemplateDelivery::Comment][..]
-            }
+            BuiltinGraphTemplate::PrReview
+            | BuiltinGraphTemplate::CodeReview
+            | BuiltinGraphTemplate::CodeReviewFocused => &[TemplateDelivery::Comment][..],
         };
         for delivery in deliveries {
             let graph = materialize(*template, *delivery)?;
@@ -237,6 +237,7 @@ fn template_label(template: BuiltinGraphTemplate, delivery: TemplateDelivery) ->
                 "PR review"
             }
         }
+        BuiltinGraphTemplate::CodeReviewFocused => "Focused code review · comment",
         BuiltinGraphTemplate::CodeReview => {
             if delivery == TemplateDelivery::Comment {
                 "Code review · comment"

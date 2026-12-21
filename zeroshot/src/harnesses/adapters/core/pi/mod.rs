@@ -52,15 +52,15 @@ use turn_process::ProviderProcessStart as PiProcessStart;
 /// Pi has no response-schema flag, so the schema travels in the prompt. The dialect still has to
 /// describe optional fields the way the resolver accepts them, so it follows the lane's protocol:
 /// the built-in `openai` lane uses Responses and the `openrouter` lane uses OpenAI-compatible chat
-/// completions, while the `anthropic` and `amazon-bedrock` lanes have no OpenAI strict mode and so
-/// use the neutral schema. The gateway lane's protocol is caller-owned and named by `GATEWAY_API`,
-/// never inferred from the opaque model identifier.
+/// completions, while the `anthropic`, `amazon-bedrock`, `github-copilot` and `google` lanes have
+/// no OpenAI strict mode and so use the neutral schema. The gateway lane's protocol is
+/// caller-owned and named by `GATEWAY_API`, never inferred from the opaque model identifier.
 fn schema_dialect(
     provider: PiProvider,
     resolved: &ResolvedEnvironment,
 ) -> Result<ProviderSchemaDialect, NodeRunnerError> {
     Ok(match provider {
-        PiProvider::Anthropic | PiProvider::Bedrock | PiProvider::Github => {
+        PiProvider::Anthropic | PiProvider::Bedrock | PiProvider::Github | PiProvider::Google => {
             ProviderSchemaDialect::Standard
         }
         PiProvider::OpenAi | PiProvider::OpenRouter => ProviderSchemaDialect::OpenAiStrict,
@@ -420,6 +420,7 @@ fn is_pi_credential(name: &str) -> bool {
             | command::OPENAI_KEY
             | "COPILOT_GITHUB_TOKEN"
             | command::OPENROUTER_KEY
+            | command::GEMINI_KEY
             | command::AWS_BEARER_TOKEN_BEDROCK
     )
 }
@@ -455,13 +456,12 @@ impl PiAdapter {
                     .map_err(|detail| NodeRunnerError::DriverDetail(detail.to_owned()))?;
                 resolve_pi_response(turn, result, state).await
             }
-            PiAttempt::Failed(failure) => {
+            PiAttempt::Failed(mut failure) => {
                 observe_session(failure.session_id.as_deref(), &expected)
                     .map_err(|detail| NodeRunnerError::DriverDetail(detail.to_owned()))?;
-                Ok(PiTurnAdvance::ProviderFailure {
-                    retryable: failure.retryable,
-                    diagnostic: failure.diagnostic,
-                })
+                // Pi creates the supplied --session-id even when it omits its header.
+                failure.session_id = Some(expected);
+                Ok(PiTurnAdvance::ProviderFailure(failure))
             }
         }
     }
@@ -474,7 +474,7 @@ impl PiAdapter {
     ) -> Result<PiAttempt, NodeRunnerError> {
         let files = match turn.execution.prepare(turn.control).await {
             Ok(files) => files,
-            Err(error) => return failed_preparation(error, turn.control),
+            Err(error) => return turn_process::failed_before_start(error, turn.control),
         };
         if let Some(metadata) = turn
             .session
@@ -509,6 +509,7 @@ impl PiAdapter {
         }
         let (shown, mut user_messages) = tokio::sync::mpsc::unbounded_channel();
         let transcript = PiTranscript::new(self.redactions(&turn.invocation.environment))
+            .with_control(turn.control)
             .reporting_user_messages(shown);
         let mut process = match turn_process::open(files, command, turn.control).await? {
             PiProcessStart::Ready(process) => process,
@@ -527,16 +528,6 @@ impl PiAdapter {
         let finish =
             turn_process::finish_process(&mut process, prompt.as_bytes(), transcript, turn.control);
         tokio::join!(finish, confirm).0
-    }
-}
-
-fn failed_preparation(
-    error: crate::execution::process::ProcessRunnerError,
-    control: &DriverControl,
-) -> Result<PiAttempt, NodeRunnerError> {
-    match turn_process::failed_before_start(error, control)? {
-        PiProcessStart::Ready(_) => unreachable!("a preparation failure cannot be ready"),
-        PiProcessStart::Failed(attempt) => Ok(attempt),
     }
 }
 

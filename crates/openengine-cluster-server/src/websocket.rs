@@ -23,8 +23,8 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::connection::{
     dispatch_classified_request, new_connection_setup, race_cancel_or_next, shutdown_connection,
-    ConnectionSetup, ConnectionState, DecodedFrame, DecodedOutcome, DecodedRequest, DispatchCtx,
-    RequestDispatch, RequestKind, ShutdownArgs,
+    ConnectionSetup, ConnectionState, DecodedFrame, DecodedOutcome, DispatchCtx, RequestDispatch,
+    RequestKind, ShutdownArgs,
 };
 use crate::identity::{
     ConnectionBinding, ConnectionIdentityResolver, ConnectionTimeSource, ResolvedConnection,
@@ -300,9 +300,7 @@ where
     } = request;
     let response = race_cancel_or_next(&cancel_notify, async {
         Some(match outcome {
-            DecodedOutcome::Request(DecodedRequest { id, method, params }) => {
-                dispatcher.dispatch_decoded(id, &method, params).await
-            }
+            DecodedOutcome::Request(request) => dispatcher.dispatch_request(request).await,
             DecodedOutcome::Response(response) => response,
         })
     })

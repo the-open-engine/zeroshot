@@ -7,10 +7,14 @@
       "decision": "approved"
     }
   },
+  "answeredAt": 1762905600001,
+  "answeredBy": {
+    "displayName": "Review service",
+    "kind": "service"
+  },
   "createdAt": 1762905600001,
   "id": "answer-1",
   "kind": "answer",
-  "partId": "run-2",
   "requestId": "request-1",
   "runId": "run-1"
 }

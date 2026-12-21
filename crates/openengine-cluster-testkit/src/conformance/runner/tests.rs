@@ -1,4 +1,4 @@
-use crate::assertions::AssertError;
+use crate::assertions::{AssertError, AssertValue};
 use openengine_cluster_protocol::{
     ClusterStatus, GraphProfile, InitializeResult, Phase, ServerCapabilities,
 };
@@ -15,7 +15,10 @@ impl ClusterBackend for WrongAttachBackend {
         _context: &ConnectionContext,
         _params: openengine_cluster_protocol::InitializeParams,
     ) -> Result<InitializeResult, openengine_cluster_server::BackendError> {
-        unreachable!("agent attach probe does not initialize")
+        Ok(InitializeResult::new(
+            ServerCapabilities::default(),
+            ClusterStatus::empty(),
+        ))
     }
 
     async fn get(
@@ -199,6 +202,18 @@ fn failure_report_accessors_and_rendering_preserve_case_context() {
 #[tokio::test]
 async fn agent_attach_probe_reports_the_actual_unexpected_backend_code() {
     let dispatcher = Dispatcher::new(WrongAttachBackend, ConnectionContext::default());
+    let initialized: Value = serde_json::from_str(
+        &dispatcher
+            .dispatch(
+                &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                    "protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION
+                }})
+                .to_string(),
+            )
+            .await,
+    )
+    .assert_value();
+    assert!(initialized.get("result").is_some(), "{initialized}");
     assert_eq!(
         exercise_agent_attach(&dispatcher).await,
         Err(format!(

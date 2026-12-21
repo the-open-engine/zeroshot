@@ -71,6 +71,38 @@ fn only_missing_configured_provider_values_are_inherited_and_redacted() {
 }
 
 #[test]
+fn native_provider_inheritance_cannot_restore_remote_control_case_aliases() {
+    const MARKER: &str = "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED";
+    let mut environment = BTreeMap::from([(MARKER.to_owned(), "1".to_owned())]);
+    let redactions = inherit_provider_environment(
+        &mut environment,
+        &[
+            "codex_internal_app_server_remote_control_disabled".to_owned(),
+            "Codex_Internal_App_Server_Remote_Control_Disabled".to_owned(),
+            "NORMAL_SETTING".to_owned(),
+        ],
+        |name| {
+            Some(
+                if name == "NORMAL_SETTING" {
+                    "native-secret"
+                } else {
+                    "0"
+                }
+                .to_owned(),
+            )
+        },
+    );
+    assert_eq!(
+        environment,
+        BTreeMap::from([
+            (MARKER.to_owned(), "1".to_owned()),
+            ("NORMAL_SETTING".to_owned(), "native-secret".to_owned()),
+        ])
+    );
+    assert_eq!(redactions, ["native-secret", "0"]);
+}
+
+#[test]
 fn only_unset_policy_receives_a_default() {
     let mut config = empty();
     config["web_search"] = json!("disabled");
@@ -103,7 +135,7 @@ fn only_unset_policy_receives_a_default() {
 
 #[test]
 fn native_empty_configuration_and_authored_network_policy() {
-    let native: Vec<Value> = serde_json::from_str(include_str!("../permissions-empty-0.155.json"))
+    let native: Vec<Value> = serde_json::from_str(include_str!("../permissions-empty-0.178.json"))
         .expect("recorded native config responses");
     assert_eq!(
         permission_policy(&native, Path::new("/native-fixture/project")),

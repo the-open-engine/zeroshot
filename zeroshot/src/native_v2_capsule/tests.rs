@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use std::path::Path;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -38,6 +38,8 @@ pub(super) fn request(run: &str, execution: u64) -> NodeRunRequest {
         dispatch: Default::default(),
         invocation: NodeInvocation {
             reference: ExecutionRef {
+                origin_run_id: None,
+                public_run_id: None,
                 run_id: RunId::new(run),
                 node: NodeName::new("worker").assert_value(),
                 node_instance: native_v2_contract::NodeInstanceId::new(execution).assert_value(),
@@ -102,6 +104,12 @@ impl NodeRunner for TestRunner {
                         .await
                         .assert_value();
                     if let Some(state) = delivery_state {
+                        bridge
+                            .record_delivery_progress(
+                                crate::native_v2_runner::test_support::delivery_progress(),
+                            )
+                            .await
+                            .assert_value();
                         bridge.checkpoint_delivery_state(state).await.assert_value();
                     }
                     bridge.finish(Ok(NodeCompletion {
@@ -141,7 +149,9 @@ async fn proxy_preserves_durable_live_and_normalized_completion() {
 
     let (durable_output, timestamp) = match durable.recv().await.assert_value() {
         DurableNodeEvent::Output { output, timestamp } => (output, timestamp),
-        DurableNodeEvent::DeliveryState(_) => panic!("unexpected delivery receipts"),
+        DurableNodeEvent::DeliveryState(_) | DurableNodeEvent::DeliveryProgress(_) => {
+            panic!("unexpected delivery facts")
+        }
         DurableNodeEvent::TokenUsage(_) => None.assert_value(),
     };
     let live_output = live.recv().await.assert_value();
@@ -575,7 +585,8 @@ mod start_close;
 use openengine_cluster_testkit::assertions::{AssertValue, AssertError};
 
 #[tokio::test]
-async fn private_capsule_roundtrip_preserves_delivery_checkpoint_state_without_live_output() {
+async fn private_capsule_roundtrip_preserves_delivery_progress_and_checkpoint_without_live_output()
+{
     let local = Arc::new(TestRunner::default());
     let endpoint = Arc::new(NativeCapsuleNodeEndpoint::new(local.clone()));
     let proxy = RemoteCapsuleNodeRunner::new(endpoint);
@@ -597,6 +608,12 @@ async fn private_capsule_roundtrip_preserves_delivery_checkpoint_state_without_l
         durable.recv().await.assert_value(),
         DurableNodeEvent::TokenUsage(_)
     ));
+    assert_eq!(
+        durable.recv().await.assert_value(),
+        DurableNodeEvent::DeliveryProgress(
+            crate::native_v2_runner::test_support::delivery_progress()
+        )
+    );
     assert_eq!(
         durable.recv().await.assert_value(),
         DurableNodeEvent::DeliveryState(state.clone())

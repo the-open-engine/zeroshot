@@ -397,6 +397,17 @@ async fn wave5_cli_contract_default_backend_refuses_unadvertised_management() {
 }
 
 #[tokio::test]
+async fn default_backend_caches_review_snapshots_for_local_runs_only() {
+    let backend = DefaultContractBackend;
+    let local = backend.review_cache_namespace(None, Some("token")).await;
+    assert_eq!(local.assert_value().as_deref(), Some("local"));
+    let named = backend
+        .review_cache_namespace(Some("platform"), Some("token"))
+        .await;
+    assert_eq!(named.assert_value(), None);
+}
+
+#[tokio::test]
 async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests() {
     let backend = DefaultContractBackend;
     let key = ConnectionKey::new("provider").assert_value();
@@ -439,9 +450,14 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
             .is_err()
     );
     let resume = RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
+        discard_workspace_changes: None,
         runtime: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
 
         part_id: run_id.clone(),
@@ -476,6 +492,8 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
 
         run_id,
         intent: TargetRunIntent {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             environment: None,
             title: RunTitle::new("Redacted request").assert_value(),
@@ -573,7 +591,7 @@ fn source() -> Value {
 
 fn status(run_id: &str, phase: &str) -> CliRunStatusResult {
     serde_json::from_value(json!({
-        "partId":run_id,"currentPartId":run_id,"runId":run_id,
+        "runId":run_id,
         "title":"Repair checkout",
         "source":source(),
         "size":"medium",
@@ -600,7 +618,8 @@ fn template_list_and_show_are_static_and_emit_ordinary_json() {
             "auto-research",
             "issue-review",
             "pr-review",
-            "code-review"
+            "code-review",
+            "code-review-focused"
         ])
     );
 

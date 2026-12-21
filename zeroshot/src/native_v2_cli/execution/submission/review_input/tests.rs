@@ -9,6 +9,13 @@ fn no_environment(_: &str) -> Option<OsString> {
     None
 }
 
+fn review_of(input: super::super::SubmissionInput) -> Option<PreparedReview> {
+    Some(PreparedReview {
+        initial_input: input.initial_input?,
+        source: input.review_source?,
+    })
+}
+
 fn identity() -> SnapshotIdentity {
     SnapshotIdentity {
         request: ReviewResolutionRequest {
@@ -18,6 +25,7 @@ fn identity() -> SnapshotIdentity {
         },
         workspace: None,
         authored_digest: "authored-config".into(),
+        additional_digest: None,
     }
 }
 
@@ -29,27 +37,30 @@ async fn retry_cache_reuses_exact_source_and_refuses_changed_authored_configurat
     let cache = ReviewCache::open_at(directory.path().join("cache"), digest.clone(), identity())
         .await
         .assert_value();
-    assert!(cache.read().assert_value().is_none());
+    assert!(cache.read::<PreparedReview>().assert_value().is_none());
     cache.write(&prepared()).assert_value();
     drop(cache);
     let cache = ReviewCache::open_at(directory.path().join("cache"), digest.clone(), identity())
         .await
         .assert_value();
-    assert_eq!(cache.read().assert_value().assert_value(), prepared());
+    assert_eq!(
+        cache.read::<PreparedReview>().assert_value().assert_value(),
+        prepared()
+    );
     drop(cache);
     let mut changed = identity();
     changed.authored_digest = "changed-runtime-or-title".into();
     let cache = ReviewCache::open_at(directory.path().join("cache"), digest.clone(), changed)
         .await
         .assert_value();
-    assert!(cache.read().is_err());
+    assert!(cache.read::<PreparedReview>().is_err());
     drop(cache);
     let mut changed = identity();
     changed.request.url = "https://github.com/acme/project/issues/43".into();
     let cache = ReviewCache::open_at(directory.path().join("cache"), digest, changed)
         .await
         .assert_value();
-    assert!(cache.read().is_err());
+    assert!(cache.read::<PreparedReview>().is_err());
 }
 
 #[test]
@@ -97,6 +108,7 @@ fn run_and_profile() -> (RunCommand, super::super::ResolvedRunProfile) {
     (
         *run,
         super::super::ResolvedRunProfile {
+            profile_name: None,
             graph,
             runtime,
             remote_selector: None,
@@ -194,6 +206,103 @@ fn initialize_repository(directory: &std::path::Path) {
 }
 
 #[tokio::test]
+async fn local_review_accepts_the_azure_clone_dialog_remote() {
+    let directory = tempfile::tempdir().assert_value();
+    let path = directory.path();
+    initialize_repository(path);
+    git(
+        path,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    );
+    let head = git(path, &["rev-parse", "HEAD"]);
+    let mut source = serde_json::from_value(json!({
+        "repository": "Engineering/Widget", "branch": "main", "revision": head,
+        "remote": {"url": "https://dev.azure.com/acme/Engineering/_git/Widget",
+                   "forge": {"provider": "source.azure-devops", "repository": "Engineering/Widget",
+                             "baseUrl": "https://dev.azure.com/acme"}}
+    }))
+    .assert_value();
+    let input = json!({});
+    git(
+        path,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://acme@dev.azure.com/acme/Engineering/_git/Widget",
+        ],
+    );
+    inspect_local_review(path, &input, &mut source, true)
+        .await
+        .assert_value();
+    git(
+        path,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://other@dev.azure.com/acme/Engineering/_git/Widget",
+        ],
+    );
+    assert!(
+        inspect_local_review(path, &input, &mut source, true)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn named_issue_review_freezes_the_local_checkout_revision_across_submissions() {
+    let directory = tempfile::tempdir().assert_value();
+    initialize_repository(directory.path());
+    let commit = || {
+        git(
+            directory.path(),
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ],
+        )
+    };
+    commit();
+    let (mut run, _) = run_and_profile();
+    run.target = None;
+    run.cwd = Some(directory.path().to_owned());
+    let cache_dir = tempfile::tempdir().assert_value();
+    let cache = ReviewCache::open_at(cache_dir.path().join("cache"), "issue".into(), identity())
+        .await
+        .assert_value();
+    let mut first = prepared();
+    bind_named_checkout(&run, &first.initial_input, &mut first.source, Some(&cache))
+        .await
+        .assert_value();
+    let mut retry = prepared();
+    bind_named_checkout(&run, &retry.initial_input, &mut retry.source, Some(&cache))
+        .await
+        .assert_value();
+    assert_eq!(first.source.revision, retry.source.revision);
+    commit();
+    assert!(
+        bind_named_checkout(&run, &retry.initial_input, &mut retry.source, Some(&cache))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("HEAD changed")
+    );
+}
+
+#[tokio::test]
 async fn local_review_checks_head_and_tracked_files_without_changing_the_worktree() {
     let directory = tempfile::tempdir().assert_value();
     initialize_repository(directory.path());
@@ -212,7 +321,8 @@ async fn local_review_checks_head_and_tracked_files_without_changing_the_worktre
         .await
         .assert_value();
     let input = super::super::SubmissionInput {
-        review: Some(snapshot),
+        initial_input: Some(snapshot.initial_input),
+        review_source: Some(snapshot.source),
         environment: None,
     };
     let mut params =
@@ -278,7 +388,7 @@ async fn cached_local_source_cannot_follow_a_later_head() {
     let cache = ReviewCache::open_at(cache_dir.path().join("cache"), "local".into(), identity())
         .await
         .assert_value();
-    let mut saved = cache.read().assert_value().assert_value();
+    let mut saved = cache.read::<PreparedReview>().assert_value().assert_value();
     let error = local_snapshot(&run, &mut saved, true).await.unwrap_err();
     assert!(error.to_string().contains("HEAD changed"));
     assert_eq!(saved.source.revision, original);
@@ -305,8 +415,27 @@ async fn retry_cache_keeps_its_snapshot_when_a_new_value_exceeds_the_bound() {
         std::fs::read(&cache.destination).assert_value(),
         original_bytes
     );
-    assert_eq!(cache.read().assert_value(), Some(original));
+    assert_eq!(
+        cache.read::<PreparedReview>().assert_value(),
+        Some(original)
+    );
     assert_eq!(std::fs::read_dir(&cache.root).assert_value().count(), 2);
+}
+
+async fn cached_review<B: NativeV2CliBackend>(
+    cache: &ReviewCache,
+    run: &RunCommand,
+    backend: &B,
+    access: ReviewResolutionAccess<'_>,
+) -> Result<PreparedReview, NativeV2CliError> {
+    cached(Some(cache), async {
+        backend
+            .resolve_review(run.target.as_deref(), review_request(run).unwrap(), access)
+            .await
+            .map(Some)
+    })
+    .await?
+    .ok_or_else(|| invalid("missing prepared review"))
 }
 
 #[tokio::test]
@@ -321,8 +450,48 @@ async fn cached_preparation_never_refetches_or_silently_replaces_corrupted_state
     .assert_value();
     let (run, profile) = run_and_profile();
     let backend = crate::native_v2_cli::tests::support::FakeBackend::with_review(prepared());
-    let first = cache
-        .prepare(
+    let first = cached_review(
+        &cache,
+        &run,
+        &backend,
+        ReviewResolutionAccess {
+            runtime: &profile.runtime,
+            github_token: None,
+        },
+    )
+    .await
+    .assert_value();
+    assert_eq!(backend.calls().len(), 1);
+    let unavailable = crate::native_v2_cli::tests::support::FakeBackend::default();
+    assert_eq!(
+        cached_review(
+            &cache,
+            &run,
+            &unavailable,
+            ReviewResolutionAccess {
+                runtime: &profile.runtime,
+                github_token: None
+            }
+        )
+        .await
+        .assert_value(),
+        first
+    );
+    assert!(unavailable.calls().is_empty());
+    let mut oversized = std::fs::read(&cache.destination).assert_value();
+    oversized.resize(crate::native_v2_cli::snapshot::MAX_SNAPSHOT_BYTES + 1, b' ');
+    std::fs::write(&cache.destination, oversized).assert_value();
+    assert!(
+        cache
+            .read::<PreparedReview>()
+            .unwrap_err()
+            .to_string()
+            .contains("exceeds its bound")
+    );
+    for corrupt in ["{", r#"{"identity":null,"prepared":null}"#] {
+        std::fs::write(&cache.destination, corrupt).assert_value();
+        let error = cached_review(
+            &cache,
             &run,
             &backend,
             ReviewResolutionAccess {
@@ -331,37 +500,7 @@ async fn cached_preparation_never_refetches_or_silently_replaces_corrupted_state
             },
         )
         .await
-        .assert_value();
-    assert_eq!(backend.calls().len(), 1);
-    let unavailable = crate::native_v2_cli::tests::support::FakeBackend::default();
-    assert_eq!(
-        cache
-            .prepare(
-                &run,
-                &unavailable,
-                ReviewResolutionAccess {
-                    runtime: &profile.runtime,
-                    github_token: None
-                }
-            )
-            .await
-            .assert_value(),
-        first
-    );
-    assert!(unavailable.calls().is_empty());
-    for corrupt in ["{", r#"{"identity":null,"prepared":null}"#] {
-        std::fs::write(&cache.destination, corrupt).assert_value();
-        let error = cache
-            .prepare(
-                &run,
-                &backend,
-                ReviewResolutionAccess {
-                    runtime: &profile.runtime,
-                    github_token: None,
-                },
-            )
-            .await
-            .unwrap_err();
+        .unwrap_err();
         assert!(error.to_string().contains("saved review input is invalid"));
         assert_eq!(backend.calls().len(), 1);
         assert_eq!(
@@ -380,33 +519,36 @@ async fn failed_preparation_leaves_the_submission_key_available_for_a_valid_retr
     let (run, profile) = run_and_profile();
     let unavailable = crate::native_v2_cli::tests::support::FakeBackend::default();
     assert!(
-        cache
-            .prepare(
-                &run,
-                &unavailable,
-                ReviewResolutionAccess {
-                    runtime: &profile.runtime,
-                    github_token: None
-                }
-            )
-            .await
-            .is_err()
-    );
-    assert!(cache.read().assert_value().is_none());
-    let backend = crate::native_v2_cli::tests::support::FakeBackend::with_review(prepared());
-    let snapshot = cache
-        .prepare(
+        cached_review(
+            &cache,
             &run,
-            &backend,
+            &unavailable,
             ReviewResolutionAccess {
                 runtime: &profile.runtime,
-                github_token: None,
-            },
+                github_token: None
+            }
         )
         .await
-        .assert_value();
+        .is_err()
+    );
+    assert!(cache.read::<PreparedReview>().assert_value().is_none());
+    let backend = crate::native_v2_cli::tests::support::FakeBackend::with_review(prepared());
+    let snapshot = cached_review(
+        &cache,
+        &run,
+        &backend,
+        ReviewResolutionAccess {
+            runtime: &profile.runtime,
+            github_token: None,
+        },
+    )
+    .await
+    .assert_value();
     assert_eq!(snapshot, prepared());
-    assert_eq!(cache.read().assert_value(), Some(snapshot));
+    assert_eq!(
+        cache.read::<PreparedReview>().assert_value(),
+        Some(snapshot)
+    );
 }
 
 #[cfg(unix)]
@@ -421,7 +563,7 @@ async fn cache_files_cannot_redirect_reads_or_locks_to_another_file() {
         .await
         .assert_value();
     symlink(&external, &cache.destination).assert_value();
-    assert!(cache.read().is_err());
+    assert!(cache.read::<PreparedReview>().is_err());
     drop(cache);
     std::fs::remove_file(cache_root.join("symlink.lock")).assert_value();
     symlink(&external, cache_root.join("symlink.lock")).assert_value();
@@ -450,7 +592,8 @@ async fn local_preparation_refuses_unborn_checkout_and_absent_admitted_source() 
         profile,
         |_| None,
         super::super::SubmissionInput {
-            review: Some(snapshot),
+            initial_input: Some(snapshot.initial_input),
+            review_source: Some(snapshot.source),
             environment: None,
         },
     )
@@ -494,8 +637,8 @@ async fn local_submission_reuses_frozen_input_and_refuses_changed_intent_before_
     let backend = crate::native_v2_cli::tests::support::FakeBackend::with_review(prepared());
     let original = resolve(&run, &profile, &backend, &no_environment)
         .await
+        .map(review_of)
         .assert_value()
-        .review
         .assert_value();
     assert_eq!(backend.calls().len(), 1);
     assert_eq!(
@@ -508,8 +651,8 @@ async fn local_submission_reuses_frozen_input_and_refuses_changed_intent_before_
     assert_eq!(
         resolve(&run, &profile, &backend, &no_environment)
             .await
-            .assert_value()
-            .review,
+            .map(review_of)
+            .assert_value(),
         Some(original)
     );
     assert!(backend.calls().is_empty());
@@ -541,18 +684,22 @@ async fn ordinary_input_skips_metadata_and_unavailable_cache_authority_is_not_in
     assert!(
         resolve(&run, &profile, &backend, &no_environment)
             .await
+            .map(review_of)
             .assert_value()
-            .review
             .is_none()
     );
     assert!(backend.calls().is_empty());
-    run.input = RunInput::TaskFrom(identity().request.url);
+    run.input = RunInput::TaskFrom {
+        url: identity().request.url,
+        input: None,
+        connection: None,
+    };
     run.submission_key = Some(IdempotencyKey::new("no-cache-authority").assert_value());
     assert_eq!(
         resolve(&run, &profile, &backend, &no_environment)
             .await
-            .assert_value()
-            .review,
+            .map(review_of)
+            .assert_value(),
         Some(prepared())
     );
     assert_eq!(backend.calls().len(), 1);
@@ -597,4 +744,115 @@ async fn failed_cache_commit_preserves_the_destination_and_removes_temporary_sta
     assert!(cache.write(&prepared()).is_err());
     assert_eq!(std::fs::read_to_string(sentinel).assert_value(), "preserve");
     assert_eq!(std::fs::read_dir(&cache.root).assert_value().count(), 2);
+}
+
+#[tokio::test]
+async fn change_retries_send_the_first_prepared_input() {
+    use crate::native_v2_cli::tests::support::FakeBackend;
+    let (_, profile) = run_and_profile();
+    let url = "https://github.com/acme/project/issues/42";
+    let schema = crate::native_v2_cli::BuiltinGraphTemplate::SoftwareChange
+        .materialize(crate::native_v2_cli::TemplateDelivery::PullRequest)
+        .assert_value()
+        .initial_input;
+    let fetch = |backend: FakeBackend| {
+        let runtime = profile.runtime.clone();
+        let schema = schema.clone();
+        async move {
+            let requested = ReviewResolutionRequest {
+                url: url.to_owned(),
+                branch: None,
+                revision: None,
+            };
+            let review = backend
+                .resolve_review(
+                    Some("platform"),
+                    requested,
+                    ReviewResolutionAccess {
+                        runtime: &runtime,
+                        github_token: None,
+                    },
+                )
+                .await?;
+            Ok(Some(
+                review_snapshot(review, openengine_cluster_protocol::ResourceKind::Issue)?
+                    .project(&schema)
+                    .map_err(|e| invalid(&e))?
+                    .initial_input,
+            ))
+        }
+    };
+    let directory = tempfile::tempdir().assert_value();
+    let key = IdempotencyKey::new("change").assert_value();
+    let digest = cache_key("platform-login-one", &key).assert_value();
+    let open = || ReviewCache::open_at(directory.path().join("cache"), digest.clone(), identity());
+    let backend = FakeBackend::with_review(prepared());
+    let first = cached(Some(&open().await.assert_value()), fetch(backend.clone()))
+        .await
+        .assert_value()
+        .assert_value();
+    let task =
+        crate::issue_tracker::read::github_task("Proposal", "Assess this", url).assert_value();
+    assert_eq!(first, json!({"task": task, "issueNumber": url}));
+    let unused = FakeBackend::default();
+    let retried = cached(Some(&open().await.assert_value()), fetch(unused.clone()))
+        .await
+        .assert_value()
+        .assert_value();
+    assert_eq!(retried, first);
+    assert!(
+        unused.calls().is_empty(),
+        "a retry must not read the issue again"
+    );
+}
+
+#[tokio::test]
+async fn tracker_snapshots_stay_with_the_target_and_the_reading_credentials() {
+    use crate::native_v2_cli::tests::support::FakeBackend;
+    let backend = FakeBackend::with_cache_namespaces();
+    let linear = |key: &'static str| {
+        move |name: &str| (name == "LINEAR_API_KEY").then(|| OsString::from(key))
+    };
+    let namespace = |target, key| {
+        let backend = backend.clone();
+        async move {
+            tracker_namespace(&backend, target, &linear(key), None)
+                .await
+                .assert_value()
+        }
+    };
+    let first = namespace(Some("platform"), "lin_one").await;
+    assert_ne!(first, namespace(Some("platform"), "lin_two").await);
+    assert_ne!(first, namespace(Some("staging"), "lin_one").await);
+    assert_eq!(first, namespace(Some("platform"), "lin_one").await);
+    assert_ne!(
+        namespace(None, "lin_one").await,
+        namespace(None, "lin_two").await
+    );
+    let uncached = tracker_namespace(
+        &FakeBackend::default(),
+        Some("platform"),
+        &linear("lin_one"),
+        None,
+    )
+    .await
+    .assert_value();
+    assert_eq!(
+        uncached, None,
+        "a target without a stable identity caches nothing"
+    );
+}
+
+#[test]
+fn resource_inputs_require_a_supported_field_independently_of_template() {
+    use openengine_cluster_protocol::PayloadType;
+    use crate::native_v2_review::resource::validate_input_schema;
+    for input in [
+        PayloadType::String,
+        PayloadType::Record {
+            fields: Default::default(),
+        },
+    ] {
+        assert!(validate_input_schema(&input).is_err());
+    }
 }

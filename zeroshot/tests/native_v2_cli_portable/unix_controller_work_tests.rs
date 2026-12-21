@@ -270,13 +270,15 @@ fn review_bootstrap(fixture: &Fixture, bin: &Path) -> PortableControllerBootstra
             "nodes":{"reviewer":{"kind":"agent", "model":"fixture"}, "deliver":{"kind":"comment_delivery"}}}
     })).unwrap();
     PortableControllerBootstrap {
-        managed_restart: false,
+        public_run_id: None,
+        original_input: None,
         predecessor: None,
         request_resolution: None,
         delivery_receipt: None,
         local_branch: None,
         checkpoint: None,
         preparation_timeout: Duration::from_secs(120),
+        wait_in_place_threshold: None,
         run_id: RunId::new("review-stop"),
         delivery_run_id: RunId::new("review-stop"),
         adopt_existing_delivery: false,

@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use openengine_cluster_client::SubscriptionTransport;
-use openengine_cluster_client::websocket::{
-    DialedWebSocketTransport, MAX_WIRE_RESPONSE_BYTES, WebSocketTransport,
-};
+use openengine_cluster_client::websocket::{MAX_WIRE_RESPONSE_BYTES, WebSocketTransport};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::Uri;
-use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HeaderValue};
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use reqwest::header::{self, AUTHORIZATION, HeaderValue};
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
+use tokio_tungstenite::WebSocketStream;
 
 use super::contract::{canonical_host, default_port, uri_text_is_invalid};
 use super::{TargetConnectorError, TargetOecpAccess, TargetRecord};
@@ -31,7 +31,7 @@ pub struct TargetOecpWebSocketDialer;
 
 #[async_trait]
 impl TargetOecpDialer for TargetOecpWebSocketDialer {
-    type Transport = DialedWebSocketTransport;
+    type Transport = WebSocketTransport<reqwest::Upgraded>;
 
     async fn dial(
         &self,
@@ -53,11 +53,87 @@ impl TargetOecpDialer for TargetOecpWebSocketDialer {
         let config = WebSocketConfig::default()
             .max_frame_size(Some(MAX_WIRE_RESPONSE_BYTES))
             .max_message_size(Some(MAX_WIRE_RESPONSE_BYTES));
-        let (stream, _response) =
-            tokio_tungstenite::connect_async_with_config(request, Some(config), false)
-                .await
-                .map_err(|error| TargetConnectorError::OecpConnection(error.to_string()))?;
+        // Use the same system proxy, bypass rules and TLS roots as hosted HTTP requests.
+        // A target's same-origin bearer must never follow an HTTP redirect.
+        let client = reqwest::Client::builder()
+            .http1_only()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(connection_error)?;
+        let connection = upgrade(&client, &target.origin, request).await?;
+        let stream = WebSocketStream::from_raw_socket(connection, Role::Client, Some(config)).await;
         Ok(Arc::new(WebSocketTransport::new(stream)))
+    }
+}
+
+async fn upgrade(
+    client: &reqwest::Client,
+    origin: &str,
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+) -> Result<reqwest::Upgraded, TargetConnectorError> {
+    let path = request.uri().path();
+    let mut url =
+        reqwest::Url::parse(origin).map_err(|_| TargetConnectorError::InvalidOecpEndpoint)?;
+    url.set_path(path);
+    if url.path() != path {
+        return Err(TargetConnectorError::InvalidOecpEndpoint);
+    }
+    let (parts, ()) = request.into_parts();
+    let key = parts
+        .headers
+        .get(header::SEC_WEBSOCKET_KEY)
+        .ok_or(TargetConnectorError::InvalidOecpEndpoint)?;
+    let expected = derive_accept_key(key.as_bytes());
+    let response = client
+        .get(url)
+        .headers(parts.headers)
+        .send()
+        .await
+        .map_err(connection_error)?;
+    validate_upgrade(
+        response.version(),
+        response.status(),
+        response.headers(),
+        &expected,
+    )?;
+    response.upgrade().await.map_err(connection_error)
+}
+
+fn connection_error(error: reqwest::Error) -> TargetConnectorError {
+    TargetConnectorError::OecpConnection(error.without_url().to_string())
+}
+
+fn validate_upgrade(
+    version: reqwest::Version,
+    status: reqwest::StatusCode,
+    headers: &header::HeaderMap,
+    accept: &str,
+) -> Result<(), TargetConnectorError> {
+    let connection_upgrades = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|token| token.trim().eq_ignore_ascii_case("upgrade"));
+    let mut upgrades = headers.get_all(header::UPGRADE).iter();
+    let mut challenges = headers.get_all(header::SEC_WEBSOCKET_ACCEPT).iter();
+    if version == reqwest::Version::HTTP_11
+        && status == reqwest::StatusCode::SWITCHING_PROTOCOLS
+        && connection_upgrades
+        && upgrades
+            .next()
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
+        && upgrades.next().is_none()
+        && challenges.next().is_some_and(|v| v == accept)
+        && challenges.next().is_none()
+        && !headers.contains_key(header::SEC_WEBSOCKET_PROTOCOL)
+        && !headers.contains_key(header::SEC_WEBSOCKET_EXTENSIONS)
+    {
+        Ok(())
+    } else {
+        Err(TargetConnectorError::OecpConnection(
+            "invalid WebSocket upgrade".into(),
+        ))
     }
 }
 
@@ -106,3 +182,7 @@ fn same_oecp_authority(origin: &Uri, endpoint: &Uri) -> bool {
 fn effective_port(scheme: &str, port: Option<u16>) -> Option<u16> {
     port.or_else(|| default_port(scheme))
 }
+
+#[cfg(test)]
+#[path = "oecp_tests.rs"]
+mod tests;

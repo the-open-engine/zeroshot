@@ -1,8 +1,8 @@
 ---
-description: 'The engine for autonomous software production. Orchestrate coding agents through implementation, code review, testing, repair and delivery.'
+description: 'Build your own software factory. Orchestrate coding agents through implementation, code review, testing, repair and delivery.'
 ---
 
-# The engine for autonomous software production
+# Build your own software factory
 
 <p class="docs-lede">
 zeroshot is an open-source workflow engine for coding agents. Write your team's development and
@@ -40,7 +40,8 @@ Local runs don’t require a zeroshot account. Run history stays on your machine
 
 Working in ChatGPT, Codex or Claude? The [plugin](guides/plugins.md) runs zeroshot without the
 CLI. Prefer a browser? [`zeroshot ui`](getting-started/install.md#open-the-workspace-ui) edits
-profiles, follows live runs and replays finished ones.
+profiles, follows live runs and replays finished ones. Want to watch repositories and factories on
+a map? See [World](world/index.md).
 
 ## What a run needs
 
@@ -60,7 +61,9 @@ Run them as they are, or export one as the start of your own.
 | `software-change` | Implements the task, runs acceptance and code review in parallel, repairs what they reject, then delivers.                |
 | `single-worker`   | One agent, no review loop.                                                                                                |
 | `pr-review`       | Reviews a pull request.                                                                                                   |
+| `issue-review`    | Reviews an issue proposal and posts the report as a comment by default.                                                   |
 | `code-review`     | Reviews a pull request in depth.                                                                                          |
+| `code-review-focused` | Reports concrete bugs, regressions and severe inefficiencies in a pull request. |
 | `auto-research`   | Runs ten rounds of experiments by default. A new result replaces the current one only when the progress judge accepts it. |
 
 ## Where it runs

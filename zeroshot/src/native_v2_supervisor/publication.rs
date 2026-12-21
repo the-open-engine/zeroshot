@@ -38,6 +38,7 @@ pub(super) fn final_preflight(
     .map_err(NativeV2SupervisorError::FilePublication)?;
     let status = RunStatusResult {
         steering: Default::default(),
+        delivery_status: snapshot.delivery_status(),
         run_id: snapshot.run_id.clone(),
         part_id: snapshot.run_id.clone(),
         current_part_id: snapshot.run_id.clone(),
@@ -96,6 +97,7 @@ pub(super) fn request_vector(run_id: &RunId, suspension: &RunSuspension) -> Opti
                 artifacts: request.artifacts.clone(),
                 node: node.clone(),
                 text: request.text.clone(),
+                values: request.values.clone(),
                 signals: request.signals.clone(),
                 output: request.output.clone(),
                 expires_at: request.expires_at,
@@ -107,6 +109,10 @@ pub(super) fn request_vector(run_id: &RunId, suspension: &RunSuspension) -> Opti
 pub(super) fn request_preflight(
     run_id: &RunId,
     suspension: &RunSuspension,
+    branch: Option<(
+        crate::native_v2_contract::ExecutionId,
+        crate::full_v1_reducer::ExecutionBoundary,
+    )>,
 ) -> PublicationPreflight {
     let run_id = run_id.clone();
     let suspension = suspension.clone();
@@ -124,6 +130,11 @@ pub(super) fn request_preflight(
         };
         request.artifacts = files.clone();
         response(&InboxShowResult {
+            answer_subject: None,
+            answer: None,
+            answer_unavailable: false,
+            answered_by: None,
+            answered_at: None,
             run_id: run_id.clone(),
             part_id: run_id.clone(),
             node: node.clone(),
@@ -133,6 +144,16 @@ pub(super) fn request_preflight(
             successor_run_id: None,
         })?;
         record(&request_vector(&run_id, &suspension).expect("request publication"))?;
+        if let Some((execution, boundary)) = &branch {
+            record(&RunEvent::BranchParked {
+                execution: *execution,
+                checkpoint: Box::new(crate::full_v1_reducer::BranchCheckpoint {
+                    received_files: false,
+                    boundary: boundary.clone(),
+                    suspension: Some(suspension.clone()),
+                }),
+            })?;
+        }
         record(&RunEvent::Suspended { suspension })
     })
 }

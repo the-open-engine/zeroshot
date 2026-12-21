@@ -2,33 +2,318 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { it } = require('node:test');
 const yaml = require('js-yaml');
 const { classifyPaths } = require('../../.github/ci-path-classifier');
+const { parseReleaseCommit } = require('../../scripts/release-notes');
 
 const root = path.resolve(__dirname, '..', '..');
 const readWorkflow = (name) =>
   yaml.load(fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8'));
 const ci = readWorkflow('ci.yml');
+const prPolicy = readWorkflow('pr-policy.yml');
 const fullJobs = [
   'tooling-check',
   'npm-check',
-  'native-check',
-  'macos-check',
   'python-check',
   'docs-check',
   'target-image',
-  'coverage-check',
+  'hosted-runs-conformance',
+  'hosted-runs-world-viewer',
+  'world-check',
   'opcore-check',
 ];
 
-it('preserves the native job names and owned prefixes consumed by support queue admission', () => {
-  assert.equal(ci.jobs['native-check'].name, 'Native product (${{ matrix.os }})');
-  assert.deepEqual(ci.jobs['native-check'].strategy.matrix.os, ['ubuntu-latest', 'windows-latest']);
-  assert.equal(ci.jobs['macos-check'].name, 'macOS compilation');
+for (const [ecosystem, directory, manifest, lockfile] of [
+  ['npm', '/', 'package.json', 'package-lock.json'],
+  ['cargo', '/', 'Cargo.toml', 'Cargo.lock'],
+  ['cargo', '/world', 'Cargo.toml', 'Cargo.lock'],
+  ['npm', '/ui', 'package.json', 'package-lock.json'],
+  ['npm', '/world/web', 'package.json', 'package-lock.json'],
+]) {
+  it(`keeps Dependabot enabled for ${ecosystem}:${directory}`, () => {
+    const dependabot = yaml.load(
+      fs.readFileSync(path.join(root, '.github/dependabot.yml'), 'utf8')
+    );
+    assert.equal(dependabot.version, 2);
+    const entries = dependabot.updates.filter(
+      (entry) => entry['package-ecosystem'] === ecosystem && entry.directory === directory
+    );
+    assert.equal(entries.length, 1, `expected one updater for ${ecosystem}:${directory}`);
+    const [entry] = entries;
+    assert.deepEqual(entry.schedule, {
+      interval: 'weekly',
+      day: 'monday',
+      time: '09:00',
+      timezone: 'Europe/Oslo',
+    });
+    assert.ok((entry['open-pull-requests-limit'] ?? 5) > 0, 'version updates must be enabled');
+    for (const filename of [manifest, lockfile]) {
+      assert.ok(fs.statSync(path.join(root, directory.slice(1), filename)).isFile(), filename);
+    }
+    if (ecosystem === 'cargo') {
+      assert.ok(
+        [undefined, 'auto', 'increase', 'increase-if-necessary'].includes(
+          entry['versioning-strategy']
+        ),
+        'Cargo updates must permit manifest requirement changes'
+      );
+      for (const group of Object.values(entry.groups ?? {})) {
+        assert.equal(group['dependency-type'], undefined, 'unsupported Cargo group filter');
+      }
+    }
+  });
+}
+
+it('keeps squash validation in semantic and reruns it on PR body edits', () => {
+  assert.equal(prPolicy.jobs.semantic.name, 'semantic');
+  assert.equal(prPolicy.jobs.semantic.if, undefined);
+  assert.ok(prPolicy.on.pull_request.types.includes('edited'));
+  const step = prPolicy.jobs.semantic.steps.find(
+    (step) => step.name === 'Validate pull request body and squash commit'
+  );
+  assert.equal(step.if, "${{ github.event_name == 'pull_request' }}");
+});
+
+function validateSquash(pullRequest) {
+  const step = prPolicy.jobs.semantic.steps.find(
+    (step) => step.name === 'Validate pull request body and squash commit'
+  );
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zeroshot-pr-summary-'));
+  const eventPath = path.join(directory, 'event.json');
+  try {
+    fs.writeFileSync(eventPath, JSON.stringify({ pull_request: pullRequest }));
+    const result = spawnSync('bash', ['-c', step.run], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_EVENT_PATH: eventPath },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    return result;
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+const releaseSummary = 'Describe the release summary policy.';
+for (const [name, body, expectedSummary] of [
+  ['null body', null, ''],
+  ['blank body', ' \n\t', ''],
+  ['missing heading', 'Describe the release summary policy.', ''],
+  ['plain heading', 'Summary\n\nDescribe the release summary policy.', ''],
+  ['empty summary', '## Summary', ''],
+  ['whitespace-only summary', '## Summary\n\n \t\n', ''],
+  ['empty summary before testing', '## Summary\n\n## Testing\n\nPassed.', ''],
+  ['valid summary', `## Summary\n\n${releaseSummary}`, releaseSummary],
+  [
+    'summary after another heading',
+    `## Context\n\nRelease metadata.\n\n## Summary\n\n${releaseSummary}\n\n## Testing\n\nPassed.`,
+    releaseSummary,
+  ],
+  [
+    'case and CRLF',
+    `## summary\r\n\r\n${releaseSummary}\r\n\r\n## Testing\r\nPassed.`,
+    releaseSummary,
+  ],
+]) {
+  it(
+    `matches release parsing for a PR with ${name}`,
+    { skip: process.platform === 'win32' },
+    () => {
+      const title = 'docs: describe release summaries';
+      const commit = {
+        hash: 'a'.repeat(40), // A new commit, outside historical recovery exceptions.
+        subject: `${title} (#1721)`,
+        body: body || '',
+      };
+      if (expectedSummary) {
+        assert.equal(parseReleaseCommit(commit).summary, expectedSummary);
+      } else {
+        assert.throws(() => parseReleaseCommit(commit), /has no release summary/);
+      }
+      const result = validateSquash({ title, body });
+      assert.equal(result.status === 0, Boolean(expectedSummary), result.stderr);
+      if (!expectedSummary) assert.match(result.stderr, /nonempty.*## Summary/);
+    }
+  );
+}
+
+it('still lints the proposed squash title', { skip: process.platform === 'win32' }, () => {
+  const result = validateSquash({
+    title: 'Invalid title',
+    body: `## Summary\n\n${releaseSummary}`,
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /type-empty/);
+});
+
+for (const [name, source, rule] of [
+  ['valid tooling', 'module.exports = 1;', null],
+  ['unused variables', 'const unused = 1;', 'no-unused-vars'],
+  ['loose equality', 'module.exports = (left, right) => left == right;', 'eqeqeq'],
+]) {
+  it(`preserves ESLint enforcement for ${name}`, () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(root, 'node_modules/eslint/bin/eslint.js'),
+        '--stdin',
+        '--stdin-filename',
+        'scripts/lint-probe.js',
+        '--format',
+        'json',
+      ],
+      { cwd: root, encoding: 'utf8', input: source }
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, rule ? 1 : 0, result.stderr);
+    const messages = JSON.parse(result.stdout).flatMap((file) => file.messages);
+    assert.deepEqual(
+      messages.map((message) => message.ruleId),
+      rule ? [rule] : []
+    );
+  });
+}
+
+it('executes hosted platform coverage on each applicable OS and rejects empty selections', () => {
+  const venvPython = path.join(
+    root,
+    '.venv',
+    process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+  );
+  const python = fs.existsSync(venvPython)
+    ? venvPython
+    : process.platform === 'win32'
+      ? 'python'
+      : 'python3';
+  const result = spawnSync(
+    python,
+    [
+      '-c',
+      `import importlib.util, subprocess, types
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location('hosted_checks', 'scripts/test-hosted-runs-v5.py')
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+run_compiled = runner.run_compiled
+hosting = 'native_v2_hosting::tests::'
+identity = 'execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes'
+for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]:
+    selected = []
+    runner.os = types.SimpleNamespace(name=name)
+    runner.run = lambda *args: None
+    runner.build_test_executable = lambda *args: 'prepared-tests'
+    runner.run_compiled = lambda executable, selection, *args: selected.append(selection)
+    with patch.object(runner.subprocess, 'run'):
+        runner.run_cluster_and_lib()
+    assert [s for s in selected if s.startswith(hosting)] == ([hosting] if name != 'nt' else []), (platform, selected)
+    assert selected.count(identity) == 1, (platform, selected)
+for count in [0, 1]:
+    output = f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'
+    with patch.object(runner.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output)):
+        try:
+            run_compiled('prepared-tests', hosting)
+        except RuntimeError as error:
+            assert count == 0 and 'No regressions selected' in str(error), error
+        else:
+            assert count == 1, 'zero-test selections must fail'
+`,
+    ],
+    { cwd: root, encoding: 'utf8' }
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+it('runs bounded v5 conformance on all native OSes and preserves owned prefixes', () => {
+  for (const job of ['native-check', 'macos-check', 'coverage-check']) {
+    assert.equal(Object.hasOwn(ci.jobs, job), false, job);
+  }
   assert.equal(ci.jobs['target-image'].name, 'Target image');
+  assert.deepEqual(ci.jobs['hosted-runs-conformance'].strategy.matrix.os, [
+    'ubuntu-latest',
+    'macos-latest',
+    'windows-latest',
+  ]);
+  const expectedSuites = ['cluster-and-lib', 'integration-portable', 'integration-local'];
+  assert.deepEqual(ci.jobs['hosted-runs-conformance'].strategy.matrix.suite, expectedSuites);
+  assert.deepEqual(ci.jobs['hosted-runs-conformance'].strategy.matrix.exclude, [
+    { os: 'windows-latest', suite: 'integration-local' },
+  ]);
+  const v5RunnerSource = fs.readFileSync(
+    path.join(root, 'scripts', 'test-hosted-runs-v5.py'),
+    'utf8'
+  );
+  const suitesMatch = v5RunnerSource.match(/SUITES\s*=\s*\(([^)]+)\)/);
+  assert.ok(suitesMatch, 'scripts/test-hosted-runs-v5.py must declare SUITES');
+  const scriptSuites = [...suitesMatch[1].matchAll(/['"]([^'"]+)['"]/g)]
+    .map((match) => match[1])
+    .filter((suite) => suite !== 'all');
+  assert.deepEqual(scriptSuites, expectedSuites);
+  assert.ok(
+    ci.jobs['hosted-runs-conformance'].steps.some(
+      (step) => step.run === 'python scripts/test-hosted-runs-v5.py --suite ${{ matrix.suite }}'
+    )
+  );
+  const sdkStep = ci.jobs['hosted-runs-conformance'].steps.find(
+    (step) => step.name === 'Test SDK request and stream boundaries'
+  );
+  assert.equal(sdkStep?.if, "matrix.suite == 'cluster-and-lib'");
+  assert.match(sdkStep.run, /\brequest_selected_values\b/);
+  assert.deepEqual(ci.jobs['hosted-runs-world-viewer'].strategy.matrix.os, [
+    'ubuntu-latest',
+    'macos-latest',
+    'windows-latest',
+  ]);
+  for (const stepName of [
+    'Build shared standalone and embedded viewer',
+    'Build and test the World player',
+    'Test the World Rust workspace',
+    'Build the combined CLI',
+    'Exercise the embedded World player',
+    'Test repository viewer',
+    'Test viewer lifecycle handoffs',
+  ]) {
+    assert.ok(
+      ci.jobs['hosted-runs-world-viewer'].steps.some((step) => step.name === stepName),
+      `hosted-runs-world-viewer should include ${stepName}`
+    );
+  }
+  const steps = ci.jobs['hosted-runs-conformance'].steps;
+  const sidecar = steps.findIndex((step) => step.run?.includes('build-restic.sh'));
+  const go = steps.findIndex((step) => step.uses?.startsWith('actions/setup-go@'));
+  assert.ok(go >= 0 && go < sidecar, 'install Go before building Restic on every OS');
+  assert.equal(steps[go].if, undefined);
+  assert.match(steps[go].uses, /@[0-9a-f]{40}$/);
+  assert.equal(`go${steps[go].with['go-version']}`, steps[sidecar].env.GOTOOLCHAIN);
+  for (const jobName of ['hosted-runs-conformance', 'hosted-runs-world-viewer', 'world-check']) {
+    assert.equal(
+      ci.jobs[jobName].strategy['fail-fast'],
+      "${{ github.event_name == 'merge_group' }}",
+      jobName
+    );
+    const caches = ci.jobs[jobName].steps.filter((step) => step.uses?.startsWith('actions/cache'));
+    assert.ok(caches.length >= 1, `${jobName} should restore pinned caches from main`);
+    for (const cache of caches) {
+      assert.match(cache.uses, /^actions\/cache\/restore@[0-9a-f]{40}$/);
+    }
+  }
+  const cacheWarm = readWorkflow('ci-cache-warm.yml');
+  assert.deepEqual(cacheWarm.on.push.branches, ['main']);
+  assert.deepEqual(cacheWarm.jobs.warm.strategy.matrix.os, [
+    'ubuntu-latest',
+    'macos-latest',
+    'windows-latest',
+  ]);
+  for (const step of cacheWarm.jobs.warm.steps) {
+    if (step.uses) {
+      assert.match(step.uses, /@[0-9a-f]{40}$/, step.uses);
+    }
+  }
   for (const prefix of ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/']) {
     assert.equal(classifyPaths([prefix + 'regression']).native, true, prefix);
   }
@@ -46,10 +331,7 @@ it('runs full CI once in the merge queue and preserves manual full validation', 
     assert.ok(ci.jobs.required.needs.includes(job), job);
   }
   assert.ok(ci.jobs.required.needs.includes('quick-check'));
-  for (const [job, filename] of [
-    ['coverage-check', 'coverage.yml'],
-    ['opcore-check', 'opcore.yml'],
-  ]) {
+  for (const [job, filename] of [['opcore-check', 'opcore.yml']]) {
     assert.equal(ci.jobs[job].uses, `./.github/workflows/${filename}`);
     assert.deepEqual(Object.keys(readWorkflow(filename).on).sort(), [
       'workflow_call',
@@ -64,6 +346,7 @@ function environment(event) {
     Object.keys(gate.env).map((key) => [key, key.endsWith('_SELECTED') ? 'true' : 'success'])
   );
   env.EVENT_NAME = event;
+  env.WORLD_RESULT = 'skipped'; // The native matrix covers World on full runs.
   env.QUICK_RESULT = event === 'pull_request' ? 'success' : 'skipped';
   if (event === 'pull_request') {
     for (const key of Object.keys(env)) {
@@ -98,7 +381,7 @@ it(
         assert.equal(accepted({ ...env, [key]: result }), false, `${key}: ${result}`);
       }
     }
-    for (const key of ['NATIVE_RESULT', 'COVERAGE_RESULT', 'OPCORE_RESULT']) {
+    for (const key of ['IMAGE_RESULT', 'OPCORE_RESULT']) {
       assert.equal(accepted({ ...env, [key]: 'success' }), false, key);
     }
     assert.equal(accepted({ ...env, NATIVE_SELECTED: '' }), false);
@@ -113,7 +396,7 @@ it(
       const env = environment(event);
       assert.equal(accepted(env), true, event);
       for (const key of Object.keys(env).filter(
-        (name) => name.endsWith('_RESULT') && name !== 'QUICK_RESULT'
+        (name) => name.endsWith('_RESULT') && !['QUICK_RESULT', 'WORLD_RESULT'].includes(name)
       )) {
         for (const result of ['failure', 'cancelled', 'skipped', '']) {
           assert.equal(accepted({ ...env, [key]: result }), false, `${event}: ${key}: ${result}`);
@@ -127,122 +410,54 @@ it(
   }
 );
 
-it('compiles the same Windows UI test artifacts before starting the bounded execution host', () => {
-  const steps = ci.jobs['native-check'].steps;
-  const prebuild = steps.find((step) => step.run?.includes('test-windows.ps1 -Ui -BuildOnly'));
-  const execution = steps.find((step) => step.run === './.github/scripts/test-windows-host.ps1');
-  assert.ok(prebuild, 'initial UI test compilation must happen before the host deadline starts');
-  assert.ok(execution, 'Windows tests must retain their independent native execution host');
-  assert.equal(prebuild.if, "runner.os == 'Windows'");
-  assert.equal(execution.if, prebuild.if);
-  assert.ok(steps.indexOf(prebuild) < steps.indexOf(execution));
-
-  const script = fs.readFileSync(path.join(root, 'scripts/test-windows.ps1'), 'utf8');
-  assert.match(script, /param\(\[switch\]\$Ui, \[switch\]\$BuildOnly\)/);
-  const build = script.indexOf('cargo test --workspace @features --jobs 1 --no-run');
-  const buildFailure = script.indexOf('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }');
-  const emptyArtifacts = script.indexOf(
-    "if ($tests.Count -eq 0) { throw 'Cargo produced no workspace test executables' }"
-  );
-  const buildOnly = script.indexOf('if ($BuildOnly) { exit 0 }');
-  const runTests = script.indexOf('foreach ($test in $tests)');
-  const doctests = script.indexOf('cargo test --workspace @features --jobs 1 --doc');
-  assert.ok(build >= 0 && build < buildFailure && buildFailure < emptyArtifacts);
-  assert.ok(emptyArtifacts < buildOnly && buildOnly < runTests && runTests < doctests);
-  assert.match(script, /\$features = if \(\$Ui\) \{ @\('--features', 'zeroshot\/ui'\) \}/);
-
-  const host = fs.readFileSync(path.join(root, '.github/scripts/test-windows-host.ps1'), 'utf8');
-  assert.match(host, /-File \.\/scripts\/test-windows\.ps1 -Ui \*>/);
-  assert.match(host, /Invoke-CimMethod -ClassName Win32_Process -MethodName Create/);
-  assert.match(host, /WaitForExit\(1800000\)/);
-  assert.match(host, /\$process\.Kill\(\$true\)/);
-});
-
-it('preserves Windows prebuild compiler settings without persisting registry credentials', () => {
-  const host = fs.readFileSync(path.join(root, '.github/scripts/test-windows-host.ps1'), 'utf8');
-  const names = new Set(
-    [...host.match(/\$names = @\(([\s\S]*?)\n\)/)[1].matchAll(/'([^']+)'/g)].map(
-      (match) => match[1]
-    )
-  );
-  const buildNames = new RegExp(host.match(/\$_ -match '([^']+)'/)[1], 'i');
-  const carried = (name) => names.has(name) || buildNames.test(name);
-  for (const name of [
-    'PATH',
-    'HOME',
-    'CARGO_HOME',
-    'RUSTUP_HOME',
-    'RUSTUP_TOOLCHAIN',
-    'CARGO_INCREMENTAL',
-    'CARGO_TARGET_DIR',
-    'CARGO_BUILD_JOBS',
-    'CARGO_BUILD_TARGET',
-    'CARGO_TERM_COLOR',
-    'RUSTFLAGS',
-    'CARGO_ENCODED_RUSTFLAGS',
-    'RUSTDOCFLAGS',
-    'CARGO_ENCODED_RUSTDOCFLAGS',
-    'RUSTC',
-    'RUSTDOC',
-    'RUSTC_WRAPPER',
-    'RUSTC_WORKSPACE_WRAPPER',
-    'CARGO_BUILD_RUSTFLAGS',
-    'CARGO_BUILD_RUSTDOCFLAGS',
-    'CARGO_BUILD_RUSTC',
-    'CARGO_BUILD_RUSTDOC',
-    'CARGO_BUILD_RUSTC_WRAPPER',
-    'CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER',
-    'CARGO_PROFILE_TEST_DEBUG',
-    'CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL',
-    'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER',
-    'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS',
-  ]) {
-    assert.equal(carried(name), true, name);
+it(
+  'requires World replay exactly once on web, Rust and mixed queue candidates',
+  { skip: process.platform === 'win32' },
+  () => {
+    const gate = ci.jobs.required.steps[0];
+    for (const [paths, standalone] of [
+      [['world/web/src/labels.ts'], true],
+      [['world/core/src/lib.rs', 'README.md'], true],
+      [['world/cli/src/lib.rs', 'Cargo.lock'], false],
+      [['world/web/src/labels.ts', 'zeroshot/src/main.rs'], false],
+      [['docs/index.md'], false],
+    ]) {
+      const selected = classifyPaths(paths);
+      const env = environment('merge_group');
+      for (const [name, value] of Object.entries(gate.env)) {
+        const output = value.match(/needs\.classify\.outputs\.(\w+)/)?.[1];
+        if (output) env[name] = String(selected[output === 'world_rust' ? 'worldRust' : output]);
+      }
+      for (const lane of [
+        'IMAGE',
+        'HOSTED_CONFORMANCE',
+        'HOSTED_WORLD_VIEWER',
+        'TOOLING',
+        'NPM',
+        'DOCS',
+        'PYTHON',
+        'README',
+      ]) {
+        const owner = ['IMAGE', 'HOSTED_CONFORMANCE', 'HOSTED_WORLD_VIEWER'].includes(lane)
+          ? 'NATIVE'
+          : lane;
+        env[lane + '_RESULT'] = env[owner + '_SELECTED'] === 'true' ? 'success' : 'skipped';
+      }
+      for (const status of ['success', 'failure', 'cancelled', 'skipped', '']) {
+        assert.equal(
+          accepted({ ...env, WORLD_RESULT: status }),
+          status === (standalone ? 'success' : 'skipped'),
+          paths.join(', ') + ' ' + status
+        );
+      }
+      assert.equal(
+        accepted({
+          ...env,
+          WORLD_RUST_SELECTED: '',
+          WORLD_RESULT: standalone ? 'success' : 'skipped',
+        }),
+        false
+      );
+    }
   }
-  for (const name of [
-    'CARGO_REGISTRY_TOKEN',
-    'CARGO_REGISTRY_CREDENTIAL_PROVIDER',
-    'CARGO_REGISTRIES_PRIVATE_TOKEN',
-    'CARGO_REGISTRIES_PRIVATE_INDEX',
-    'CARGO_REGISTRIES_PRIVATE_CREDENTIAL_PROVIDER',
-    'GITHUB_TOKEN',
-    'CARGO_PROFILE_TEST_REGISTRY_TOKEN',
-    'CARGO_TARGET_SECRET_TOKEN',
-  ]) {
-    assert.equal(carried(name), false, name);
-  }
-  assert.match(
-    host,
-    /\$names \+= @\(\s*\[Environment\]::GetEnvironmentVariables\('Process'\)\.Keys/
-  );
-  assert.match(host, /foreach \(\$name in \$names\)/);
-  assert.match(host, /\[Environment\]::GetEnvironmentVariable\(\$name\)/);
-  assert.match(host, /Environment = \$environment/);
-  assert.match(host, /\$context\.Environment\.GetEnumerator\(\)/);
-});
-
-it('requires the contained Windows Job regressions in the compiled portable test inventory', () => {
-  const script = fs.readFileSync(path.join(root, 'scripts/test-windows.ps1'), 'utf8');
-  for (const test of [
-    'contained_caller_job_lifetimes_and_force_stop',
-    'contained_nested_job_checkpoint_recovery_has_one_successor',
-    'contained_incompatible_job_refuses_before_worker_execution',
-  ]) {
-    assert.ok(script.includes(`windows_contained::${test}`), test);
-    const source = fs.readFileSync(
-      path.join(root, 'zeroshot/tests/native_v2_cli_portable/windows_contained.rs'),
-      'utf8'
-    );
-    assert.ok(source.includes(`fn ${test}()`), `missing regression ${test}`);
-  }
-  assert.match(script, /\$inventory = @\(& \$portable\[0\]\.executable --list\)/);
-  assert.match(script, /\$inventory -notcontains "\$\{required\}: test"/);
-  assert.ok(script.indexOf('$containedTests =') < script.indexOf('if ($BuildOnly)'));
-  assert.ok(
-    script.includes(
-      'execution::platform::tests::private_state_round_trips_and_replaces_an_existing_file'
-    )
-  );
-  assert.match(script, /\$stateInventory -notcontains "\$\{stateCommit\}: test"/);
-  assert.ok(script.indexOf('$stateCommit =') < script.indexOf('if ($BuildOnly)'));
-});
+);

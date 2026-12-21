@@ -19,13 +19,38 @@ mod initialization;
 #[path = "suspension/request_bounds.rs"]
 mod request_bounds;
 
+#[path = "suspension/request_values.rs"]
+mod request_values;
+
+#[path = "suspension/request_artifacts.rs"]
+mod request_artifacts;
+
+#[path = "suspension/v5.rs"]
+mod v5;
+
+#[path = "suspension/public_controls.rs"]
+mod public_controls;
+
+#[path = "suspension/branches.rs"]
+mod branches;
+
 #[path = "suspension/publication.rs"]
 mod publication;
 use crate::native_v2_supervisor::publication_test_store::PublicationStore;
 
+#[path = "suspension/live_files.rs"]
+mod live_files;
+
+#[path = "suspension/rewind.rs"]
+mod rewind;
+
 #[derive(Default)]
 struct SuspensionStore {
+    file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
+    live_files: Option<Arc<live_files::ReplayedFile>>,
+    wake_answers: StdMutex<Vec<crate::native_v2_hosting::HostedRequestContinuation>>,
     retained_ledger: bool,
+    entries: StdMutex<Vec<(ExecutionBoundary, usize)>>,
     publication: Option<Arc<PublicationStore>>,
     published: StdMutex<Vec<RunVector>>,
     /// Set when the next retained allocation restarts a failed run instead of continuing a
@@ -48,9 +73,13 @@ impl RunCheckpointStore for SuspensionStore {
     }
     async fn enter(
         &self,
-        _: &ExecutionBoundary,
-        _: &[DurableExecution],
+        boundary: &ExecutionBoundary,
+        history: &[DurableExecution],
     ) -> Result<(), CheckpointError> {
+        self.entries
+            .lock()
+            .unwrap()
+            .push((boundary.clone(), history.len()));
         Ok(())
     }
     async fn finish(&self, _: &[DurableExecution]) -> Result<(), CheckpointError> {
@@ -100,12 +129,72 @@ impl SuspensionAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for SuspensionAllocator {
+    async fn accept_answer_files(
+        &self,
+        request: crate::native_v2_files::inputs::InputAdmission<'_>,
+    ) -> Result<crate::native_v2_files::inputs::FrozenFileInputs, String> {
+        let mut value = request.value.clone();
+        crate::native_v2_files::inputs::visit(request.schema, &mut value, "", &mut |_, file| {
+            let replay = self
+                .store
+                .live_files
+                .as_ref()
+                .ok_or("file inputs disabled")?;
+            let mut rejected = replay.rejected.lock().unwrap();
+            match rejected.as_ref() {
+                None => {
+                    *rejected = Some(request.run_id.clone());
+                    return Err("pin failed".into());
+                }
+                Some(id) if id == request.run_id => {
+                    return Err("file admission was released".into());
+                }
+                _ => {}
+            }
+            *file = json!("/frozen/report.csv");
+            Ok(())
+        })?;
+        Ok(crate::native_v2_files::inputs::FrozenFileInputs {
+            run_id: request.run_id.clone(),
+            value,
+            claim: None,
+        })
+    }
+
+    async fn materialize_answer_files(&self, _: &RunId) -> Result<Vec<std::path::PathBuf>, String> {
+        let replay = self
+            .store
+            .live_files
+            .as_ref()
+            .ok_or("file inputs disabled")?;
+        replay.entered.notify_one();
+        replay.release.notified().await;
+        Ok(vec!["/frozen".into()])
+    }
+
+    async fn try_seal_request_answers(
+        &self,
+        _run_id: &RunId,
+        expected_count: usize,
+    ) -> Result<crate::native_v2_hosting::HostedWakeAnswers, CapsuleAllocationUnavailable> {
+        use crate::native_v2_hosting::HostedWakeAnswers;
+        let answers = self.store.wake_answers.lock().assert_value();
+        if answers.len() == expected_count {
+            Ok(HostedWakeAnswers::Sealed)
+        } else {
+            Ok(HostedWakeAnswers::Pending(answers.clone()))
+        }
+    }
+
     fn retains_suspended_ledger(&self) -> bool {
         self.store.retained_ledger
     }
 
     fn supports_request_ask(&self) -> bool {
         true
+    }
+    fn request_grace(&self) -> Duration {
+        self.policy.in_place_threshold.unwrap_or_default()
     }
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
         Some(self.policy.clone())
@@ -122,6 +211,7 @@ impl CapsuleAllocator for SuspensionAllocator {
     ) -> Result<AllocatedCapsule, CapsuleAllocationUnavailable> {
         let mut capsule = self.runtime.allocate(request).await?;
         capsule.checkpoints = Some(self.store.clone());
+        capsule.file_publisher = self.store.file_publisher.clone();
         if let Some(store) = &self.store.publication {
             capsule.cleanup = store.clone();
         }
@@ -129,10 +219,10 @@ impl CapsuleAllocator for SuspensionAllocator {
     }
     async fn reserve_retained_workspace(
         &self,
-        source: &RunId,
-        run_id: &RunId,
-        _selection: &CheckpointRestoreSelection,
+        request: RetainedWorkspaceReservation<'_>,
     ) -> Result<(), RetainedAllocationUnavailable> {
+        let source = request.source_run_id;
+        let run_id = request.run_id;
         let mut successors = self.successors.lock().assert_value();
         if successors.contains_key(source) {
             return Err(CapsuleAllocationUnavailable::Runtime.into());
@@ -227,8 +317,12 @@ fn wait_request() -> RunSubmitParams {
     request
 }
 
-fn resume_params(run: &RunId) -> RunResumeParams {
+pub(super) fn resume_params(run: &RunId) -> RunResumeParams {
     RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
+        discard_workspace_changes: None,
         runtime: None,
         part_id: run.clone(),
         run_id: run.clone(),
@@ -242,6 +336,7 @@ fn resume_params(run: &RunId) -> RunResumeParams {
         github_token: None,
         git_credentials: None,
         commit_identity: None,
+        answer_vector_id: None,
         commit_co_author: None,
     }
 }
@@ -424,7 +519,8 @@ async fn pending_continuation_reserves_source_against_duplicate_resume_and_force
     let mut second = resume_params(&source);
     second.successor_run_id = RunId::new("competing-successor");
     let error = controller.resume(second).await.unwrap_err();
-    assert!(error.to_string().contains(first.run_id.as_str()), "{error}");
+    assert!(error.to_string().contains("Run state changed"), "{error}");
+    assert!(!error.to_string().contains(first.current_part_id.as_str()));
     assert_eq!(ledger.list().await.assert_value().len(), 2);
     let forced = controller
         .force(RunForceParams::new(source.clone()))
@@ -576,7 +672,8 @@ async fn suspension_restart_due_guard_and_continuation_preserve_state_and_vector
         openengine_cluster_protocol::RunVectorSummaryContent::Continuation { .. }
     ));
     let error = controller.resume(params).await.unwrap_err();
-    assert!(error.to_string().contains("wait-successor"));
+    assert!(error.to_string().contains("Run state changed"));
+    assert!(!error.to_string().contains("wait-successor"));
     assert!(matches!(
         controller
             .force(RunForceParams::new(receipt.run_id))

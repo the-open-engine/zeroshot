@@ -33,6 +33,17 @@ pub(super) fn document() -> Value {
                 "ArtifactRef": { "$ref": "graph.schema.json#/$defs/ArtifactRef" }
             }
         },
+        "x-provider-retries": {
+            "description": "Set includeProviderRetries to true on a run/status, run/list, run/watch, run/force or run/suspend request envelope to receive providerRetryAt in Unix milliseconds on waiting active executions."
+        },
+        "x-delivery-status": {
+            "description": "Set `includeDeliveryStatus` to `true` on the JSON-RPC request envelope, \
+            alongside `params`, for `run/status`, `run/list`, `run/watch`, `run/force` or `run/suspend`. \
+            The flag applies to that request or watch subscription only. Each run projection can then \
+            include `deliveryStatus`, the last confirmed observation for its published head. \
+            Use `observedAt` to judge freshness. An absent field means no observation was provided. \
+            Only `mergeQueue: queued` confirms queue membership. Pending checks alone say nothing about admission."
+        },
         "x-generic-subscription-framing": {
                 "description": "`watch`, `logs`, and `agent/attach` each establish a subscription \
                 through one JSON-RPC result. `run/watch`, `run/logs`, and `run/attach` use the same \
@@ -64,7 +75,7 @@ fn method_document(descriptor: &MethodDescriptor) -> Value {
         .as_object_mut()
         .assert_value_with("OpenRPC method builders must return objects");
     if matches!(descriptor.name, "inbox/list" | "inbox/show") {
-        object.insert("description".to_owned(),json!("Read-only vector-backed request inbox. Requires request_ask, kind openengine.request-ask/v1, in target discovery. Reads do not apply expiry or start a successor."));
+        object.insert("description".to_owned(),json!("Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged."));
     }
     object.insert("name".to_owned(), json!(descriptor.name));
     object.insert(
@@ -131,7 +142,7 @@ fn native_v2_method(name: &str) -> Option<Value> {
             mode["$ref"] = json!("schema.json#/$defs/SteeringMode");
             json!({"paramStructure":"by-name", "params":[
                 {"name":"runId","required":true,"schema":property_schema(&schema,"runId")},
-                {"name":"partId","required":false,"schema":property_schema(&schema,"partId")},
+
                 {"name":"text","required":true,"schema":{"$ref":"schema.json#/$defs/NodeInstructions"}},
                 {"name":"mode","required":false,"schema":mode},
                 {"name":"node","required":false,"schema":{
@@ -143,11 +154,16 @@ fn native_v2_method(name: &str) -> Option<Value> {
             run_id_method::<RunStatusParams>("runSuspendResult", "RunStatusResult")
         }
         openengine_cluster_protocol::INBOX_LIST_METHOD => inbox_list_method(),
-        openengine_cluster_protocol::INBOX_SHOW_METHOD => run_id_method::<
-            openengine_cluster_protocol::InboxShowParams,
-        >(
-            "inboxShowResult", "InboxShowResult"
-        ),
+        openengine_cluster_protocol::INBOX_SHOW_METHOD => {
+            let mut method = run_id_method::<openengine_cluster_protocol::InboxShowParams>(
+                "inboxShowResult",
+                "InboxShowResult",
+            );
+            method["params"].as_array_mut().assert_value().push(json!({
+                "name":"requestId","required":false,"schema":{"$ref":"schema.json#/$defs/InboxShowParams/properties/requestId"}
+            }));
+            method
+        }
         openengine_cluster_protocol::RUN_VECTORS_METHOD => run_vectors_method(),
         openengine_cluster_protocol::RUN_VECTOR_METHOD => run_vector_method(),
         _ => return native_v2_recovery_method(name),
@@ -159,13 +175,12 @@ fn native_v2_recovery_method(name: &str) -> Option<Value> {
     match name {
         RUN_CHECKPOINTS_METHOD => run_checkpoints_method(),
         openengine_cluster_protocol::RUN_RESUME_REQUIREMENTS_METHOD => {
-            let schema = serde_json::to_value(schema_for!(openengine_cluster_protocol::RunResumeRequirementsParams)).assert_value();
             json!({
             "summary":"Resolve runtime replacement connection declarations without starting a successor",
             "paramStructure":"by-name",
             "params":[
                 {"name":"runId","required":true,"schema":{"type":"string"}},
-                {"name":"partId","required":false,"schema":property_schema(&schema, "partId")},
+
                 {"name":"runtime","required":true,"schema":{"$ref":"schema.json#/$defs/RunResumeRequirementsParams/properties/runtime"}}
             ],
             "result":{"name":"runResumeRequirementsResult","schema":{"$ref":"schema.json#/$defs/RunResumeRequirementsResult"}}
@@ -466,7 +481,7 @@ fn run_checkpoints_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             {"name": "runId", "required": true, "schema": property_schema(&schema, "runId")},
-            {"name": "partId", "required": false, "schema": property_schema(&schema, "partId")},
+
             {"name": "after", "required": false, "schema": property_schema(&schema, "after")},
             {"name": "limit", "required": false, "schema": property_schema(&schema, "limit")}
         ],
@@ -482,26 +497,27 @@ fn run_resume_method() -> Value {
         .assert_value_with("run resume parameter JSON Schema serialization must succeed");
     json!({
         "summary": "Admit a successor from a retained workspace or entry checkpoint",
-        "description": "RunId identifies the original submission. PartId must identify its current part. A successful resume returns the same runId and the new currentPartId. Omitting from or selecting restart restarts a failed run where it started, on \
-            the latest retained workspace: a submitted run at its graph root, a successor at the \
-            boundary it began at, so an accepted answer stays accepted. Selecting checkpoint restores the matching workspace and predecessor \
-            outputs and reruns the named node or atomic concurrent group. Graph, input, source and \
-            delivery metadata remain fixed. Optional runtime completely replaces the saved runtime \
-            after ordinary admission; omission keeps it. Runtime replacement requires resume_runtime \
-            (openengine.resume-runtime/v1). Credentials are resolved again for the successor. Checkpoint \
-            continuations and suspended successors restore captured node-instance provider conversations, \
-            and so does a restart of such a successor; the restart of a submitted run starts new \
-            ones. Suspended command/wait runs continue without restoring files. \
-            Request suspensions require from.kind answer with signals and output, or explicit expiry. \
-            Requests require request_ask (openengine.request-ask/v1); deadline expiry settles the \
+        "description": "RunId identifies the original submission. A successful resume \
+            returns the same runId. A checkpoint keeps the exact graph history through its \
+            saved cursor, removes the superseded suffix and reruns the selected node or atomic concurrent group. \
+            Restart begins at the original graph entry, including after an answer or previous recovery. Omission \
+            continues a suspension or selects the newest eligible surviving entry checkpoint of a failed run. \
+            A failed run without an eligible checkpoint requires explicit restart. Recovery keeps the current workspace; \
+            discardWorkspaceChanges explicitly restores checkpoint files or the original prepared root. Send that \
+            field only with workspace_preservation (openengine.workspace-preservation/v1). Graph, input, source and delivery metadata remain fixed. Optional runtime replaces the saved \
+            runtime after ordinary admission and requires resume_runtime (openengine.resume-runtime/v1). \
+            Credentials are resolved again. Checkpoint and suspended continuations restore captured node-instance \
+            conversations; root restart starts new ones. Request continuation requires answer with signals and \
+            output, or explicit expiry, and request_ask (openengine.request-ask/v1); deadline expiry settles the \
             held verifier with timeout.",
         "paramStructure": "by-name",
         "params": [
             {"name": "runId", "required": true, "schema": property_schema(&schema, "runId")},
-            {"name": "partId", "required": true, "schema": property_schema(&schema, "partId")},
-            {"name": "successorPartId", "required": true, "schema": property_schema(&schema, "successorPartId")},
+            {"name": "ifRevision", "required": false, "schema": property_schema(&schema, "ifRevision")},
             {"name": "runtime", "required": false, "schema": {"$ref":"schema.json#/$defs/RunResumeParams/properties/runtime"}},
             {"name": "from", "required": false, "schema": property_schema(&schema, "from")},
+            {"name": "answerVectorId", "required": false, "schema": {"$ref":"schema.json#/$defs/RunResumeParams/properties/answerVectorId"}},
+            {"name": "discardWorkspaceChanges", "required": false, "schema": property_schema(&schema, "discardWorkspaceChanges")},
             {"name": "connections", "required": false, "schema": property_schema(&schema, "connections")},
             {"name": "connectionResolver", "required": false, "schema": property_schema(&schema, "connectionResolver")},
             {"name": "githubToken", "required": false, "schema": property_schema(&schema, "githubToken")},
@@ -524,7 +540,7 @@ fn run_id_method<P: schemars::JsonSchema>(result_name: &str, result_type: &str) 
         "params": [{
             "name": "runId", "required": true,
             "schema": property_schema(&schema, "runId")
-        }, { "name": "partId", "required": false, "schema": property_schema(&schema, "partId") }],
+        }],
         "result": {
             "name": result_name,
             "schema": { "$ref": format!("schema.json#/$defs/{result_type}") }
@@ -539,7 +555,6 @@ fn run_watch_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             { "name": "runId", "required": true, "schema": property_schema(&schema, "runId") },
-            { "name": "partId", "required": false, "schema": property_schema(&schema, "partId") },
             { "name": "fromCursor", "required": false, "schema": property_schema(&schema, "fromCursor") }
         ],
         "result": {
@@ -556,7 +571,6 @@ fn run_logs_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             { "name": "runId", "required": true, "schema": property_schema(&schema, "runId") },
-            { "name": "partId", "required": false, "schema": property_schema(&schema, "partId") },
             { "name": "fromCursor", "required": false, "schema": property_schema(&schema, "fromCursor") },
             { "name": "execution", "required": false, "schema": property_schema(&schema, "execution") }
         ],
@@ -574,7 +588,6 @@ fn run_attach_method() -> Value {
         "paramStructure": "by-name",
         "params": [
             { "name": "runId", "required": true, "schema": property_schema(&schema, "runId") },
-            { "name": "partId", "required": false, "schema": property_schema(&schema, "partId") },
             { "name": "execution", "required": true, "schema": property_schema(&schema, "execution") }
         ],
         "result": {
@@ -590,7 +603,7 @@ fn run_vectors_method() -> Value {
     json!({"summary":"Read an ordered page of the durable vector record", "paramStructure":"by-name",
         "params":[
             {"name":"runId","required":true,"schema":property_schema(&schema,"runId")},
-            {"name":"partId","required":false,"schema":property_schema(&schema,"partId")},
+
             {"name":"after","required":false,"schema":{"$ref":"schema.json#/$defs/RunVectorsParams/properties/after"}},
             {"name":"limit","required":false,"schema":property_schema(&schema,"limit")}],
         "result":{"name":"runVectorsResult","schema":{"$ref":"schema.json#/$defs/RunVectorsResult"}}})
@@ -602,7 +615,7 @@ fn run_vector_method() -> Value {
     json!({"summary":"Read one vector entry in full", "paramStructure":"by-name",
         "params":[
             {"name":"runId","required":true,"schema":property_schema(&schema,"runId")},
-            {"name":"partId","required":false,"schema":property_schema(&schema,"partId")},
+
             {"name":"id","required":true,"schema":{"$ref":"schema.json#/$defs/VectorId"}}],
         "result":{"name":"runVectorResult","schema":{"$ref":"schema.json#/$defs/RunVectorResult"}}})
 }
@@ -610,9 +623,10 @@ fn run_vector_method() -> Value {
 fn inbox_list_method() -> Value {
     let schema = serde_json::to_value(schema_for!(openengine_cluster_protocol::InboxListParams))
         .assert_value();
-    json!({"summary":"Read requests still holding their runs suspended without applying expiry", "paramStructure":"by-name",
-        "params":[
-            {"name":"after","required":false,"schema":property_schema(&schema,"after")},
-            {"name":"limit","required":false,"schema":property_schema(&schema,"limit")}],
+    let params = ["after", "limit"].map(
+        |name| json!({"name": name, "required": false, "schema": property_schema(&schema, name)}),
+    );
+    json!({"summary":"List open requests, each with its stable request ID, ordered by run and request.", "paramStructure":"by-name",
+        "params":params,
         "result":{"name":"inboxListResult","schema":{"$ref":"schema.json#/$defs/InboxListResult"}}})
 }

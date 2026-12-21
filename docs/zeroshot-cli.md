@@ -15,30 +15,34 @@ Usage: zeroshot [COMMAND]
 
 Commands:
   cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+  effect             Inspect and reconcile durable local script effects
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
-  memory             Initialize local Active Memory through the canonical skill
+  memory             Export Active Memory lessons or initialize local memory
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
+  world              Replay your repository's history on a local map (beta)
   ui                 Serve the local profile editor and live or recorded run history
   target             Manage named targets or serve a direct target
   delegation         Manage user or organization machine delegations and API keys
   connection         Inspect and manage named runtime connections
   profile            Manage reusable graph/runtime profiles
   template           Inspect built-in graph templates
+  schema             Print offline JSON Schema from the installed graph and runtime types
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
   list               List runs as JSON. Local reads never change run state
   status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
+  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run's log stream as NDJSON
   attach             Attach to an execution's interactive event stream as NDJSON
   force-stop         Force a run to stop and write the result as JSON
   suspend            Request suspension at the next checkpoint and print status immediately
   steer              Send direction to agents or publish guidance to authorized graph networks
-  answer             Answer a suspended request from a JSON file and start its successor
+  answer             Answer a named request from a JSON file and continue the run
   inbox              Read pending requests or show the request made by one run. Reads never apply expiry
   vectors            Read one page of the run vector record, or show an entry in full
-  resume             Start a successor from a failed or suspended run's retained workspace
+  resume             Continue or rewind a run, keeping its public ID and current workspace
   checkpoints        List one page of a run's saved workspace checkpoints as JSON
   export-workspace   Download a retained workspace or selected checkpoint as a tar archive
   discard-workspace  Delete a retained target workspace or a finished local run's checkpoints
@@ -69,6 +73,104 @@ Options:
 
   -h, --help
           Print help
+```
+
+### `zeroshot effect`
+
+```text
+Inspect and reconcile durable local script effects
+
+Usage: zeroshot effect <COMMAND>
+
+Commands:
+  import-holds  Atomically import existing reservations from a versioned JSON manifest before handing off execution
+  status        Look up a script effect and its input fingerprint in this host's journal
+  confirm       Record a provider-verified receipt for an existing reservation. Never schedules the script
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+```
+
+#### `zeroshot effect import-holds`
+
+```text
+Atomically import existing reservations from a versioned JSON manifest before handing off execution
+
+Usage: zeroshot effect import-holds <NAMESPACE> <FILE>
+
+Arguments:
+  <NAMESPACE>
+
+
+  <FILE>
+
+
+Options:
+  -h, --help
+          Print help
+```
+
+#### `zeroshot effect status`
+
+```text
+Look up a script effect and its input fingerprint in this host's journal
+
+Usage: zeroshot effect status <NAMESPACE> <KEY>
+
+Arguments:
+  <NAMESPACE>
+
+
+  <KEY>
+
+
+Options:
+  -h, --help
+          Print help
+```
+
+#### `zeroshot effect confirm`
+
+```text
+Record a provider-verified receipt for an existing reservation. Never schedules the script
+
+Usage: zeroshot effect confirm --fingerprint <FINGERPRINT> --receipt <RECEIPT> --evidence <EVIDENCE> <NAMESPACE> <KEY>
+
+Arguments:
+  <NAMESPACE>
+
+
+  <KEY>
+
+
+Options:
+      --fingerprint <FINGERPRINT>
+
+
+      --receipt <RECEIPT>
+          File containing exactly the step's JSON output
+
+      --evidence <EVIDENCE>
+          Provider evidence for this reconciliation, excluding credentials
+
+  -h, --help
+          Print help
+```
+
+#### `zeroshot effect help`
+
+```text
+Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot effect help [COMMAND]
+
+Commands:
+  import-holds  Atomically import existing reservations from a versioned JSON manifest before handing off execution
+  status        Look up a script effect and its input fingerprint in this host's journal
+  confirm       Record a provider-verified receipt for an existing reservation. Never schedules the script
+  help          Print this message or the help of the given subcommand(s)
 ```
 
 ### `zeroshot file`
@@ -260,15 +362,48 @@ Commands:
 ### `zeroshot memory`
 
 ```text
-Initialize local Active Memory through the canonical skill
+Export Active Memory lessons or initialize local memory
 
 Usage: zeroshot memory <COMMAND>
 
 Commands:
+  list  Export active lessons as one JSON snapshot. Defaults to JSON
   init  Initialize local Active Memory or resume its saved work
   help  Print this message or the help of the given subcommand(s)
 
 Options:
+  -h, --help
+          Print help
+```
+
+#### `zeroshot memory list`
+
+```text
+Export active lessons as one JSON snapshot. Defaults to JSON
+
+Usage: zeroshot memory list [OPTIONS]
+
+Options:
+      --json
+          Print JSON (also the default)
+
+      --target <NAME>
+          Named direct or hosted target; omitted selects local memory
+
+      --repository <OWNER/REPO>
+          GitHub owner/name; ambiguous identities require --repository-id
+
+      --repository-id <ID>
+          Exact opaque repository identity
+
+      --scope <SCOPE>
+          Limit to repository or graph lessons; omitted selects both
+
+          [possible values: repository, graph]
+
+      --graph-hash <HASH>
+          Lowercase SHA-256 of the compiled graph; implies graph scope
+
   -h, --help
           Print help
 ```
@@ -304,6 +439,7 @@ Print this message or the help of the given subcommand(s)
 Usage: zeroshot memory help [COMMAND]
 
 Commands:
+  list  Export active lessons as one JSON snapshot. Defaults to JSON
   init  Initialize local Active Memory or resume its saved work
   help  Print this message or the help of the given subcommand(s)
 ```
@@ -323,6 +459,117 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+```
+
+### `zeroshot world`
+
+```text
+Replay your repository's history on a local map (beta).
+
+Opens a browser in a local terminal. Press Space to play or drag the timeline to scrub. Reads Git history and local zeroshot runs. Press Ctrl+C to stop the player. Use ./render for a checkout named render.
+
+Usage: zeroshot world [OPTIONS] [PATH]
+       zeroshot world <COMMAND>
+
+Commands:
+  render  Save a local Git history replay as an MP4 using headless Chrome or Chromium
+  help    Print this message or the help of the given subcommand(s)
+
+Arguments:
+  [PATH]
+          Git checkout to replay. Defaults to the current repository
+
+Options:
+      --all
+          Discover repositories in the workspace, configured targets and local run history
+
+      --include-agents
+          Also read local session archives from external coding agents
+
+      --no-open
+          Print the player URL without opening a browser
+
+      --port <PORT>
+          Bind this loopback port. Use 0 to pick a free port
+
+      --factory-feed <SOURCE>
+          Factory feed source (repeatable): a factory-feed-v1 JSON file or executable command
+
+      --agent-feed <SOURCE>
+          Agent feed source (repeatable): an agent-feed-v1 JSON file or executable command (env: ZEROSHOT_WORLD_AGENT_FEED)
+
+      --target <NAME>
+          Visualize hosted Platform factories from this configured target (e.g. platform)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot world render`
+
+```text
+Save a local Git history replay as an MP4 using headless Chrome or Chromium.
+
+Only the selected checkouts contribute to the video. No agent sessions, local runs or factory feeds are included. Review visible repository and folder names before sharing.
+
+Usage: zeroshot world render [OPTIONS] [PATH]...
+
+Arguments:
+  [PATH]...
+          Local Git checkouts. Defaults to the current repository
+
+          [default: .]
+
+Options:
+  -o, --out <FILE>
+          New MP4 file. Existing files are never overwritten
+
+          [default: replay.mp4]
+
+      --size <SIZE>
+          Video dimensions (square, vertical, 720p, 1080p, 4k or WxH)
+
+          [default: square]
+
+      --skin <SKIN>
+          Built-in map theme
+
+          [default: blueprint]
+          [possible values: blueprint, world, orbital]
+
+      --duration <DURATION>
+          Duration in seconds
+
+          [default: 15]
+
+      --fps <FPS>
+          Frames per second
+
+          [default: 30]
+
+      --title <TEXT>
+          Display this title above the map
+
+      --watermark <TEXT>
+          Optional credit in the lower left during the final hold
+
+      --chrome <PATH>
+          Chrome or Chromium executable. Otherwise use CHROME_BIN or a system installation
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot world help`
+
+```text
+Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot world help [COMMAND]
+
+Commands:
+  render  Save a local Git history replay as an MP4 using headless Chrome or Chromium
+  help    Print this message or the help of the given subcommand(s)
 ```
 
 ### `zeroshot ui`
@@ -923,10 +1170,10 @@ Usage: zeroshot profile list [OPTIONS]
 
 Options:
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -951,12 +1198,13 @@ Options:
 
       --template <TEMPLATE>
           Possible values:
-          - single-worker:   A single general-purpose worker
-          - software-change: A review, validation, and optional delivery workflow for code changes
-          - auto-research:   Research with ten iterations by default and independent evidence gates
-          - issue-review:    Inspect an issue proposal and post a review report
-          - pr-review:       Review a PR diff, conditionally reproduce behavior, and post a concise report
-          - code-review:     Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - single-worker:       A single general-purpose worker
+          - software-change:     A review, validation, and optional delivery workflow for code changes
+          - auto-research:       Research with ten iterations by default and independent evidence gates
+          - issue-review:        Inspect an issue proposal and post a review report
+          - pr-review:           Review a PR diff, conditionally reproduce behavior, and post a concise report
+          - code-review:         Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - code-review-focused: Review a PR for concrete bugs, regressions and severe inefficiencies and post one report
 
       --runtime-config <FILE>
 
@@ -968,7 +1216,7 @@ Options:
 
 
       --delivery <MODE>
-          Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none
+          Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none
 
       --push
           Commit and push the run's working branch without opening a pull request: the checked-out branch locally, or the managed run branch with --worktree or on a target
@@ -983,10 +1231,10 @@ Options:
           Do not route visible pull-request feedback through the autonomous repair loop
 
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -1007,10 +1255,10 @@ Arguments:
 
 Options:
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -1031,10 +1279,10 @@ Arguments:
 
 Options:
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -1055,10 +1303,10 @@ Arguments:
 
 Options:
       --target <NAME>
-          Use this named hosted target. If omitted, use local profiles
+          Use this named target with profile support. If omitted, use local profiles
 
       --scope <SCOPE>
-          Hosted profile scope. Defaults to the authenticated owner's scope
+          Profile scope. Standalone targets share one catalog and default across scopes
 
           [possible values: user, org]
 
@@ -1123,19 +1371,20 @@ Arguments:
           Built-in graph template to render
 
           Possible values:
-          - single-worker:   A single general-purpose worker
-          - software-change: A review, validation, and optional delivery workflow for code changes
-          - auto-research:   Research with ten iterations by default and independent evidence gates
-          - issue-review:    Inspect an issue proposal and post a review report
-          - pr-review:       Review a PR diff, conditionally reproduce behavior, and post a concise report
-          - code-review:     Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - single-worker:       A single general-purpose worker
+          - software-change:     A review, validation, and optional delivery workflow for code changes
+          - auto-research:       Research with ten iterations by default and independent evidence gates
+          - issue-review:        Inspect an issue proposal and post a review report
+          - pr-review:           Review a PR diff, conditionally reproduce behavior, and post a concise report
+          - code-review:         Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - code-review-focused: Review a PR for concrete bugs, regressions and severe inefficiencies and post one report
 
 Options:
       --json
           Write the complete graph as JSON even when stdout is a terminal
 
       --delivery <MODE>
-          Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none
+          Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none
 
       --push
           Commit and push the run's working branch without opening a pull request: the checked-out branch locally, or the managed run branch with --worktree or on a target
@@ -1164,6 +1413,66 @@ Commands:
   list  List built-in template names as JSON
   show  Show a built-in graph as a tree in terminals, or JSON when piped
   help  Print this message or the help of the given subcommand(s)
+```
+
+### `zeroshot schema`
+
+```text
+Print offline JSON Schema from the installed graph and runtime types.
+
+Output is JSON in terminals and when redirected. No credentials, network access or repository are needed. Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema <COMMAND>
+
+Commands:
+  graph    Print JSON Schema for the graph accepted by --graph
+  runtime  Print JSON Schema for the exact runtime accepted by --runtime-config
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema graph`
+
+```text
+Print JSON Schema for the graph accepted by --graph.
+
+Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema graph
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema runtime`
+
+```text
+Print JSON Schema for the exact runtime accepted by --runtime-config.
+
+This is separate from the --uniform-runtime-config format. Structural schema validation does not replace admission checks.
+
+Usage: zeroshot schema runtime
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `zeroshot schema help`
+
+```text
+Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot schema help [COMMAND]
+
+Commands:
+  graph    Print JSON Schema for the graph accepted by --graph
+  runtime  Print JSON Schema for the exact runtime accepted by --runtime-config
+  help     Print this message or the help of the given subcommand(s)
 ```
 
 ### `zeroshot stack`
@@ -1350,7 +1659,7 @@ Submit a graph run locally or to a named target.
 
 Local runs use --cwd or the invoking folder; Git worktrees use their root. Local Git delivery requires an attached, committed branch and an HTTPS/SSH remote. PR/merge also require a supported forge. Named repository runs require a committed Git source. Local workspaces must not overlap Zeroshot state. Local delivery commits on the checked-out branch and pushes that same branch, including existing unpushed commits. PR/merge targets a different upstream branch, or the remote's default branch; starting on that target is refused. Start from a feature branch or use --worktree. Explicit --push can publish any branch, including main, without force-pushing. --worktree creates a retained worktree and managed run branch from local HEAD by default. --worktree-base remote fetches the invoking branch's upstream and requires one to be set. Worktree PR/merge targets the invoking branch's upstream, or its name without an upstream. Preparation verifies the target before agents start. Worktrees contain committed files only; dependencies and untracked resources are not copied or installed. Resume reuses the same workspace and attached branch without rewinding shared refs. Remove worktrees explicitly.
 
-Select --workspace for delivery-free file work without a Git source. Locally it uses the exact invoking folder or --cwd in place, including a Git subfolder. --copy-workspace freezes that folder's contents into a disposable managed copy. --workspace-placement managed starts empty, or accepts repeated --workspace-seed user:PATH / org:PATH selections from target files (append #MEMBER to select a subtree). Files keep their basename; folders keep their name and descendants. Named targets always use managed placement. Inputs are pinned before acceptance; later library edits do not change the run. Workspace mode rejects delivery, Git source flags, and context repositories. Managed copies reject external Git administration such as linked worktree .git pointers; use in-place placement or select files without Git metadata. Only graph memory applies.
+Select --workspace for file work without a Git source. Locally it uses the exact invoking folder or --cwd in place, including a Git subfolder. --copy-workspace freezes that folder's contents into a disposable managed copy. --workspace-placement managed starts empty, or accepts repeated --workspace-seed user:PATH / org:PATH selections from target files (append #MEMBER to select a subtree). Files keep their basename; folders keep their name and descendants. Named targets always use managed placement. Inputs are pinned before acceptance; later library edits do not change the run. Workspace mode supports issue and comment delivery. It rejects Git delivery, Git source flags, and context repositories. Managed copies reject external Git administration such as linked worktree .git pointers; use in-place placement or select files without Git metadata. Only graph memory applies.
 
 A foreground run follows NDJSON events until completion or suspension. Suspension exits 0. --detach returns after submission. It prints graphResult when the graph ends and keeps waiting through the Active Memory postmortem and finalization; its exit code follows the final terminalResult. Ctrl-C before the submission attempt begins cancels the command; once it begins, Ctrl-C waits for the receipt and then detaches. During observation, Ctrl-C detaches without stopping the run.
 
@@ -1372,18 +1681,22 @@ Options:
           Materialize and run this built-in graph template
 
           Possible values:
-          - single-worker:   A single general-purpose worker
-          - software-change: A review, validation, and optional delivery workflow for code changes
-          - auto-research:   Research with ten iterations by default and independent evidence gates
-          - issue-review:    Inspect an issue proposal and post a review report
-          - pr-review:       Review a PR diff, conditionally reproduce behavior, and post a concise report
-          - code-review:     Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - single-worker:       A single general-purpose worker
+          - software-change:     A review, validation, and optional delivery workflow for code changes
+          - auto-research:       Research with ten iterations by default and independent evidence gates
+          - issue-review:        Inspect an issue proposal and post a review report
+          - pr-review:           Review a PR diff, conditionally reproduce behavior, and post a concise report
+          - code-review:         Review a PR with parallel specialist reviewers, verify their findings, and post one report
+          - code-review-focused: Review a PR for concrete bugs, regressions and severe inefficiencies and post one report
 
       --input <FILE>
-          Load the graph's initial input from this JSON file
+          Load graph input from JSON. With --task-from, supply only additional graph fields
 
       --task-from <URL>
-          Resolve a GitHub issue or pull-request URL into review input before starting
+          Read an issue or pull request into the task, url, context and issueNumber fields the graph declares
+
+      --task-connection <KEY>
+          Read the URL using this connection at the selected target
 
       --runtime-config <FILE>
           Load an exact secret-free runtime plan from this JSON file
@@ -1392,9 +1705,9 @@ Options:
           Expand one secret-free agent runtime across every executable graph node
 
       --environment <FILE>
-          Load setup, startup, public variables, and hook connections from JSON.
+          Load setup, startup, teardown, public variables, and hook connections from JSON.
 
-          Local runs on Linux and macOS also accept teardown for orderly cleanup.
+          Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
 
       --no-environment
           Send an empty environment ({}) to bypass the target's configured default
@@ -1411,7 +1724,7 @@ Options:
           Working folder (default: invoking folder). File arguments stay relative to the invoking folder
 
       --workspace
-          Execute without a Git source or delivery
+          Execute without a Git source. Issue and comment delivery can use destination connections
 
       --workspace-placement <WORKSPACE_PLACEMENT>
           Workspace placement; defaults to in-place locally and managed on targets
@@ -1461,7 +1774,7 @@ Options:
       --validate-only
           Validate and materialize the run without submitting it or running preparation scripts.
 
-          Remote profiles still require target access. This does not check dependency installation or connection availability.
+          Checks structure and known static target restrictions. Remote profiles still require target access. This does not check dependency installation or connection availability, and success does not guarantee authentication or final admission.
 
       --forward-gh-token
           Send the GH_TOKEN from this shell with the submission.
@@ -1469,7 +1782,7 @@ Options:
           Without this flag the target uses its own stored GitHub connection, and a GH_TOKEN in this shell is not sent. Fails when GH_TOKEN is unset.
 
       --delivery <MODE>
-          Template delivery mode. Defaults to pull_request for software-change, comment for issue-review, pr-review and code-review, otherwise none
+          Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none
 
       --push
           Commit and push the run's working branch without opening a pull request: the checked-out branch locally, or the managed run branch with --worktree or on a target
@@ -1530,7 +1843,7 @@ RUNTIME CONFIGURATION
 
     The run-level harness and provider are the default lane. An agent binding may add
     "lane": {"harness": "claude", "provider": "anthropic"} to run that node on another accepted
-    pair; git_delivery and comment_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
+    pair; git_delivery, comment_delivery and issue_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
     node. Named targets must advertise per-node lane support (openengine.node-runtime-lanes/v1), and
     targets advertise enabled pairs through openengine.runtime-harnesses/v1. A local run first checks
     that each registered lane's executable is on PATH.
@@ -1557,7 +1870,8 @@ ENVIRONMENT PREPARATION
 
     Setup runs as root before checkout or workspace restore. Startup runs as the non-root
     workspace owner in the checkout before any agent starts. Workers and reviewers share the
-    prepared workspace. Both hooks rerun on resume; startup must tolerate existing files.
+    prepared workspace. Every attempt, including a resumed one, runs setup and startup again;
+    startup must tolerate files an earlier attempt prepared.
 
     Install OS packages in setup, project dependencies in startup, and shared executable tools
     under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
@@ -1626,11 +1940,35 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### `zeroshot history`
+
+```text
+Read one bounded page of retained run history as JSON, without starting or recovering a controller.
+
+Local runs only. Reads the surviving history across continuation and rewind. A successful read exits 0, whatever the run's result.
+
+Usage: zeroshot history [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>
+          Public run ID
+
+Options:
+      --target <NAME>
+          Use this named target. If omitted, use the local controller
+
+      --after <CURSOR>
+          Read strictly after this history cursor. Pass the page's nextCursor unchanged
+
+      --definition
+          Export the frozen admitted graph, runtime and initial input instead of history events
 
   -h, --help
           Print help (see a summary with '-h')
@@ -1650,9 +1988,6 @@ Arguments:
 Options:
       --follow
           Keep watching the same run across suspensions and answers
-
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
 
       --target <NAME>
           Use this named target. If omitted, use the local controller
@@ -1683,9 +2018,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1723,9 +2055,6 @@ Arguments:
           Execution reference emitted by the run
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1745,9 +2074,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1760,7 +2086,7 @@ Options:
 ```text
 Request suspension at the next checkpoint and print status immediately.
 
-Its successor continues captured node-instance conversations from that checkpoint.
+Resuming continues captured node-instance conversations from that checkpoint.
 
 Usage: zeroshot suspend [OPTIONS] <RUN_ID>
 
@@ -1769,9 +2095,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1794,9 +2117,6 @@ Arguments:
           Direction, as given. Do not put secrets in a steer
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1824,9 +2144,9 @@ Options:
 ### `zeroshot answer`
 
 ```text
-Answer a suspended request from a JSON file and start its successor.
+Answer a named request from a JSON file and continue the run.
 
-The file contains signals and output matching the request's declared shape. At or after the deadline, the command starts the timeout successor and exits 1 naming it. The retained workspace is used as it is; earlier nodes and agent sessions do not restart.
+The file contains signals and output matching the request's declared shape. At or after the deadline, the authority applies expiry and the command exits 1. The retained workspace is used as it is; earlier nodes and agent sessions do not restart.
 
 Usage: zeroshot answer [OPTIONS] --input <FILE> <RUN_ID>
 
@@ -1835,8 +2155,8 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
+      --request-id <ID>
+          Select the question by its request ID. Reuse that ID to retry the same answer safely
 
       --target <NAME>
           Use this named target. If omitted, use the local controller
@@ -1865,7 +2185,7 @@ Usage: zeroshot inbox <COMMAND>
 
 Commands:
   list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-  show  Show this run's own request, shape, deadline, state and successor
+  show  Show a question's declaration, deadline, state, accepted answer and answerer
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1897,7 +2217,7 @@ Options:
 #### `zeroshot inbox show`
 
 ```text
-Show this run's own request, shape, deadline, state and successor
+Show a question's declaration, deadline, state, accepted answer and answerer
 
 Usage: zeroshot inbox show [OPTIONS] <RUN_ID>
 
@@ -1906,11 +2226,11 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
+
+      --request-id <ID>
+          Read a particular question by its stable request ID
 
   -h, --help
           Print help
@@ -1925,7 +2245,7 @@ Usage: zeroshot inbox help [COMMAND]
 
 Commands:
   list  List one JSON page in run ID order. Expired requests remain until continued or stopped
-  show  Show this run's own request, shape, deadline, state and successor
+  show  Show a question's declaration, deadline, state, accepted answer and answerer
   help  Print this message or the help of the given subcommand(s)
 ```
 
@@ -1946,9 +2266,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -1977,9 +2294,6 @@ Arguments:
           Opaque vector ID returned by vectors
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -2002,30 +2316,37 @@ Commands:
 ### `zeroshot resume`
 
 ```text
-Start a successor from a failed or suspended run's retained workspace.
+Continue or rewind a run, keeping its public ID and current workspace.
 
-A suspended run continues at its saved boundary without restoring files. A suspended wait continues after its wait node, from the due time onward. Suspended runs accept no checkpoint selection or --discard-workspace-changes. Every successor takes over the vector record. By default, a failed run selects its newest entry checkpoint. The selected node can run again, even when it completed before the failure. Local restores require --discard-workspace-changes. Use --from-checkpoint to select a specific entry instead. Use --restart to restart where the failed run started, on its retained workspace: a submitted run at the root of its graph, a successor at the boundary it began at, so an answered request stays answered. A local run keeps its checkout as it is now, including files and Git state changed after the failure; a named target restarts on the latest snapshot of its retained copy. List available entries with `zeroshot checkpoints`. Restoring a local checkpoint replaces the checkout and requires --discard-workspace-changes. Files and the index return to the checkpoint; attached HEAD and branch tips are kept. After a local history rewrite, first merge the published head into the run branch to preserve published ancestry, or start a new run on a feature branch based on that head. Older local Git-delivery runs without recorded branch ownership cannot resume; preserve their workspace and start a new run from the intended attached branch or with --worktree. The successor resolves credentials again for its effective runtime and saved environment; make those credentials available.
+A failed run selects its newest surviving entry checkpoint by default. The selected node can run again. Use --from-checkpoint for an earlier surviving entry, or --restart to begin at the original graph entry, including after an answer, resume or rewind. A suspended run's ordinary continuation preserves completed work; waits continue once due and requests need an answer. List surviving entries with `zeroshot checkpoints RUN_ID`.
 
-Target runs reuse the saved environment definition: setup runs before workspace restore, then startup runs before the graph. Startup must tolerate existing workspace files. Checkpoint continuations and suspended successors restore captured node-instance agent conversations. Missing or unsupported conversations start new with a system log explanation. Restarting a successor restores the conversations it started with; restarting a submitted run, and execution-scoped agents, start new ones. Token usage starts at zero. Services and Docker state are not restored. In-place workspace runs always keep the original folder's current contents and cannot restore file snapshots. Managed local runs with checkpoints disabled restart from their original pinned inputs; suspension continues the current managed copy.
+Graph selection keeps the exact current workspace by default. Add --discard-workspace-changes to restore the selected checkpoint's files, or the original prepared files with --restart. Local restoration keeps attached HEAD, branch tips and Git configuration. In-place folders cannot restore snapshots. An interrupted file restore must finish before another run starts. Each recovery runs setup and startup again. Credentials resolve freshly.
 
-Usage: zeroshot resume [OPTIONS] <RUN_ID>
+Named targets must advertise workspace preservation before a failed run's keep request can be submitted; continuing a suspended run needs no advertisement because it restores nothing. Unsupported choices fail before mutation. Hosted v2 recovery prints an operation key before writing; reuse --operation-key with identical arguments after a lost reply. The Python SDK requires a caller-retained operation_key. Failed canonical requests never fall back to another history or file selection.
+
+Checkpoint and suspended continuations restore supported node-instance conversations; unavailable conversations start new with a system log. Root restart starts new conversations. Services and Docker state are not restored. Run usage includes all work across recovery.
+
+Usage: zeroshot resume [OPTIONS] [RUN_ID]
 
 Arguments:
-  <RUN_ID>
-          Public run ID
+  [RUN_ID]
+          Public run ID, or omit with --due
 
 Options:
+      --due
+          Continue all current suspended waits due at scan time, locally or on a direct target. Print one JSON action per attempt and a summary; exit 1 if any attempt fails
+
+      --target <NAME>
+          Use this named target. If omitted, use local state
+
+      --operation-key <KEY>
+          Hosted v2 operation identity. Reuse it with the identical request after a lost response
+
       --runtime-config <FILE>
           Replace the saved runtime with this exact runtime plan
 
       --uniform-runtime-config <FILE>
           Apply this runtime configuration to the unchanged graph
-
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
-      --target <NAME>
-          Use this named target. If omitted, use the local controller
 
       --controller <MODE>
           Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
@@ -2033,15 +2354,15 @@ Options:
           [possible values: detached, contained]
 
       --from-checkpoint <ID>
-          Restore this checkpoint and continue from its saved graph boundary
+          Continue from this checkpoint's saved graph boundary, keeping current files unless discard is explicit
 
       --restart
-          Restart where the failed run began instead of selecting its newest entry checkpoint
+          Begin at the original graph entry, keeping current files unless discard is explicit
 
       --discard-workspace-changes
-          Allow a local checkpoint restore to replace the current checkout.
+          Restore selected checkpoint files, or original prepared files with --restart.
 
-          The checkpoint replaces tracked, staged, untracked, and ignored files and the index. Attached HEAD, branch tips, commits, and Git configuration are kept. Restoring files does not recover published ancestry after a history rewrite. Named targets restore their own retained copy and do not accept this flag.
+          Omission keeps the exact current workspace. Local restoration replaces tracked, staged, untracked and ignored files and the index while keeping attached HEAD and branch tips.
 
       --forward-gh-token
           Send the GH_TOKEN from this shell with the resume.
@@ -2057,7 +2378,7 @@ Options:
 ```text
 List one page of a run's saved workspace checkpoints as JSON.
 
-Each entry restores the workspace and graph state before its named node or outer parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`. Local restores also require --discard-workspace-changes and keep attached HEAD and branch tips. When nextAfter is present, pass it as --after to fetch the next page. Local reads exit 0 and include controller.state and controller.observedAt when an unfinished run's controller is unavailable, without changing recorded state.
+Each entry holds the graph state and the workspace as saved before its named node or outer parallel/map group. Select its checkpointId with `zeroshot resume RUN_ID --from-checkpoint ID`. Graph selection keeps current files; add --discard-workspace-changes to restore files too. When nextAfter is present, pass it as --after to fetch the next page. Local reads exit 0 and include controller.state and controller.observedAt when an unfinished run's controller is unavailable, without changing recorded state.
 
 Usage: zeroshot checkpoints [OPTIONS] <RUN_ID>
 
@@ -2066,9 +2387,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -2123,9 +2441,6 @@ Arguments:
           Public run ID
 
 Options:
-      --part <PART_ID>
-          Select the exact run part for inspection, or the expected current part for a control
-
       --target <NAME>
           Use this named target. If omitted, use the local controller
 
@@ -2154,30 +2469,34 @@ Usage: zeroshot help [COMMAND]
 
 Commands:
   cleanup            Explicitly remove managed publications and discardable checkpoint lineages retained for at least 60 days. Logs, ledgers, library files and live local outputs are kept
+  effect             Inspect and reconcile durable local script effects
   file               Manage files and named directory trees on the selected target. Bytes stream outside graph JSON
-  memory             Initialize local Active Memory through the canonical skill
+  memory             Export Active Memory lessons or initialize local memory
   acp                Serve one local Zeroshot profile as an experimental ACP agent over stdio
+  world              Replay your repository's history on a local map (beta)
   ui                 Serve the local profile editor and live or recorded run history
   target             Manage named targets or serve a direct target
   delegation         Manage user or organization machine delegations and API keys
   connection         Inspect and manage named runtime connections
   profile            Manage reusable graph/runtime profiles
   template           Inspect built-in graph templates
+  schema             Print offline JSON Schema from the installed graph and runtime types
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
   list               List runs as JSON. Local reads never change run state
   status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
+  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
   logs               Follow a run's log stream as NDJSON
   attach             Attach to an execution's interactive event stream as NDJSON
   force-stop         Force a run to stop and write the result as JSON
   suspend            Request suspension at the next checkpoint and print status immediately
   steer              Send direction to agents or publish guidance to authorized graph networks
-  answer             Answer a suspended request from a JSON file and start its successor
+  answer             Answer a named request from a JSON file and continue the run
   inbox              Read pending requests or show the request made by one run. Reads never apply expiry
   vectors            Read one page of the run vector record, or show an entry in full
-  resume             Start a successor from a failed or suspended run's retained workspace
+  resume             Continue or rewind a run, keeping its public ID and current workspace
   checkpoints        List one page of a run's saved workspace checkpoints as JSON
   export-workspace   Download a retained workspace or selected checkpoint as a tar archive
   discard-workspace  Delete a retained target workspace or a finished local run's checkpoints

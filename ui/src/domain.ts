@@ -1,3 +1,5 @@
+import type { Payload } from './schema';
+
 // Editable wire documents remain lossless. Rust owns schema and admission; these types
 // describe the fields needed by the editor, not a second protocol implementation.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -26,7 +28,13 @@ export type Runtime = {
   nodes: Record<string, Binding>;
   [key: string]: any;
 };
-export type Document = { name: string; graph: Graph; runtime: Runtime };
+export type Document = {
+  name: string;
+  graph: Graph;
+  runtime: Runtime;
+  /** Host-resolved result paths and complete value types; never saved with graph/runtime content. */
+  profileOutputs?: Record<string, { path: string[]; type: Payload }[]>;
+};
 export type Template = {
   name: string;
   graph: Graph;
@@ -91,6 +99,7 @@ export function pathTo(root: GraphNode, name: string): GraphNode[] {
   return [];
 }
 export const executable = (node: GraphNode) => node.kind === 'step' || node.kind === 'verifier';
+export const dataProducer = (node: GraphNode) => executable(node) || node.kind === 'profile';
 /** The built-in worker that asks a person a question and waits for the answer. */
 export const REQUEST_WORKER = 'builtin.request.ask@1';
 export function newDocument(template: Template): Document {
@@ -198,7 +207,7 @@ export function replaceNode(document: Document, name: string, replacement: Graph
     .filter(executable)
     .forEach((n) => {
       if (!Object.hasOwn(next.runtime.nodes, n.name))
-        next.runtime.nodes = { ...next.runtime.nodes, [n.name]: { kind: 'agent', model: '' } };
+        next.runtime.nodes = { ...next.runtime.nodes, [n.name]: newAgentBinding(next.runtime) };
     });
   return next;
 }
@@ -260,10 +269,46 @@ export function removeNode(document: Document, parent: string, name: string): Do
     if (index < 0) throw new Error('This node is not in the open group.');
     list.splice(index, 1);
   }
-  allNodes(node)
-    .filter(executable)
-    .forEach((n) => delete next.runtime.nodes[n.name]);
+  const removed = new Set(
+    allNodes(node)
+      .filter(executable)
+      .map((n) => n.name)
+  );
+  removed.forEach((n) => delete next.runtime.nodes[n]);
+  withoutErrorRoutes(next.graph.root, removed);
   return next;
+}
+
+/**
+ * A step added in the editor is followed by a decision that fails the run when the step errors.
+ * Once the step is gone that decision can never fire and names a node that no longer exists, so
+ * it goes too: its failure route is dropped, and a decision left with no route gives its place to
+ * what it continued with. Routes that read anything else are left exactly as authored.
+ */
+function withoutErrorRoutes(node: GraphNode, removed: ReadonlySet<string>): GraphNode | null {
+  if (!removed.size) return node;
+  const keep = (child: GraphNode | null | undefined) =>
+    child ? withoutErrorRoutes(child, removed) : null;
+  if (node.kind === 'seq') node.children = node.children.map(keep).filter(Boolean);
+  else if (node.kind === 'par') node.branches = node.branches.map(keep).filter(Boolean);
+  else if (node.kind === 'choice') {
+    const routes = node.branches.length;
+    node.branches = node.branches
+      .filter(
+        (branch: any) =>
+          !(
+            branch?.node?.kind === 'fail' &&
+            ['in', 'k_of_map'].includes(branch.when?.kind) &&
+            branch.when.value?.source === 'error' &&
+            removed.has(branch.when.value?.name)
+          )
+      )
+      .map((branch: any) => ({ ...branch, node: keep(branch.node) ?? branch.node }));
+    if (node.otherwise) node.otherwise = keep(node.otherwise);
+    // Only a decision emptied here gives way; one the author left empty stays to be filled.
+    if (routes && !node.branches.length) return node.otherwise ?? null;
+  } else if (node.body) node.body = keep(node.body) ?? node.body;
+  return node;
 }
 export function addNode(
   document: Document,
@@ -305,9 +350,33 @@ export function addNode(
   allNodes(node)
     .filter(executable)
     .forEach((n) => {
-      next.runtime.nodes = { ...next.runtime.nodes, [n.name]: { kind: 'agent', model: '' } };
+      next.runtime.nodes = { ...next.runtime.nodes, [n.name]: newAgentBinding(next.runtime) };
     });
   return { document: next, name: node.name, parent: group.name };
+}
+
+/**
+ * A new agent starts on the model the profile's other agents already use, when they all agree, so
+ * adding a step does not leave it waiting for a model. The ID is copied as written; nothing here
+ * knows what it names. Agents on a lane of their own do not count.
+ */
+export function newAgentBinding(runtime: Runtime): Binding {
+  const agents = Object.values(runtime.nodes ?? {}).filter(
+    (binding: any) =>
+      binding?.kind === 'agent' &&
+      typeof binding.model === 'string' &&
+      binding.model &&
+      !binding.lane
+  ) as any[];
+  if (new Set(agents.map((binding) => binding.model)).size !== 1)
+    return { kind: 'agent', model: '' };
+  const efforts = new Set(agents.map((binding) => binding.effort ?? ''));
+  const [effort] = efforts;
+  return {
+    kind: 'agent',
+    model: agents[0].model,
+    ...(efforts.size === 1 && effort ? { effort } : {}),
+  };
 }
 export const editableKinds = [
   'step',

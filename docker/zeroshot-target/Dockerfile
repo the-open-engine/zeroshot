@@ -16,6 +16,22 @@ RUN --mount=type=secret,id=github_token \
     && node /usr/local/bin/github-release-asset.js cli/cli "v${GH_VERSION}" \
         "gh_${GH_VERSION}_linux_${TARGETARCH}.deb" "/out/github-cli/gh_${GH_VERSION}_linux_${TARGETARCH}.deb" \
     && cd /out/github-cli && sha256sum --check --ignore-missing checksums.txt
+# Antigravity publishes one executable per platform; its release manifest names the digest.
+ARG ANTIGRAVITY_RELEASE=1.6.1-5833254750781440
+RUN case "$TARGETARCH" in \
+      amd64) asset=linux-x64/cli_linux_x64.tar.gz \
+        sha512=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0 ;; \
+      arm64) asset=linux-arm/cli_linux_arm64.tar.gz \
+        sha512=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474 ;; \
+      *) echo "unsupported Antigravity architecture: $TARGETARCH" >&2; exit 2 ;; \
+    esac \
+    && node -e 'fetch(process.argv[1]).then(async (response) => { \
+        if (!response.ok) throw new Error(`HTTP ${response.status}`); \
+        require("node:fs").writeFileSync(process.argv[2], Buffer.from(await response.arrayBuffer())); })' \
+        "https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_RELEASE}/${asset}" \
+        /tmp/antigravity.tar.gz \
+    && echo "${sha512}  /tmp/antigravity.tar.gz" | sha512sum --check - \
+    && tar -xzf /tmp/antigravity.tar.gz -C /out antigravity
 
 FROM node:24-trixie-slim AS ui-builder
 
@@ -54,20 +70,52 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY zeroshot ./zeroshot
+# Cargo resolves optional path dependencies even for the headless target.
+COPY world/Cargo.toml world/Cargo.lock ./world/
+COPY world/cli ./world/cli
+COPY world/core ./world/core
+COPY world/contract ./world/contract
 COPY docs/assets/code-review/runtime.json ./docs/assets/code-review/runtime.json
 COPY docs/assets/pr-review/runtime.json ./docs/assets/pr-review/runtime.json
 COPY --from=ui-builder /src/ui/dist ./ui/dist
 
 RUN cargo build --locked --release --package zeroshot --bin zeroshot --no-default-features --features ui
 
+# Keep focused ownership and delivery regressions on the canonical image build's dependency path.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY docs ./docs
+COPY protocol ./protocol
+COPY ui/src/fixtures ./ui/src/fixtures
+COPY tests/fixtures ./tests/fixtures
+RUN export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+    && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
+        native_v2_local::contract_tests::worktrees -- --test-threads=2 \
+    && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
+        native_v2_local::workspace::tests -- --test-threads=2 \
+    && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
+        native_v2_local::contract_tests::local_git_metadata_rejects_invalid_records_and_bounds_untrusted_output -- --exact \
+    && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
+        -- delivery_metadata native_v2_delivery::adapter::input::tests \
+        native_v2_delivery::tests::metadata_diagnostics native_v2_delivery::tests::conversations \
+        --test-threads=2 \
+    && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
+        -- native_v2_delivery::adapter::head native_v2_delivery::tests::head_update \
+        native_v2_delivery::adapter::review::tests::queued_handoff \
+        native_v2_delivery::tests::diagnostics::repair_push_updates_diagnostics_without_advancing_withdrawal_authority \
+        source_code_provider::adapters::core::github::head::tests \
+        source_code_provider::adapters::core::github::unit::queue_tests \
+        --test-threads=2
+
 FROM python:3.12.14-slim-trixie@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea AS python-runtime
 
 FROM node:24-trixie-slim AS tooling
 
-ARG COPILOT_VERSION=1.0.103
-ARG CODEX_VERSION=0.164.0
-ARG CLAUDE_CODE_VERSION=2.1.310
-ARG PI_VERSION=1.4.0
+ARG COPILOT_VERSION=1.0.129
+ARG CODEX_VERSION=0.179.0
+ARG CLAUDE_CODE_VERSION=2.1.353
+ARG PI_VERSION=1.10.0
 ARG TARGETARCH
 ARG GH_VERSION
 ARG NPM_VERSION=11.19.1
@@ -142,10 +190,13 @@ RUN install -d /opt/zeroshot/bin /opt/zeroshot/harness/lib/node_modules \
         "@openai/codex@${CODEX_VERSION}" \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+    && ln -s /opt/zeroshot/harness/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-*/vendor/*-unknown-linux-musl/bin/codex /opt/zeroshot/bin/codex \
+    && test -x /opt/zeroshot/bin/codex \
     && npm cache clean --force \
     && for tool in codex claude copilot pi; do \
         ln -s /usr/local/libexec/zeroshot-harness "/usr/local/bin/$tool"; \
     done
+COPY --from=release-assets --chmod=0755 /out/antigravity /usr/local/bin/agy
 
 FROM tooling AS runtime
 

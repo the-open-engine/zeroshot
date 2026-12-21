@@ -25,6 +25,8 @@ impl ResearchProbe {
         );
         let admitted = NativeV2Admission
             .admit(RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 title: RunTitle::new("Research control probe").assert_value(),
@@ -95,6 +97,8 @@ impl ResearchProbe {
                     };
                 let position = (self.history.len() as u64 + 1) * 2;
                 self.history.push(DurableExecution {
+                    origin_run_id: None,
+                    branch: None,
                     delivery_state: None,
                     dispatch_position: HistoryPosition::new(position - 1).assert_value(),
                     node_instance,
@@ -400,6 +404,8 @@ async fn research_rejects_invalid_iteration_limits_and_unsupported_delivery() {
         );
         let error = NativeV2Admission
             .admit(RunSubmission {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 context_sources: Vec::new(),
                 title: RunTitle::new("Invalid count").assert_value(),

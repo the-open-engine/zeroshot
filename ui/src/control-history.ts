@@ -10,6 +10,8 @@ export type ControlRecord = {
   node: string;
   mapIndices: number[];
   visitId: string;
+  /** One-based enclosing loop iterations, outermost first. Visit IDs are opaque. */
+  loopIterations?: number[];
   state: 'queued' | 'entered' | 'completed' | 'succeeded' | 'failed' | 'stopped';
   branch?: string;
   detail?: string;
@@ -91,13 +93,16 @@ function validControlRecord(record: ControlRecord): boolean {
     typeof record.visitId === 'string' &&
     Array.isArray(record.mapIndices) &&
     record.mapIndices.every((index) => Number.isSafeInteger(index) && index >= 0) &&
+    (record.loopIterations === undefined ||
+      (Array.isArray(record.loopIterations) &&
+        record.loopIterations.every((round) => Number.isSafeInteger(round) && round > 0))) &&
     ['queued', 'entered', 'completed', 'succeeded', 'failed', 'stopped'].includes(record.state) &&
     (record.branch === undefined || typeof record.branch === 'string') &&
     (record.detail === undefined || typeof record.detail === 'string')
   );
 }
 
-/** Merge only reducer records anchored in this page. Retransmission must be identical. */
+/** Merge anchored records, allowing only optional loop metadata to enrich a retransmission. */
 export function appendControlHistory(
   previous: readonly ControlRecord[],
   page: HistoryPage,
@@ -113,6 +118,18 @@ export function appendControlHistory(
   const identities = new Map(
     previous.map((record) => [recordKey(record), JSON.stringify([record.node, record.mapIndices])])
   );
+  const rounds = new Map<string, number[]>();
+  for (const record of [...previous, ...page.control]) {
+    if (!validControlRecord(record)) return fail();
+    if (record.loopIterations === undefined) continue;
+    const key = recordKey(record);
+    if (
+      rounds.has(key) &&
+      JSON.stringify(rounds.get(key)) !== JSON.stringify(record.loopIterations)
+    )
+      return fail();
+    rounds.set(key, record.loopIterations);
+  }
   let position = -1;
   for (const record of page.control) {
     if (!validControlRecord(record)) return fail();
@@ -139,13 +156,24 @@ export function appendControlHistory(
   }
   for (const cursor of positions.keys()) {
     const old = oldByCursor.get(cursor);
+    const withoutRounds = (records: ControlRecord[]) =>
+      records.map(({ loopIterations, ...record }) => record);
     if (
       accepted.has(cursor) &&
-      JSON.stringify(old ?? []) !== JSON.stringify(incoming.get(cursor) ?? [])
+      JSON.stringify(withoutRounds(old ?? [])) !==
+        JSON.stringify(withoutRounds(incoming.get(cursor) ?? []))
     )
       return fail();
   }
-  return [...previous, ...page.control.filter((record) => !accepted.has(record.cursor))];
+  return [
+    ...previous.map((record) => {
+      const loopIterations = incoming
+        .get(record.cursor)
+        ?.find((next) => recordKey(next) === recordKey(record))?.loopIterations;
+      return loopIterations === undefined ? record : { ...record, loopIterations };
+    }),
+    ...page.control.filter((record) => !accepted.has(record.cursor)),
+  ];
 }
 
 /** Project only the selected ledger prefix. Never expose a later route or terminal result. */
@@ -169,6 +197,8 @@ export function projectControlHistory(
     visits.set(recordKey(record), {
       ...previous,
       ...record,
+      // A logical definition occurrence replaces private ledger scoping in v5.
+      partId: events[index].definitionPosition ?? record.partId,
       visit,
       start: previous?.start ?? index,
       updated: index,

@@ -27,6 +27,7 @@ struct PlannedNode {
 /// Immutable authority for execution role and runtime binding, derived from admitted input.
 #[derive(Clone, Debug)]
 pub(super) struct NodeRolePlan {
+    pub(super) delivery_forge: Option<Arc<openengine_cluster_protocol::SourceForgeIdentity>>,
     nodes: Arc<BTreeMap<NodeName, PlannedNode>>,
 }
 
@@ -41,9 +42,21 @@ impl NodeRolePlan {
             planned.provider_session_slot =
                 u64::try_from(index + 1).map_err(|_| NodeRunnerError::InvalidRole)?;
         }
+        let delivery_forge = admitted
+            .source
+            .as_ref()
+            .and_then(|source| source.remote.as_ref())
+            .and_then(|remote| remote.forge.as_ref())
+            .cloned()
+            .map(Arc::new);
         Ok(Self {
+            delivery_forge,
             nodes: Arc::new(nodes),
         })
+    }
+
+    pub(super) fn binding(&self, node: &NodeName) -> Option<&NodeRuntimeBinding> {
+        self.nodes.get(node).map(|planned| &planned.binding)
     }
 
     pub(super) fn resolve(
@@ -180,14 +193,16 @@ fn planned_verifier_role<'a>(
     NodeRunnerError,
 > {
     match binding {
-        NodeRuntimeBinding::Request {} | NodeRuntimeBinding::Script { .. }
+        NodeRuntimeBinding::IssueDelivery { .. }
+        | NodeRuntimeBinding::Request {}
+        | NodeRuntimeBinding::Script { .. }
             if verifier.instructions.is_none() =>
         {
             Ok((NodeRole::Verifier, None))
         }
-        NodeRuntimeBinding::Request {} | NodeRuntimeBinding::Script { .. } => {
-            Err(NodeRunnerError::InvalidRole)
-        }
+        NodeRuntimeBinding::IssueDelivery { .. }
+        | NodeRuntimeBinding::Request {}
+        | NodeRuntimeBinding::Script { .. } => Err(NodeRunnerError::InvalidRole),
         NodeRuntimeBinding::Agent { .. } | NodeRuntimeBinding::Decision { .. } => Ok((
             NodeRole::Verifier,
             Some(

@@ -217,6 +217,7 @@ fn probe(outage: Outage) -> (Arc<SyncProbe>, Arc<OutageAuthority>, Arc<TimedRefr
         title: "delivery".to_owned(),
         description: "test".to_owned(),
         source_issue: None,
+        issue_link: None,
     };
     let adapter = NativeV2DeliveryAdapter::new(
         NativeV2DeliveryConfig {

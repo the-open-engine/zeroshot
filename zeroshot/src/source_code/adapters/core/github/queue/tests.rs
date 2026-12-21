@@ -1,6 +1,8 @@
 use crate::source_code_provider::TestReviewCheckpoint;
 use super::*;
 
+#[path = "head_transition_tests.rs"]
+mod head_transition_tests;
 #[path = "http_effect_tests.rs"]
 mod http_effect_tests;
 #[path = "pagination_tests.rs"]
@@ -381,10 +383,12 @@ fn rejected_enqueue() -> Value {
 }
 
 fn queued_check_rejection(name: &str) -> Value {
-    let mut rejected = rejected_enqueue();
-    rejected["errors"][0]["message"] =
-        json!(format!("Required status check \"{name}\" is queued."));
-    rejected
+    json!({
+        "data": {"enqueuePullRequest": null},
+        "errors": [{"type": "UNPROCESSABLE", "path": ["enqueuePullRequest"],
+            "locations": [{"line": 3, "column": 3}],
+            "message": format!("Pull request Required status check \"{name}\" is queued.")}]
+    })
 }
 
 fn queue_check_state(name: &str, status: &str) -> Value {
@@ -400,16 +404,25 @@ fn queue_check_state(name: &str, status: &str) -> Value {
 
 #[tokio::test]
 async fn queued_check_rerun_retries_on_same_authority_after_fresh_passing_checks() {
-    for name in ["semantic", "Build / Linux (🚀)"] {
+    for (prefix, name) in [
+        ("", "semantic"),
+        ("Pull request ", "semantic"),
+        ("", "Build / Linux (🚀)"),
+        ("Pull request ", "Build / Linux (🚀)"),
+    ] {
         let root = tempfile::tempdir().assert_value();
         let green = queue_check_state(name, "COMPLETED");
         let pending = queue_check_state(name, "QUEUED");
         let mut merged = queued(false, false);
         set_review_state(&mut merged, "MERGED", true);
         merged["data"]["repository"]["pullRequest"]["mergeCommit"] = json!({"oid":"c".repeat(40)});
+        let mut rejection = queued_check_rejection(name);
+        rejection["errors"][0]["message"] = json!(format!(
+            "{prefix}Required status check \"{name}\" is queued."
+        ));
         let action = format!(
-            "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; {}; exit 1; fi; {}",
-            response(&queued_check_rejection(name)),
+            "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; {}; exit 0; fi; {}",
+            response(&rejection),
             response(&enqueue_response())
         );
         let provider = queue_authority(
@@ -960,14 +973,15 @@ async fn successful_queue_admission_is_not_resubmitted_by_polling_and_rejected_a
         ],
         &[("enqueuePullRequest", &action)],
     );
+    // A retained successful enqueue receipt must not reassert membership on a later poll.
     for expected in [
-        SourceMergeRequestOutcome::Accepted,
-        SourceMergeRequestOutcome::Pending,
-        SourceMergeRequestOutcome::Pending,
+        (SourceMergeRequestOutcome::Accepted, true),
+        (SourceMergeRequestOutcome::Pending, true),
+        (SourceMergeRequestOutcome::Pending, false),
     ] {
         assert_eq!(
             provider
-                .request_merge(
+                .request_merge_with_queue(
                     &review(),
                     SourceDeliveryCredential::token("test-token"),
                     &TestReviewCheckpoint
@@ -1223,10 +1237,11 @@ async fn removed_queue_candidate_returns_ci_feedback_before_an_explicit_new_admi
             checks: SourceChecks::Pending
         }
     ));
-    let failed = provider
-        .inspect_review(&review(), SourceDeliveryCredential::token("test-token"))
+    let (failed, membership) = provider
+        .inspect_review_with_queue(&review(), SourceDeliveryCredential::token("test-token"))
         .await
         .assert_value();
+    assert_eq!(membership, Some(false));
     let SourceReviewState::Open {
         checks: SourceChecks::Failed { diagnostic },
     } = failed.state

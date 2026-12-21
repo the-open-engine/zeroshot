@@ -21,12 +21,20 @@ mod direct;
 pub(super) use direct::{spawn_direct_target_authority, spawn_rejecting_direct_target_authority};
 #[path = "hosted_authority/export.rs"]
 mod export;
+#[cfg(feature = "world")]
+#[path = "hosted_authority/factories.rs"]
+mod factories;
 #[path = "hosted_authority/files.rs"]
 mod files;
+#[cfg(feature = "ui")]
+#[path = "hosted_authority/history_transport.rs"]
+mod history_transport;
 #[path = "hosted_authority/lost_submission_reply.rs"]
 mod lost_submission_reply;
 #[path = "hosted_authority/machine.rs"]
 mod machine;
+#[path = "hosted_authority/memory_export.rs"]
+mod memory_export;
 #[path = "hosted_authority/problem_errors.rs"]
 mod problem_errors;
 #[path = "hosted_authority/profile_imports.rs"]
@@ -91,6 +99,9 @@ pub(super) struct CapturedHttpRequest {
     pub(super) path: String,
     pub(super) authorization: Option<String>,
     pub(super) organization: Option<String>,
+    pub(super) provider_retries: bool,
+    #[cfg(feature = "ui")]
+    pub(super) launch_names: Option<String>,
     pub(super) body: String,
 }
 
@@ -207,7 +218,7 @@ pub(super) fn authority_response(
 fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
     let queued = || {
         json!({
-            "runId": "run-hosted", "partId": "run-hosted", "currentPartId": "run-hosted",
+            "runId": "run-hosted",
             "title": "Hosted queue test",
             "source": source(),
             "size": "medium",
@@ -223,7 +234,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                 "type": "event",
                 "event": {
                     "subscriptionId": "watch-1",
-                    "runId": "run-hosted", "partId": "run-hosted",
+                    "runId": "run-hosted",
                     "title": "Hosted queue test",
                     "source": source(),
                     "size": "medium",
@@ -240,7 +251,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                 "type": "event",
                 "event": {
                     "subscriptionId": "watch-2",
-                    "runId": "run-hosted", "partId": "run-hosted",
+                    "runId": "run-hosted",
                     "title": "Hosted queue test",
                     "source": source(),
                     "size": "medium",
@@ -253,7 +264,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
             }),
             json!({"type": "closed", "reason": "done"})
         )),
-        ("GET", "/native-v2/runs/run-hosted/logs?partId=run-hosted") => {
+        ("GET", "/native-v2/runs/run-hosted/logs") => {
             Some(format!("{}\n", json!({"type": "closed", "reason": "done"})))
         }
         ("GET", "/native-v2/runs/run-hosted/logs?from_cursor=v2%3A2&execution=worker%2F1") => {
@@ -263,7 +274,7 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
                     "type": "event",
                     "event": {
                         "subscriptionId": "logs-1",
-                        "runId": "run-hosted", "partId": "run-hosted",
+                        "runId": "run-hosted",
                         "cursor": "v2:4",
                         "timestamp": 1_725_000_000_123_u64,
                         "execution": "worker/1",
@@ -301,8 +312,8 @@ fn controller_response(
         ("GET", "/api/v1/machine") => Some(json!({"owner":
             if request.authorization.as_deref() == Some("Bearer user-machine-key") { "user" } else { "org" }
         }).to_string()),
-        ("POST", "/native-v2/run") => {
-            Some(r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991","currentPartId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned())
+        ("POST", "/native-v2/v6/run") => {
+            Some(r#"{"runId":"018f5e78-7f95-7c22-8d98-3f15af20c991"}"#.to_owned())
         }
         ("POST", "/native-v2/oecp-session") => Some(format!(
             r#"{{"endpoint":"ws://{address}/native-v2/oecp","bearerToken":"oecp-session-token"}}"#
@@ -313,9 +324,9 @@ fn controller_response(
 
 fn hosted_discovery(origin: &str) -> String {
     json!({
-        "kind": "zeroshot.native-v2-target/v5",
+        "kind": "zeroshot.native-v2-target/v7",
         "authentication": "hosted_oauth",
-        "runPath": "/native-v2/run",
+        "runPath": "/native-v2/v6/run",
         "sessionPath": "/native-v2/oecp-session",
         "oecpPath": "/native-v2/oecp",
         "audience": "controller",
@@ -355,7 +366,7 @@ fn hosted_discovery(origin: &str) -> String {
                 }
             },
             "hosted_runs": {
-                "kind": "zeroshot.hosted-runs/v4",
+                "kind": "zeroshot.hosted-runs/v6",
                 "base_url": origin,
                 "route_templates": hosted_run_routes()
             },
@@ -371,8 +382,8 @@ fn hosted_discovery(origin: &str) -> String {
                 "kind": "openengine.hosted-workspace-recovery/v1",
                 "route_templates": hosted_workspace_recovery_routes()
             },
-            "run_history": {
-                "kind": "zeroshot.run-history/v1",
+            "run_history_timeline": {
+                "kind": "zeroshot.run-history-timeline/v2",
                 "baseUrl": origin,
                 "routeTemplates": {
                     "list": "/native-v2/workspaces/user/runs{?after}",
@@ -485,13 +496,21 @@ pub(super) async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Cap
     let content_length = header_value(head, "content-length")
         .map_or(0, |value| value.parse::<usize>().assert_value());
     let authorization = header_value(head, "authorization").map(str::to_owned);
+    let provider_retries =
+        header_value(head, "x-zeroshot-include-provider-retries") == Some("true");
     let organization = header_value(head, "x-zeroshot-organization").map(str::to_owned);
+    #[cfg(feature = "ui")]
+    let launch_names =
+        header_value(head, openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER).map(str::to_owned);
     read_http_body(stream, &mut bytes, header_end + content_length).await;
     CapturedHttpRequest {
         method,
         path,
         authorization,
         organization,
+        provider_retries,
+        #[cfg(feature = "ui")]
+        launch_names,
         body: String::from_utf8(
             bytes
                 .get(header_end..header_end + content_length)

@@ -77,9 +77,7 @@ impl PublicationRecord {
                 crate::source_code_provider::adapters::core::comment_destination(&self.url)
             })
             .map_err(|_| PublicationStoreError::InvalidRecord)?;
-        if destination.url != self.url
-            || !crate::source_code_provider::adapters::core::valid_comment_destination(&destination)
-        {
+        if destination.url != self.url || !super::valid_destination(&destination) {
             return Err(PublicationStoreError::InvalidRecord);
         }
         Ok(destination)

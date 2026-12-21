@@ -19,6 +19,7 @@ pub(super) fn open(path: &Path) -> Result<LedgerConnection, RunLedgerError> {
             connection,
             path: std::path::absolute(path).ok(),
             _snapshot: None,
+            _directory: None,
         }),
         Err(rusqlite::Error::SqliteFailure(code, _))
             if code.extended_code == ffi::SQLITE_READONLY_ROLLBACK =>
@@ -100,6 +101,7 @@ fn recover(source: &mut Connection, path: &Path) -> Result<LedgerConnection, Run
         connection,
         path: Some(image),
         _snapshot: Some(directory),
+        _directory: None,
     })
 }
 

@@ -23,6 +23,29 @@ impl TargetControllerFactory for TaskFactory {
     fn supports_task_resolution(&self, _authentication: TargetAuthentication) -> bool {
         true
     }
+    fn supports_resource_resolution(&self, _: TargetAuthentication) -> bool {
+        true
+    }
+    async fn resolve_resource(
+        &self,
+        identity: &ConnectionIdentity,
+        request: openengine_cluster_protocol::ResourceRequest,
+    ) -> Result<openengine_cluster_protocol::PreparedResource, TargetAuthorityError> {
+        assert_eq!(identity.principal().as_str(), "test-user");
+        assert_eq!(identity.tenant().as_str(), "test-target");
+        assert_eq!(
+            request.connection.as_ref().map(|key| key.as_str()),
+            Some("reader")
+        );
+        self.resolved.fetch_add(1, Ordering::SeqCst);
+        Ok(openengine_cluster_protocol::PreparedResource {
+            url: request.url,
+            kind: openengine_cluster_protocol::ResourceKind::Issue,
+            initial_input: json!({"task":"issue"}),
+            source: None,
+            warnings: vec![],
+        })
+    }
     async fn resolve_task(
         &self,
         request: ReviewResolutionRequest,
@@ -131,6 +154,32 @@ async fn task_resolution_authenticates_before_effects_and_never_creates_controll
     let resolution = discovery.extensions.task_resolution.assert_value();
     assert_eq!(resolution.kind, TASK_RESOLUTION_KIND);
     assert_eq!(resolution.resolve, TARGET_TASK_RESOLUTION_PATH);
+    let resource = discovery.extensions.resource_resolution.assert_value();
+    assert_eq!(
+        resource.kind,
+        openengine_cluster_protocol::RESOURCE_RESOLUTION_KIND
+    );
+    let input = serde_json::to_vec(&json!({"url":"https://acme.atlassian.net/browse/TEST-1", "input":{"kind":"record","fields":{"task":{"type":{"kind":"string"},"required":true}}},"connection":"reader"})).assert_value();
+    let resolved = factory.resolved.load(Ordering::SeqCst);
+    for (token, body, status) in [
+        (None, input.as_slice(), 401),
+        (Some("control-token"), b"{}".as_slice(), 400),
+        (Some("control-token"), input.as_slice(), 200),
+    ] {
+        let response = http(
+            address,
+            TestHttpRequest::body("POST", &resource.resolve, token, body),
+        )
+        .await;
+        assert_eq!(response.status, status);
+        if status == 200 {
+            let value: Value = serde_json::from_slice(&response.body).assert_value();
+            assert_eq!(value["initialInput"], json!({"task":"issue"}));
+            assert!(value.get("source").is_none());
+        }
+    }
+    assert_eq!(factory.resolved.load(Ordering::SeqCst), resolved + 1);
+    assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
     task.abort();
 }
 
@@ -192,6 +241,21 @@ async fn unsupported_target_omits_and_rejects_task_resolution() {
     let discovery = target_discovery(address).await;
     assert!(discovery.extensions.comment_delivery.is_none());
     assert!(discovery.extensions.task_resolution.is_none());
+    assert!(discovery.extensions.resource_resolution.is_none());
+    assert_eq!(
+        http(
+            address,
+            TestHttpRequest::body(
+                "POST",
+                openengine_cluster_protocol::TARGET_RESOURCE_RESOLUTION_PATH,
+                None,
+                b"{}"
+            )
+        )
+        .await
+        .status,
+        404
+    );
     assert_eq!(
         http(
             address,

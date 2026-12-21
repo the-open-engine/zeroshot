@@ -208,7 +208,7 @@ async fn confirmed_input_failure_combines_io_and_process_evidence_without_cleanu
     else {
         panic!("expected input failure")
     };
-    assert!(!failure.retryable);
+    assert!(failure.hint.is_none());
     assert!(failure.diagnostic.contains("stdin closed"));
     assert!(
         failure

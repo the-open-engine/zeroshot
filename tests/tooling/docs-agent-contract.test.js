@@ -84,6 +84,30 @@ const exampleFiles = () =>
 const allRuns = () => exampleFiles().flatMap(documentedRuns);
 const flagName = (word) => word.split('=')[0];
 
+it('contributor validation identifies the root workspace and links the World Rust checks', () => {
+  const validation = read('CONTRIBUTING.md').match(/## Validation\n([\s\S]*?)\n## Generated files/);
+  assert.ok(validation, 'CONTRIBUTING.md must document validation');
+  assert.match(validation[1], /`npm run rust:check`[^.]*root Cargo workspace/);
+  assert.ok(validation[1].includes('(world/README.md#check-the-rust-workspace)'));
+});
+
+it('World Rust checks build player assets before checking the entire separate workspace', () => {
+  const section = read('world/README.md')
+    .split('## Check the Rust workspace\n')[1]
+    ?.split('\n## ')[0];
+  assert.ok(section, 'World must document its separate Rust workspace checks');
+  const commands = section.match(/```sh\n([\s\S]*?)\n```/);
+  assert.ok(commands, 'World Rust checks must provide a copyable shell recipe');
+  assert.deepEqual(commands[1].trim().split('\n'), [
+    'npm --prefix world/web ci --ignore-scripts',
+    'npm --prefix world/web run build',
+    'cargo fmt --manifest-path world/Cargo.toml --all -- --check',
+    'cargo clippy --locked --manifest-path world/Cargo.toml --workspace --all-targets -- -D warnings',
+    'cargo test --locked --manifest-path world/Cargo.toml --workspace',
+    'RUSTDOCFLAGS=-Dwarnings cargo doc --locked --manifest-path world/Cargo.toml --workspace --no-deps',
+  ]);
+});
+
 function localReadmeTargets(markdown) {
   const inline = [...markdown.matchAll(/\]\(\s*(?:<([^>]+)>|([^\s)]+))/g)].map(
     (match) => match[1] ?? match[2]
@@ -206,7 +230,8 @@ it('llms.txt links only to pages an agent can read without JavaScript', () => {
   );
   assert.ok(links.length > 0, `${LLMS} must link the docs`);
   for (const url of links) {
-    if (url === 'https://zeroshot.sh/docs/llms.txt') continue;
+    if (url === 'https://zeroshot.sh/llms.txt' || url === 'https://zeroshot.sh/docs/llms.txt')
+      continue;
     const page = url.match(/^https:\/\/zeroshot\.sh\/docs\/current\/(.*)$/);
     assert.ok(
       page,
@@ -219,6 +244,13 @@ it('llms.txt links only to pages an agent can read without JavaScript', () => {
       sources.some((source) => fs.existsSync(path.join(root, source))),
       `${LLMS} links ${url}, but the docs have no ${sources.join(' or ')}`
     );
+  }
+});
+
+it('llms.txt points agents to the product and Platform indexes', () => {
+  const index = read(LLMS);
+  for (const host of ['zeroshot.sh', 'app.zeroshot.sh']) {
+    assert.ok(index.includes(`(https://${host}/llms.txt)`), `missing agent index for ${host}`);
   }
 });
 
@@ -512,6 +544,9 @@ function runDocsPublicationVerification(t, replies, current = false) {
     workflow: '.github/workflows/docs.yml',
     job: 'publish',
     step: docsPublicationStep,
+    // Exhausting the step starts curl and python3 120 times, about 3 s on a CI runner. Allow 0.5 s
+    // an attempt so a briefly slow runner passes while a real `sleep 5` or stalled request fails.
+    timeout: 120 * 500,
     prefix: 'export http_proxy="$HTTP_PROXY"\nsleep() { echo "sleep:$1"; }\n',
     environment: {
       DOCS_SITE_URL: 'http://pages.localhost/zeroshot/',

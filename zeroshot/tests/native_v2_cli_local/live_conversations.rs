@@ -240,7 +240,7 @@ async fn live_suspended_conversation() {
     }
     absent(&storage, &word);
     absent(&fixture.repository, &word);
-    let successor = json(&fixture, &["resume", &run]).await["currentPartId"]
+    let successor = json(&fixture, &["resume", &run]).await["runId"]
         .as_str()
         .assert_value()
         .to_owned();

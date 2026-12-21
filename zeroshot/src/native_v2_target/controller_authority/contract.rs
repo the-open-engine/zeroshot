@@ -52,11 +52,11 @@ pub(super) struct HostedAuthDescriptor {
     pub(super) hosted_runs: HostedRunsDescriptor,
     pub(super) stacks: Option<StacksDescriptor>,
     pub(super) connections: Option<ConnectionsDescriptor>,
-    pub(super) run_profiles: Option<RunProfilesDescriptor>,
     pub(super) delegations: Option<Url>,
 }
 
 pub(super) struct ControllerDescriptor {
+    pub(super) run_profiles: Option<RunProfilesDescriptor>,
     pub(super) run_url: Url,
     pub(super) session_url: Url,
     pub(super) audience: String,
@@ -68,15 +68,21 @@ pub(super) struct ControllerDescriptor {
     pub(super) workspace_checkpoint_opt_out: bool,
     pub(super) node_runtime_lanes: bool,
     pub(super) saved_profile_imports: bool,
+    pub(super) run_launch_names: bool,
     pub(super) runtime_harnesses: Option<Vec<openengine_cluster_protocol::RuntimeLane>>,
     pub(super) run_sizes: Option<openengine_cluster_protocol::TargetRunSizesDiscovery>,
     pub(super) request_wait: bool,
     pub(super) request_ask: bool,
+    pub(super) request_ids: bool,
     pub(super) decision_models: bool,
+    pub(super) issue_references: bool,
     pub(super) git_transport: bool,
     pub(super) run_workspaces: bool,
     pub(super) comment_delivery: bool,
+    pub(super) issue_delivery: bool,
+    pub(super) resource_delivery: bool,
     pub(super) task_resolution: Option<Url>,
+    pub(super) resource_resolution: Option<Url>,
 }
 
 pub(super) fn build_controller_descriptor(
@@ -122,6 +128,11 @@ pub(super) fn build_controller_descriptor(
         .decision_models
         .as_ref()
         .is_some_and(|marker| marker.kind == openengine_cluster_protocol::DECISION_MODELS_KIND);
+    let issue_references = wire
+        .extensions
+        .issue_references
+        .as_ref()
+        .is_some_and(|marker| marker.kind == openengine_cluster_protocol::ISSUE_REFERENCES_KIND);
     let git_transport = wire
         .extensions
         .git_transport
@@ -139,7 +150,16 @@ pub(super) fn build_controller_descriptor(
         .filter(|routes| routes.kind == openengine_cluster_protocol::TASK_RESOLUTION_KIND)
         .map(|routes| same_origin_path(origin, &routes.resolve))
         .transpose()?;
+    let resource_resolution = wire
+        .extensions
+        .resource_resolution
+        .as_ref()
+        .filter(|routes| routes.kind == openengine_cluster_protocol::RESOURCE_RESOLUTION_KIND)
+        .map(|routes| same_origin_path(origin, &routes.resolve))
+        .transpose()?;
+    let run_profiles = build_profiles_descriptor(origin, &wire.extensions)?;
     Ok(ControllerDescriptor {
+        run_profiles,
         run_url: same_origin_path(origin, &wire.run_path)?,
         session_url: same_origin_path(origin, &wire.session_path)?,
         audience: wire.audience,
@@ -168,11 +188,23 @@ pub(super) fn build_controller_descriptor(
                 marker.kind == openengine_cluster_protocol::WORKSPACE_CHECKPOINT_OPT_OUT_KIND
             }),
         node_runtime_lanes,
+        run_launch_names: wire
+            .extensions
+            .run_launch_names
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND
+            }),
         saved_profile_imports: wire.extensions.saved_profile_imports.as_ref().is_some_and(
             |marker| marker.kind == openengine_cluster_protocol::SAVED_PROFILE_IMPORTS_KIND,
         ),
         runtime_harnesses,
         run_sizes,
+        request_ids: wire
+            .extensions
+            .request_ids
+            .as_ref()
+            .is_some_and(|marker| marker.kind == openengine_cluster_protocol::REQUEST_IDS_KIND),
         request_ask: wire
             .extensions
             .request_ask
@@ -184,14 +216,28 @@ pub(super) fn build_controller_descriptor(
             .as_ref()
             .is_some_and(|marker| marker.kind == openengine_cluster_protocol::REQUEST_WAIT_KIND),
         decision_models,
+        issue_references,
         git_transport,
         run_workspaces,
         comment_delivery,
+        resource_delivery: wire
+            .extensions
+            .resource_delivery
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::RESOURCE_DELIVERY_KIND
+            }),
+        issue_delivery: wire
+            .extensions
+            .issue_delivery
+            .as_ref()
+            .is_some_and(|marker| marker.kind == openengine_cluster_protocol::ISSUE_DELIVERY_KIND),
         task_resolution,
+        resource_resolution,
     })
 }
 
-fn validate_controller_discovery(
+pub(super) fn validate_controller_discovery(
     wire: &TargetDiscoveryDocument,
     authentication: TargetAuthentication,
 ) -> Result<(), TargetAuthorityError> {
@@ -523,7 +569,6 @@ pub(super) fn build_auth_descriptor(
         hosted_runs,
         stacks: capabilities.stacks,
         connections: capabilities.connections,
-        run_profiles: capabilities.run_profiles,
         delegations: wire
             .extensions
             .api_key
@@ -539,7 +584,6 @@ pub(super) fn build_auth_descriptor(
 struct OptionalCapabilities {
     stacks: Option<StacksDescriptor>,
     connections: Option<ConnectionsDescriptor>,
-    run_profiles: Option<RunProfilesDescriptor>,
 }
 
 fn build_optional_capabilities(
@@ -549,7 +593,6 @@ fn build_optional_capabilities(
     Ok(OptionalCapabilities {
         stacks: build_stacks_descriptor(origin, extensions)?,
         connections: build_connections_descriptor(origin, extensions)?,
-        run_profiles: build_profiles_descriptor(origin, extensions)?,
     })
 }
 

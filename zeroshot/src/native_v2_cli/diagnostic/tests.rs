@@ -411,3 +411,17 @@ fn submission_size_refusal_is_an_invalid_request_locally_and_over_oecp() {
         ),
     ]);
 }
+
+#[test]
+fn only_a_failed_run_adds_the_plain_text_help_line() {
+    let failed = NativeV2CliError::RunFailed(Box::new(super::super::RunFailure::read_for_test(
+        openengine_cluster_protocol::RunId::new("run-failed"),
+        None,
+    )));
+    assert_eq!(failed.human_help(), Some(FAILED_RUN_HELP));
+    assert!(!failed.diagnostic().message.contains(FAILED_RUN_HELP));
+    let missing = NativeV2CliError::RunNotFound {
+        run_id: "run-local".to_owned(),
+    };
+    assert_eq!(missing.human_help(), None);
+}

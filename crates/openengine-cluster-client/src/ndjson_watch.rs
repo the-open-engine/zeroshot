@@ -46,6 +46,7 @@ where
         &self,
         params: WatchParams,
     ) -> Result<(WatchResult, WatchSubscriptionEventStream<'a, T>), ClientError> {
+        self.core.initialize().await?;
         let (result, subscription): (WatchResult, _) =
             open_subscription(self.core.transport(), "watch", params.clone()).await?;
         let subscription = subscription.ok_or_else(|| {

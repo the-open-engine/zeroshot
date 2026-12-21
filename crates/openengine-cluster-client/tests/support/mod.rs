@@ -47,6 +47,9 @@ impl JsonRpcTransport for RecordingTransport {
             .and_then(Value::as_str)
             .ok_or_else(|| TransportError::Protocol("request method is missing".to_owned()))?
             .to_owned();
+        if let Some(reply) = initialize_reply(&request) {
+            return Ok(reply);
+        }
         self.methods.lock().await.push(method.clone());
         Ok(json!({
             "jsonrpc": "2.0",
@@ -56,3 +59,7 @@ impl JsonRpcTransport for RecordingTransport {
         .to_string())
     }
 }
+
+#[path = "initialize.rs"]
+mod initialize;
+pub use initialize::*;

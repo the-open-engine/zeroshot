@@ -18,6 +18,16 @@ pub(crate) const HUMAN_STEERING_ATTRIBUTE: &str = "zeroshot.localHumanSteering";
 const MAX_ANCESTORS: usize = 512;
 const RECORD_BYTES: usize = 16;
 
+#[cfg(all(
+    test,
+    feature = "contributed-harnesses",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub(crate) fn test_process_parent_and_birth(pid: u32) -> io::Result<(u32, u64)> {
+    let process = native::process_identity(pid)?;
+    Ok((process.parent, process.born))
+}
+
 /// The PID comes from the current process or transport peer credentials, never a request.
 pub(crate) fn require_human(pid: u32) -> io::Result<()> {
     let directory = native::registry_directory()?;

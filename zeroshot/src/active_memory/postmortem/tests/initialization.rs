@@ -47,7 +47,7 @@ impl Case {
         for run in inventory["runs"].as_array().assert_value() {
             for task in run["tasks"].as_array().assert_value() {
                 let output = if findings {
-                    discovery(task)
+                    discovery(self, task)
                 } else {
                     json!({"lessons":[]})
                 };
@@ -135,6 +135,11 @@ async fn case() -> Case {
 }
 
 fn write_history(state: &Path, workspace: &Path, stored: &StoredRun) {
+    let mut stored = stored.clone();
+    for node in stored.snapshot.executions.values_mut() {
+        node.reference.run_id = stored.snapshot.run_id.clone();
+    }
+
     let directory = state.join("runs").join(stored.snapshot.run_id.as_str());
     crate::execution::platform::private_directory(&directory).assert_value();
     let path = directory.join("runs.sqlite3");
@@ -142,7 +147,7 @@ fn write_history(state: &Path, workspace: &Path, stored: &StoredRun) {
     let connection = rusqlite::Connection::open(&path).assert_value();
     connection.execute("INSERT OR REPLACE INTO v2_runs(run_id,submission_key,submission_digest,cursor,stored_json) VALUES(?1,?2,?3,?4,?5)",
         rusqlite::params![stored.snapshot.run_id.as_str(),stored.submission_key.as_str(),stored.submission_digest.as_str(),
-            cursor_sequence(&stored.snapshot.cursor).assert_value(),serde_json::to_string(stored).assert_value()]).assert_value();
+            cursor_sequence(&stored.snapshot.cursor).assert_value(),serde_json::to_string(&stored).assert_value()]).assert_value();
     write(
         &directory.join("workspace-recovery.json"),
         &json!({"workspace":workspace}),
@@ -164,9 +169,18 @@ fn response(directory: &Path, task: &Value, output: Value) {
         &json!({"task_digest":task["digest"],"output":output}),
     );
 }
-fn discovery(task: &Value) -> Value {
+fn discovery(case: &Case, task: &Value) -> Value {
     let mut finding = candidate("worker");
-    finding["references"] = json!(["v2:1", "v2:2", "repository:src/provider.rs"]);
+    let payload = read(&case.session.join(task["path"].as_str().assert_value()));
+    let mut references =
+        payload["context"]["evidence"]["impact_episodes"]["worker"]["completion_references"]
+            .as_array()
+            .assert_value()
+            .clone();
+    if !payload["context"]["repository"].is_null() {
+        references.push(json!("repository:src/provider.rs"));
+    }
+    finding["references"] = json!(references);
     if task["role"] == "Graph" {
         finding["files"] = json!([]);
         finding["identifiers"] = json!([]);
@@ -186,6 +200,123 @@ fn maintenance(lesson: &Value, action: &str) -> Value {
     json!({"id":lesson["id"],"revision":lesson["revision"],"action":action,"title":"","recommendation":"",
         "files":[],"folders":[],"identifiers":[],"keyword_groups":[],"references":references,
         "reason":"The current authority still implements the credential check described by the entire supplied recommendation."})
+}
+
+#[tokio::test]
+async fn initialization_exports_own_completion_guidance_without_native_receipts() {
+    let case = case().await;
+    let inventory = case.prepare().await;
+    for task in inventory["runs"][0]["tasks"].as_array().assert_value() {
+        let payload = read(&case.session.join(task["path"].as_str().assert_value()));
+        let instructions = payload["instructions"].as_str().assert_value();
+        let role = serde_json::from_value(task["role"].clone()).assert_value();
+        assert!(instructions.starts_with(&plan::specialist_instruction(role)));
+        assert!(instructions.contains("historical node's own supplied completion position"));
+        assert!(instructions.contains("transcripts are supporting context only"));
+        assert!(instructions.contains("never invent hook:<seq> citations"));
+        let evidence = &payload["context"]["evidence"];
+        assert_eq!(
+            evidence["initialization"]["native_tool_receipts_available"],
+            false
+        );
+        assert!(
+            evidence["initialization"]["limitation"]
+                .as_str()
+                .assert_value()
+                .contains("transcripts are supporting context only")
+        );
+        assert_eq!(evidence["tool_observations"], json!([]));
+        assert!(
+            !evidence["impact_episodes"]["worker"]["completion_references"]
+                .as_array()
+                .assert_value()
+                .is_empty()
+        );
+        assert_eq!(
+            evidence["impact_episodes"]["worker"]["tool_references"],
+            json!([])
+        );
+    }
+    case.select(&inventory);
+    case.discoveries(&inventory, true);
+    let review = initialize::review(&case.session).await.assert_value();
+    assert_eq!(review["staged_new_lessons"], 2);
+}
+
+#[tokio::test]
+async fn initialization_stages_valid_discoveries_and_preserves_rejections() {
+    for ordering in ["first", "last", "multiple", "invalid", "valid"] {
+        let case = case().await;
+        let inventory = case.prepare().await;
+        case.select(&inventory);
+        for task in inventory["runs"][0]["tasks"].as_array().assert_value() {
+            let valid = discovery(&case, task)["lessons"][0].clone();
+            let mut long = valid.clone();
+            long["title"] = json!(format!("private-title-{}", "x".repeat(89)));
+            long["recommendation"] = json!("private rejected recommendation");
+            let mut foreign = valid.clone();
+            foreign["node_id"] = json!("private-node-marker");
+            foreign["recommendation"] = json!("private rejected foreign-node recommendation");
+            let lessons = match ordering {
+                "valid" => vec![valid],
+                "first" => vec![long, valid],
+                "last" => vec![valid, long],
+                "multiple" => vec![long, valid, foreign],
+                _ => vec![long, foreign],
+            };
+            response(&case.session, task, json!({"lessons":lessons}));
+        }
+        let review = case.advance().await;
+        assert_eq!(review["phase"], "maintenance");
+        let expected = if ordering == "invalid" { 0 } else { 2 };
+        assert_eq!(review["staged_new_lessons"], expected);
+        let rejections = review["discovery_rejections"].as_array().assert_value();
+        let rejected = match ordering {
+            "valid" => 0,
+            "first" | "last" => 2,
+            _ => 4,
+        };
+        assert_eq!(rejections.len(), rejected);
+        for role in ["graph", "repository"] {
+            if rejected == 0 {
+                continue;
+            }
+            let ordinal = if ordering == "last" { 2 } else { 1 };
+            assert!(rejections.iter().any(|entry| entry["reason"].as_str().assert_value().contains(&format!("active_memory_{role} candidate {ordinal} rejected: invalid lesson card: invalid active memory: title"))));
+        }
+        assert!(
+            !serde_json::to_string(rejections)
+                .assert_value()
+                .contains("private")
+        );
+        assert!(
+            case.store()
+                .snapshot(&case.fixture.query)
+                .assert_value()
+                .lessons
+                .is_empty()
+        );
+        if expected > 0 {
+            let pending = case.advance().await;
+            assert_eq!(
+                pending["discovery_rejections"],
+                review["discovery_rejections"]
+            );
+            assert!(
+                initialize::commit(&case.session).await.is_err(),
+                "valid discoveries must wait for maintenance"
+            );
+        }
+        case.maintenance(&review, "keep");
+        let complete = case.advance().await;
+        assert_eq!(complete["phase"], "complete");
+        assert_eq!(complete["published_mutations"], expected);
+        assert_eq!(
+            complete["discovery_rejections"],
+            review["discovery_rejections"]
+        );
+        assert_eq!(case.advance().await, complete);
+    }
 }
 
 #[tokio::test]
@@ -468,9 +599,13 @@ async fn initialization_reports_one_corrupt_history_without_losing_other_runs() 
         .join(corrupt.snapshot.run_id.as_str())
         .join("runs.sqlite3");
     let connection = rusqlite::Connection::open(path).assert_value();
-    // Bypass both vector indexes' JSON expressions to simulate existing on-disk corruption.
+    // Bypass the indexes that parse event JSON to simulate existing on-disk corruption.
     connection
-        .execute_batch("DROP INDEX v2_run_vector_ids; DROP INDEX v2_run_steering;")
+        .execute_batch(
+            "DROP INDEX v2_run_vector_ids;
+             DROP INDEX v2_run_steering;
+             DROP INDEX v2_run_continuations;",
+        )
         .assert_value();
     connection
         .execute(
@@ -512,7 +647,7 @@ async fn one_init_command_resumes_missing_work_and_returns_its_completion_receip
         2
     );
     let task = &discovery_work["pending_tasks"][0]["task"];
-    response(&case.session, task, discovery(task));
+    response(&case.session, task, discovery(&case, task));
     let resumed = case.advance().await;
     assert_eq!(resumed["pending_tasks"].as_array().assert_value().len(), 1);
     case.discoveries(&inventory, true);
@@ -810,4 +945,83 @@ async fn legacy_response_revisions_cannot_select_a_newer_version_or_publish_part
         after, before,
         "a mismatched legacy precondition must not publish any scope"
     );
+}
+
+#[tokio::test]
+async fn one_public_history_keeps_distinct_completion_positions_from_both_owners() {
+    let mut case = case().await;
+    let root = case.stored.snapshot.run_id.clone();
+    let child = RunId::new(uuid::Uuid::now_v7().to_string());
+    let mut successor = case.stored.clone();
+    successor.snapshot.run_id = child.clone();
+    successor.admitted.public_run_id = Some(root.clone());
+    case.stored.admitted.public_run_id = Some(root.clone());
+    case.stored.snapshot.phase = crate::v2_run_ledger::RunPhase::Suspended;
+    case.stored.snapshot.terminal = None;
+    case.stored.snapshot.suspension = Some(openengine_cluster_protocol::RunSuspension::Command {
+        node: openengine_cluster_protocol::NodeName::new("deliver").assert_value(),
+        created_at: openengine_cluster_protocol::UnixTimestampMillis::MIN,
+    });
+    write_history(&case.state, &case.workspace(), &case.stored);
+    write_history(&case.state, &case.workspace(), &successor);
+    for (owner, before, after, stored) in [
+        (&root, None, Some(&child), &case.stored),
+        (&child, Some(&root), None, &successor),
+    ] {
+        let ir = &stored.admitted.graph;
+        let graph = openengine_cluster_protocol::GraphSpec {
+            networks: ir.networks.clone(),
+            profile: ir.profile,
+            initial_input: ir.initial_input.clone(),
+            policy: ir.policy.clone(),
+            root: ir.root.clone(),
+        };
+        write(
+            &case
+                .state
+                .join("runs")
+                .join(owner.as_str())
+                .join("workspace-recovery.json"),
+            &json!({"submission":{"submissionKey":stored.submission_key,"title":stored.admitted.title,
+                "graph":graph,"runtime":stored.admitted.runtime,"initialInput":stored.admitted.initial_input},
+                "workspace":case.workspace(),"resumedFrom":before,"successorRunId":after}),
+        );
+    }
+    let inventory = case.prepare().await;
+    assert!(
+        inventory["excluded"].as_array().assert_value().is_empty(),
+        "{inventory}"
+    );
+    let runs = inventory["runs"].as_array().assert_value();
+    assert_eq!(runs.len(), 1, "a continuation is not another memory task");
+    assert_eq!(runs[0]["run_id"], json!(root));
+    for task in runs[0]["tasks"].as_array().assert_value() {
+        let payload = read(&case.session.join(task["path"].as_str().assert_value()));
+        let evidence = &payload["context"]["evidence"];
+        let refs = evidence["impact_episodes"]["worker"]["completion_references"]
+            .as_array()
+            .assert_value();
+        assert_eq!(
+            refs.len(),
+            4,
+            "equal ledger counters must not drop either owner's evidence"
+        );
+        let unique = refs
+            .iter()
+            .map(|v| v.as_str().assert_value())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(unique.len(), 4);
+        assert!(unique.iter().all(|position| position.starts_with("r5.")));
+        assert!(!evidence.to_string().contains(child.as_str()));
+        assert_eq!(evidence["run_id"], json!(root));
+    }
+    // A physical alias cannot open a second public initialization resource.
+    let loaded = initialize::prepare(
+        case.state.clone(),
+        &case.fixture._directory.path().join("again"),
+        Default::default(),
+    )
+    .await
+    .assert_value();
+    assert_eq!(loaded["runs"].as_array().assert_value().len(), 1);
 }

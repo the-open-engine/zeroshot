@@ -10,8 +10,7 @@ use super::{
     wait_for_cancellation,
 };
 
-/// Built-in providers emit at most four terminal-usage records per execution: the initial turn,
-/// one provider continuation, and two correction turns. Mirroring the primary durable capacity
+/// Each turn, including retries and corrections, can emit terminal usage. Matching the primary queue
 /// leaves generous headroom for custom drivers while keeping cancellation cleanup memory bounded.
 pub(super) const CANCELLED_TERMINAL_CAPACITY: usize = DURABLE_OUTPUT_CAPACITY;
 pub(super) const CANCELLED_TERMINAL_OVERFLOW_DETAIL: &str =
@@ -378,9 +377,9 @@ impl DurableEventSender {
             Err(mpsc::error::TrySendError::Full(event)) => {
                 match event {
                     DurableNodeEvent::TokenUsage(_) => &self.terminal_overflow.usage,
-                    DurableNodeEvent::Output { .. } | DurableNodeEvent::DeliveryState(_) => {
-                        &self.terminal_overflow.diagnostics
-                    }
+                    DurableNodeEvent::Output { .. }
+                    | DurableNodeEvent::DeliveryState(_)
+                    | DurableNodeEvent::DeliveryProgress(_) => &self.terminal_overflow.diagnostics,
                 }
                 .store(true, Ordering::Release);
                 Err(NodeRunnerError::DriverDetail(

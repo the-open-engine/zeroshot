@@ -78,16 +78,7 @@ impl<'a> From<&'a Path> for FilepathContext<'a> {
 }
 impl FilepathContext<'_> {
     fn resolve(self, path: &str) -> std::io::Result<std::path::PathBuf> {
-        crate::native_v2_files::workspace_path(self.workspace, path).or_else(|original| {
-            if Path::new(path).is_absolute() {
-                for root in self.inputs {
-                    if let Ok(path) = crate::native_v2_files::input_workspace_path(root, path) {
-                        return Ok(path);
-                    }
-                }
-            }
-            Err(original)
-        })
+        crate::native_v2_files::filepath_source(self.workspace, self.inputs, path)
     }
 }
 
@@ -427,14 +418,14 @@ fn resolve_agent_response_rendering(
     let dialect = match correction {
         CorrectionRendering::Contract(_, dialect) | CorrectionRendering::Schema(dialect) => dialect,
     };
-    let (parsed, fault) = match parse_provider_envelope(response) {
-        Ok(mut semantic_response) => {
+    let (parsed, fault) = match serde_json::from_str::<ProviderResponseEnvelope>(response) {
+        Ok(mut envelope) => {
             if dialect == ProviderSchemaDialect::OpenAiStrict {
-                contract.normalize_openai_response(&mut semantic_response);
+                contract.normalize_openai_response(&mut envelope.response);
             }
             (
                 contract
-                    .parse_agent_value(semantic_response)
+                    .parse_agent_value(envelope.response)
                     .and_then(|outcome| {
                         if let Some(workspace) = workspace {
                             contract.validate_filepaths(&outcome, workspace)?;
@@ -444,7 +435,20 @@ fn resolve_agent_response_rendering(
                 None,
             )
         }
-        Err(error) => (Err(error), envelope_fault(response)),
+        Err(error) => {
+            let fault = envelope_fault(response);
+            let reason = match fault {
+                Some(EnvelopeFault::Empty) => "the final reply was empty",
+                Some(EnvelopeFault::Unterminated) => {
+                    "the final reply ended before the JSON object was complete"
+                }
+                _ => "provider response must be exactly an object containing response",
+            };
+            (
+                Err(NodeResponseError::new(format!("{reason}: {error}"))),
+                fault,
+            )
+        }
     };
     Ok(match parsed {
         Ok(outcome) => AgentResponse::Complete(outcome),
@@ -463,15 +467,6 @@ fn resolve_agent_response_rendering(
             }
         }
     })
-}
-
-fn parse_provider_envelope(response: &str) -> Result<Value, NodeResponseError> {
-    let envelope: ProviderResponseEnvelope = serde_json::from_str(response).map_err(|error| {
-        NodeResponseError::new(format!(
-            "provider response must be exactly an object containing response: {error}"
-        ))
-    })?;
-    Ok(envelope.response)
 }
 
 /// Envelope-level syntactic fault, detected only after the envelope failed to parse.

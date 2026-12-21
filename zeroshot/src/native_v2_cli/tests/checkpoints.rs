@@ -97,13 +97,13 @@ async fn failed_resume_selects_newest_entry_across_pages_for_local_and_named_run
         };
         assert_eq!(first.run_id.as_str(), "run-failed");
         assert_eq!(second.run_id, first.run_id);
-        assert_eq!(
-            first.part_id.as_ref().map(RunId::as_str),
-            Some("part-failed")
-        );
+        assert_eq!(first.part_id, None);
         assert_eq!(second.part_id, first.part_id);
         assert_eq!(params.run_id.as_str(), "run-failed");
-        assert_eq!(params.part_id.as_str(), "part-failed");
+        assert_eq!(
+            serde_json::to_value(params).assert_value().get("partId"),
+            None
+        );
         assert_eq!(first.after, None);
         assert_eq!(first.limit, Some(100));
         assert_eq!(
@@ -151,7 +151,10 @@ async fn failed_resume_without_checkpoints_requires_explicit_restart_before_cred
         };
         assert!(
             matches!(&error, NativeV2CliError::Usage(message)
-            if message.contains("no entry checkpoints") && message.contains(&format!("zeroshot resume run-failed{target_flag} --restart"))),
+            if message.contains("no entry checkpoints")
+                && message.contains("original graph entry")
+                && message.contains("keep the current files")
+                && message.contains(&format!("zeroshot resume run-failed{target_flag} --restart"))),
             "{error}"
         );
         assert!(
@@ -163,37 +166,9 @@ async fn failed_resume_without_checkpoints_requires_explicit_restart_before_cred
     }
 }
 
-#[tokio::test]
-async fn sdk_api_default_preserves_omitted_selector_for_local_and_named_runs() {
-    for target in [None, Some("docker")] {
-        let backend = FakeBackend::with_resume_requirements(Default::default());
-        let mut values = vec!["resume", "run-failed", "--api-default"];
-        if let Some(target) = target {
-            values.extend(["--target", target]);
-        }
-        execute_with_environment(
-            parse_native_v2_args(args(&values)).assert_value(),
-            &backend,
-            &|_| None,
-        )
-        .await
-        .assert_value();
-        let calls = backend.calls();
-        let [
-            Call::Status { .. },
-            Call::Resume { params, .. },
-            Call::Logs { .. },
-        ] = calls.as_slice()
-        else {
-            panic!("unexpected calls: {calls:?}");
-        };
-        assert_eq!(params.from, None);
-    }
-}
-
 fn checkpoint_page(id: &str, sequence: u64, next: Option<&str>) -> RunCheckpointsResult {
     serde_json::from_value(json!({
-        "runId":"run-failed", "partId":"part-failed", "checkpoints":[{
+        "runId":"run-failed", "checkpoints":[{
             "checkpointId":id, "sequence":sequence, "node":"review", "mapIndices":[],
             "loopIterations":[sequence - 1], "createdAt":42
         }], "nextAfter":next
@@ -227,4 +202,21 @@ async fn default_resume_rejects_checkpoint_pages_that_do_not_advance() {
             .iter()
             .any(|call| matches!(call, Call::Resume { .. }))
     );
+}
+
+#[test]
+fn sdk_private_observed_head_flag_is_rejected_before_dispatch() {
+    for target in [None, Some("vm")] {
+        let mut values = vec![
+            "resume",
+            "run",
+            "--api-observed-part",
+            "observed-head",
+            "--restart",
+        ];
+        if let Some(target) = target {
+            values.extend(["--target", target]);
+        }
+        assert!(parse_native_v2_args(args(&values)).is_err());
+    }
 }

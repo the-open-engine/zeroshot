@@ -2,6 +2,9 @@
 use super::*;
 use crate::native_v2_candidate::test_support::commit_all;
 
+#[path = "queue_conflict_counts.rs"]
+mod counts;
+
 const RUN: &str = "queue-conflict-recovery";
 
 fn fixture(repo: &TempRepo, mode: &str) -> (Arc<FakeGitHub>, Arc<NativeV2DeliveryAdapter>) {
@@ -85,11 +88,13 @@ fn fixture(repo: &TempRepo, mode: &str) -> (Arc<FakeGitHub>, Arc<NativeV2Deliver
         r#"
     count=0
     if [ -f "$HOME/enqueues" ]; then count=$(/usr/bin/wc -l < "$HOME/enqueues"); fi
+    count=$((count))
     case "$*" in
     *enqueuePullRequest*) printf 'call\n' >> "$HOME/enqueues"; /bin/cat "$HOME/enqueue.json"; exit 0 ;;
     *'query QueueOutcome('*)
         if [ '{mode}' = missing ] || [ '{mode}' = stale_removal ]; then
             reads=$(/usr/bin/wc -l < "$HOME/queue-reads")
+            reads=$((reads))
             if [ "$reads" -ge 3 ] && [ "$reads" -le 6 ]; then /bin/cat "$HOME/unavailable-removal.json"; exit 0; fi
         fi
         /bin/cat "$HOME/removal-$count.json"; exit 0 ;;
@@ -97,6 +102,7 @@ fn fixture(repo: &TempRepo, mode: &str) -> (Arc<FakeGitHub>, Arc<NativeV2Deliver
     if [ "$count" -eq 0 ]; then /bin/cat "$HOME/ready.json"; exit 0; fi
     printf 'call\n' >> "$HOME/queue-reads"
     reads=$(/usr/bin/wc -l < "$HOME/queue-reads")
+    reads=$((reads))
     if [ '{mode}' = missing ] || [ '{mode}' = stale_removal ]; then
         if [ "$reads" -le 4 ]; then /bin/cat "$HOME/conflicting-predecessor.json"; else /bin/cat "$HOME/conflict.json"; fi
         exit 0
@@ -171,6 +177,27 @@ async fn queue_predecessor_withdrawal_readmits_and_requires_observed_merge() {
     let output = assert_delivery_signal(&execution.outcome, DELIVERY_MERGED_LABEL);
     assert!(output.to_string().contains(&"c".repeat(40)));
     assert_eq!(enqueues(&repo), 2);
+    use openengine_cluster_protocol::{DeliveryQueue, DeliveryReviewState};
+    let mut queue: Vec<_> = execution
+        .progress
+        .iter()
+        .filter_map(|seen| seen.merge_queue)
+        .collect();
+    queue.dedup();
+    assert_eq!(
+        queue,
+        [
+            DeliveryQueue::Inactive,
+            DeliveryQueue::Queued,
+            DeliveryQueue::Inactive,
+            DeliveryQueue::Queued,
+            DeliveryQueue::Inactive,
+        ]
+    );
+    assert_eq!(
+        execution.progress.last().assert_value().state,
+        DeliveryReviewState::Merged
+    );
     assert_eq!(
         authority.conflict_materializations.load(Ordering::SeqCst),
         0

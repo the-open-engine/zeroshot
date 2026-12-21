@@ -30,6 +30,33 @@ pub(super) use reconcile::reconcile;
 
 const MAX_GIT_OUTPUT_BYTES: usize = 4 * 1_024;
 
+#[derive(Clone, Debug, Default)]
+pub(super) struct HeadUpdates(Arc<tokio::sync::Mutex<BTreeMap<queue::MergeIdentity, HeadUpdate>>>);
+
+#[derive(Debug)]
+struct HeadUpdate {
+    node_id: String,
+    task: Option<tokio::task::JoinHandle<Result<SourceReviewReceipt, SourceDeliveryError>>>,
+    settled: Option<Result<SourceReviewReceipt, SourceDeliveryError>>,
+}
+
+impl HeadUpdate {
+    async fn settle(&mut self) -> Result<SourceReviewReceipt, SourceDeliveryError> {
+        if let Some(task) = self.task.as_mut() {
+            self.settled = Some(task.await.unwrap_or_else(|_| {
+                Err(SourceDeliveryError::api(
+                    None,
+                    "GitHub head update task failed before confirming its receipt",
+                ))
+            }));
+            self.task = None;
+        }
+        self.settled
+            .clone()
+            .unwrap_or(Err(SourceDeliveryError::Rejected))
+    }
+}
+
 #[derive(Deserialize)]
 struct UpdateHeadWire {
     data: UpdateHeadDataWire,
@@ -88,16 +115,68 @@ pub(super) async fn update_review_head(
         credential,
     };
     require_local_head(context, &request.review.head_revision).await?;
-    let value = context
-        .authority
-        .mutation(
-            (UPDATE_HEAD_MUTATION, "updatePullRequestBranch"),
-            &update_variables(request.pull_request_id, &request.review.head_revision),
-            context.credential,
-        )
-        .await
-        .map_err(|failure| failure.error)?;
-    updated_receipt(value, request.review, request.pull_request_id)
+    let mut updates = authority.head_updates.0.lock().await;
+    let update = updates
+        .entry(queue::identity(request.review))
+        .or_insert(HeadUpdate {
+            node_id: request.pull_request_id.to_owned(),
+            task: None,
+            settled: None,
+        });
+    if update.node_id != request.pull_request_id {
+        return Err(SourceDeliveryError::Rejected
+            .with_context("GitHub update review head: PR node ID differs"));
+    }
+    if update.task.is_some() {
+        return update.settle().await;
+    }
+    let authority = authority.clone();
+    let previous = request.review.clone();
+    let node_id = request.pull_request_id.to_owned();
+    let token = credential.expose().to_owned();
+    let secrets = credential.diagnostic_secrets().to_vec();
+    // Retain only the dispatched mutation, after all cancellable policy and local checks.
+    update.settled = None;
+    update.task = Some(tokio::spawn(async move {
+        let value = authority
+            .mutation(
+                (UPDATE_HEAD_MUTATION, "updatePullRequestBranch"),
+                &update_variables(&node_id, &previous.head_revision),
+                SourceDeliveryCredential::token(&token).with_diagnostic_secrets(&secrets),
+            )
+            .await
+            .map_err(|failure| failure.error.with_context("GitHub update review head"))?;
+        updated_receipt(value, &previous, &node_id)
+    }));
+    update.settle().await
+}
+
+pub(super) async fn settle_review_head_update(
+    authority: &GhCliDeliveryAuthority,
+    previous: &SourceReviewReceipt,
+) -> Result<Option<SourceReviewReceipt>, SourceDeliveryError> {
+    let mut updates = authority.head_updates.0.lock().await;
+    match updates.get_mut(&queue::identity(previous)) {
+        Some(update) => update.settle().await.map(Some),
+        None => Ok(None),
+    }
+}
+
+pub(super) async fn require_updated_identity(
+    authority: &GhCliDeliveryAuthority,
+    review: &SourceReviewReceipt,
+    node_id: &str,
+) -> Result<(), SourceDeliveryError> {
+    let updates = authority.head_updates.0.lock().await;
+    for update in updates.values() {
+        if matches!(&update.settled, Some(Ok(updated)) if updated == review)
+            && update.node_id != node_id
+        {
+            return Err(SourceDeliveryError::Rejected
+                .with_context("GitHub merge withdrawal: PR node ID differs"));
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn synchronize_review_head(
@@ -126,13 +205,21 @@ fn updated_receipt(
     previous: &SourceReviewReceipt,
     pull_request_id: &str,
 ) -> Result<SourceReviewReceipt, SourceDeliveryError> {
-    let wire: UpdateHeadWire =
-        serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)?;
+    let wire: UpdateHeadWire = serde_json::from_value(value).map_err(|_| {
+        SourceDeliveryError::Rejected
+            .with_context("GitHub update review head: invalid response schema")
+    })?;
     let updated = wire
         .data
         .update_pull_request_branch
-        .and_then(|payload| payload.pull_request)
-        .ok_or(SourceDeliveryError::Rejected)?;
+        .ok_or_else(|| {
+            SourceDeliveryError::Rejected
+                .with_context("GitHub update review head: mutation payload is missing")
+        })?
+        .pull_request
+        .ok_or_else(|| {
+            SourceDeliveryError::Rejected.with_context("GitHub update review head: PR is missing")
+        })?;
     let receipt = SourceReviewReceipt {
         review_id: updated.number.to_string(),
         repository: updated.repository.name_with_owner,
@@ -140,9 +227,36 @@ fn updated_receipt(
         head_branch: updated.head_ref_name,
         head_revision: updated.head_ref_oid,
     };
-    (updated.id == pull_request_id && valid_head_update(previous, &receipt))
-        .then_some(receipt)
-        .ok_or(SourceDeliveryError::Rejected)
+    for (valid, reason) in [
+        (updated.id == pull_request_id, "PR node ID differs"),
+        (receipt.review_id == previous.review_id, "PR number differs"),
+        (
+            receipt.repository == previous.repository,
+            "repository differs",
+        ),
+        (
+            receipt.target_branch == previous.target_branch,
+            "base branch differs",
+        ),
+        (
+            receipt.head_branch == previous.head_branch,
+            "head branch differs",
+        ),
+        (
+            valid_revision(&receipt.head_revision),
+            "head revision is invalid",
+        ),
+        (
+            receipt.head_revision != previous.head_revision,
+            "head revision is unchanged",
+        ),
+    ] {
+        if !valid {
+            return Err(SourceDeliveryError::Rejected
+                .with_context(format!("GitHub update review head: {reason}")));
+        }
+    }
+    Ok(receipt)
 }
 
 async fn require_local_head(

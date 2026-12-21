@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use openengine_cluster_testkit::assertions::AssertValue;
 
-use super::{canonical_future_path, resolve_workspace, validate_workspace_state};
+use super::{
+    canonical_future_path, read_worktree_owner, resolve_existing_component, resolve_workspace,
+    validate_workspace_state,
+};
 use crate::native_v2_local::LocalCompositionError;
 
 struct Fixture {
@@ -21,6 +24,51 @@ impl Fixture {
     fn state(&self) -> PathBuf {
         self.root.path().join("state/new")
     }
+}
+
+#[test]
+fn worktree_records_preserve_nul_framing_across_fragmented_reads() {
+    let fixture = Fixture::new();
+    let current = std::fs::canonicalize(&fixture.workspace).assert_value();
+    let owner = fixture.root.path().join("missing owner\nwith newline");
+    let listing = format!(
+        "worktree {}\0branch refs/heads/run\0\0worktree {}\0HEAD abc\0branch refs/heads/run\0locked reason with spaces\n\0\0",
+        current.display(),
+        owner.display(),
+    );
+    let mut reader = std::io::BufReader::with_capacity(1, listing.as_bytes());
+    assert_eq!(
+        read_worktree_owner(&mut reader, &current, "run").assert_value(),
+        Some(owner)
+    );
+}
+
+#[test]
+fn worktree_records_reject_incomplete_framing_and_read_failures_after_a_match() {
+    use std::io::{self, BufReader, Read};
+    struct FailedRead;
+    impl Read for FailedRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("fixture read failure"))
+        }
+    }
+    let current = Path::new("/current");
+    for listing in [
+        b"worktree /other".as_slice(),
+        b"worktree /other\0branch refs/heads/run\0",
+        b"worktree /other\0worktree /next\0\0",
+    ] {
+        assert!(matches!(
+            read_worktree_owner(&mut BufReader::new(listing), current, "run"),
+            Err(LocalCompositionError::ResolvedSource)
+        ));
+    }
+    let listing = b"worktree /other\0branch refs/heads/run\0\0";
+    let mut reader = BufReader::with_capacity(1, listing.as_slice().chain(FailedRead));
+    assert!(matches!(
+        read_worktree_owner(&mut reader, current, "run"),
+        Err(LocalCompositionError::Workspace)
+    ));
 }
 
 #[test]
@@ -49,6 +97,35 @@ fn disjoint_missing_state_remains_missing_after_preflight() {
     let fixture = Fixture::new();
     validate_workspace_state(&fixture.workspace, &fixture.state()).assert_value();
     assert!(!fixture.state().exists());
+}
+
+#[test]
+fn concurrent_state_creation_does_not_fail_path_resolution() {
+    let fixture = Fixture::new();
+    let root = std::fs::canonicalize(fixture.root.path()).assert_value();
+    for suffix in ["state", "state/runs", "state/runs/runtime"] {
+        for attempt in 0..256 {
+            let state = root.join(attempt.to_string()).join(suffix);
+            let barrier = std::sync::Barrier::new(2);
+            let resolved = std::thread::scope(|scope| {
+                let creator = scope.spawn(|| {
+                    barrier.wait();
+                    std::fs::create_dir_all(&state).assert_value();
+                });
+                barrier.wait();
+                let resolved = resolve_existing_component(state.clone());
+                creator.join().assert_value();
+                resolved
+            });
+            assert_eq!(
+                resolved.expect("resolve concurrently created state directory"),
+                state,
+                "{suffix}, {attempt}"
+            );
+            validate_workspace_state(&fixture.workspace, &state).assert_value();
+            std::fs::remove_dir_all(root.join(attempt.to_string())).assert_value();
+        }
+    }
 }
 
 #[test]

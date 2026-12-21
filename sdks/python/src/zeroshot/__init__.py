@@ -1,11 +1,16 @@
 """Async Python SDK for submitting and observing Zeroshot runs."""
 
 from ._version import __version__ as __version__
+from .checkpoints import Checkpoint as Checkpoint
+from .checkpoints import CheckpointsPage as CheckpointsPage
 from .client import Client as Client
 from .client import Run as Run
 from .client import Stack as Stack
 from .errors import (
     ClientClosedError as ClientClosedError,
+)
+from .errors import (
+    HistoryResetError as HistoryResetError,
 )
 from .errors import (
     InvalidRequestError as InvalidRequestError,
@@ -35,6 +40,7 @@ from .run_errors import (
 from .runs import (
     ActiveExecution as ActiveExecution,
 )
+from .runs import AnsweredBy as AnsweredBy
 from .runs import (
     ControllerObservation as ControllerObservation,
 )
@@ -93,6 +99,7 @@ from .runtime import (
 from .runtime import (
     UniformRuntime as UniformRuntime,
 )
+from .source import DeliveryStatus as DeliveryStatus
 from .source import (
     ResolvedGitRemote as ResolvedGitRemote,
 )

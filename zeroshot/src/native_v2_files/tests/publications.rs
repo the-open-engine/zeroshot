@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::BTreeMap;
-use openengine_cluster_protocol::{FieldName, PublishedFile, PublishedFiles, UnixTimestampMillis};
+use openengine_cluster_protocol::{
+    FieldName, PublishedFile, PublishedFiles, RunId, UnixTimestampMillis,
+};
 use crate::execution::driver::DriverCancellation;
 use crate::native_v2_files::publication::{
     LocalFilePublisher, RunFilePublisher, open_local_publication,
@@ -24,7 +26,7 @@ fn address_of(files: &PublishedFiles) -> FileAddress {
     };
     address.clone()
 }
-fn read_member(
+pub(super) fn read_member(
     disk: &DiskFileStore,
     access: &FileAccess<'_>,
     address: FileAddress,
@@ -68,8 +70,10 @@ fn request_and_final_capture_distinct_complete_trees_and_replay_after_workspace_
             &access,
             &workspace,
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: Some(pin().run_id),
                 owner: request_owner.clone(),
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -85,8 +89,10 @@ fn request_and_final_capture_distinct_complete_trees_and_replay_after_workspace_
             &access,
             &workspace,
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: Some(pin().run_id),
                 owner: final_owner,
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -121,8 +127,10 @@ fn request_and_final_capture_distinct_complete_trees_and_replay_after_workspace_
             &access,
             &workspace,
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: Some(pin().run_id),
                 owner: request_owner,
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(3),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -156,13 +164,16 @@ async fn local_publication_refuses_redirection_of_the_recorded_working_root() {
     std::fs::write(sibling.join("report"), b"outside").unwrap();
     let publisher = LocalFilePublisher {
         workspace: workspace.clone(),
+        inputs: None,
     };
     let (_sender, signal) = tokio::sync::watch::channel(false);
     let publication = || crate::native_v2_files::publication::FilePublication {
+        public_run_id: None,
         owner: FilePublicationOwner::Final {
             run_id: pin().run_id,
         },
         paths: paths(),
+        inputs: Vec::new(),
         now: now(1),
         cancellation: DriverCancellation::new(signal.clone()),
         preflight: Arc::new(|_| Ok(())),
@@ -279,8 +290,10 @@ fn retention_is_explicit_and_pins_outlive_atomic_publication_cleanup() {
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner: owner.clone(),
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -355,8 +368,10 @@ fn retention_is_explicit_and_pins_outlive_atomic_publication_cleanup() {
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner,
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(DAYS_60 + 2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -409,8 +424,10 @@ fn required_set_failure_and_cancellation_publish_no_partial_names() {
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner: owner.clone(),
                 paths: selected.clone(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -428,8 +445,10 @@ fn required_set_failure_and_cancellation_publish_no_partial_names() {
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner: owner.clone(),
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -456,8 +475,10 @@ fn required_set_failure_and_cancellation_publish_no_partial_names() {
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner,
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -476,16 +497,19 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
     std::fs::write(temp.path().join("sibling"), b"private").unwrap();
     let publisher = LocalFilePublisher {
         workspace: workspace.clone(),
+        inputs: None,
     };
     let (_sender, signal) = tokio::sync::watch::channel(false);
     let cancellation = DriverCancellation::new(signal);
     let request = publisher
         .publish(crate::native_v2_files::publication::FilePublication {
+            public_run_id: None,
             owner: FilePublicationOwner::Request {
                 run_id: pin().run_id,
                 request: operation("question"),
             },
             paths: paths(),
+            inputs: Vec::new(),
             now: now(1),
             cancellation: cancellation.clone(),
             preflight: Arc::new(|_| Ok(())),
@@ -494,10 +518,12 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
         .unwrap();
     let final_files = publisher
         .publish(crate::native_v2_files::publication::FilePublication {
+            public_run_id: None,
             owner: FilePublicationOwner::Final {
                 run_id: pin().run_id,
             },
             paths: paths(),
+            inputs: Vec::new(),
             now: now(2),
             cancellation: cancellation.clone(),
             preflight: Arc::new(|_| Ok(())),
@@ -516,6 +542,7 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
     );
     let root = publisher
         .publish(crate::native_v2_files::publication::FilePublication {
+            public_run_id: None,
             owner: FilePublicationOwner::Final {
                 run_id: pin().run_id,
             },
@@ -523,6 +550,7 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
                 FieldName::new("root").unwrap(),
                 workspace.to_str().unwrap().to_owned(),
             )]),
+            inputs: Vec::new(),
             now: now(2),
             cancellation: cancellation.clone(),
             preflight: Arc::new(|_| Ok(())),
@@ -542,10 +570,12 @@ async fn local_references_remain_live_confined_and_outside_managed_storage() {
     assert!(
         publisher
             .publish(crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner: FilePublicationOwner::Final {
                     run_id: pin().run_id
                 },
                 paths: sibling,
+                inputs: Vec::new(),
                 now: now(3),
                 cancellation,
                 preflight: Arc::new(|_| Ok(())),
@@ -605,11 +635,13 @@ fn request_and_final_access_are_independent_and_cleanup_preserves_pending_work()
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner: FilePublicationOwner::Request {
                     run_id: pin().run_id,
                     request: operation("request"),
                 },
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(1),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -621,10 +653,12 @@ fn request_and_final_access_are_independent_and_cleanup_preserves_pending_work()
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner: FilePublicationOwner::Final {
                     run_id: RunId::new("final-run"),
                 },
                 paths: paths(),
+                inputs: Vec::new(),
                 now: now(2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -792,8 +826,10 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
                 &access,
                 temp.path(),
                 &crate::native_v2_files::publication::FilePublication {
+                    public_run_id: None,
                     owner: owner.clone(),
                     paths: selected.clone(),
+                    inputs: Vec::new(),
                     now: now(1),
                     cancellation: cancellation.clone(),
                     preflight: Arc::new(|_| Ok(())),
@@ -831,8 +867,10 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner: owner.clone(),
                 paths: selected.clone(),
+                inputs: Vec::new(),
                 now: now(2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -856,8 +894,10 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner,
                 paths: selected.clone(),
+                inputs: Vec::new(),
                 now: now(2),
                 cancellation: cancellation.clone(),
                 preflight: Arc::new(|_| Ok(())),
@@ -884,10 +924,12 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
             &access,
             temp.path(),
             &crate::native_v2_files::publication::FilePublication {
+                public_run_id: None,
                 owner: FilePublicationOwner::Final {
                     run_id: pin().run_id,
                 },
                 paths: selected,
+                inputs: Vec::new(),
                 now: now(3),
                 cancellation,
                 preflight: Arc::new(|_| Ok(())),
@@ -916,5 +958,356 @@ fn interrupted_second_tree_never_exposes_the_first_and_the_same_identity_can_ret
         )
         .unwrap()
         .is_empty()
+    );
+}
+
+#[test]
+fn v5_same_name_publications_keep_distinct_frozen_bytes_under_one_run() {
+    let temp = tempdir();
+    let workspace = temp.path().join("working");
+    std::fs::create_dir_all(workspace.join("report")).unwrap();
+    let disk = store(temp.path());
+    let identity = identity("user");
+    let access = FileAccess {
+        target: "target-one",
+        identity: &identity,
+    };
+    let public = RunId::new("0199f33f-3b44-7d21-9000-000000000031");
+    let (_stop, signal) = tokio::sync::watch::channel(false);
+    let capture = |owner: &str, at| crate::native_v2_files::publication::FilePublication {
+        public_run_id: Some(public.clone()),
+        owner: FilePublicationOwner::Final {
+            run_id: RunId::new(owner),
+        },
+        paths: paths(),
+        inputs: Vec::new(),
+        now: now(at),
+        cancellation: DriverCancellation::new(signal.clone()),
+        preflight: Arc::new(|_| Ok(())),
+    };
+    let first_owner = "0199f33f-3b44-7d21-9000-000000000032";
+    let second_owner = "0199f33f-3b44-7d21-9000-000000000033";
+    std::fs::write(workspace.join("report/data"), b"first capture").unwrap();
+    let a = disk
+        .capture_publication(&access, &workspace, &capture(first_owner, 1))
+        .unwrap();
+    std::fs::write(workspace.join("report/data"), b"second capture").unwrap();
+    let b = disk
+        .capture_publication(&access, &workspace, &capture(second_owner, 2))
+        .unwrap();
+    assert_ne!(address_of(&a), address_of(&b));
+    for files in [&a, &b] {
+        let address = address_of(files);
+        assert_eq!(
+            address.scope,
+            FileScope::Run {
+                run_id: public.clone()
+            }
+        );
+        let encoded = serde_json::to_string(files).unwrap();
+        assert!(!encoded.contains(first_owner) && !encoded.contains(second_owner));
+        assert!(address.path.as_str().ends_with("/final/report/report"));
+    }
+    assert_eq!(
+        disk.capture_publication(&access, &workspace, &capture(first_owner, 3))
+            .unwrap(),
+        a
+    );
+    let mut retarget = capture(first_owner, 4);
+    retarget.public_run_id = Some(RunId::new("foreign-run"));
+    assert!(
+        disk.capture_publication(&access, &workspace, &retarget)
+            .is_err()
+    );
+    std::fs::remove_dir_all(&workspace).unwrap();
+    drop(disk);
+    let disk = store(temp.path());
+    assert_eq!(
+        read_member(&disk, &access, address_of(&a), "data"),
+        b"first capture"
+    );
+    assert_eq!(
+        read_member(&disk, &access, address_of(&b), "data"),
+        b"second capture"
+    );
+    assert_eq!(
+        disk.list(&access, FileScope::Run { run_id: public }, &path(""))
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn legacy_receipts_reissue_under_verified_root_without_aliasing_or_resurrecting_bytes() {
+    let temp = tempdir();
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(workspace.join("report")).unwrap();
+    let disk = store(temp.path());
+    let identity = identity("user");
+    let access = FileAccess {
+        target: "target-one",
+        identity: &identity,
+    };
+    let root = RunId::new("01900000-0000-7000-8000-000000000001");
+    let child = RunId::new("01900000-0000-7000-8000-000000000002");
+    let (_sender, signal) = tokio::sync::watch::channel(false);
+    let mut receipts = Vec::new();
+    for (owner, bytes) in [(&root, b"first".as_slice()), (&child, b"second".as_slice())] {
+        std::fs::write(workspace.join("report/data"), bytes).unwrap();
+        receipts.push(address_of(
+            &disk
+                .capture_publication(
+                    &access,
+                    &workspace,
+                    &crate::native_v2_files::publication::FilePublication {
+                        public_run_id: None,
+                        owner: FilePublicationOwner::Final {
+                            run_id: owner.clone(),
+                        },
+                        paths: paths(),
+                        inputs: Vec::new(),
+                        now: now(1),
+                        cancellation: DriverCancellation::new(signal.clone()),
+                        preflight: Arc::new(|_| Ok(())),
+                    },
+                )
+                .unwrap(),
+        ));
+    }
+    // Bare legacy owners never enumerate retained files. Only the host may bind proven lineage.
+    assert!(
+        disk.list(
+            &access,
+            FileScope::Run {
+                run_id: child.clone()
+            },
+            &path("")
+        )
+        .unwrap()
+        .is_empty()
+    );
+    disk.bind_public_run(&root, &[root.clone(), child.clone()])
+        .unwrap();
+    let listed = disk
+        .list(
+            &access,
+            FileScope::Run {
+                run_id: root.clone(),
+            },
+            &path(""),
+        )
+        .unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(
+        disk.list(
+            &access,
+            FileScope::Run {
+                run_id: child.clone()
+            },
+            &path("")
+        )
+        .unwrap()
+        .is_empty()
+    );
+    let canonical: Vec<_> = receipts
+        .iter()
+        .map(|old| crate::native_v2_files::publication::canonical_address(&root, old))
+        .collect();
+    let digest_only: Vec<_> = canonical
+        .iter()
+        .map(|address| FileAddress {
+            scope: address.scope.clone(),
+            path: path(address.path.as_str().strip_suffix("/report").unwrap()),
+        })
+        .collect();
+    assert_ne!(canonical[0], canonical[1]);
+    for (index, bytes) in [b"first".as_slice(), b"second".as_slice()]
+        .iter()
+        .enumerate()
+    {
+        assert!(listed.contains(&canonical[index]));
+        let seed = FileSelection {
+            address: canonical[index].clone(),
+            member: path(""),
+        };
+        assert_eq!(
+            openengine_cluster_protocol::seed_name(&seed).unwrap(),
+            "report"
+        );
+        assert_eq!(
+            read_member(&disk, &access, canonical[index].clone(), "data"),
+            *bytes
+        );
+        assert_eq!(
+            read_member(&disk, &access, receipts[index].clone(), "data"),
+            *bytes
+        );
+        assert_eq!(
+            read_member(&disk, &access, digest_only[index].clone(), "data"),
+            *bytes
+        );
+    }
+    assert!(
+        !serde_json::to_string(&listed)
+            .unwrap()
+            .contains(child.as_str())
+    );
+    let other = super::identity("other");
+    let wrong = FileAccess {
+        target: "target-one",
+        identity: &other,
+    };
+    for address in [&canonical[0], &digest_only[0]] {
+        assert!(
+            disk.list_members(
+                &wrong,
+                &FileSelection {
+                    address: address.clone(),
+                    member: path("data"),
+                }
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        disk.bind_public_run(&RunId::new("foreign"), &[RunId::new("foreign"), child])
+            .is_err()
+    );
+    disk.release_publication(&access, &receipts[0]).unwrap();
+    for address in [&canonical[0], &digest_only[0]] {
+        assert!(
+            disk.list_members(
+                &access,
+                &FileSelection {
+                    address: address.clone(),
+                    member: path("data"),
+                }
+            )
+            .is_err()
+        );
+    }
+    assert_eq!(
+        read_member(&disk, &access, canonical[1].clone(), "data"),
+        b"second"
+    );
+    drop(disk);
+    let disk = store(temp.path());
+    assert_eq!(
+        read_member(&disk, &access, canonical[1].clone(), "data"),
+        b"second"
+    );
+}
+
+#[test]
+fn v5_publication_evidence_does_not_complete_legacy_attachment_binding() {
+    let temp = tempdir();
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir_all(workspace.join("report")).unwrap();
+    let disk = store(temp.path());
+    let identity = identity("user");
+    let access = FileAccess {
+        target: "target-one",
+        identity: &identity,
+    };
+    let root = RunId::new("01900000-0000-7000-8000-000000000001");
+    let child = RunId::new("01900000-0000-7000-8000-000000000002");
+    let (_, signal) = tokio::sync::watch::channel(false);
+    let mut receipts = Vec::new();
+    for (owner, public, bytes) in [
+        (
+            FilePublicationOwner::Request {
+                run_id: root.clone(),
+                request: IdempotencyKey::new("question").unwrap(),
+            },
+            None,
+            b"legacy".as_slice(),
+        ),
+        (
+            FilePublicationOwner::Final {
+                run_id: child.clone(),
+            },
+            Some(root.clone()),
+            b"v5".as_slice(),
+        ),
+    ] {
+        std::fs::write(workspace.join("report/data"), bytes).unwrap();
+        receipts.push(address_of(
+            &disk
+                .capture_publication(
+                    &access,
+                    &workspace,
+                    &crate::native_v2_files::publication::FilePublication {
+                        owner,
+                        public_run_id: public,
+                        paths: paths(),
+                        inputs: Vec::new(),
+                        now: now(1),
+                        cancellation: DriverCancellation::new(signal.clone()),
+                        preflight: Arc::new(|_| Ok(())),
+                    },
+                )
+                .unwrap(),
+        ));
+    }
+    assert!(disk.has_public_run(&root).unwrap());
+    assert!(!disk.public_run_is_bound(&root).unwrap());
+    disk.bind_public_run(&root, &[root.clone(), child]).unwrap();
+    assert!(disk.public_run_is_bound(&root).unwrap());
+    let canonical = crate::native_v2_files::publication::canonical_address(&root, &receipts[0]);
+    let listed = disk
+        .list(
+            &access,
+            FileScope::Run {
+                run_id: root.clone(),
+            },
+            &path(""),
+        )
+        .unwrap();
+    assert!(listed.contains(&canonical) && listed.contains(&receipts[1]));
+    std::fs::remove_dir_all(&workspace).unwrap();
+    drop(disk);
+    let disk = store(temp.path());
+    assert!(disk.public_run_is_bound(&root).unwrap());
+    assert_eq!(
+        read_member(&disk, &access, canonical.clone(), "data"),
+        b"legacy"
+    );
+    assert_eq!(
+        read_member(&disk, &access, receipts[0].clone(), "data"),
+        b"legacy"
+    );
+    assert_eq!(
+        read_member(&disk, &access, receipts[1].clone(), "data"),
+        b"v5"
+    );
+    let other = super::identity("other");
+    assert!(
+        disk.list_members(
+            &FileAccess {
+                target: "target-one",
+                identity: &other
+            },
+            &FileSelection {
+                address: canonical.clone(),
+                member: path("data")
+            }
+        )
+        .is_err()
+    );
+    disk.release_publication(&access, &receipts[0]).unwrap();
+    assert!(
+        disk.list_members(
+            &access,
+            &FileSelection {
+                address: canonical,
+                member: path("data")
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(
+        read_member(&disk, &access, receipts[1].clone(), "data"),
+        b"v5"
     );
 }

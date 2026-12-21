@@ -1,3 +1,4 @@
+use serde_json::json;
 use super::*;
 use std::{collections::HashMap, convert::Infallible, future::ready};
 
@@ -142,14 +143,23 @@ fn provisional_failure_diagnostics_link_to_logical_logs_once() {
     }))
     .unwrap();
     let part = RunId::new("second");
-    scope_diagnostic_cursors(&part, &mut status);
-    scope_diagnostic_cursors(&part, &mut status);
+    scope_diagnostic_cursors(&part, &part, &mut status);
+    scope_diagnostic_cursors(&part, &part, &mut status);
     let value = serde_json::to_value(status).unwrap();
     let context = &value["graphResult"]["context"];
-    assert_eq!(context["primary"]["cursor"], "second@v2:3");
+    assert_eq!(
+        context["primary"]["cursor"],
+        json!(run_position(&part, &part, &Cursor::new("v2:3")))
+    );
     assert!(context["recorded"][0].get("cursor").is_none());
-    assert_eq!(context["recorded"][1]["cursor"], "second@v2:2");
-    assert_eq!(context["verifiers"][0]["cursor"], "second@v2:1");
+    assert_eq!(
+        context["recorded"][1]["cursor"],
+        json!(run_position(&part, &part, &Cursor::new("v2:2")))
+    );
+    assert_eq!(
+        context["verifiers"][0]["cursor"],
+        json!(run_position(&part, &part, &Cursor::new("v2:1")))
+    );
 }
 
 #[tokio::test]
@@ -178,7 +188,7 @@ async fn only_reciprocal_handoffs_join_parts_and_scoped_cursors_stay_with_their_
         let family = RunLineage::resolve(alias, read).await.unwrap();
         assert_eq!(family.parts(), &[root.clone(), middle.clone(), tip.clone()]);
         let raw = Cursor::new("v2:4");
-        let scoped = part_cursor(&middle, &raw);
+        let scoped = run_position(&root, &middle, &raw);
         assert_eq!(
             family
                 .stream_position(alias, StreamSelection::Execution, Some(scoped.clone()))
@@ -203,7 +213,7 @@ async fn only_reciprocal_handoffs_join_parts_and_scoped_cursors_stay_with_their_
 }
 
 #[tokio::test]
-async fn old_bookmarks_resume_the_addressed_part_and_fresh_streams_choose_their_own_start() {
+async fn public_positions_bind_the_run_and_owner_and_reject_storage_cursors() {
     let [root, tip] = ["root", "part@two"].map(RunId::new);
     let read = |id: RunId| {
         ready(Ok::<_, Infallible>(Some(WorkspaceRecovery {
@@ -212,44 +222,33 @@ async fn old_bookmarks_resume_the_addressed_part_and_fresh_streams_choose_their_
             ..Default::default()
         })))
     };
-    let run = RunLineage::resolve(&tip, read).await.unwrap();
-    let cursor = Cursor::new("v2:5");
-    let scoped = part_cursor(&tip, &cursor);
-    assert_eq!(split_cursor(&scoped), Some((tip.clone(), cursor.clone())));
-    for (address, selection, supplied, expected, offset) in [
-        (&tip, StreamSelection::All, None, &root, None),
-        (&root, StreamSelection::Execution, None, &tip, None),
-        (
-            &tip,
-            StreamSelection::All,
-            Some(cursor.clone()),
-            &tip,
-            Some(cursor.clone()),
-        ),
-        (
-            &root,
-            StreamSelection::Part(&tip),
-            Some(cursor.clone()),
-            &tip,
-            Some(cursor.clone()),
-        ),
-        (
-            &root,
-            StreamSelection::All,
-            Some(scoped),
-            &tip,
-            Some(cursor),
-        ),
-    ] {
+    let run = RunLineage::resolve(&root, read).await.unwrap();
+    for selection in [StreamSelection::All, StreamSelection::Execution] {
         assert_eq!(
-            run.stream_position(address, selection, supplied).unwrap(),
-            (expected.clone(), offset)
+            run.stream_position(&root, selection, None).unwrap(),
+            (root.clone(), None)
         );
+        for owner in [&root, &tip] {
+            let cursor = Cursor::new("v2:5");
+            let position = run_position(&root, owner, &cursor);
+            assert!(!position.as_str().contains(owner.as_str()));
+            assert_eq!(
+                run.stream_position(&root, selection, Some(position))
+                    .unwrap(),
+                (owner.clone(), Some(cursor))
+            );
+        }
+        for supplied in [
+            Cursor::new("v2:5"),
+            part_cursor(&tip, &Cursor::new("v2:5")),
+            run_position(&RunId::new("foreign"), &tip, &Cursor::new("v2:5")),
+        ] {
+            assert!(
+                run.stream_position(&root, selection, Some(supplied))
+                    .is_err()
+            );
+        }
     }
-    assert!(
-        run.stream_position(&root, StreamSelection::All, Some(Cursor::new("other@v2:5")))
-            .is_err()
-    );
 }
 
 #[tokio::test]
@@ -282,3 +281,160 @@ async fn corrupt_or_unreadable_links_cannot_be_reported_as_a_complete_run() {
         Err(LineageError::Read("storage unavailable"))
     ));
 }
+
+type PartRead = (Cursor, Option<Cursor>, bool);
+
+/// Answers `timeline` with each part's head, its accepted history cut and whether it suspended.
+fn part_reads(
+    parts: &[(&RunId, &str, Option<&str>, bool)],
+) -> impl Fn(RunId) -> std::future::Ready<Result<PartRead, RunLedgerError>> {
+    let parts: HashMap<RunId, PartRead> = parts
+        .iter()
+        .map(|(id, head, cut, suspended)| {
+            (
+                (*id).clone(),
+                (Cursor::new(*head), cut.map(Cursor::new), *suspended),
+            )
+        })
+        .collect();
+    move |id| ready(parts.get(&id).cloned().ok_or(RunLedgerError::RunNotFound))
+}
+
+fn surviving(
+    timeline: &crate::native_v2_observability::history::timeline::RunHistoryTimeline,
+) -> Vec<[&str; 3]> {
+    timeline
+        .ranges
+        .iter()
+        .map(|range| {
+            [
+                range.part_id.as_str(),
+                range.after_cursor.as_str(),
+                range.through_cursor.as_str(),
+            ]
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn timelines_keep_whole_parts_after_a_suspension_and_cut_at_an_accepted_rewind() {
+    let [root, middle, head] = ["root", "middle", "head"].map(RunId::new);
+    let run = RunLineage {
+        parts: vec![root.clone(), middle.clone(), head.clone()],
+    };
+
+    let appended = run
+        .timeline(
+            UnrecordedCut::Refuse,
+            part_reads(&[
+                (&root, "v2:4", None, true),
+                (&middle, "v2:6", None, true),
+                (&head, "v2:2", None, false),
+            ]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(appended.revision.get(), 1);
+    assert_eq!(
+        surviving(&appended),
+        [
+            ["root", "v2:0", "v2:4"],
+            ["middle", "v2:0", "v2:6"],
+            ["head", "v2:0", "v2:2"]
+        ]
+    );
+
+    // The head rewound to the root's third record: the rest of the root and the whole middle
+    // part are discarded, whether or not the middle part suspended.
+    let rewound = run
+        .timeline(
+            UnrecordedCut::Refuse,
+            part_reads(&[
+                (&root, "v2:4", None, true),
+                (&middle, "v2:6", None, false),
+                (&head, "v2:2", Some("root@v2:3"), false),
+            ]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rewound.revision.get(), 2);
+    assert_eq!(
+        surviving(&rewound),
+        [["root", "v2:0", "v2:3"], ["head", "v2:0", "v2:2"]]
+    );
+}
+
+#[tokio::test]
+async fn timelines_refuse_parts_without_an_exact_history_boundary() {
+    let [root, head] = ["root", "head"].map(RunId::new);
+    let run = RunLineage {
+        parts: vec![root.clone(), head.clone()],
+    };
+    for (suspended, cut, expected) in [
+        // The root never suspended and the head names no cut: nothing says where history ends.
+        (
+            false,
+            None,
+            RunLedgerError::InvalidEvent("legacy recovery has no exact history boundary"),
+        ),
+        // A cut must name a surviving part and a record that part holds.
+        (true, Some("stranger@v2:1"), RunLedgerError::Corrupt),
+        (true, Some("root@v2:9"), RunLedgerError::Corrupt),
+        (true, Some("v2:1"), RunLedgerError::Corrupt),
+    ] {
+        let result = run
+            .timeline(
+                UnrecordedCut::Refuse,
+                part_reads(&[
+                    (&root, "v2:4", None, suspended),
+                    (&head, "v2:2", cut, false),
+                ]),
+            )
+            .await;
+        assert!(
+            matches!(&result, Err(LineageError::Read(error)) if *error == expected),
+            "cut {cut:?} gave {result:?}"
+        );
+    }
+
+    let unread = run
+        .timeline(
+            UnrecordedCut::Refuse,
+            part_reads(&[(&root, "v2:4", None, true)]),
+        )
+        .await;
+    assert!(matches!(
+        unread,
+        Err(LineageError::Read(RunLedgerError::RunNotFound))
+    ));
+}
+
+#[tokio::test]
+async fn reading_history_shows_a_part_without_a_recorded_cut_after_its_whole_predecessor() {
+    let [root, head] = ["root", "head"].map(RunId::new);
+    let run = RunLineage {
+        parts: vec![root.clone(), head.clone()],
+    };
+    // An earlier version restarted the failed root and recorded no cut.
+    let shown = run
+        .timeline(
+            UnrecordedCut::Append,
+            part_reads(&[(&root, "v2:4", None, false), (&head, "v2:2", None, false)]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shown.revision.get(), 1);
+    assert_eq!(
+        surviving(&shown),
+        [["root", "v2:0", "v2:4"], ["head", "v2:0", "v2:2"]]
+    );
+    // A checkpoint selection saved without its cut continues after the whole predecessor.
+    assert_eq!(exact_cut(None, true, UnrecordedCut::Append).unwrap(), None);
+    assert!(matches!(
+        exact_cut(None, true, UnrecordedCut::Refuse),
+        Err(RunLedgerError::InvalidEvent(_))
+    ));
+}
+
+#[path = "lineage/vectors_tests.rs"]
+mod vector_views;

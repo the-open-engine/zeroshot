@@ -271,11 +271,12 @@ impl NativeV2DeliveryAdapter {
 impl NativeV2DeliveryAdapter {
     pub(super) async fn finish_merge_handoff(
         &self,
-        contract: (DeliveryMode, &NodeResponseContract),
+        contract: (DeliveryMode, &NodeResponseContract, &DriverControl),
         credentials: &mut DeliveryCredentials<'_>,
         outcome: Result<WorkerOutcome, NodeRunnerError>,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
-        let (mode, response) = contract;
+        let (mode, response, control) = contract;
+        self.settle_pending_head().await?;
         let state = self.delivery_state();
         let latest = state
             .pending_head
@@ -290,10 +291,20 @@ impl NativeV2DeliveryAdapter {
             return Err(NodeRunnerError::CleanupUnconfirmed);
         }
         match withdrawn {
-            Ok(SourceMergeWithdrawal::Withdrawn) => outcome,
+            Ok(SourceMergeWithdrawal::Withdrawn) => {
+                self.report_queue(control, &review, DeliveryQueue::Inactive)
+                    .await?;
+                outcome
+            }
             Ok(SourceMergeWithdrawal::Merged { merge_revision })
                 if valid_revision(&merge_revision) =>
             {
+                self.report_progress(
+                    control,
+                    &review,
+                    Progress::state(DeliveryReviewState::Merged),
+                )
+                .await?;
                 // A bound review can merge before this run publishes its current workspace.
                 if let Some(branch) = &self.config.local_branch {
                     match self.git.attached_branch(&self.config.workspace).await {

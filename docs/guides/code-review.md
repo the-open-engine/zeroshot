@@ -11,6 +11,11 @@ the changed behavior through the full local stack and posts a short verdict. `co
 the change and reports every verified finding with its location, severity and suggested fix.
 It does not install dependencies or start applications, services or browsers.
 
+Use `--template code-review-focused` with the same runtime to limit the report to concrete bugs,
+regressions and severe inefficiencies. It covers uncommon failure paths and omits standalone
+suggestions about style, maintainability or test coverage. Both templates check whether common
+user modes can bypass a claimed performance improvement.
+
 ## What the graph does
 
 ```text
@@ -36,9 +41,14 @@ implementation.
 
 For every unit, a finalizer merges duplicate findings for the unit's files, tries to disprove each
 one against the real callers, guards and configuration, and rewrites the survivors with exact line
-ranges. Another finalizer does the same for findings outside every unit. The report agent orders
-the final findings by severity and writes the comment. The native publisher posts it after every
-agent has settled. The native header records the captured revisions once.
+ranges. Another finalizer does the same for findings outside every unit.
+
+The report opens with the total finding count. Standard reviews group findings under High,
+Medium and Low. Focused reviews use Critical, High and Medium.
+Each section shows its count. Each finding names the defect, links to the reviewed lines when
+possible, and explains the impact and suggested fix. The report omits empty sections.
+When there are no findings, it still posts a short confirmation. The publisher adds the PR URL
+and the reviewed revisions.
 
 The graph instructs agents to inspect the checkout and the diff of the admitted head against its
 merge base with the captured base revision, without changing tracked files. A change with N units
@@ -46,9 +56,9 @@ runs 4N + 5 agent executions before retries. A crashed agent is retried once. An
 stops the run before publication. Each map processes at most eight review units concurrently.
 Finding problems is a successful review.
 
-A confirmed Claude usage quota refusal bypasses crash retries. Its failure context preserves
+A confirmed native usage quota refusal bypasses crash retries. Its failure context preserves
 reset information and guidance to [resume after usage becomes available](observe-and-control.md#restart-or-resume-a-failed-run).
-Codex's message-only usage failures retain crash retries; see the
+Codex confirms quota only from terminal app-server `usageLimitExceeded`; see the
 [native failure signals](../reference/cluster/graph.md).
 
 ## Prepare the runtime and credentials
@@ -68,8 +78,7 @@ The supplied plan also turns off [Active Memory](active-memory.md): reviews neit
 collect lessons, and no postmortem runs after the review. Remove the `activeMemory` and
 `globalAgents` sections from your copy to use the defaults again.
 
-Comment delivery uses the `github` connection's `GH_TOKEN`, as for `pr-review`. Publication
-credentials belong to the native node and are not declared on the review agents.
+The example publishes with the `github` connection's `GH_TOKEN`. For another installation, bind its named connection and credential fields on the native `deliver` node. Use `--task-connection` to select the reader independently. [Connection fields](issue-trackers.md#read-credentials)
 
 ## Run the review
 
@@ -95,8 +104,7 @@ explicitly preserve the supplied opt-out default.
 ## Input and result
 
 The input and result match [`pr-review`](review.md#input-and-result). `--task-from` captures
-`{url, context}` with the PR title and body, the complete `context.reviewScope`, and the linked
-issues. Optional caller `instructions` can narrow the review or declare a partial implementation.
+`{url, context}` with the PR title and body, the complete `context.reviewScope`, and the visible linked issues. `linkedIssuesStatus` records a partial or unavailable native link set. Optional caller `instructions` can narrow the review or declare a partial implementation.
 Like `pr-review`, the template requires comment delivery. The result retains the comment
 `receipt`, and each agent's findings stay in run history.
 

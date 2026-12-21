@@ -32,6 +32,7 @@ pub(crate) const MAX_AGENT_VERIFIER_ATTEMPTS: u64 = 2;
 
 pub mod profile_expansion;
 
+mod delivery_input;
 mod sizes;
 pub use sizes::resolve_runtime_size;
 
@@ -110,6 +111,8 @@ pub enum NativeV2AdmissionError {
     DeclaredEnvironmentTooLarge { found: usize },
     #[error("Git delivery node {node} declares an invalid contract for worker {worker}")]
     InvalidDeliveryContract { node: NodeName, worker: WorkerRef },
+    #[error("Git delivery node {node} has invalid metadata: {detail}")]
+    InvalidDeliveryInput { node: NodeName, detail: String },
     #[error(
         "worker {worker} is reused with inconsistent executable declarations ({first}, {second})"
     )]
@@ -216,7 +219,7 @@ impl NativeV2Admission {
             return Err(NativeV2AdmissionError::UnsupportedGraphProfile);
         }
         let declarations = validate_graph_bindings(graph, runtime, context)?;
-        wait::validate_position(&graph.root, false)?;
+        wait::validate_timeouts(&graph.root)?;
         validate_delivery_concurrency(&graph.root)?;
         comment::validate_comment_profile(graph)?;
         let registry = GraphBoundWorkerRegistry::from_declarations(graph, &declarations, runtime)?;
@@ -331,6 +334,8 @@ impl NativeV2Admission {
             ));
         }
         let RunSubmission {
+            profile_name,
+            environment_name,
             title,
             graph,
             initial_input,
@@ -343,6 +348,8 @@ impl NativeV2Admission {
         } = submission;
         let prepared = prepare_submission(
             RunSubmissionIntent {
+                profile_name: None,
+                environment_name: None,
                 title,
                 graph,
                 initial_input,
@@ -361,17 +368,34 @@ impl NativeV2Admission {
         )
         .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;
         validate_source_delivery_with_registry(source.as_ref(), &prepared.graph, context.source)?;
-        comment::resolve_comment_input_at(
-            &prepared.graph.root,
-            &prepared.initial_input,
-            source
-                .as_ref()
-                .and_then(|source| source.remote.as_ref())
-                .and_then(|remote| remote.forge.as_ref()),
-        )?;
+        if !comment::named_comment(&prepared.runtime)? {
+            let comment = comment::resolve_comment_input_at(
+                &prepared.graph.root,
+                &prepared.initial_input,
+                source
+                    .as_ref()
+                    .and_then(|source| source.remote.as_ref())
+                    .and_then(|remote| remote.forge.as_ref()),
+            )?;
+            if comment.as_ref().is_some_and(|i| {
+                matches!(
+                    i.destination.provider.id().as_str(),
+                    crate::issue_tracker::write::JIRA | crate::issue_tracker::write::LINEAR
+                )
+            }) {
+                return Err(NativeV2AdmissionError::InvalidCommentDelivery(
+                    "tracker comments require a named resource connection".into(),
+                ));
+            }
+        }
+        issue::validate_destinations(&prepared.runtime, source.as_ref())?;
         let verified = verify_submission(&prepared).await?;
 
         Ok(AdmittedRun {
+            original_input: None,
+            public_run_id: None,
+            profile_name,
+            environment_name,
             title: prepared.title,
             graph: verified,
             initial_input: prepared.initial_input,
@@ -481,6 +505,8 @@ fn prepare_submission(
     context: NativeV2AdmissionContext<'_>,
 ) -> Result<PreparedSubmission, NativeV2AdmissionError> {
     let RunSubmissionIntent {
+        profile_name: _,
+        environment_name: _,
         title,
         mut graph,
         initial_input,
@@ -500,14 +526,15 @@ fn prepare_submission(
     validate_graph_input(&graph, &initial_input)?;
     loop_limits::bind_input_limits(&mut graph.root, &initial_input)?;
     let declarations = validate_graph_bindings(&graph, &runtime, context)?;
-    wait::validate_position(&graph.root, false)?;
+    wait::validate_timeouts(&graph.root)?;
     runtime.max_concurrency = Some(
         openengine_cluster_protocol::PositiveInteger::new(runtime.effective_max_concurrency())
             .map_err(|error| NativeV2AdmissionError::InvalidRuntime(error.to_string()))?,
     );
     validate_delivery_concurrency(&graph.root)?;
+    delivery_input::validate_known_metadata(&graph.root, &initial_input)?;
     comment::validate_comment_profile(&graph)?;
-    comment::validate_comment_input_shape(&graph.root, &initial_input)?;
+    comment::validate_comment_input_shape(&graph.root, &initial_input, &runtime)?;
 
     Ok(PreparedSubmission {
         title,
@@ -519,12 +546,13 @@ fn prepare_submission(
     })
 }
 
-pub(crate) fn validate_target_environment(
+/// Refuses a teardown where the run host cannot run one, such as a target outside Linux.
+pub(crate) fn validate_teardown_support(
     environment: Option<&openengine_cluster_protocol::RuntimeEnvironment>,
 ) -> Result<(), NativeV2AdmissionError> {
     if environment.is_some_and(|environment| environment.teardown.is_some()) {
         return Err(NativeV2AdmissionError::InvalidEnvironment(
-            "environment teardown is only supported for local runs".to_owned(),
+            "environment teardown is not supported on this run host".to_owned(),
         ));
     }
     Ok(())
@@ -538,6 +566,19 @@ pub(crate) fn validate_run_environment(
         environment
             .validate()
             .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;
+        if environment
+            .variables
+            .keys()
+            .any(|key| crate::native_v2_codex::auth_conflict(key.as_str()))
+            && runtime.nodes().values().any(|node| {
+                node.harness_config()
+                    .is_some_and(crate::native_v2_codex::is_chatgpt)
+            })
+        {
+            return Err(NativeV2AdmissionError::InvalidEnvironment(
+                "ChatGPT authentication conflicts with a runtime credential or endpoint".into(),
+            ));
+        }
         environment
             .validate_context_git_environment(
                 runtime
@@ -566,9 +607,14 @@ async fn verify_submission(
 }
 
 mod comment;
+mod issue;
+mod issue_number;
+pub use issue_number::{carries_issue_url, input_names_issue_url};
 mod source_access;
 pub use source_access::{delivery_credential_destinations, materialize_delivery_access};
-pub(crate) use comment::{resolve_comment_input_at, admitted_comment_input, comment_node};
+pub(crate) use comment::{
+    resolve_comment_input_at, admitted_comment_input, named_comment, comment_node, comment_target,
+};
 mod concurrency;
 mod loop_limits;
 mod networks;
@@ -592,6 +638,7 @@ enum RuntimeRole {
     Decision,
     GitDelivery,
     CommentDelivery,
+    IssueDelivery,
 }
 
 #[derive(Clone, Debug)]
@@ -731,7 +778,7 @@ impl WorkerRegistry for GraphBoundWorkerRegistry {
 
 #[cfg(test)]
 #[path = "native_v2_admission/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 fn runtime_role(binding: &NodeRuntimeBinding) -> RuntimeRole {
     match binding {
@@ -741,6 +788,7 @@ fn runtime_role(binding: &NodeRuntimeBinding) -> RuntimeRole {
         NodeRuntimeBinding::Decision { .. } => RuntimeRole::Decision,
         NodeRuntimeBinding::GitDelivery { .. } => RuntimeRole::GitDelivery,
         NodeRuntimeBinding::CommentDelivery { .. } => RuntimeRole::CommentDelivery,
+        NodeRuntimeBinding::IssueDelivery { .. } => RuntimeRole::IssueDelivery,
     }
 }
 
@@ -758,9 +806,9 @@ pub fn validate_workspace_mode(
     workspace
         .validate()
         .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.into()))?;
-    if !delivery_capabilities(&graph.root).is_empty() || comment_node(&graph.root).is_some() {
+    if !delivery_capabilities(&graph.root).is_empty() {
         return Err(NativeV2AdmissionError::InvalidEnvironment(
-            "workspace mode does not support delivery".into(),
+            "Git delivery requires a repository workspace".into(),
         ));
     }
     if environment.is_some_and(|environment| !environment.context_repositories.is_empty()) {

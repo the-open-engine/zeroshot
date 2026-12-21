@@ -49,6 +49,10 @@ impl DefinitionFile {
         if super::context_budget::encoded_size(&document) <= INLINE_BYTES {
             return Ok(None);
         }
+        Self::retained(&document, workspace).map(Some)
+    }
+
+    pub(super) fn retained(document: &Value, workspace: &Path) -> Result<Self, PostmortemError> {
         let bytes = serde_json::to_vec(&document).map_err(|_| PostmortemError::Preparation)?;
         let directory =
             definition_directory(workspace).map_err(|_| PostmortemError::Preparation)?;
@@ -60,11 +64,11 @@ impl DefinitionFile {
             .permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&path, permissions).map_err(|_| PostmortemError::Preparation)?;
-        Ok(Some(Self {
+        Ok(Self {
             directory,
             path,
             bytes,
-        }))
+        })
     }
 
     pub(super) fn path(&self) -> &Path {

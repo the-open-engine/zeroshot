@@ -54,6 +54,7 @@ fn uniform_runtime_preserves_authored_memory_controls_for_every_harness() {
         ("claude", "anthropic"),
         ("copilot", "github"),
         ("pi", "bedrock"),
+        ("antigravity", "google"),
     ] {
         let authored = serde_json::json!({
             "harness": harness,
@@ -141,7 +142,10 @@ fn wave6_cli_contract_uniform_runtime_and_template_bindings_preserve_authority()
         ("pi", "gateway", true),
         ("pi", "bedrock", true),
         ("pi", "github", true),
+        ("pi", "google", true),
         ("pi", "foundry", false),
+        ("antigravity", "google", true),
+        ("antigravity", "openai", false),
         ("copilot", "foundry", false),
         ("pi", "unregistered-provider", false),
     ] {
@@ -461,7 +465,7 @@ async fn wave8_cli_contract_validate_only_preflight_materializes_without_backend
     let mut output = Vec::new();
     assert_eq!(
         try_execute_native_v2_preflight_with_environment(
-            &NativeV2CliCommand::Run(Box::new(run.clone())),
+            &mut NativeV2CliCommand::Run(Box::new(run.clone())),
             &mut output,
             |_| None,
         )
@@ -471,7 +475,7 @@ async fn wave8_cli_contract_validate_only_preflight_materializes_without_backend
     );
     assert_eq!(output, b"{\"valid\":true}\n");
 
-    for command in [
+    for mut command in [
         NativeV2CliCommand::Run(Box::new(RunCommand {
             validate_only: false,
             ..run.clone()
@@ -483,10 +487,12 @@ async fn wave8_cli_contract_validate_only_preflight_materializes_without_backend
         NativeV2CliCommand::TemplateList,
     ] {
         assert!(
-            try_execute_native_v2_preflight_with_environment(&command, &mut Vec::new(), |_| None)
-                .await
-                .assert_value()
-                .is_none()
+            try_execute_native_v2_preflight_with_environment(&mut command, &mut Vec::new(), |_| {
+                None
+            })
+            .await
+            .assert_value()
+            .is_none()
         );
     }
 }
@@ -544,6 +550,7 @@ fn template_validation_input(template: BuiltinGraphTemplate) -> serde_json::Valu
         BuiltinGraphTemplate::IssueReview
             | BuiltinGraphTemplate::PrReview
             | BuiltinGraphTemplate::CodeReview
+            | BuiltinGraphTemplate::CodeReviewFocused
     ) {
         return serde_json::json!({"task":"Validate without a source or credential"});
     }
@@ -553,7 +560,9 @@ fn template_validation_input(template: BuiltinGraphTemplate) -> serde_json::Valu
     });
     if matches!(
         template,
-        BuiltinGraphTemplate::PrReview | BuiltinGraphTemplate::CodeReview
+        BuiltinGraphTemplate::PrReview
+            | BuiltinGraphTemplate::CodeReview
+            | BuiltinGraphTemplate::CodeReviewFocused
     ) {
         input["url"] = serde_json::json!("https://ghe.example.test/team/project/pull/17");
         input["context"]["reviewScope"] = serde_json::json!({
@@ -567,9 +576,9 @@ fn template_validation_input(template: BuiltinGraphTemplate) -> serde_json::Valu
 
 async fn assert_source_neutral_named_validation(run: RunCommand) {
     let mut output = Vec::new();
-    let command = NativeV2CliCommand::Run(Box::new(run));
+    let mut command = NativeV2CliCommand::Run(Box::new(run));
     assert_eq!(
-        try_execute_native_v2_preflight_with_environment(&command, &mut output, |name| {
+        try_execute_native_v2_preflight_with_environment(&mut command, &mut output, |name| {
             panic!("validate-only must not read credential field {name}")
         })
         .await
@@ -759,6 +768,7 @@ fn resolved_profile(profile: GraphProfile) -> ResolvedRunProfile {
         .materialize(&graph, PullRequestFeedback::Consider, None)
         .assert_value();
     ResolvedRunProfile {
+        profile_name: None,
         graph,
         runtime,
         remote_selector: None,
@@ -909,6 +919,8 @@ fn named_comment_request(url: &str) -> (RunCommand, PreparedRunRequest) {
         context_sources: Vec::new(),
         run_id: openengine_cluster_protocol::RunId::new("source-less-comment"),
         intent: TargetRunIntent {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             title: run.title.clone(),
             graph,

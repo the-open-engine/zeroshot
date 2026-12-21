@@ -1,3 +1,5 @@
+#[path = "support/initialize.rs"]
+mod initialized;
 use std::fs;
 use std::path::PathBuf;
 
@@ -186,6 +188,7 @@ fn bindings_do_not_classify_subscriptions_with_method_name_literals() {
 #[tokio::test]
 async fn subscription_methods_remain_unavailable_to_unary_dispatch() {
     let dispatcher = Dispatcher::new(EmptyBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
 
     for (index, method) in [
         "watch",
@@ -218,6 +221,7 @@ async fn subscription_methods_remain_unavailable_to_unary_dispatch() {
 #[tokio::test]
 async fn default_backend_fails_closed_for_every_supported_unary_extension() {
     let dispatcher = Dispatcher::new(EmptyBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     let graph: Value = serde_json::from_str(include_str!(
         "../../../protocol/openengine-cluster/v1/fixtures/graph/positive/single-worker.json"
     ))
@@ -256,10 +260,7 @@ async fn default_backend_fails_closed_for_every_supported_unary_extension() {
                 "harness":"codex","provider":"openai","model":"fixture-model"
             }}}),
         ),
-        (
-            "run/resume",
-            json!({"runId": "run-1", "partId":"run-1", "successorPartId": "run-2"}),
-        ),
+        ("run/resume", json!({"runId": "run-1"})),
         ("run/discard_workspace", json!({"runId": "run-1"})),
     ];
 

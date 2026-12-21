@@ -33,6 +33,9 @@ mod handle;
 mod output;
 mod remote;
 mod response;
+mod retry;
+pub use retry::RetryHint;
+pub(crate) use retry::RetrySettings;
 
 pub use handle::NodeHandle;
 pub use output::{AttachReceiveError, DurableOutput, LiveOutputSource, ReadOnlyAttach};
@@ -96,6 +99,8 @@ pub struct NodeRunRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LiveOutputStream {
+    /// Trusted recovery state. None clears the wait for this execution.
+    ProviderRetry(Option<openengine_cluster_protocol::UnixTimestampMillis>),
     Output,
     Error,
     System,
@@ -139,6 +144,7 @@ pub enum DurableNodeEvent {
     },
     TokenUsage(Option<TokenUsageDelta>),
     DeliveryState(crate::native_v2_contract::DeliveryCheckpoint),
+    DeliveryProgress(Box<openengine_cluster_protocol::DeliveryStatus>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -163,6 +169,9 @@ pub enum NodeRunnerError {
     /// Confirmed native usage exhaustion, without a new public outcome code or reason.
     #[error("provider quota exhausted: {0}")]
     QuotaExhausted(String),
+    /// A classified provider failure leaving the adapter is terminal for this visit.
+    #[error("provider request failed: {1}")]
+    ProviderFailure(RetryHint, String),
     #[error("the remote node runtime connection was lost")]
     ConnectionLost,
     #[error("provider process cleanup could not be confirmed")]
@@ -206,6 +215,16 @@ pub use crate::active_memory::postmortem::{
 /// Returned error details enter user logs; implementations must redact owned credentials.
 #[async_trait]
 pub trait SessionFactory: Send + Sync {
+    /// Validate saved material before it can be carried into another checkpoint, even when the
+    /// node is never visited. Custom factories keep ownership of their existing opaque formats.
+    fn validate_conversation(
+        &self,
+        _binding: &NodeRuntimeBinding,
+        _source: &conversations::ConversationSource,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
+
     async fn open(
         &self,
         invocation: &NodeInvocation,
@@ -312,6 +331,11 @@ struct DeliveryPublication {
 
 #[derive(Clone)]
 pub struct DriverControl {
+    recovery: retry::Recovery,
+    /// Explicitly admitted forge for a review node, including third-party registry bindings.
+    pub(crate) delivery_forge: Option<Arc<openengine_cluster_protocol::SourceForgeIdentity>>,
+    token_usage_observation: Arc<std::sync::Mutex<Option<TokenUsageDelta>>>,
+    conversation_checkpoints: bool,
     restored_conversation: Arc<AtomicBool>,
     delivery_publication: Arc<Mutex<DeliveryPublication>>,
     delivery_state: Option<crate::native_v2_contract::DeliveryCheckpoint>,
@@ -321,6 +345,29 @@ pub struct DriverControl {
 }
 
 impl DriverControl {
+    /// Replaces the current provisional observation. It may be corrected by the provider;
+    /// durable accounting still receives only reconciled deltas through record_token_usage.
+    pub(crate) fn observe_token_usage(&self, usage: Option<TokenUsageDelta>) {
+        *self
+            .token_usage_observation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = usage;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observed_token_usage(&self) -> Option<TokenUsageDelta> {
+        *self
+            .token_usage_observation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether the host requested conversation checkpoints for this run-scoped session.
+    #[must_use]
+    pub fn prepares_conversation_checkpoints(&self) -> bool {
+        self.conversation_checkpoints
+    }
+
     pub(crate) fn mark_conversation_restored(&self) {
         self.restored_conversation.store(true, Ordering::Release);
     }
@@ -333,6 +380,19 @@ impl DriverControl {
         self.delivery_state
             .as_ref()
             .map(|checkpoint| &checkpoint.state)
+    }
+
+    /// Publish an observation without granting the authority of a delivery checkpoint.
+    pub(crate) async fn record_delivery_progress(
+        &self,
+        status: openengine_cluster_protocol::DeliveryStatus,
+    ) -> Result<(), NodeRunnerError> {
+        self.durable_output
+            .send_terminal(
+                DurableNodeEvent::DeliveryProgress(Box::new(status)),
+                self.cancellation.clone(),
+            )
+            .await
     }
 
     /// Enqueue final metadata while cancellation cleanup continues draining output.
@@ -411,6 +471,9 @@ impl DriverControl {
     }
 
     pub async fn emit(&self, output: LiveOutput) -> Result<(), NodeRunnerError> {
+        if output.stream == LiveOutputStream::Output && !output.text.is_empty() {
+            self.provider_progress();
+        }
         self.send_durable(durable_output_event(output.clone()))
             .await?;
         let _ = self.live_output.send(output);
@@ -474,6 +537,14 @@ pub trait NodeDriver: Send + Sync {
 
 #[async_trait]
 pub trait NodeRunner: Send + Sync {
+    /// Publish host-validated input roots for dispatches after a live file answer commits.
+    fn replace_file_inputs(&self, _roots: Vec<std::path::PathBuf>) {}
+
+    /// The input roots filepath values are currently validated under, for artifact publication.
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         None
     }
@@ -492,8 +563,8 @@ pub trait NodeRunner: Send + Sync {
         self.capture_conversations(run_id).await
     }
 
-    /// Restored history identifies eligible node instances; a restart at the graph root supplies
-    /// none.
+    /// Initialize the attached conversation store before dispatch, including for a fresh run.
+    /// Restored history identifies eligible node instances; a restart at the graph root supplies none.
     async fn restore_conversations(
         &self,
         _history: &[crate::full_v1_reducer::DurableExecution],
@@ -522,7 +593,7 @@ pub trait AuxiliaryRunnerFactory: Send + Sync {
 }
 
 struct NativeAuxiliaryRunnerFactory {
-    file_roots: Vec<std::path::PathBuf>,
+    file_roots: watch::Sender<Vec<std::path::PathBuf>>,
     agent_context: Option<Arc<dyn AgentContextProvider>>,
     driver: Arc<dyn NodeDriver>,
     sessions: SessionPool,
@@ -552,6 +623,7 @@ impl AuxiliaryRunnerFactory for NativeAuxiliaryRunnerFactory {
             sessions: self.sessions.isolated(),
             capacity: self.capacity.clone(),
             auxiliary: true,
+            subscription_wait: false,
             auxiliary_stop: watch::channel(false).0,
             roles: NodeRolePlan::from_admitted(admitted)?,
             activity: ActivityRegistry::default(),
@@ -584,25 +656,30 @@ impl AuxiliaryRunnerFactory for NativeAuxiliaryRunnerFactory {
 
 #[derive(Clone)]
 pub struct NativeNodeRunner {
-    file_roots: Vec<std::path::PathBuf>,
+    file_roots: watch::Sender<Vec<std::path::PathBuf>>,
     agent_context: Option<Arc<dyn AgentContextProvider>>,
     driver: Arc<dyn NodeDriver>,
     sessions: SessionPool,
     roles: NodeRolePlan,
     capacity: Arc<tokio::sync::Semaphore>,
     auxiliary: bool,
+    subscription_wait: bool,
     auxiliary_stop: watch::Sender<bool>,
     activity: ActivityRegistry,
 }
 
 impl NativeNodeRunner {
-    #[must_use]
-    pub fn with_file_inputs(mut self, roots: Vec<std::path::PathBuf>) -> Self {
-        self.file_roots = roots;
+    pub(crate) fn with_subscription_wait(mut self, enabled: bool) -> Self {
+        self.subscription_wait = enabled;
         self
     }
 
-    /// Attach transient host context without changing the admitted graph or runtime plan.
+    #[must_use]
+    pub fn with_file_inputs(mut self, roots: Vec<std::path::PathBuf>) -> Self {
+        self.file_roots = watch::Sender::new(roots);
+        self
+    }
+
     #[must_use]
     pub fn with_agent_context(mut self, context: Option<Arc<dyn AgentContextProvider>>) -> Self {
         self.agent_context = context;
@@ -625,7 +702,11 @@ impl NativeNodeRunner {
         driver: Arc<dyn NodeDriver>,
         sessions: Arc<dyn SessionFactory>,
     ) -> Result<Self, NodeRunnerError> {
-        Self::from_sessions(admitted, driver, SessionPool::new(sessions))
+        Self::from_sessions(
+            admitted,
+            driver,
+            SessionPool::new(sessions, admitted.runtime.workspace_checkpoints),
+        )
     }
 
     /// Builds an owner-scoped runner whose sessions survive serialized runs.
@@ -643,7 +724,7 @@ impl NativeNodeRunner {
         sessions: SessionPool,
     ) -> Result<Self, NodeRunnerError> {
         Ok(Self {
-            file_roots: Vec::new(),
+            file_roots: watch::Sender::new(Vec::new()),
             agent_context: None,
             driver,
             sessions,
@@ -652,6 +733,7 @@ impl NativeNodeRunner {
                 admitted.runtime.effective_max_concurrency() as usize,
             )),
             auxiliary: false,
+            subscription_wait: true,
             auxiliary_stop: watch::channel(false).0,
             activity: ActivityRegistry::default(),
         })
@@ -672,6 +754,14 @@ impl NativeNodeRunner {
 
 #[async_trait]
 impl NodeRunner for NativeNodeRunner {
+    fn replace_file_inputs(&self, roots: Vec<std::path::PathBuf>) {
+        self.file_roots.send_replace(roots);
+    }
+
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        self.file_roots.borrow().clone()
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         self.driver.delivery_hooks()
     }
@@ -708,7 +798,10 @@ impl NodeRunner for NativeNodeRunner {
         history: &[crate::full_v1_reducer::DurableExecution],
         files: Option<conversations::ConversationFiles>,
     ) {
-        let receipts = self.sessions.restore_conversations(history, files).await;
+        let receipts = self
+            .sessions
+            .restore_conversations(&self.roles, history, files)
+            .await;
         if let Some(hooks) = self.driver.delivery_hooks() {
             for (instance, receipts) in receipts {
                 hooks.restore_steers(instance.get(), receipts);
@@ -744,13 +837,22 @@ impl NodeRunner for NativeNodeRunner {
             .register(&reference, cancel_sender.clone())
             .await?;
         let runtime = RunnerTaskRuntime {
-            file_roots: self.file_roots.clone(),
+            delivery_forge: if plan.role == NodeRole::GitDelivery
+                && request.invocation.worker.as_str()
+                    != crate::native_v2_contract::GIT_DELIVERY_PUSH_WORKER_REF
+            {
+                self.roles.delivery_forge.clone()
+            } else {
+                None
+            },
+            file_roots: self.file_roots.borrow().clone(),
             agent_context: self.agent_context.clone(),
             driver: self.driver.clone(),
             sessions: self.sessions.clone(),
         };
         let task_output = output_sender.clone();
         let auxiliary = self.auxiliary;
+        let subscription_wait = self.subscription_wait;
 
         let capacity = self.capacity.clone();
         tokio::spawn(async move {
@@ -760,6 +862,7 @@ impl NodeRunner for NativeNodeRunner {
                 response: plan.response,
                 owner_slot: plan.provider_session_slot,
                 auxiliary,
+                subscription_wait,
                 cancellation: cancel_receiver,
                 output: task_output,
                 durable_output: durable_output_sender,
@@ -803,6 +906,7 @@ impl NodeRunner for NativeNodeRunner {
 }
 
 struct RunnerTaskRuntime {
+    delivery_forge: Option<Arc<openengine_cluster_protocol::SourceForgeIdentity>>,
     file_roots: Vec<std::path::PathBuf>,
     agent_context: Option<Arc<dyn AgentContextProvider>>,
     driver: Arc<dyn NodeDriver>,
@@ -815,6 +919,7 @@ struct RunnerTask<'a> {
     response: NodeResponseContract,
     owner_slot: u64,
     auxiliary: bool,
+    subscription_wait: bool,
     cancellation: watch::Receiver<bool>,
     output: broadcast::Sender<LiveOutput>,
     durable_output: DurableEventSender,
@@ -870,6 +975,10 @@ async fn execute(
         auxiliary: task.auxiliary,
     };
     let control = DriverControl {
+        recovery: retry::Recovery::new(RetrySettings::from_env(task.subscription_wait)),
+        delivery_forge: runtime.delivery_forge,
+        token_usage_observation: Default::default(),
+        conversation_checkpoints: runtime.sessions.prepares_conversations(),
         restored_conversation: Arc::default(),
         delivery_publication: Arc::new(Mutex::new(DeliveryPublication {
             generation: task
@@ -907,7 +1016,14 @@ async fn execute(
             return Err(error);
         }
     }
-    let driver_result = runtime.driver.run(driver_invocation, control).await;
+    let driver_result = if matches!(
+        driver_invocation.node.binding,
+        NodeRuntimeBinding::Agent { .. }
+    ) {
+        retry::run_agent(runtime.driver.as_ref(), driver_invocation, control).await
+    } else {
+        runtime.driver.run(driver_invocation, control).await
+    };
     match driver_result {
         Ok(outcome) => {
             if response.validate_outcome(&outcome).is_err() {
@@ -956,6 +1072,7 @@ fn session_scope(binding: &NodeRuntimeBinding) -> Result<SessionScope, NodeRunne
         | NodeRuntimeBinding::Script { .. }
         | NodeRuntimeBinding::Decision { .. }
         | NodeRuntimeBinding::GitDelivery { .. }
+        | NodeRuntimeBinding::IssueDelivery { .. }
         | NodeRuntimeBinding::CommentDelivery { .. } => Ok(SessionScope::Execution),
     }
 }

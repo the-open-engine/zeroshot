@@ -89,7 +89,7 @@ pub(crate) fn capture_with<T: Serialize>(
     let snapshots_root = prepare_snapshots_root(&workspace, snapshots_root)?;
     let stage = private_stage(&snapshots_root, ".capture-")?;
     let tree = stage.path().join("workspace");
-    operation.copy(&workspace, &tree)?;
+    operation.copy_workspace(&workspace, &tree)?;
     let manifest = SnapshotMetadata {
         format: FORMAT,
         git: git::capture(&workspace, &tree, operation)?,

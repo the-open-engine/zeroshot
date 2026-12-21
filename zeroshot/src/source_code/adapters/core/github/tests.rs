@@ -7,6 +7,9 @@ use super::observation::test_support::{authority, shell_literal, write_executabl
 use super::merge_policy::MergeMethod;
 use crate::native_v2_delivery::SourceChecks;
 
+#[path = "refusal_tests.rs"]
+mod refusal_tests;
+
 #[cfg(unix)]
 #[path = "review_selection_tests.rs"]
 mod review_selection_tests;
@@ -854,10 +857,10 @@ fn pagination_must_be_complete_and_policy_stable() {
 }
 
 fn assert_policy_pages_pending(pages: Vec<Value>) {
+    let snapshot = classify_policy(json!(pages), &review()).assert_value();
+    assert_eq!(snapshot.queue_membership(), None);
     assert_eq!(
-        classify_policy(json!(pages), &review())
-            .assert_value()
-            .state,
+        snapshot.state,
         SourceReviewState::Open {
             checks: SourceChecks::Pending
         }
@@ -1104,7 +1107,7 @@ fn merge_actions_preserve_terminal_authority_and_queue_ownership() {
     }
     assert_eq!(
         merge_action(snapshot(SourceReviewState::Closed, false)).assert_error(),
-        SourceDeliveryError::Rejected
+        SourceDeliveryError::Rejected.with_context("GitHub request merge: PR is closed")
     );
 }
 
@@ -1180,7 +1183,11 @@ async fn review_opening_rediscovery_and_metadata_refresh_are_identity_fenced() {
     .find_review(&request, SourceDeliveryCredential::token("test-token"))
     .await
     .assert_error();
-    assert_eq!(ambiguous, SourceDeliveryError::Rejected);
+    assert_eq!(
+        ambiguous,
+        SourceDeliveryError::Rejected
+            .with_context("GitHub find PR: multiple PRs match the run branch")
+    );
 
     let mismatched = review_wire(
         &request,
@@ -1200,7 +1207,12 @@ async fn review_opening_rediscovery_and_metadata_refresh_are_identity_fenced() {
     .create_review(&request, SourceDeliveryCredential::token("test-token"))
     .await
     .assert_error();
-    assert_eq!(mismatched, SourceDeliveryError::Rejected);
+    assert_eq!(
+        mismatched,
+        SourceDeliveryError::Rejected.with_context(
+            "GitHub create PR: returned title or body differs from the requested metadata"
+        )
+    );
 }
 
 #[cfg(unix)]

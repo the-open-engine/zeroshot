@@ -19,10 +19,12 @@ use crate::native_v2_capsule::CapsuleFilesystem;
 use crate::native_v2_claude::ClaudeProcessEnvironment;
 use crate::native_v2_pi::PiProcessEnvironment;
 use crate::native_v2_platform::CapsuleAllocationUnavailable;
-use crate::native_v2_contract::{
-    ClaudeProvider, EnvironmentVariableName, NodeRuntimeBinding, RunSubmission,
-};
-use crate::worker_catalog::{self, ReasoningEffort};
+use crate::native_v2_contract::{EnvironmentVariableName, NodeRuntimeBinding, RunSubmission};
+#[cfg(target_os = "linux")]
+use crate::native_v2_contract::ClaudeProvider;
+use crate::worker_catalog;
+#[cfg(target_os = "linux")]
+use crate::worker_catalog::ReasoningEffort;
 
 use super::super::ProductionHostingConfig;
 use super::super::allocator::ProductionCapsuleAllocator;
@@ -33,7 +35,9 @@ use std::sync::Arc;
 pub(super) struct RepositoryFixture {
     _root: TestDirectory,
     pub(super) remote: PathBuf,
+    #[cfg(target_os = "linux")]
     pub(super) main_revision: String,
+    #[cfg(target_os = "linux")]
     pub(super) feature_revision: String,
 }
 
@@ -46,11 +50,13 @@ impl RepositoryFixture {
         fs::write(seed.join("README.md"), "base\n").assert_value_with("write base");
         git(&seed, &["add", "README.md"]);
         commit(&seed, "base");
+        #[cfg(target_os = "linux")]
         let main_revision = git_output(&seed, &["rev-parse", "HEAD"]);
         git(&seed, &["switch", "-c", "feature"]);
         fs::write(seed.join("feature.txt"), "feature\n").assert_value_with("write feature");
         git(&seed, &["add", "feature.txt"]);
         commit(&seed, "feature");
+        #[cfg(target_os = "linux")]
         let feature_revision = git_output(&seed, &["rev-parse", "HEAD"]);
         git(&seed, &["switch", "main"]);
         git(
@@ -58,6 +64,7 @@ impl RepositoryFixture {
             &["clone", "--bare", text(&seed), text(&remote)],
         );
         git(&remote, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        #[cfg(target_os = "linux")]
         if unsafe { libc::geteuid() } == 0 {
             // The local upload-pack reads this directory as the contained checkout writer.
             let writer = test_process_pool()
@@ -74,11 +81,14 @@ impl RepositoryFixture {
         Self {
             _root: root,
             remote,
+            #[cfg(target_os = "linux")]
             main_revision,
+            #[cfg(target_os = "linux")]
             feature_revision,
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn move_feature_to(&self, revision: &str) {
         git(
             &self.remote,
@@ -89,6 +99,8 @@ impl RepositoryFixture {
 
 pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
     ProductionHostingConfig {
+        subscription_wait: false,
+        direct_chatgpt: None,
         workspace_files: None,
         file_store: None,
         suspension: None,
@@ -101,6 +113,7 @@ pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
         workspace_storage: None,
         workspace_checkpoint_opt_out: false,
         delivery_validation: None,
+        forge_network: Default::default(),
         storage_root,
         copilot_executable: PathBuf::from("/usr/bin/false"),
         codex_executable: PathBuf::from("/usr/bin/false"),
@@ -110,6 +123,7 @@ pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
         pi_executable: "/usr/bin/false".to_owned(),
         pi_prefix_arguments: Vec::new(),
         pi_process_environment: PiProcessEnvironment::default(),
+        antigravity_executable: PathBuf::from("/usr/bin/false"),
         executable_search_path: "/usr/bin:/bin".to_owned(),
         git_program: PathBuf::from("/usr/bin/git"),
         gh_program: PathBuf::from("/usr/bin/false"),
@@ -136,6 +150,8 @@ pub(in crate::native_v2_hosting) fn capsule_allocator(
 
 pub(super) fn submission(runtime: RuntimePlan, revision: &str, key: &str) -> RunSubmission {
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,
@@ -144,6 +160,7 @@ pub(super) fn submission(runtime: RuntimePlan, revision: &str, key: &str) -> Run
         initial_input: Value::Null,
         runtime,
         source: Some(ResolvedSource {
+            comparison: None,
             remote: None,
             repository: SourceRepositoryId::new("acme/project").assert_value_with("repository"),
             branch: SourceBranchId::new("main").assert_value_with("branch"),
@@ -181,6 +198,7 @@ pub(super) fn runtime(environment: BTreeSet<EnvironmentVariableName>) -> Runtime
     )
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn claude_runtime() -> RuntimePlan {
     RuntimePlan::new(
         openengine_cluster_protocol::RuntimeLane::new("claude", (ClaudeProvider::Anthropic).name())
@@ -285,6 +303,7 @@ pub(super) fn git(repository: &Path, arguments: &[&str]) {
     );
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn git_output(repository: &Path, arguments: &[&str]) -> String {
     let output = git_command(repository)
         .args(arguments)

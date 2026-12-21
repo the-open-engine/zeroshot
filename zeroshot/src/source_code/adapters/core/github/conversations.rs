@@ -235,11 +235,7 @@ struct Root {
 }
 
 fn database_id(value: &str) -> Result<u64, SourceDeliveryError> {
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|id| *id > 0 && id.to_string() == value)
-        .ok_or_else(invalid)
+    super::super::positive_id(value).ok_or_else(invalid)
 }
 
 pub(super) struct Snapshot {

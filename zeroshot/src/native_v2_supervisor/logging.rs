@@ -1,5 +1,6 @@
 //! Public run logs and failure summaries across all placements.
 
+use std::path::Path;
 use std::time::Duration;
 
 use openengine_cluster_protocol::{
@@ -11,6 +12,29 @@ use crate::v2_run_ledger::{
     PrimaryGraphCompletion, RunEvent, RunLedger, RunLedgerError, RunSnapshot, SafeLogLine,
     SafeLogStream, StoredRun, cursor_sequence,
 };
+
+pub(crate) fn checkpoint_skipped_socket_log(path: &Path) -> Result<RunEvent, RunLedgerError> {
+    use std::fmt::Write as _;
+
+    // Lossless byte escaping expands at most threefold, keeping captured Unix paths in bounds.
+    let mut escaped = String::new();
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        if matches!(byte, b' '..=b'~') && !matches!(byte, b'%' | b'"' | b'\\') {
+            escaped.push(char::from(byte));
+        } else {
+            let _ = write!(escaped, "%{byte:02X}");
+        }
+    }
+    Ok(RunEvent::SafeLog {
+        execution: None,
+        diagnostic: None,
+        timestamp: crate::native_v2_runner::current_timestamp(),
+        stream: SafeLogStream::System,
+        line: SafeLogLine::new(format!(
+            "Skipping Unix socket \"{escaped}\" during workspace checkpoint capture"
+        ))?,
+    })
+}
 
 pub(crate) fn checkpoint_capture_log(completed: bool) -> Result<RunEvent, RunLedgerError> {
     Ok(RunEvent::SafeLog {
@@ -80,7 +104,12 @@ pub(crate) fn request_expiry_log(
     let execution = history
         .iter()
         .filter(|execution| &execution.occurrence.node == node)
-        .max_by_key(|execution| execution.dispatch_position)
+        .filter_map(|execution| match &execution.state {
+            DurableExecutionState::Settled { position, .. } => Some((*position, execution)),
+            _ => None,
+        })
+        .max_by_key(|(position, _)| *position)
+        .map(|(_, execution)| execution)
         .ok_or(RunLedgerError::InvalidEvent(
             "expired request execution is missing",
         ))?;

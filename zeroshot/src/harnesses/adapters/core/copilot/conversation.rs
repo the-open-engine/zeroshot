@@ -1,10 +1,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use crate::native_v2_runner::conversations::{ConversationLayout, select_files};
+use crate::native_v2_runner::conversations::{ConversationFormat, ConversationLayout, select_files};
+
+pub(super) const FORMAT: ConversationFormat = ConversationFormat::new("copilot");
 
 pub(super) fn layout(home: PathBuf) -> ConversationLayout {
     ConversationLayout {
-        harness: "copilot",
+        format: FORMAT,
         storage: home.join("session-state"),
         select,
         relocate: None,

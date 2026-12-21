@@ -40,16 +40,22 @@ export function recordedProperty(value: object, key: string): unknown {
 }
 
 /** Collapse wrapper records while retaining the exact path and cycle boundary. */
-export function recordedFieldPath(key: string, source: unknown, ancestors: readonly object[] = []) {
+export function recordedFieldPath(
+  key: string,
+  source: unknown,
+  ancestors: readonly object[] = [],
+  decodeJsonStrings = true
+) {
   const path = [key];
   const lineage = [...ancestors];
-  let value = decodeRecordedValue(source);
+  let value = decodeJsonStrings ? decodeRecordedValue(source) : source;
   while (path.length < MAX_PATH_SEGMENTS && isRecordedObject(value) && !lineage.includes(value)) {
     const keys = Object.keys(value);
     if (keys.length !== 1) break;
     lineage.push(value);
     path.push(keys[0]);
-    value = decodeRecordedValue(recordedProperty(value, keys[0]));
+    const child = recordedProperty(value, keys[0]);
+    value = decodeJsonStrings ? decodeRecordedValue(child) : child;
   }
   return { path, value, ancestors: lineage };
 }

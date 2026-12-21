@@ -3,6 +3,7 @@
 //! Source selection is immutable before this boundary. HTTP submission is the only creation seam;
 //! OECP observes and controls runs already admitted to the target's ledger namespace.
 
+pub(crate) mod browser;
 mod operator_diagnostics;
 mod private_access;
 mod transport;
@@ -93,6 +94,32 @@ impl TargetAuthorityError {
 /// environment, exact source checkout, and private capsule allocator for this target process.
 #[async_trait]
 pub trait TargetControllerFactory: Send + Sync {
+    fn supports_memory_export(&self) -> bool {
+        false
+    }
+
+    /// The standalone listener exports only the host's explicitly configured store.
+    async fn export_memory(
+        &self,
+        _request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<
+        openengine_cluster_protocol::MemoryExportResponse,
+        crate::active_memory::ActiveMemoryError,
+    > {
+        Err(crate::active_memory::ActiveMemoryError::Unavailable)
+    }
+
+    /// Read the diagnostics recorded by this host for one run. The private HTTP route
+    /// authenticates the operator before calling this method.
+    fn operator_diagnostics(
+        &self,
+        _run_id: &openengine_cluster_protocol::RunId,
+    ) -> TargetOperatorDiagnostics {
+        TargetOperatorDiagnostics {
+            diagnostics: Vec::new(),
+        }
+    }
+
     /// An operator may explicitly advertise machine sizes supported by this target.
     fn run_sizes(&self) -> Option<openengine_cluster_protocol::TargetRunSizesDiscovery> {
         None
@@ -105,11 +132,33 @@ pub trait TargetControllerFactory: Send + Sync {
         None
     }
 
+    fn supports_issue_delivery(&self) -> bool {
+        false
+    }
+
     fn supports_comment_delivery(&self) -> bool {
         false
     }
 
+    fn supports_resource_delivery(&self) -> bool {
+        false
+    }
+
     /// A hosted resolver selects credentials from its own authenticated owner scope.
+    fn supports_resource_resolution(&self, _authentication: TargetAuthentication) -> bool {
+        false
+    }
+
+    async fn resolve_resource(
+        &self,
+        _identity: &openengine_cluster_server::identity::ConnectionIdentity,
+        _request: openengine_cluster_protocol::ResourceRequest,
+    ) -> Result<openengine_cluster_protocol::PreparedResource, TargetAuthorityError> {
+        Err(TargetAuthorityError::unavailable(
+            "resource resolution is unsupported",
+        ))
+    }
+
     fn supports_task_resolution(&self, _authentication: TargetAuthentication) -> bool {
         false
     }
@@ -156,6 +205,22 @@ pub trait TargetControllerFactory: Send + Sync {
         false
     }
 
+    /// The standalone profile route requires the same durable retry path as exact submissions.
+    fn supports_profile_submissions(&self) -> bool {
+        false
+    }
+
+    async fn submit_profile(
+        &self,
+        _controller: &NativeV2PlatformController,
+        _request: TargetRunRequest,
+        _digest: openengine_cluster_protocol::Sha256Digest,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        Err(TargetAuthorityError::unavailable(
+            "profile submission is unsupported",
+        ))
+    }
+
     async fn create(&self) -> Result<Arc<NativeV2PlatformController>, TargetAuthorityError>;
 
     async fn submit(
@@ -195,7 +260,6 @@ pub struct NativeV2TargetAuthority {
     factory: Arc<dyn TargetControllerFactory>,
     state: Mutex<AuthorityState>,
     submission_turn: Mutex<()>,
-    operator_diagnostics: Arc<OperatorDiagnosticStore>,
 }
 
 impl NativeV2TargetAuthority {
@@ -207,6 +271,10 @@ impl NativeV2TargetAuthority {
         &self,
     ) -> Option<openengine_cluster_protocol::TargetRuntimeHarnessesDiscovery> {
         self.factory.runtime_harnesses()
+    }
+
+    fn supports_issue_delivery(&self) -> bool {
+        self.factory.supports_issue_delivery()
     }
 
     fn supports_comment_delivery(&self) -> bool {
@@ -227,26 +295,11 @@ impl NativeV2TargetAuthority {
 
     #[must_use]
     pub fn new(factory: Arc<dyn TargetControllerFactory>) -> Self {
-        Self::new_with_operator_diagnostics(factory, Arc::new(OperatorDiagnosticStore::default()))
-    }
-
-    pub(crate) fn new_with_operator_diagnostics(
-        factory: Arc<dyn TargetControllerFactory>,
-        operator_diagnostics: Arc<OperatorDiagnosticStore>,
-    ) -> Self {
         Self {
             factory,
             state: Mutex::new(AuthorityState { controller: None }),
             submission_turn: Mutex::new(()),
-            operator_diagnostics,
         }
-    }
-
-    fn operator_diagnostics(
-        &self,
-        run_id: &openengine_cluster_protocol::RunId,
-    ) -> TargetOperatorDiagnostics {
-        self.operator_diagnostics.snapshot(run_id)
     }
 
     fn supports_request_ask(&self) -> bool {
@@ -312,6 +365,19 @@ impl NativeV2TargetAuthority {
                 "this target does not support disabling workspace checkpoints",
             ));
         }
+        if !self.factory.supports_resource_delivery()
+            && request
+                .submission
+                .runtime
+                .nodes()
+                .values()
+                .any(openengine_cluster_protocol::NodeRuntimeBinding::uses_resource_connection)
+        {
+            return Err(TargetAuthorityError::invalid(
+                "destination-bound publication requires openengine.resource-delivery/v1",
+            ));
+        }
+        require_issue_records(&request, self.factory.supports_issue_delivery())?;
         // The target factory's durable retry preflight, mutable source resolution, and ledger
         // create must be one host turn. Otherwise two identical retries can resolve different
         // branch heads and turn the losing retry into a false submission conflict.
@@ -327,6 +393,25 @@ impl NativeV2TargetAuthority {
             current_part_id: family.current().clone(),
         })
     }
+}
+
+pub(crate) fn require_issue_records(
+    request: &TargetRunRequest,
+    supported: bool,
+) -> Result<(), TargetAuthorityError> {
+    if !supported
+        && request.submission.runtime.nodes().values().any(|binding| {
+            matches!(
+                binding,
+                openengine_cluster_protocol::NodeRuntimeBinding::IssueDelivery { .. }
+            )
+        })
+    {
+        return Err(TargetAuthorityError::invalid(
+            "target cannot retain issue delivery records (openengine.issue-delivery/v1)",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -19,9 +19,8 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 use crate::native_v2_comment_delivery::{
-    NativeV2CommentDeliveryAdapter, NativeV2CommentDeliveryConfig, CommentPublicationStore,
+    CommentDriver, CommentAuthority, NativeV2CommentDeliveryConfig, CommentPublicationStore,
 };
-use crate::source_code_provider::SourceCommentAuthority;
 use crate::source_code_provider::adapters::core::{
     SourceDeliveryFactoryError, SourceDeliveryFactoryRequest, delivery_authority,
 };
@@ -38,7 +37,7 @@ use crate::native_v2_runner::{
 
 pub(crate) mod decision;
 mod script;
-mod stateless;
+pub(crate) mod stateless;
 mod timing;
 
 #[cfg(test)]
@@ -63,7 +62,7 @@ pub struct NativeV2CandidateConfig {
 
 pub struct NativeV2CandidateCommentDelivery {
     pub config: NativeV2CommentDeliveryConfig,
-    pub authority: Arc<dyn SourceCommentAuthority>,
+    pub authority: CommentAuthority,
     pub store: Arc<dyn CommentPublicationStore>,
 }
 
@@ -208,27 +207,26 @@ pub fn build_local_native_v2_candidate_with_github_token(
 pub(crate) fn build_local_owner_native_v2_candidate(
     admitted: &AdmittedRun,
     config: NativeV2CandidateConfig,
-    local_git_environment: BTreeMap<String, String>,
+    trusted: TrustedDeliveryCapabilities,
 ) -> Result<NativeNodeRunner, NativeV2CandidateError> {
     build_candidate(
         admitted,
         config,
         CandidatePlacement::Local(SessionBoundary::Owner),
-        TrustedDeliveryCapabilities {
-            local_git_environment: Some(local_git_environment),
-            ..Default::default()
-        },
+        trusted,
     )
 }
 
 #[derive(Default)]
 pub(crate) struct TrustedDeliveryCapabilities {
+    pub(crate) issues: Option<Arc<crate::native_v2_issue_delivery::IssueDriver>>,
     pub(crate) review_binding_recorder: Option<crate::native_v2_delivery::ReviewBindingRecorder>,
     pub(crate) recovered_review: Option<crate::native_v2_delivery::contract::RecoveredReview>,
     pub(crate) token: Option<Arc<str>>,
     pub(crate) token_file: Option<TrustedGitHubTokenFile>,
     pub(crate) validator: Option<TrustedDeliveryValidator>,
     // Private bootstrap context, never part of authored or durable candidate configuration.
+    pub(crate) script_effects_root: Option<PathBuf>,
     pub(crate) local_git_environment: Option<BTreeMap<String, String>>,
 }
 
@@ -252,6 +250,11 @@ fn build_candidate(
     trusted: TrustedDeliveryCapabilities,
 ) -> Result<NativeNodeRunner, NativeV2CandidateError> {
     validate_config(admitted, &config)?;
+    if crate::native_v2_issue_delivery::has_issues(admitted) != trusted.issues.is_some() {
+        return Err(NativeV2CandidateError::Runner(
+            NodeRunnerError::DriverDetail("host cannot retain issue delivery records".into()),
+        ));
+    }
     let scripts = if admitted
         .runtime
         .nodes()
@@ -261,10 +264,13 @@ fn build_candidate(
         if !placement.is_local() {
             return Err(NativeV2CandidateError::ScriptLocalOnly);
         }
-        Some(script::ScriptAdapter::new(
-            config.workspace.clone(),
-            trusted.local_git_environment.as_ref(),
-        ))
+        Some(
+            script::ScriptAdapter::new(
+                config.workspace.clone(),
+                trusted.local_git_environment.as_ref(),
+            )
+            .with_effects_root(trusted.script_effects_root),
+        )
     } else {
         None
     };
@@ -325,19 +331,15 @@ fn build_candidate(
     });
     let agents = lane_agents(lanes, placement, active_memory)?;
     let comment_delivery = comment_delivery.map(|delivery| {
-        Arc::new(
-            NativeV2CommentDeliveryAdapter::new(
-                delivery.config,
-                delivery.authority,
-                delivery.store,
-            )
-            .with_trusted_github_token(comment_is_github_com.then_some(trusted.token).flatten())
-            .with_trusted_github_token_file(
-                comment_is_github_com
-                    .then_some(trusted.token_file)
-                    .flatten(),
-            ),
-        )
+        Arc::new(CommentDriver {
+            config: delivery.config,
+            authority: delivery.authority,
+            store: delivery.store,
+            token: comment_is_github_com.then_some(trusted.token).flatten(),
+            token_file: comment_is_github_com
+                .then_some(trusted.token_file)
+                .flatten(),
+        })
     });
     assemble_runner(
         admitted,
@@ -346,6 +348,7 @@ fn build_candidate(
             git: delivery,
             comment: comment_delivery,
             scripts,
+            issues: trusted.issues,
         },
         placement,
     )
@@ -450,6 +453,7 @@ fn assemble_runner(
         delivery: deliveries.git,
         comment_delivery: deliveries.comment,
         scripts: deliveries.scripts,
+        issues: deliveries.issues,
         decisions: admitted
             .runtime
             .nodes()
@@ -467,9 +471,10 @@ fn assemble_runner(
 }
 
 struct CandidateBindings {
+    issues: Option<Arc<crate::native_v2_issue_delivery::IssueDriver>>,
     scripts: Option<script::ScriptAdapter>,
     git: Option<Arc<NativeV2DeliveryAdapter>>,
-    comment: Option<Arc<NativeV2CommentDeliveryAdapter>>,
+    comment: Option<Arc<CommentDriver>>,
 }
 
 struct CandidateAgents {
@@ -481,12 +486,13 @@ struct CandidateAgents {
 /// Routes only by the admitted closed binding: agent nodes use their effective lane's adapter,
 /// never another lane's, and the graph-visible delivery verifier uses trusted Git delivery.
 struct CandidateNodeLane {
+    issues: Option<Arc<crate::native_v2_issue_delivery::IssueDriver>>,
     scripts: Option<script::ScriptAdapter>,
     decisions: Option<crate::native_v2_candidate::decision::DecisionAdapter>,
     default_lane: RuntimeLane,
     agents: BTreeMap<RuntimeLane, CandidateAgents>,
     delivery: Option<Arc<NativeV2DeliveryAdapter>>,
-    comment_delivery: Option<Arc<NativeV2CommentDeliveryAdapter>>,
+    comment_delivery: Option<Arc<CommentDriver>>,
 }
 
 impl CandidateNodeLane {
@@ -503,6 +509,7 @@ impl CandidateNodeLane {
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
             | NodeRuntimeBinding::GitDelivery { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => Err(NodeRunnerError::Driver),
         }
     }
@@ -559,6 +566,17 @@ async fn run_binding<T: NodeDriver>(
 
 #[async_trait]
 impl SessionFactory for CandidateNodeLane {
+    fn validate_conversation(
+        &self,
+        binding: &NodeRuntimeBinding,
+        source: &crate::native_v2_runner::conversations::ConversationSource,
+    ) -> Result<(), &'static str> {
+        self.agents_for(binding)
+            .map_err(|_| "checkpoint conversation has no configured agent lane")?
+            .sessions
+            .validate_conversation(binding, source)
+    }
+
     async fn open(
         &self,
         invocation: &NodeInvocation,
@@ -577,6 +595,9 @@ impl SessionFactory for CandidateNodeLane {
             }
             NodeRuntimeBinding::Decision { .. } => {
                 open_binding(self.decisions.as_ref(), invocation, environment).await
+            }
+            NodeRuntimeBinding::IssueDelivery { .. } => {
+                open_binding(self.issues.as_deref(), invocation, environment).await
             }
             NodeRuntimeBinding::CommentDelivery { .. } => {
                 open_binding(self.comment_delivery.as_deref(), invocation, environment).await
@@ -625,6 +646,9 @@ impl NodeDriver for CandidateNodeLane {
             }
             NodeRuntimeBinding::Decision { .. } => {
                 run_binding(self.decisions.as_ref(), invocation, control).await
+            }
+            NodeRuntimeBinding::IssueDelivery { .. } => {
+                run_binding(self.issues.as_deref(), invocation, control).await
             }
             NodeRuntimeBinding::CommentDelivery { .. } => {
                 run_binding(self.comment_delivery.as_deref(), invocation, control).await

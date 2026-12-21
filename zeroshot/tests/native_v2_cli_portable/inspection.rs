@@ -1,5 +1,5 @@
 //! Native command exit codes and filesystem invariance for retained local inspection.
-use super::fixture::{Fixture, success};
+use super::fixture::{Fixture, receipt, settled, success};
 use fs2::FileExt;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -142,7 +142,7 @@ fn inspect_responding_controller(fixture: &Fixture, id: &str, execution: &str) {
     let original = tree(&storage);
     make_readonly(&original);
     let before = tree(&storage);
-    for command in ["status", "list", "checkpoints"] {
+    for command in ["status", "list", "checkpoints", "history"] {
         let arguments = if command == "list" {
             vec![command]
         } else {
@@ -156,6 +156,7 @@ fn inspect_responding_controller(fixture: &Fixture, id: &str, execution: &str) {
         };
         assert!(status.get("controller").is_none(), "{command}: {value}");
     }
+    fixture.json(&["history", id, "--definition"]);
     for command in ["watch", "logs", "attach"] {
         let arguments = if command == "attach" {
             vec![command, id, execution]
@@ -256,7 +257,15 @@ fn inspection_commands_are_read_only_and_keep_finished_exit_codes() {
         let original = tree(&storage);
         make_readonly(&original);
         let before = tree(&storage);
-        for command in ["status", "list", "checkpoints", "watch", "logs", "attach"] {
+        for command in [
+            "status",
+            "list",
+            "checkpoints",
+            "watch",
+            "logs",
+            "attach",
+            "history",
+        ] {
             let arguments = match command {
                 "list" => vec![command],
                 "attach" => vec![command, &id, &execution],
@@ -278,10 +287,10 @@ fn inspection_commands_are_read_only_and_keep_finished_exit_codes() {
             if !finished && streaming {
                 let message = String::from_utf8_lossy(&output.stderr);
                 assert!(
-                    message.contains(&format!("zeroshot resume {id}")),
+                    message.contains("zeroshot resume RUN_ID"),
                     "{command}: {message}"
                 );
-                assert!(message.contains(&format!("zeroshot force-stop {id}")));
+                assert!(message.contains("zeroshot force-stop RUN_ID"));
                 assert!(
                     !output.stdout.is_empty(),
                     "{command} must print the recorded part"
@@ -298,6 +307,7 @@ fn inspection_commands_are_read_only_and_keep_finished_exit_codes() {
                 }
             }
         }
+        fixture.json(&["history", &id, "--definition"]);
         let after = tree(&storage);
         for (path, entry) in original {
             std::fs::set_permissions(path, entry.permissions).unwrap();
@@ -351,7 +361,7 @@ fn explicit_controls_recover_interrupted_ledgers_without_a_temporary_image() {
         } else {
             success(&output);
         }
-        let status = fixture.json(&["status", &id, "--part", &id]);
+        let status = fixture.private_snapshot(&id);
         assert_eq!(
             status["status"]["terminalResult"]["reason"],
             "runtime_lost",
@@ -368,26 +378,21 @@ fn explicit_controls_recover_interrupted_ledgers_without_a_temporary_image() {
 #[test]
 fn contained_controller_loss_survives_restart() {
     let fixture = Fixture::new();
-    let submitted = fixture
-        .run_command("block", true)
-        .args(["--controller", "contained"])
-        .output()
-        .unwrap();
-    success(&submitted);
-    let receipt: Value = serde_json::from_slice(&submitted.stdout).unwrap();
-    let id = receipt["runId"].as_str().unwrap();
-    let worker = fixture.await_child();
+    let (id, worker) = fixture.start_blocked_with(&["--controller", "contained"]);
     let storage = fixture.root.path(&format!("state/runs/{id}"));
     let ready: Value =
         serde_json::from_slice(&std::fs::read(storage.join("controller.ready.json")).unwrap())
             .unwrap();
     kill_controller(u32::try_from(ready["pid"].as_u64().unwrap()).unwrap());
     wait_released(&storage);
-    assert_eq!(fixture.json(&["status", id])["controller"]["state"], "lost");
+    assert_eq!(
+        fixture.json(&["status", &id])["controller"]["state"],
+        "lost"
+    );
     for _ in 0..2 {
-        success(&fixture.command(&["force-stop", id]).output().unwrap());
+        success(&fixture.command(&["force-stop", &id]).output().unwrap());
     }
-    super::startup::assert_terminal_restart(&fixture, id, worker, "runtime_lost");
+    super::startup::assert_terminal_restart(&fixture, &id, worker, "runtime_lost");
 }
 
 #[test]
@@ -430,7 +435,10 @@ fn inspection_retains_controller_failure_after_a_fatal_ledger_write() {
         assert_eq!(status["status"]["phase"], "running");
         assert_eq!(status["controller"]["state"], "lost");
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains(&id) && stderr.contains(&report), "{stderr}");
+        assert!(
+            stderr.contains("controller failure:") && stderr.contains(&report),
+            "{stderr}"
+        );
         assert!(!status.to_string().contains(&report));
     }
     assert_eq!(before, tree(&storage), "status changed the note or ledger");
@@ -451,18 +459,15 @@ fn inspection_retains_controller_failure_after_a_fatal_ledger_write() {
 #[test]
 fn inspection_list_warns_about_unreadable_runs_and_ignores_empty_directories() {
     let fixture = Fixture::new();
-    let output = fixture.run("finish", false);
-    success(&output);
-    let receipt: Value =
-        serde_json::from_slice(output.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
-    let id = receipt["runId"].as_str().unwrap();
-    wait_released(&fixture.root.path(&format!("state/runs/{id}")));
-    let other = fixture.run("finish", false);
-    success(&other);
-    let receipt: Value =
-        serde_json::from_slice(other.stdout.split(|b| *b == b'\n').next().unwrap()).unwrap();
-    let unreadable = receipt["runId"].as_str().unwrap();
-    wait_released(&fixture.root.path(&format!("state/runs/{unreadable}")));
+    let finished = || {
+        let id = receipt(&fixture.run("finish", true));
+        let status = settled(&fixture, &id, "finished");
+        assert_eq!(status["status"]["terminalResult"]["status"], "succeeded");
+        wait_released(&fixture.root.path(&format!("state/runs/{id}")));
+        id
+    };
+    let id = finished();
+    let unreadable = finished();
     let empty = "0199f33f-3b44-7d21-9000-000000000062";
     // Portable private-directory creation is covered by the backend's empty-directory test.
     #[cfg(unix)]
@@ -482,9 +487,14 @@ fn inspection_list_warns_about_unreadable_runs_and_ignores_empty_directories() {
     assert_eq!(result["runs"][0]["runId"], id);
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains(unreadable) && stderr.contains("SQLite"),
+        stderr.contains("skipping an unavailable local history"),
         "{stderr}"
     );
+    assert!(!stderr.contains(&unreadable), "{stderr}");
+    assert!(!stderr.contains("SQLite"), "{stderr}");
     assert!(!stderr.contains(empty), "{stderr}");
     assert_eq!(before, tree(&fixture.root.path("state/runs")));
 }
+
+#[path = "inspection/history.rs"]
+mod history;

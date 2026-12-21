@@ -1,0 +1,369 @@
+{
+  "schemaVersion": 1,
+  "at": "2026-12-08T10:00:00Z",
+  "defaultFocus": 0,
+  "factories": [
+    {
+      "factory": "collision-fixture",
+      "kind": "factory",
+      "active": true,
+      "repoRoot": "/collision-fixture",
+      "folders": [
+        {
+          "name": "src",
+          "loc": 8000,
+          "files": 32
+        },
+        {
+          "name": "docs",
+          "loc": 1500,
+          "files": 10
+        }
+      ],
+      "settlement": {
+        "totalCommits": 256,
+        "totalLoc": 9500,
+        "lastAt": "2026-12-08T10:00:00Z"
+      },
+      "lanes": [
+        {
+          "lane": "main",
+          "run": "factory-run",
+          "title": "Factory work",
+          "checkout": "/collision-fixture",
+          "repoRoot": "/collision-fixture",
+          "state": "running",
+          "step": "build",
+          "crew": [
+            {
+              "step": "build",
+              "active": true,
+              "kind": "agent",
+              "folder": "src",
+              "recent": [
+                {
+                  "at": "2026-12-08T10:00:00Z",
+                  "kind": "Edit",
+                  "text": "src/world.ts",
+                  "editPaths": [
+                    "src/world.ts"
+                  ],
+                  "folder": "src"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expeditions": [
+    {
+      "run": "expedition-run",
+      "title": "Standalone work",
+      "attachedTo": "collision-fixture",
+      "repoRoot": "/collision-fixture",
+      "checkoutRoot": "/collision-fixture",
+      "cwd": "/collision-fixture",
+      "folder": "src",
+      "step": "build",
+      "recent": [
+        {
+          "at": "2026-12-08T10:00:00Z",
+          "kind": "Edit",
+          "text": "src/world.ts",
+          "editPaths": [
+            "src/world.ts"
+          ],
+          "folder": "src"
+        }
+      ],
+      "crew": [
+        {
+          "step": "build",
+          "active": true,
+          "kind": "agent",
+          "folder": "src",
+          "recent": [
+            {
+              "at": "2026-12-08T10:00:00Z",
+              "kind": "Edit",
+              "text": "src/world.ts",
+              "editPaths": [
+                "src/world.ts"
+              ],
+              "folder": "src"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expeditionTimeline": [],
+  "externalAgents": [
+    {
+      "id": "claude-builder",
+      "title": "Claude builder",
+      "label": "Claude",
+      "harness": "claude",
+      "state": "working",
+      "managed": true,
+      "attachedTo": "collision-fixture",
+      "repoRoot": "/collision-fixture",
+      "checkoutRoot": "/collision-fixture",
+      "cwd": "/collision-fixture",
+      "folder": "src",
+      "file": "src/world.ts",
+      "lastActive": "2026-12-08T10:00:00Z",
+      "recent": [
+        {
+          "at": "2026-12-08T10:00:00Z",
+          "kind": "Edit",
+          "text": "src/world.ts",
+          "editPaths": [
+            "src/world.ts"
+          ],
+          "folder": "src"
+        }
+      ],
+      "steering": {
+        "mode": "managed",
+        "canSend": true,
+        "canStop": true
+      }
+    },
+    {
+      "id": "codex-builder",
+      "title": "Codex builder",
+      "label": "Codex",
+      "harness": "codex",
+      "state": "working",
+      "managed": true,
+      "attachedTo": "collision-fixture",
+      "repoRoot": "/collision-fixture",
+      "checkoutRoot": "/collision-fixture",
+      "cwd": "/collision-fixture",
+      "folder": "src",
+      "file": "src/world.ts",
+      "lastActive": "2026-12-08T10:00:00Z",
+      "recent": [
+        {
+          "at": "2026-12-08T10:00:00Z",
+          "kind": "Edit",
+          "text": "src/world.ts",
+          "editPaths": [
+            "src/world.ts"
+          ],
+          "folder": "src"
+        }
+      ],
+      "steering": {
+        "mode": "managed",
+        "canSend": true,
+        "canStop": true
+      }
+    },
+    {
+      "id": "pi-docs",
+      "title": "Pi builder",
+      "label": "Pi",
+      "harness": "pi",
+      "state": "working",
+      "managed": true,
+      "attachedTo": "collision-fixture",
+      "repoRoot": "/collision-fixture",
+      "checkoutRoot": "/collision-fixture",
+      "cwd": "/collision-fixture",
+      "folder": "docs",
+      "file": "docs/start.md",
+      "lastActive": "2026-12-08T10:00:00Z",
+      "recent": [
+        {
+          "at": "2026-12-08T10:00:00Z",
+          "kind": "Edit",
+          "text": "docs/start.md",
+          "editPaths": [
+            "docs/start.md"
+          ],
+          "folder": "docs"
+        }
+      ],
+      "steering": {
+        "mode": "managed",
+        "canSend": true,
+        "canStop": true
+      }
+    },
+    {
+      "id": "hermes-docs",
+      "title": "Hermes builder",
+      "label": "Hermes",
+      "harness": "hermes",
+      "state": "working",
+      "managed": true,
+      "attachedTo": "collision-fixture",
+      "repoRoot": "/collision-fixture",
+      "checkoutRoot": "/collision-fixture",
+      "cwd": "/collision-fixture",
+      "folder": "docs",
+      "file": "docs/guide.md",
+      "lastActive": "2026-12-08T10:00:00Z",
+      "recent": [
+        {
+          "at": "2026-12-08T10:00:00Z",
+          "kind": "Edit",
+          "text": "docs/guide.md",
+          "editPaths": [
+            "docs/guide.md"
+          ],
+          "folder": "docs"
+        }
+      ],
+      "steering": {
+        "mode": "managed",
+        "canSend": true,
+        "canStop": true
+      }
+    }
+  ],
+  "externalAgentTimeline": [],
+  "relations": [],
+  "collisions": [
+    {
+      "id": "[[\"/collision-fixture\",\"/collision-fixture\",\"collision-fixture\",\"file\",[\"external:claude-builder\",\"external:codex-builder\",\"run:expedition-run:build\",\"run:factory-run:build\"]],[\"src/world.ts\"]]",
+      "severity": "file",
+      "settlement": "collision-fixture",
+      "repoRoot": "/collision-fixture",
+      "checkoutRoot": "/collision-fixture",
+      "paths": [
+        "src/world.ts"
+      ],
+      "agents": [
+        {
+          "id": "external:claude-builder",
+          "kind": "external",
+          "label": "Claude builder",
+          "harness": "claude",
+          "agentId": "claude-builder",
+          "run": null,
+          "step": null,
+          "checkoutRoot": "/collision-fixture"
+        },
+        {
+          "id": "external:codex-builder",
+          "kind": "external",
+          "label": "Codex builder",
+          "harness": "codex",
+          "agentId": "codex-builder",
+          "run": null,
+          "step": null,
+          "checkoutRoot": "/collision-fixture"
+        },
+        {
+          "id": "run:expedition-run:build",
+          "kind": "expedition",
+          "label": "Standalone work \u00b7 build",
+          "harness": "zeroshot",
+          "agentId": null,
+          "run": "expedition-run",
+          "step": "build",
+          "checkoutRoot": "/collision-fixture"
+        },
+        {
+          "id": "run:factory-run:build",
+          "kind": "expedition",
+          "label": "Factory work \u00b7 build",
+          "harness": "zeroshot",
+          "agentId": null,
+          "run": "factory-run",
+          "step": "build",
+          "checkoutRoot": "/collision-fixture"
+        }
+      ]
+    },
+    {
+      "id": "[[\"/collision-fixture\",\"/collision-fixture\",\"collision-fixture\",\"folder\",[\"external:claude-builder\",\"external:codex-builder\",\"run:expedition-run:build\",\"run:factory-run:build\"]],[\"src\"]]",
+      "severity": "folder",
+      "settlement": "collision-fixture",
+      "repoRoot": "/collision-fixture",
+      "checkoutRoot": "/collision-fixture",
+      "paths": [
+        "src"
+      ],
+      "agents": [
+        {
+          "id": "external:claude-builder",
+          "kind": "external",
+          "label": "Claude builder",
+          "harness": "claude",
+          "agentId": "claude-builder",
+          "run": null,
+          "step": null,
+          "checkoutRoot": "/collision-fixture"
+        },
+        {
+          "id": "external:codex-builder",
+          "kind": "external",
+          "label": "Codex builder",
+          "harness": "codex",
+          "agentId": "codex-builder",
+          "run": null,
+          "step": null,
+          "checkoutRoot": "/collision-fixture"
+        },
+        {
+          "id": "run:expedition-run:build",
+          "kind": "expedition",
+          "label": "Standalone work \u00b7 build",
+          "harness": "zeroshot",
+          "agentId": null,
+          "run": "expedition-run",
+          "step": "build",
+          "checkoutRoot": "/collision-fixture"
+        },
+        {
+          "id": "run:factory-run:build",
+          "kind": "expedition",
+          "label": "Factory work \u00b7 build",
+          "harness": "zeroshot",
+          "agentId": null,
+          "run": "factory-run",
+          "step": "build",
+          "checkoutRoot": "/collision-fixture"
+        }
+      ]
+    },
+    {
+      "id": "[[\"/collision-fixture\",\"/collision-fixture\",\"collision-fixture\",\"folder\",[\"external:hermes-docs\",\"external:pi-docs\"]],[\"docs\"]]",
+      "severity": "folder",
+      "settlement": "collision-fixture",
+      "repoRoot": "/collision-fixture",
+      "checkoutRoot": "/collision-fixture",
+      "paths": [
+        "docs"
+      ],
+      "agents": [
+        {
+          "id": "external:hermes-docs",
+          "kind": "external",
+          "label": "Hermes builder",
+          "harness": "hermes",
+          "agentId": "hermes-docs",
+          "run": null,
+          "step": null,
+          "checkoutRoot": "/collision-fixture"
+        },
+        {
+          "id": "external:pi-docs",
+          "kind": "external",
+          "label": "Pi builder",
+          "harness": "pi",
+          "agentId": "pi-docs",
+          "run": null,
+          "step": null,
+          "checkoutRoot": "/collision-fixture"
+        }
+      ]
+    }
+  ]
+}

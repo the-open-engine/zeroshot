@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { position, v5Page } from './v5-test-support';
 import { ApiError, createApiClient } from './api';
 import {
   finishRunHistory,
@@ -164,10 +165,16 @@ test('failure anchors use canonical bounded cursors at or before the durable hea
 test('HTTP pages reject a failure marker that does not describe a finished runtime', async () => {
   const base = new URL('https://example.test/ui/api/');
   const source = createRunHistorySource(
-    createApiClient(base, async () => Response.json({ ...failedPage(), finished: false })),
+    createApiClient(base, async () =>
+      Response.json({
+        ...v5Page('retained-run'),
+        runtimeFailure: { reason: 'runtime_failed', atCursor: position(0) },
+        finished: false,
+      })
+    ),
     base
   );
-  await assert.rejects(source.page('retained-run', 'v2:3'), invalidFailure);
+  await assert.rejects(source.page('retained-run', position(0)), invalidFailure);
 });
 
 test('runtime failure context is preserved without creating a terminal replay event', () => {

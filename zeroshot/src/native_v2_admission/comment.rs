@@ -149,7 +149,9 @@ fn validate_position(
     let is_comment =
         matches!(node, GraphNode::Verifier(v) if v.worker.as_str() == COMMENT_DELIVERY_WORKER_REF);
     if matches!(node, GraphNode::Step(_) | GraphNode::Verifier(_)) {
-        if *published {
+        if *published
+            && !matches!(node, GraphNode::Verifier(v) if v.worker.as_str() == crate::native_v2_issue_delivery::ISSUE_DELIVERY_WORKER_REF)
+        {
             return Err(invalid(
                 "comment delivery must be the final executable node",
             ));
@@ -168,12 +170,12 @@ fn validate_position(
     Ok(())
 }
 
-struct UnresolvedCommentInput<'a> {
-    url: &'a str,
-    review_scope: Option<Value>,
+pub(crate) struct UnresolvedCommentInput<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) review_scope: Option<Value>,
 }
 
-fn unresolved_input<'a>(
+pub(crate) fn comment_target<'a>(
     root: &GraphNode,
     input: &'a Value,
 ) -> Result<Option<UnresolvedCommentInput<'a>>, NativeV2AdmissionError> {
@@ -200,14 +202,19 @@ pub(crate) fn resolve_comment_input_at(
     input: &Value,
     forge: Option<&openengine_cluster_protocol::SourceForgeIdentity>,
 ) -> Result<Option<CommentInput>, NativeV2AdmissionError> {
-    let Some(input) = unresolved_input(root, input)? else {
+    let Some(input) = comment_target(root, input)? else {
         return Ok(None);
     };
-    let destination =
+    let destination = if let Some(tracker) =
+        crate::native_v2_issue_delivery::access::tracker_comment(input.url)
+    {
+        tracker
+    } else {
         crate::source_code_provider::adapters::core::comment_destination_with_context(
             input.url, forge,
         )
-        .map_err(|error| NativeV2AdmissionError::InvalidCommentDelivery(error.to_string()))?;
+        .map_err(|error| NativeV2AdmissionError::InvalidCommentDelivery(error.to_string()))?
+    };
     if let Some(scope) = &input.review_scope {
         crate::source_code_provider::adapters::core::validate_comment_review_scope(
             &destination,
@@ -240,12 +247,18 @@ pub(crate) fn admitted_comment_input(
 pub(super) fn validate_comment_input_shape(
     root: &GraphNode,
     input: &Value,
+    runtime: &openengine_cluster_protocol::RuntimePlan,
 ) -> Result<(), NativeV2AdmissionError> {
-    let Some(input) = unresolved_input(root, input)? else {
+    let Some(input) = comment_target(root, input)? else {
         return Ok(());
     };
-    crate::source_code_provider::adapters::core::comment_destination(input.url)
-        .map_err(|error| NativeV2AdmissionError::InvalidCommentDelivery(error.to_string()))?;
+    if named_comment(runtime)? {
+        crate::native_v2_issue_delivery::access::validate_url(input.url)
+            .map_err(|e| invalid(&e.to_string()))?;
+    } else if crate::native_v2_issue_delivery::access::tracker_comment(input.url).is_none() {
+        crate::source_code_provider::adapters::core::comment_destination(input.url)
+            .map_err(|error| NativeV2AdmissionError::InvalidCommentDelivery(error.to_string()))?;
+    }
     if input
         .review_scope
         .as_ref()
@@ -254,4 +267,18 @@ pub(super) fn validate_comment_input_shape(
         return Err(invalid("comment reviewScope must be an object"));
     }
     Ok(())
+}
+
+pub(crate) fn named_comment(
+    runtime: &openengine_cluster_protocol::RuntimePlan,
+) -> Result<bool, NativeV2AdmissionError> {
+    let Some(binding) = runtime.nodes().values().find(|v| {
+        matches!(
+            v,
+            openengine_cluster_protocol::NodeRuntimeBinding::CommentDelivery { .. }
+        )
+    }) else {
+        return Ok(false);
+    };
+    crate::native_v2_issue_delivery::access::named(binding).map_err(|e| invalid(&e.to_string()))
 }

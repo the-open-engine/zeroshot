@@ -88,7 +88,7 @@ fn operations_select_their_exact_route_and_diagnostic_label() {
 }
 
 #[tokio::test]
-async fn direct_targets_reject_every_profile_wrapper_before_any_hosted_effect() {
+async fn direct_targets_discover_profile_support_before_sending_bodies() {
     let root =
         openengine_cluster_testkit::TemporaryDirectory::for_test("target-direct-profile-refusal");
     let authority = TargetHttpControlAuthority::with_dependencies(
@@ -97,66 +97,119 @@ async fn direct_targets_reject_every_profile_wrapper_before_any_hosted_effect() 
         root.path("locks"),
     );
     let authority: &dyn crate::native_v2_target::TargetControlAuthority = &authority;
-    let target = direct_target();
-    let expected = "direct target does not advertise profile management";
+    for (incompatible, expected) in [
+        (
+            false,
+            "target does not advertise zeroshot.run-profiles/v1 profile management",
+        ),
+        (true, "run-profile discovery is incompatible"),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .assert_value();
+        let mut target = direct_target();
+        target.origin = format!("http://{}", listener.local_addr().assert_value());
+        let serving = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut document =
+                zeroshot_engine::native_v2_target_authority::TargetDiscoveryDocument::direct(
+                    zeroshot_engine::native_v2_target_authority::TargetAuthentication::None,
+                );
+            if incompatible {
+                document.extensions.run_profiles =
+                    Some(openengine_cluster_protocol::TargetRunProfilesDiscovery {
+                        kind: "zeroshot.run-profiles/v2".to_owned(),
+                        base_url: "http://127.0.0.1".to_owned(),
+                        route_templates: openengine_cluster_protocol::TargetRunProfileRoutes {
+                            list: "/list".into(),
+                            show: "/show".into(),
+                            set: "/set".into(),
+                            delete: "/delete".into(),
+                            default: "/default".into(),
+                            run: "/run".into(),
+                        },
+                    });
+            }
+            let body = serde_json::to_string(&document).assert_value();
+            for _ in 0..6 {
+                let (mut stream, _) = listener.accept().await.assert_value();
+                let mut bytes = vec![0; 4096];
+                let count = stream.read(&mut bytes).await.assert_value();
+                let request = String::from_utf8_lossy(&bytes[..count]);
+                assert!(request.starts_with("GET /.well-known/zeroshot-native-v2 "));
+                assert!(!request.to_ascii_lowercase().contains("authorization:"));
+                stream
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .assert_value();
+            }
+        });
 
-    assert_eq!(
-        authority
-            .profile_list(
-                &target,
-                RunProfileListRequest {
-                    scope: RunProfileScope::User,
-                },
-            )
-            .await
-            .assert_error()
-            .to_string(),
-        expected
-    );
-    assert_eq!(
-        authority
-            .profile_show(&target, selector())
-            .await
-            .assert_error()
-            .to_string(),
-        expected
-    );
-    assert_eq!(
-        authority
-            .profile_set(&target, set_request())
-            .await
-            .assert_error()
-            .to_string(),
-        expected
-    );
-    assert_eq!(
-        authority
-            .profile_delete(&target, selector())
-            .await
-            .assert_error()
-            .to_string(),
-        expected
-    );
-    assert_eq!(
-        authority
-            .profile_default(
-                &target,
-                RunProfileDefaultRequest {
-                    scope: RunProfileScope::User,
-                    name: None,
-                },
-            )
-            .await
-            .assert_error()
-            .to_string(),
-        expected
-    );
-    assert_eq!(
-        authority
-            .profile_run(&target, &run_request())
-            .await
-            .assert_error()
-            .to_string(),
-        expected
-    );
+        assert_eq!(
+            authority
+                .profile_list(
+                    &target,
+                    RunProfileListRequest {
+                        scope: RunProfileScope::User,
+                    },
+                )
+                .await
+                .assert_error()
+                .to_string(),
+            expected
+        );
+        assert_eq!(
+            authority
+                .profile_show(&target, selector())
+                .await
+                .assert_error()
+                .to_string(),
+            expected
+        );
+        assert_eq!(
+            authority
+                .profile_set(&target, set_request())
+                .await
+                .assert_error()
+                .to_string(),
+            expected
+        );
+        assert_eq!(
+            authority
+                .profile_delete(&target, selector())
+                .await
+                .assert_error()
+                .to_string(),
+            expected
+        );
+        assert_eq!(
+            authority
+                .profile_default(
+                    &target,
+                    RunProfileDefaultRequest {
+                        scope: RunProfileScope::User,
+                        name: None,
+                    },
+                )
+                .await
+                .assert_error()
+                .to_string(),
+            expected
+        );
+        assert_eq!(
+            authority
+                .profile_run(&target, &run_request())
+                .await
+                .assert_error()
+                .to_string(),
+            expected
+        );
+        serving.await.assert_value();
+    }
 }

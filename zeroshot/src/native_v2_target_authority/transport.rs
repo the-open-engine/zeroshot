@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use openengine_cluster_protocol::{
     GetParams, GetResult, InitializeParams, InitializeResult, RunAttachParams, RunAttachResult,
     RunCheckpointsParams, RunCheckpointsResult, RunDiscardWorkspaceParams,
-    RunDiscardWorkspaceResult, RunForceParams, RunForceResult, RunListParams, RunListResult,
+    RunDiscardWorkspaceResult, RunForceParams, RunForceResult, RunListParams, RunListResult, RunId,
     RunLogsParams, RunLogsResult, RunResumeFrom, RunResumeParams, RunResumeResult, RunStatusParams,
     RunStatusResult, RunSubmitParams, RunSubmitResult, RunWatchParams, RunWatchResult,
     TargetOecpSessionRequest, TargetPrivateBootstrapRequest, INVALID_PHASE, RUN_CONFLICT,
@@ -30,17 +30,22 @@ use super::{
     SESSION_PATH, TargetAuthentication, TargetAuthorityError, TargetDiscoveryDocument,
     TargetOecpSession, TargetRunRequest, TargetSessionAuthority,
 };
-use crate::native_v2_platform::NativeV2PlatformController;
+use crate::native_v2_platform::{NativeV2PlatformController, platform_backend_error};
 use super::private_access::{PrivateTargetAccess, TargetBootstrapKey};
 
 #[path = "transport_files.rs"]
 mod files;
+#[path = "transport_memory.rs"]
+mod memory;
 pub use files::TargetFilesMount;
 
 #[path = "transport_history.rs"]
 mod history;
 #[path = "transport_http.rs"]
 mod http;
+#[cfg(feature = "ui")]
+#[path = "transport_profiles.rs"]
+mod profiles;
 use http::{
     HttpRequest, HttpResponse, RequestHead, authority_error_response, peek_request_head,
     invalid_request_response, not_found_response, read_http_request, request_timeout_response,
@@ -67,6 +72,7 @@ struct DirectTaskResolutionRequest {
 /// by its host. Explicit direct access uses one static target identity and no Authorization.
 pub struct NativeV2TargetServer {
     files: Option<TargetFilesMount>,
+    memory_export_enabled: bool,
     target: Arc<NativeV2TargetAuthority>,
     access: TargetServerAccess,
     oecp_endpoint: String,
@@ -150,6 +156,7 @@ impl NativeV2TargetServer {
         validate_oecp_endpoint(&endpoint)?;
         Ok(Self {
             files: None,
+            memory_export_enabled: false,
             target,
             access,
             oecp_endpoint: endpoint,
@@ -227,6 +234,19 @@ impl NativeV2TargetServer {
             Ok(head) => head,
             Err(error) => return write_request_error(&mut stream, error).await,
         };
+        if matches!(head.path.as_str(), "/native-v2/run" | "/native-v2/v5/run") {
+            let mut headers = vec![0; head.encoded_len];
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut headers).await?;
+            return write_http_response(
+                &mut stream,
+                HttpResponse::problem(
+                    426,
+                    "protocol.upgrade_required",
+                    "Upgrade the Zeroshot client: hosted runs v6 is required",
+                ),
+            )
+            .await;
+        }
         #[cfg(feature = "ui")]
         if head.is_ui_route() {
             if let Some(ui) = &self.ui {
@@ -272,6 +292,7 @@ impl NativeV2TargetServer {
         let binding = ConnectionBinding::new(
             Arc::new(TargetOecpBackend {
                 controller,
+                private_tasks: matches!(&self.access, TargetServerAccess::Private { .. }),
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
                 workspace_checkpoint_opt_out: self.target.supports_workspace_checkpoint_opt_out(),
@@ -299,15 +320,46 @@ impl NativeV2TargetServer {
     }
 
     async fn handle_post_http(&self, request: HttpRequest) -> HttpResponse {
+        if request.path == openengine_cluster_protocol::MEMORY_EXPORT_PATH {
+            return self.handle_memory_export(request).await;
+        }
+        #[cfg(feature = "ui")]
+        if profiles::is_profile_path(&request.path) {
+            return self.handle_profile(request).await;
+        }
         match request.path.as_str() {
             TARGET_PRIVATE_BOOTSTRAP_PATH => self.handle_private_bootstrap(request).await,
             history::DEFINITION_PATH | history::PAGE_PATH => self.handle_history(request).await,
             RUN_PATH => self.handle_run(request).await,
+            openengine_cluster_protocol::TARGET_RESOURCE_RESOLUTION_PATH => {
+                self.handle_resource_resolution(request).await
+            }
             openengine_cluster_protocol::TARGET_TASK_RESOLUTION_PATH => {
                 self.handle_task_resolution(request).await
             }
             SESSION_PATH => self.handle_session(request).await,
             _ => not_found_response(),
+        }
+    }
+
+    async fn handle_resource_resolution(&self, request: HttpRequest) -> HttpResponse {
+        if !self
+            .target
+            .factory
+            .supports_resource_resolution(self.access.authentication())
+        {
+            return not_found_response();
+        }
+        let identity = match self.authenticate_control(&request.head).await {
+            Ok(identity) => identity,
+            Err(error) => return authority_error_response(error),
+        };
+        let Ok(input) = openengine_cluster_protocol::bounded_json_from_slice(&request.body) else {
+            return invalid_request_response("resource resolution request is malformed");
+        };
+        match self.target.factory.resolve_resource(&identity, input).await {
+            Ok(resource) => HttpResponse::private_json(200, &resource),
+            Err(error) => authority_error_response(error),
         }
     }
 
@@ -364,7 +416,7 @@ impl NativeV2TargetServer {
         let Some(run_id) = operator_diagnostics_run_id(&request.path) else {
             return invalid_request_response("operator diagnostic request is malformed");
         };
-        HttpResponse::private_json(200, &self.target.operator_diagnostics(&run_id))
+        HttpResponse::private_json(200, &self.target.factory.operator_diagnostics(&run_id))
     }
 
     async fn handle_private_bootstrap(&self, request: HttpRequest) -> HttpResponse {
@@ -493,9 +545,12 @@ impl NativeV2TargetServer {
 
     fn discovery_document(&self) -> TargetDiscoveryDocument {
         let mut document = TargetDiscoveryDocument::direct(self.access.authentication())
+            .with_run_launch_names()
             .with_node_runtime_lanes()
             .with_decision_models()
+            .with_issue_references()
             .with_steering();
+        document.extensions.memory_export = self.memory_export_discovery();
         if self.files.is_some() {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {
                 kind: openengine_cluster_protocol::TARGET_FILES_KIND.to_owned(),
@@ -513,6 +568,12 @@ impl NativeV2TargetServer {
         if self.target.supports_git_transport() {
             document = document.with_git_transport();
         }
+        if self.target.factory.supports_resource_delivery() {
+            document = document.with_resource_delivery();
+        }
+        if self.target.supports_issue_delivery() {
+            document = document.with_issue_delivery();
+        }
         if self.target.supports_comment_delivery() {
             document = document.with_comment_delivery();
         }
@@ -522,11 +583,19 @@ impl NativeV2TargetServer {
         {
             document = document.with_task_resolution();
         }
+        if self
+            .target
+            .factory
+            .supports_resource_resolution(self.access.authentication())
+        {
+            document = document.with_resource_resolution();
+        }
+
         if self.workspace_recovery() {
             document = document.with_workspace_recovery().with_resume_runtime();
         }
         if self.target.supports_request_ask() {
-            document = document.with_request_ask();
+            document = document.with_request_ask().with_request_ids();
         }
         if self.target.supports_run_suspension() {
             document = document.with_run_suspension();
@@ -538,12 +607,20 @@ impl NativeV2TargetServer {
             document = document.with_workspace_checkpoint_opt_out();
         }
         #[cfg(feature = "ui")]
+        if let Some(capability) = self.profile_discovery() {
+            document.extensions.run_profiles = Some(capability);
+        }
+        #[cfg(feature = "ui")]
         if let Some(capability) = self
             .ui
             .as_ref()
             .and_then(crate::profile_ui::UiService::run_history_discovery)
         {
-            document = document.with_run_history(capability);
+            let _private_history = capability;
+            document.extensions.run_history_timeline = self
+                .ui
+                .as_ref()
+                .and_then(crate::profile_ui::UiService::run_history_timeline_discovery);
         }
         document
     }
@@ -620,9 +697,10 @@ enum BearerPurpose {
 
 /// Target OECP is primarily an observation/control surface. HTTP submission is the only route that
 /// accepts an initial caller-assigned run identity, exact source, and bounded environment. Recovery
-/// also accepts the fresh successor identity used to create a linked run.
+/// selects a successor internally. Only the authenticated private listener addresses exact tasks.
 struct TargetOecpBackend {
     controller: Arc<NativeV2PlatformController>,
+    private_tasks: bool,
     workspace_recovery: bool,
     workspace_checkpoints: bool,
     workspace_checkpoint_opt_out: bool,
@@ -665,6 +743,9 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunListParams,
     ) -> Result<RunListResult, BackendError> {
+        if self.private_tasks {
+            return self.controller.list_private().await;
+        }
         ClusterBackend::run_list(self.controller.as_ref(), context, params).await
     }
 
@@ -673,6 +754,13 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunStatusParams,
     ) -> Result<RunStatusResult, BackendError> {
+        if self.private_tasks {
+            return self
+                .controller
+                .status(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_status(self.controller.as_ref(), context, params).await
     }
 
@@ -681,6 +769,9 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunWatchParams,
     ) -> Result<(RunWatchResult, RunWatchEventStream), BackendError> {
+        if self.private_tasks {
+            return self.controller.watch_private(params).await;
+        }
         ClusterBackend::run_watch(self.controller.as_ref(), context, params).await
     }
 
@@ -689,6 +780,9 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunLogsParams,
     ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
+        if self.private_tasks {
+            return self.controller.logs_private(params).await;
+        }
         ClusterBackend::run_logs(self.controller.as_ref(), context, params).await
     }
 
@@ -697,6 +791,9 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunAttachParams,
     ) -> Result<(RunAttachResult, RunAttachEventStream), BackendError> {
+        if self.private_tasks {
+            return self.controller.attach_private(params).await;
+        }
         ClusterBackend::run_attach(self.controller.as_ref(), context, params).await
     }
 
@@ -705,6 +802,13 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunForceParams,
     ) -> Result<RunForceResult, BackendError> {
+        if self.private_tasks {
+            return self
+                .controller
+                .force(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_force(self.controller.as_ref(), context, params).await
     }
 
@@ -713,6 +817,13 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: openengine_cluster_protocol::RunSteerParams,
     ) -> Result<openengine_cluster_protocol::RunSteerResult, BackendError> {
+        if self.private_tasks {
+            return self
+                .controller
+                .steer(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_steer(self.controller.as_ref(), context, params).await
     }
 
@@ -727,6 +838,13 @@ impl ClusterBackend for TargetOecpBackend {
                 "run suspension is unavailable",
                 None,
             ));
+        }
+        if self.private_tasks {
+            return self
+                .controller
+                .suspend(params)
+                .await
+                .map_err(platform_backend_error);
         }
         ClusterBackend::run_suspend(self.controller.as_ref(), context, params).await
     }
@@ -743,6 +861,13 @@ impl ClusterBackend for TargetOecpBackend {
                 None,
             ));
         }
+        if self.private_tasks {
+            return self
+                .controller
+                .vectors(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_vectors(self.controller.as_ref(), context, params).await
     }
 
@@ -757,6 +882,9 @@ impl ClusterBackend for TargetOecpBackend {
                 "openengine.request-ask/v1 is unavailable",
                 None,
             ));
+        }
+        if self.private_tasks {
+            return self.controller.inbox_show_private(params).await;
         }
         ClusterBackend::inbox_show(self.controller.as_ref(), context, params).await
     }
@@ -773,6 +901,9 @@ impl ClusterBackend for TargetOecpBackend {
                 None,
             ));
         }
+        if self.private_tasks {
+            return self.controller.inbox_list_private(params).await;
+        }
         ClusterBackend::inbox_list(self.controller.as_ref(), context, params).await
     }
 
@@ -788,6 +919,13 @@ impl ClusterBackend for TargetOecpBackend {
                 None,
             ));
         }
+        if self.private_tasks {
+            return self
+                .controller
+                .vector(params)
+                .await
+                .map_err(platform_backend_error);
+        }
         ClusterBackend::run_vector(self.controller.as_ref(), context, params).await
     }
 
@@ -801,6 +939,13 @@ impl ClusterBackend for TargetOecpBackend {
         }
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
+        }
+        if self.private_tasks {
+            return self
+                .controller
+                .checkpoints(params)
+                .await
+                .map_err(platform_backend_error);
         }
         ClusterBackend::run_checkpoints(self.controller.as_ref(), context, params).await
     }
@@ -816,7 +961,14 @@ impl ClusterBackend for TargetOecpBackend {
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
         }
-        prepare_resume_runtime(&mut params.runtime, self.workspace_checkpoint_opt_out)?;
+        prepare_resume_runtime(
+            &mut params.runtime,
+            self.workspace_checkpoint_opt_out,
+            &self.controller.harnesses,
+        )?;
+        if self.private_tasks {
+            return self.controller.resume_requirements_private(params).await;
+        }
         ClusterBackend::run_resume_requirements(self.controller.as_ref(), context, params).await
     }
 
@@ -830,7 +982,7 @@ impl ClusterBackend for TargetOecpBackend {
         }
         if matches!(
             params.from.as_ref(),
-            Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry {})
+            Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
         ) && !self.request_ask
         {
             return Err(BackendError::application(
@@ -844,14 +996,28 @@ impl ClusterBackend for TargetOecpBackend {
         {
             return Err(workspace_checkpoints_unavailable());
         }
-        if ![&params.run_id, &params.part_id, &params.successor_run_id]
-            .into_iter()
-            .all(is_canonical_uuid_v7)
-        {
+        if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
         }
         if let Some(runtime) = &mut params.runtime {
-            prepare_resume_runtime(runtime, self.workspace_checkpoint_opt_out)?;
+            prepare_resume_runtime(
+                runtime,
+                self.workspace_checkpoint_opt_out,
+                &self.controller.harnesses,
+            )?;
+        }
+        if self.private_tasks {
+            let task = params.run_id.clone();
+            params.answer_actor = crate::native_v2_request::actor(context);
+            params.part_id = params.run_id.clone();
+            params.successor_run_id = RunId::new(uuid::Uuid::now_v7().to_string());
+            let mut receipt = self
+                .controller
+                .resume_public(params)
+                .await
+                .map_err(platform_backend_error)?;
+            receipt.run_id = task;
+            return Ok(receipt);
         }
         ClusterBackend::run_resume(self.controller.as_ref(), context, params).await
     }
@@ -866,6 +1032,13 @@ impl ClusterBackend for TargetOecpBackend {
         }
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
+        }
+        if self.private_tasks {
+            return self
+                .controller
+                .discard_workspace(params)
+                .await
+                .map_err(platform_backend_error);
         }
         ClusterBackend::run_discard_workspace(self.controller.as_ref(), context, params).await
     }
@@ -882,10 +1055,12 @@ fn workspace_checkpoints_unavailable() -> BackendError {
 fn prepare_resume_runtime(
     runtime: &mut openengine_cluster_protocol::RunResumeRuntime,
     workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), BackendError> {
     crate::native_v2_hosting::prepare_contained_resume_runtime(
         runtime,
         workspace_checkpoint_opt_out,
+        registry,
     )
     .map_err(|error| BackendError::invalid_params(SCHEMA_VIOLATION, error.to_string(), None))
 }

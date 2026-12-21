@@ -23,20 +23,33 @@ def address(identifier, path, resumed):
         path.write_text(content)
     pathlib.Path('address.json').write_text(json.dumps({'id':identifier, 'content':path.read_text(), 'path':str(path)}))
 
-if harness == 'codex':
-    if not args or args[0] != 'exec':
-        emit({})
-        sys.exit(0)
+if harness == 'opencode' and args[:2] == ['auth', 'export']:
+    print('[]', flush=True)
+    sys.exit(0)
+if harness == 'opencode' and args[:2] == ['auth', 'import']:
     sys.stdin.read()
+    sys.exit(0)
+if harness == 'codex':
     identifier = 'checkpoint-thread'
-    resumed = 'resume' in args
-    address(identifier, pathlib.Path(os.environ['CODEX_HOME'])/'sessions/2026/11/14'/f'rollout-{identifier}.jsonl', resumed)
-    emit({'type':'thread.started','thread_id':identifier})
-    emit({'type':'item.completed','item':{'type':'agent_message','text':answer}})
-    completed = {'type':'turn.completed'}
-    if not pathlib.Path('omit-usage').exists():
-        completed['usage'] = {'input_tokens':130 if resumed else 100,'output_tokens':17 if resumed else 10}
-    emit(completed)
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request['method']
+        if method == 'initialize':
+            emit({'id':request['id'],'result':{}})
+        elif method in ('config/read', 'configRequirements/read'):
+            emit({'id':request['id'],'error':{'code':-32601,'message':'not supported'}})
+        elif method == 'account/login/start':
+            emit({'id':request['id'],'result':{'type':'apiKey'}})
+        elif method in ('thread/start', 'thread/resume'):
+            resumed = method == 'thread/resume'
+            address(identifier, pathlib.Path(os.environ['CODEX_HOME'])/'sessions/2026/11/14'/f'rollout-{identifier}.jsonl', resumed)
+            emit({'id':request['id'],'result':{'thread':{'id':identifier}}})
+        elif method == 'turn/start':
+            emit({'id':request['id'],'result':{'turn':{'id':'turn'}}})
+            emit({'method':'item/completed','params':{'threadId':identifier,'turnId':'turn','item':{'type':'agentMessage','text':answer}}})
+            if not pathlib.Path('omit-usage').exists():
+                emit({'method':'thread/tokenUsage/updated','params':{'threadId':identifier,'turnId':'turn','tokenUsage':{'total':{'inputTokens':130 if resumed else 100,'outputTokens':17 if resumed else 10}}}})
+            emit({'method':'turn/completed','params':{'threadId':identifier,'turn':{'id':'turn','status':'completed'}}})
 elif harness == 'claude':
     if args == ['--version']:
         print('2.1.318 (Claude Code)')
@@ -56,6 +69,14 @@ elif harness == 'claude':
     address(identifier,home/'projects'/project/f'{identifier}.jsonl','--resume' in args)
     emit({'type':'system','subtype':'init','session_id':identifier})
     emit({'type':'result','subtype':'success','is_error':False,'result':answer,'session_id':identifier})
+elif harness == 'antigravity':
+    # Like the real CLI with stream-json input: the prompt is one line and stdin stays open.
+    sys.stdin.readline()
+    identifier=option('--conversation','checkpoint-conversation')
+    storage=pathlib.Path(os.environ['HOME'])/'.gemini/antigravity-cli'
+    address(identifier,storage/'conversations'/f'{identifier}.db','--conversation' in args)
+    emit({'event':'init','conversation_id':identifier,'init':{}})
+    emit({'event':'result','result':{'conversation_id':identifier,'status':'SUCCESS','response':answer}})
 elif harness == 'pi':
     sys.stdin.read()
     identifier=option('--session-id')
@@ -79,9 +100,38 @@ elif harness == 'pi':
     emit({'type':'session','id':identifier})
     emit({'type':'message_end','message':{'role':'assistant','content':[{'type':'text','text':answer}],'stopReason':'stop','usage':{'input':10,'output':2}}})
 elif harness == 'opencode':
-    sys.stdin.read()
-    identifier=option('--session','ses_checkpoint')
-    address(identifier,pathlib.Path(os.environ['HOME'])/'.local/share/opencode/opencode.db','--session' in args)
+    import sqlite3
+    database=pathlib.Path(os.environ['XDG_DATA_HOME'])/'opencode/opencode.db'
+    database.parent.mkdir(parents=True,exist_ok=True)
+    with sqlite3.connect(database) as conn:
+        conn.executescript('CREATE TABLE IF NOT EXISTS session_v2(id TEXT PRIMARY KEY,directory TEXT,body TEXT); CREATE TABLE IF NOT EXISTS credential(value TEXT);')
+        if args[:2] == ['session','export']:
+            identifier=args[-1]
+            body,=conn.execute('SELECT body FROM session_v2 WHERE id=?',(identifier,)).fetchone()
+            emit({'info':{'id':identifier}, 'messages':[body]})
+            sys.exit(0)
+        if args[:2] == ['session','import']:
+            data=json.loads(pathlib.Path(args[-1]).read_text())
+            identifier=data['info']['id']
+            conn.execute('INSERT INTO session_v2 VALUES(?,?,?)',(identifier,os.getcwd(),data['messages'][0]))
+            conn.commit()
+            print('Imported session: '+identifier)
+            sys.exit(0)
+        marker = pathlib.Path(os.environ['TMPDIR'])/'zeroshot-plugins'/'zeroshot-provider-auth.loaded'
+        marker.parent.mkdir(parents=True,exist_ok=True)
+        marker.touch()
+        sys.stdin.read()
+        identifier=option('--session','ses_checkpoint')
+        if expected.exists():
+            assert '--session' in args and identifier == expected.read_text()
+            directory,body=conn.execute('SELECT directory,body FROM session_v2 WHERE id=?',(identifier,)).fetchone()
+            assert directory==os.getcwd(),directory
+        else:
+            assert '--session' not in args
+            body=content
+            conn.execute('INSERT INTO session_v2 VALUES(?,?,?)',(identifier,os.getcwd(),body))
+            conn.execute('INSERT INTO credential VALUES(?)',('credential-and-configuration-marker',))
+    pathlib.Path('address.json').write_text(json.dumps({'id':identifier,'content':body,'path':str(database)}))
     emit({'type':'text','sessionID':identifier,'part':{'id':'text','messageID':'message','text':answer}})
     emit({'type':'step_finish','sessionID':identifier,'part':{'id':'finish','messageID':'message','reason':'stop','tokens':{'input':10,'output':2,'reasoning':0,'cache':{'read':0,'write':0}}}})
 elif harness == 'hermes':

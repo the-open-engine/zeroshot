@@ -45,8 +45,19 @@ async fn serve_local_ui(fixture: &Fixture) -> (String, tokio::task::JoinHandle<(
     (authority, task)
 }
 
+async fn history_stream(client: &reqwest::Client, origin: &str, id: &RunId) -> reqwest::Response {
+    let response = client
+        .get(format!("{origin}/ui/api/runs/{}/events", id.as_str()))
+        .send()
+        .await
+        .assert_value();
+    assert_eq!(response.status(), StatusCode::OK);
+    response
+}
+
 fn repository_source() -> ResolvedSource {
     ResolvedSource {
+        comparison: None,
         remote: None,
         repository: SourceRepositoryId::new("open-engine/test-matrix").assert_value(),
         branch: SourceBranchId::new("main").assert_value(),
@@ -133,6 +144,49 @@ async fn empty_target_history_does_not_create_storage_or_a_controller() {
     );
     assert_eq!(target.list(None).await.assert_value()["runs"], json!([]));
     assert!(!root.exists());
+}
+
+#[tokio::test]
+async fn target_history_stored_in_a_regular_file_is_unavailable_instead_of_empty() {
+    let root = openengine_cluster_testkit::TemporaryDirectory::for_test("profile-ui-target-file");
+    let state = root.path("state");
+    std::fs::write(&state, b"not a directory").assert_value();
+    let target = NativeRunHistory::target(
+        state,
+        NativeV2Observability::new(Arc::new(crate::v2_run_ledger::fake::FakeRunLedger::new())),
+    );
+    let error = target.list(None).await.err().assert_value();
+    assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error.code, "history_unavailable");
+}
+
+// Only Unix reports a path below a regular file as something other than a missing path.
+#[cfg(unix)]
+#[tokio::test]
+async fn local_history_below_a_regular_file_is_unavailable_instead_of_empty() {
+    let root = openengine_cluster_testkit::TemporaryDirectory::for_test("profile-ui-state-file");
+    let state = root.path("state");
+    std::fs::write(&state, b"not a directory").assert_value();
+    let error = NativeRunHistory::new(state)
+        .list(None)
+        .await
+        .err()
+        .assert_value();
+    assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error.code, "history_unavailable");
+}
+
+// Only Linux file systems accept a directory name that is not valid UTF-8.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_run_directory_whose_name_is_not_text_is_left_out_of_the_list() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = Fixture::new().await;
+    let unreadable = std::ffi::OsStr::from_bytes(b"\xff\xfe");
+    std::fs::create_dir(fixture.root.join("runs").join(unreadable)).assert_value();
+    let list = fixture.service.list(None).await.assert_value();
+    assert_eq!(list["runs"].as_array().assert_value().len(), 1);
+    assert_eq!(list["runs"][0]["runId"], json!(fixture.id));
 }
 
 #[tokio::test]
@@ -341,6 +395,10 @@ impl Fixture {
                 submission_key: IdempotencyKey::new("test-history").assert_value(),
                 submission_digest: Sha256Digest::new("a".repeat(64)).assert_value(),
                 admitted: AdmittedRun {
+                    original_input: None,
+                    public_run_id: None,
+                    profile_name: None,
+                    environment_name: None,
                     workspace: None,
                     context_sources: Vec::new(),
                     environment: None,
@@ -368,6 +426,8 @@ impl Fixture {
     }
     fn reference(&self, execution: u64) -> ExecutionRef {
         ExecutionRef {
+            origin_run_id: None,
+            public_run_id: None,
             run_id: self.id.clone(),
             node: NodeName::new("worker").assert_value(),
             node_instance: NodeInstanceId::new(execution).assert_value(),
@@ -442,10 +502,29 @@ async fn definition_uses_admitted_inputs_and_history_preserves_browser_identitie
     assert!(detail["graph"].get("bounds").is_none());
     assert!(detail["graph"]["root"].is_object());
     assert!(detail.get("snapshot").is_none());
-    let page = fixture.service.page(&fixture.id, None).await.assert_value();
+    let (authority, task) = serve_local_ui(&fixture).await;
+    let page = reqwest::Client::new()
+        .get(format!(
+            "http://{authority}/ui/api/runs/{}/history",
+            fixture.id.as_str()
+        ))
+        .send()
+        .await
+        .assert_value()
+        .json::<Value>()
+        .await
+        .assert_value();
     assert_eq!(
         page["events"][1]["event"]["reference"]["nodeInstance"],
         identity.to_string()
+    );
+    assert_eq!(
+        page["events"][1]["event"]["reference"]["execution"],
+        fixture
+            .reference(identity)
+            .public_execution()
+            .assert_value()
+            .as_str()
     );
     assert_eq!(
         page["events"][1]["event"]["occurrence"]["mapIndices"],
@@ -453,7 +532,7 @@ async fn definition_uses_admitted_inputs_and_history_preserves_browser_identitie
     );
     assert_eq!(
         page["events"][2]["event"]["execution"],
-        identity.to_string()
+        page["events"][1]["event"]["reference"]["execution"]
     );
     assert_eq!(
         page["events"][2]["event"]["timestamp"],
@@ -461,7 +540,7 @@ async fn definition_uses_admitted_inputs_and_history_preserves_browser_identitie
     );
     assert_eq!(
         page["events"][3]["event"]["completion"]["reference"]["execution"],
-        identity.to_string()
+        page["events"][1]["event"]["reference"]["execution"]
     );
     // Ledger-recorded times ride on the envelope beside the cursor, never inside the event.
     let recorded: Vec<u64> = page["events"]
@@ -481,10 +560,14 @@ async fn definition_uses_admitted_inputs_and_history_preserves_browser_identitie
     );
     assert_eq!(page["complete"], true);
     assert_eq!(page["finished"], true);
-    assert_eq!(page["nextCursor"], "v2:5");
+    assert_eq!(
+        page["nextCursor"],
+        lineage::position(&fixture.id, &fixture.id, 5)
+    );
     let listed = fixture.service.list(None).await.assert_value();
     assert_eq!(listed["runs"][0]["terminal"]["status"], "succeeded");
     assert!(listed["runs"][0]["createdAt"].as_u64().assert_value() > 0);
+    task.abort();
 }
 
 #[tokio::test]
@@ -723,7 +806,11 @@ async fn history_routes_keep_json_errors_and_the_local_browser_boundary() {
     let response: Value = response.json().await.assert_value();
     assert_eq!(
         response["events"][1]["event"]["reference"]["execution"],
-        "1"
+        fixture
+            .reference(1)
+            .public_execution()
+            .assert_value()
+            .as_str()
     );
     for query in [
         "after=v2%3A999",

@@ -5,6 +5,12 @@
 
 #[path = "native_v2_checkpoints/catalog.rs"]
 mod catalog;
+#[path = "native_v2_checkpoints/history.rs"]
+mod history;
+pub(crate) use history::{resolve_restore, checkpoint_history_through, surviving_checkpoints};
+#[path = "native_v2_checkpoints/prepared_root.rs"]
+mod prepared_root;
+pub(crate) use prepared_root::owe_prepared_root;
 #[path = "native_v2_checkpoints/filesystem.rs"]
 pub mod filesystem;
 #[path = "native_v2_checkpoints/restic.rs"]
@@ -57,6 +63,30 @@ impl CheckpointError {
 /// Delivery receipt retention is independent of workspace capture and graph history.
 #[async_trait]
 pub trait RunCheckpointStore: Send + Sync {
+    /// Standalone runs capture the root under supervisor cleanup before the first dispatch.
+    fn capture_root_on_start(&self) -> bool {
+        false
+    }
+
+    /// C0: original admitted graph/input and fully prepared workspace/input bytes, after startup
+    /// and before any node. Hosted v2 stores retain it for the run's entire recovery lifetime.
+    /// Called only for fresh preparation with snapshots enabled. Restore must return these bytes
+    /// as already prepared, so mutable-input materialization is not repeated. Startup runs again.
+    async fn prepared_root(
+        &self,
+        _admitted: &crate::native_v2_contract::AdmittedRun,
+    ) -> Result<(), CheckpointError> {
+        Ok(())
+    }
+
+    /// Exact settled pre-node ledger prefix, including structural/control progress to `boundary`.
+    /// No execution is live. Hosts retain `(run_id, through_cursor]` with the checkpoint's bytes
+    /// and seed. A restored selection re-entering this same boundary without graph progress must
+    /// reuse its checkpoint, even though a new physical ledger contains imported prerequisites.
+    /// Forward snapshots of parked parallel/map branches remain private and are not rewind points.
+    async fn enter_settled(&self, point: SettledCheckpoint<'_>) -> Result<(), CheckpointError> {
+        self.enter(point.boundary, point.history).await
+    }
     /// Attach the owning supervisor's existing run-log sink, when this store captures workspaces.
     fn set_run_log(&self, _run_id: RunId, _ledger: Arc<dyn crate::v2_run_ledger::RunLedger>) {}
 
@@ -113,6 +143,15 @@ pub trait RunCheckpointStore: Send + Sync {
     async fn discard(&self) -> Result<(), CheckpointError> {
         Ok(())
     }
+}
+
+/// Borrowed only for the quiescent checkpoint callback. The cursor identifies the complete
+/// prefix; it is not inferred from the last worker completion (controls may follow it).
+pub struct SettledCheckpoint<'a> {
+    pub run_id: &'a RunId,
+    pub through_cursor: &'a openengine_cluster_protocol::Cursor,
+    pub boundary: &'a ExecutionBoundary,
+    pub history: &'a [DurableExecution],
 }
 
 /// Recovery-lineage facts remain durable even when workspace snapshots are disabled.
@@ -202,7 +241,7 @@ impl RunCheckpointStore for DeliveryCheckpointStore {
         self.retain(
             history
                 .iter()
-                .filter_map(|execution| execution.delivery_state.clone()),
+                .filter_map(|execution| execution.delivery_checkpoint().cloned()),
         )
     }
 
@@ -221,6 +260,8 @@ impl RunCheckpointStore for DeliveryCheckpointStore {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CheckpointRestore {
     pub directory: PathBuf,
+    #[serde(default = "restore_workspace_default")]
+    pub restore_workspace: bool,
     pub selection: CheckpointRestoreSelection,
 }
 
@@ -228,15 +269,20 @@ pub struct CheckpointRestore {
 #[serde(deny_unknown_fields, rename_all = "camelCase", tag = "kind")]
 pub enum CheckpointRestoreSelection {
     Latest,
+    Root,
     Continue,
     Checkpoint { checkpoint_id: CheckpointId },
+}
+
+fn restore_workspace_default() -> bool {
+    true
 }
 
 impl CheckpointRestoreSelection {
     pub(crate) fn checkpoint_id(&self) -> Option<&CheckpointId> {
         match self {
             Self::Checkpoint { checkpoint_id } => Some(checkpoint_id),
-            Self::Latest | Self::Continue => None,
+            Self::Latest | Self::Root | Self::Continue => None,
         }
     }
 }
@@ -248,6 +294,10 @@ struct RecoveryPoint {
     descriptor: RunCheckpoint,
     snapshot: SnapshotId,
     seed_format: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_through: Option<openengine_cluster_protocol::Cursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entry_boundary: Option<ExecutionBoundary>,
 }
 
 /// Restore stages are private siblings of the workspace so final replacement stays on one
@@ -337,17 +387,44 @@ struct StoredSnapshot {
     restic_snapshot: String,
 }
 
+#[derive(Deserialize, Serialize)]
+struct ForwardSnapshot {
+    history_digest: String,
+    snapshot: SnapshotId,
+}
+
+impl ForwardSnapshot {
+    fn load(path: &Path, history_digest: &str) -> Result<Option<SnapshotId>, CheckpointError> {
+        match catalog::read::<Self>(path) {
+            Ok(record) if record.history_digest == history_digest => Ok(Some(record.snapshot)),
+            Ok(_) => Err(catalog::invalid("parked checkpoint history changed")),
+            Err(CheckpointError(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn history_digest(history: &[DurableExecution]) -> Result<String, CheckpointError> {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        serde_json::to_writer(&mut digest, history)
+            .map_err(|_| catalog::invalid("invalid checkpoint history"))?;
+        Ok(format!("{:x}", digest.finalize()))
+    }
+}
+
 #[derive(Default)]
 struct CaptureState {
     boundary: Option<ExecutionBoundary>,
     snapshot: Option<SnapshotId>,
     restic_snapshot: Option<restic::SnapshotId>,
     last_writer: Option<u64>,
+    file_answers: usize,
     initialized: bool,
 }
 
 /// Deduplicated local and direct-target storage backed by one Restic recovery-lineage repository.
 pub struct ResticCheckpointStore {
+    capture_root_on_start: bool,
     inputs: Vec<PathBuf>,
     run_log: OnceLock<(RunId, Arc<dyn crate::v2_run_ledger::RunLedger>)>,
     redactions: Vec<String>,
@@ -415,16 +492,34 @@ impl ResticCheckpointStore {
         )
     }
 
+    /// A parked local group has already published its entry checkpoint and storage configuration.
+    pub(crate) fn reopen(
+        directory: &Path,
+        workspace: PathBuf,
+        writers: BTreeSet<NodeName>,
+    ) -> Result<Self, CheckpointError> {
+        let config = storage_configuration(directory)?;
+        let request = ResticCheckpointStoreRequest {
+            directory: directory.to_owned(),
+            repository: config.repository,
+            workspace,
+            writers,
+        };
+        let mut store = Self::from_program(request, config.program.for_restore()?);
+        store.inputs = config.inputs;
+        // Entry capture already initialized this repository. Recovery can use a relocated
+        // Restic binary without rewriting the original storage configuration.
+        store.state = Arc::new(Mutex::new(CaptureState {
+            initialized: true,
+            ..Default::default()
+        }));
+        Ok(store)
+    }
+
     pub(crate) fn new_with_fallback(
         request: ResticCheckpointStoreRequest,
         fallback: Option<&Path>,
     ) -> Result<Self, CheckpointError> {
-        let ResticCheckpointStoreRequest {
-            directory,
-            repository,
-            workspace,
-            writers,
-        } = request;
         let program = restic::ResticProgram::discover().or_else(|error| {
             let Some(directory) = fallback else {
                 return Err(error);
@@ -440,10 +535,21 @@ impl ResticCheckpointStore {
         });
         #[cfg(test)]
         let program = program.or_else(|_| {
-            crate::execution::platform::private_directory(&repository)?;
-            restic::ResticProgram::fake(&repository)
+            crate::execution::platform::private_directory(&request.repository)?;
+            restic::ResticProgram::fake(&request.repository)
         });
-        Ok(Self {
+        Ok(Self::from_program(request, program?))
+    }
+
+    fn from_program(request: ResticCheckpointStoreRequest, program: restic::ResticProgram) -> Self {
+        let ResticCheckpointStoreRequest {
+            directory,
+            repository,
+            workspace,
+            writers,
+        } = request;
+        Self {
+            capture_root_on_start: false,
             inputs: Vec::new(),
             run_log: OnceLock::new(),
             redactions: Vec::new(),
@@ -455,31 +561,24 @@ impl ResticCheckpointStore {
             delivery: DeliveryCheckpointStore::new(repository.clone()),
             directory,
             repository,
-            program: program?,
+            program,
             workspace,
             writers,
             state: Arc::default(),
-        })
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn with_program(config: ResticCheckpointStoreTestConfig) -> Self {
-        Self {
-            inputs: Vec::new(),
-            run_log: OnceLock::new(),
-            redactions: Vec::new(),
-            restic_deadline: None,
-            conversations: Mutex::new(None),
-            conversation_restore: None,
-            stopping: None,
-            delivery: DeliveryCheckpointStore::new(config.repository.clone()),
-            directory: config.directory,
-            repository: config.repository,
-            program: config.program,
-            workspace: config.workspace,
-            writers: config.writers,
-            state: Arc::default(),
-        }
+        Self::from_program(
+            ResticCheckpointStoreRequest {
+                directory: config.directory,
+                repository: config.repository,
+                workspace: config.workspace,
+                writers: config.writers,
+            },
+            config.program,
+        )
     }
 
     #[must_use]
@@ -488,8 +587,25 @@ impl ResticCheckpointStore {
         self
     }
 
+    pub(crate) fn with_root_capture_on_start(mut self, capture: bool) -> Self {
+        self.capture_root_on_start = capture;
+        self
+    }
+
+    /// A successor that starts at a selected checkpoint re-enters that entry without a second
+    /// capture. Hosts that extract the selection's conversations themselves use only this.
+    #[must_use]
+    pub(crate) fn with_selected_entry(mut self, selection: Option<&CheckpointRestore>) -> Self {
+        if let Some(state) = Arc::get_mut(&mut self.state) {
+            state.get_mut().boundary = history::entry_boundary(selection, &self.repository);
+        }
+        self
+    }
+
+    /// The store extracts the selection's conversations when the supervisor initializes.
     #[must_use]
     pub fn with_conversation_restore(mut self, selection: Option<CheckpointRestore>) -> Self {
+        self = self.with_selected_entry(selection.as_ref());
         self.conversation_restore = selection;
         self
     }
@@ -515,10 +631,13 @@ impl ResticCheckpointStore {
     }
 
     fn last_writer(&self, history: &[DurableExecution]) -> Result<Option<u64>, CheckpointError> {
-        if history
-            .iter()
-            .any(|execution| matches!(execution.state, DurableExecutionState::Active))
-        {
+        if history.iter().any(|execution| {
+            matches!(execution.state, DurableExecutionState::Active)
+                && execution
+                    .branch
+                    .as_ref()
+                    .is_none_or(|branch| branch.suspension.is_none())
+        }) {
             return Err(catalog::invalid("cannot snapshot active executions"));
         }
         Ok(history
@@ -531,9 +650,14 @@ impl ResticCheckpointStore {
     async fn capture_if_changed(
         &self,
         state: &mut CaptureState,
-        last_writer: Option<u64>,
+        history: &[DurableExecution],
     ) -> Result<SnapshotId, CheckpointError> {
-        if state.last_writer == last_writer {
+        let last_writer = self.last_writer(history)?;
+        let file_answers = history
+            .iter()
+            .filter(|e| e.branch.as_ref().is_some_and(|b| b.received_files))
+            .count();
+        if (state.last_writer, state.file_answers) == (last_writer, file_answers) {
             if let Some(snapshot) = &state.snapshot {
                 return Ok(snapshot.clone());
             }
@@ -549,41 +673,53 @@ impl ResticCheckpointStore {
         let conversations = self.conversations.lock().await.clone();
         let inputs = self.inputs.clone();
         let operation_stop = self.stopping.clone();
-        let (stage, snapshot) = tokio::task::spawn_blocking(move || {
-            let stages = directory.join("staging");
-            crate::execution::platform::private_directory(&stages)?;
-            let stage = filesystem::private_stage(&stages, ".capture-")?;
-            // Windows canonicalization gives descendants an extended-length path. Accepted
-            // input names can otherwise exceed MAX_PATH inside this nested snapshot stage.
-            let stage_root = stage.path().canonicalize()?;
-            let snapshot = filesystem::capture_with(
-                &workspace,
-                &stage_root.join("snapshots"),
-                &(),
-                &operation,
-            )?;
-            let snapshot_root = stage_root.join("snapshots").join(snapshot.as_str());
-            copy_checkpoint_inputs(&inputs, &snapshot_root, &operation)?;
-            if let Some(conversations) = conversations {
-                // This optional payload must never prevent workspace checkpoint publication.
-                let target = snapshot_root.join("conversations");
-                let request = operation_stop
-                    .clone()
-                    .unwrap_or_else(|| tokio::sync::watch::channel(false).1);
-                if crate::native_v2_capsule::provider_process::copy_workspace_entry_until_stopped(
-                    conversations.directory(),
-                    &target,
-                    &crate::execution::driver::DriverCancellation::new(request),
-                )
-                .is_err()
-                {
-                    let _ = std::fs::remove_dir_all(target);
+        let (captured, skipped_sockets) = tokio::task::spawn_blocking(move || {
+            let captured = (|| {
+                let stages = directory.join("staging");
+                crate::execution::platform::private_directory(&stages)?;
+                let stage = filesystem::private_stage(&stages, ".capture-")?;
+                // Windows canonicalization gives descendants an extended-length path. Accepted
+                // input names can otherwise exceed MAX_PATH inside this nested snapshot stage.
+                let stage_root = stage.path().canonicalize()?;
+                let snapshot = filesystem::capture_with(
+                    &workspace,
+                    &stage_root.join("snapshots"),
+                    &(),
+                    &operation,
+                )?;
+                let snapshot_root = stage_root.join("snapshots").join(snapshot.as_str());
+                copy_checkpoint_inputs(&inputs, &snapshot_root, &operation)?;
+                if let Some(conversations) = conversations {
+                    // This optional payload must never prevent workspace checkpoint publication.
+                    let target = snapshot_root.join("conversations");
+                    let request = operation_stop
+                        .clone()
+                        .unwrap_or_else(|| tokio::sync::watch::channel(false).1);
+                    if crate::native_v2_capsule::provider_process::copy_workspace_entry_until_stopped(
+                        conversations.directory(),
+                        &target,
+                        &crate::execution::driver::DriverCancellation::new(request),
+                    )
+                    .is_err()
+                    {
+                        let _ = std::fs::remove_dir_all(target);
+                    }
                 }
-            }
-            Ok::<_, std::io::Error>((stage, snapshot))
+                Ok::<_, std::io::Error>((stage, snapshot))
+            })();
+            (captured, operation.into_skipped_sockets())
         })
         .await
-        .map_err(|_| catalog::invalid("checkpoint capture task failed"))??;
+        .map_err(|_| catalog::invalid("checkpoint capture task failed"))?;
+        // Persistent log sinks may need the blocking pool, so release the copier before logging.
+        for path in skipped_sockets {
+            if let Some((run_id, ledger)) = self.run_log.get()
+                && let Ok(event) = super::logging::checkpoint_skipped_socket_log(&path)
+            {
+                let _ = ledger.append(run_id, vec![event]).await;
+            }
+        }
+        let (stage, snapshot) = captured?;
         let source = stage.path().join("snapshots").join(snapshot.as_str());
         let restic_snapshot = self
             .restic()
@@ -597,7 +733,31 @@ impl ResticCheckpointStore {
         state.snapshot = Some(snapshot.clone());
         state.restic_snapshot = Some(restic_snapshot);
         state.last_writer = last_writer;
+        state.file_answers = file_answers;
         self.log_capture(true).await;
+        Ok(snapshot)
+    }
+
+    /// The receipt can outlive an interrupted publication of the latest checkpoint pointer.
+    async fn forward_snapshot(
+        &self,
+        history: &[DurableExecution],
+    ) -> Result<SnapshotId, CheckpointError> {
+        let history_digest = ForwardSnapshot::history_digest(history)?;
+        let path = self.directory.join("forward.json");
+        let mut state = self.state.lock().await;
+        if let Some(snapshot) = ForwardSnapshot::load(&path, &history_digest)? {
+            return Ok(snapshot);
+        }
+        self.delivery.finish(history).await?;
+        let snapshot = self.capture_if_changed(&mut state, history).await?;
+        catalog::write_atomic(
+            &path,
+            &ForwardSnapshot {
+                history_digest,
+                snapshot: snapshot.clone(),
+            },
+        )?;
         Ok(snapshot)
     }
 
@@ -653,6 +813,40 @@ fn publish_storage_configuration(
 
 #[async_trait]
 impl RunCheckpointStore for ResticCheckpointStore {
+    fn capture_root_on_start(&self) -> bool {
+        self.capture_root_on_start
+    }
+
+    async fn prepared_root(
+        &self,
+        _admitted: &crate::native_v2_contract::AdmittedRun,
+    ) -> Result<(), CheckpointError> {
+        let mut state = self.state.lock().await;
+        let snapshot = self.capture_if_changed(&mut state, &[]).await?;
+        catalog::write_atomic(&self.directory.join("root.json"), &snapshot)?;
+        // Only a saved root ends the debt: a part that failed or stopped before this point
+        // dispatched no node and leaves the capture to its successor.
+        if let Some(storage) = self.directory.parent() {
+            prepared_root::settle_prepared_root(storage)?;
+        }
+        // The first boundary can follow preparation-time mutations. C0 is immutable and must
+        // not become the cached pre-node checkpoint solely because both have empty history.
+        state.snapshot = None;
+        Ok(())
+    }
+
+    async fn enter_settled(&self, point: SettledCheckpoint<'_>) -> Result<(), CheckpointError> {
+        self.enter_at(
+            point.boundary,
+            point.history,
+            Some(crate::native_v2_observability::lineage::part_cursor(
+                point.run_id,
+                point.through_cursor,
+            )),
+        )
+        .await
+    }
+
     fn set_run_log(&self, run_id: RunId, ledger: Arc<dyn crate::v2_run_ledger::RunLedger>) {
         let _ = self.run_log.set((run_id, ledger));
     }
@@ -672,9 +866,19 @@ impl RunCheckpointStore for ResticCheckpointStore {
 
     async fn suspend(
         &self,
-        _history: &[DurableExecution],
+        history: &[DurableExecution],
         _vectors: &[openengine_cluster_protocol::RunVector],
     ) -> Result<(), CheckpointError> {
+        if !history.iter().any(|execution| {
+            execution
+                .branch
+                .as_ref()
+                .is_some_and(|branch| branch.suspension.is_some())
+        }) {
+            return Ok(());
+        }
+        let snapshot = self.forward_snapshot(history).await?;
+        catalog::write_atomic(&self.directory.join("latest.json"), &snapshot)?;
         Ok(())
     }
 
@@ -696,31 +900,13 @@ impl RunCheckpointStore for ResticCheckpointStore {
         boundary: &ExecutionBoundary,
         history: &[DurableExecution],
     ) -> Result<(), CheckpointError> {
-        let mut state = self.state.lock().await;
-        self.delivery.finish(history).await?;
-        if state.boundary.as_ref() == Some(boundary) {
-            return Ok(());
-        }
-        let last_writer = self.last_writer(history)?;
-        let snapshot = self.capture_if_changed(&mut state, last_writer).await?;
-        let directory = self.directory.clone();
-        let boundary = boundary.clone();
-        let history = history.to_vec();
-        let recorded_boundary = boundary.clone();
-        tokio::task::spawn_blocking(move || {
-            catalog::publish(&directory, boundary, snapshot, history)
-        })
-        .await
-        .map_err(|_| catalog::invalid("checkpoint publication task failed"))??;
-        state.boundary = Some(recorded_boundary);
-        Ok(())
+        self.enter_at(boundary, history, None).await
     }
 
     async fn finish(&self, history: &[DurableExecution]) -> Result<(), CheckpointError> {
-        let last_writer = self.last_writer(history)?;
         let mut state = self.state.lock().await;
         self.delivery.finish(history).await?;
-        let snapshot = self.capture_if_changed(&mut state, last_writer).await?;
+        let snapshot = self.capture_if_changed(&mut state, history).await?;
         catalog::write_atomic(&self.directory.join("latest.json"), &snapshot)?;
         Ok(())
     }
@@ -818,6 +1004,7 @@ pub fn pin(selection: &CheckpointRestore) -> Result<SnapshotId, CheckpointError>
 
 fn selected_snapshot(selection: &CheckpointRestore) -> Result<SnapshotId, CheckpointError> {
     match &selection.selection {
+        CheckpointRestoreSelection::Root => catalog::read(&selection.directory.join("root.json")),
         CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Continue => {
             catalog::latest(&selection.directory)
         }
@@ -828,23 +1015,18 @@ fn selected_snapshot(selection: &CheckpointRestore) -> Result<SnapshotId, Checkp
 }
 
 /// Restart imports no seed; a selected checkpoint continues from its settled prerequisites.
-fn selected_seed(selection: &CheckpointRestore) -> Result<Vec<DurableExecution>, CheckpointError> {
+pub(crate) fn selected_seed(
+    selection: &CheckpointRestore,
+) -> Result<Vec<DurableExecution>, CheckpointError> {
     match &selection.selection {
-        CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Continue => Ok(Vec::new()),
+        CheckpointRestoreSelection::Latest
+        | CheckpointRestoreSelection::Root
+        | CheckpointRestoreSelection::Continue => Ok(Vec::new()),
         CheckpointRestoreSelection::Checkpoint { checkpoint_id } => Ok(CheckpointSeed::read(
             &catalog::seed_path(&selection.directory, checkpoint_id),
         )?
         .into_executions()),
     }
-}
-
-/// A missing latest pointer is valid for workspaces retained before checkpoints existed or after
-/// capture failed. Those lineages can still restart from their retained workspace in place.
-pub(crate) fn latest_available(directory: &Path) -> Result<bool, CheckpointError> {
-    directory
-        .join("latest.json")
-        .try_exists()
-        .map_err(Into::into)
 }
 
 pub fn list(
@@ -922,6 +1104,9 @@ pub(crate) async fn restore_with(
     workspace: &Path,
     options: RestoreOptions<'_>,
 ) -> Result<Vec<DurableExecution>, CheckpointError> {
+    if !selection.restore_workspace {
+        return selected_seed(selection);
+    }
     let RestoreOptions {
         attempt,
         stopping,
@@ -1204,17 +1389,7 @@ pub(crate) fn successor_conversations(
     own: &Path,
 ) -> Result<CheckpointRestore, CheckpointError> {
     const ORIGIN: &str = "conversation-origin.json";
-    let origin = if source.selection == CheckpointRestoreSelection::Latest {
-        match catalog::read(&source.directory.join(ORIGIN)) {
-            Ok(origin) => origin,
-            Err(CheckpointError(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(source);
-            }
-            Err(error) => return Err(error),
-        }
-    } else {
-        source
-    };
+    let origin = source;
     catalog::write_atomic(&own.join(ORIGIN), &origin)?;
     Ok(origin)
 }
@@ -1224,10 +1399,44 @@ pub(crate) async fn restore_checkpoint_conversations(
     stopping: Option<tokio::sync::watch::Receiver<bool>>,
     redactions: &[String],
 ) -> Option<ConversationFiles> {
-    if selection.selection == CheckpointRestoreSelection::Latest {
+    if matches!(
+        selection.selection,
+        CheckpointRestoreSelection::Latest | CheckpointRestoreSelection::Root
+    ) {
         return None;
     }
     restore_conversations(selection, stopping, redactions)
         .await
         .unwrap_or_else(|_| Some(ConversationFiles::unrestorable()))
+}
+
+impl ResticCheckpointStore {
+    async fn enter_at(
+        &self,
+        boundary: &ExecutionBoundary,
+        history: &[DurableExecution],
+        history_through: Option<openengine_cluster_protocol::Cursor>,
+    ) -> Result<(), CheckpointError> {
+        let mut state = self.state.lock().await;
+        self.delivery.finish(history).await?;
+        if state.boundary.as_ref() == Some(boundary) {
+            if !state.initialized {
+                self.prepare_storage().await?;
+                state.initialized = true;
+            }
+            return Ok(());
+        }
+        let snapshot = self.capture_if_changed(&mut state, history).await?;
+        let directory = self.directory.clone();
+        let boundary = boundary.clone();
+        let history = history.to_vec();
+        let recorded_boundary = boundary.clone();
+        tokio::task::spawn_blocking(move || {
+            catalog::publish(&directory, boundary, snapshot, (history, history_through))
+        })
+        .await
+        .map_err(|_| catalog::invalid("checkpoint publication task failed"))??;
+        state.boundary = Some(recorded_boundary);
+        Ok(())
+    }
 }

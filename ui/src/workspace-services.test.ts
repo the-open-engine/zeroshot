@@ -1,3 +1,4 @@
+import { position, v5Detail, v5Page } from './v5-test-support';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, createApiClient, readBootstrap } from './api';
@@ -21,6 +22,26 @@ const bootstrap = () => ({
   workspace: { kind: 'target', id: 'stored-authority-7' },
   templates: [],
   runtimeSchema: {},
+});
+
+test('profile result discovery stays on the authorized host and sends authored content only', async () => {
+  const source = { ...document(), profileOutputs: { stale: [] } };
+  const controller = new AbortController();
+  const services = createWorkspaceServices(
+    new URL('https://example.test/mount/ui/'),
+    async (url, init) => {
+      assert.equal(String(url), 'https://example.test/mount/ui/api/profile-outputs');
+      assert.equal(init?.signal, controller.signal);
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        graph: source.graph,
+        runtime: source.runtime,
+      });
+      return Response.json({ replies: [] });
+    }
+  );
+  assert.deepEqual(await services.authoring.profileOutputs!(source, controller.signal), {
+    replies: [],
+  });
 });
 
 test('HTTP adapter preserves conflict/authentication codes and structured error details', async () => {
@@ -104,21 +125,10 @@ test('profile and history services remain on the injected mount and forward canc
   const fetcher: typeof fetch = async (url, init) => {
     requests.push({ url: String(url), init });
     if (String(url).endsWith('/runs/opaque%2Frun')) {
-      const { graph, runtime } = document();
-      return Response.json({
-        version: 1,
-        projectionVersion: 1,
-        runId: 'opaque/run',
-        title: 'Release review',
-        phase: 'running',
-        cursor: 'v2:23',
-        historyAvailable: true,
-        graph,
-        runtime,
-        initialInput: {},
-        history: { initialCursor: 'v2:0', cursor: 'v2:23', complete: false, limitations: [] },
-      });
+      return Response.json(v5Detail('opaque/run'));
     }
+    if (String(url).includes('/history'))
+      return Response.json(v5Page('opaque/run', [], position(23)));
     return Response.json(String(url).endsWith('/bootstrap') ? bootstrap() : { profiles: [] });
   };
   const services = createWorkspaceServices(
@@ -129,14 +139,15 @@ test('profile and history services remain on the injected mount and forward canc
   await services.catalog(controller.signal);
   await services.profiles.load('release/review', controller.signal);
   await services.history.detail('opaque/run', controller.signal);
-  await services.history.page('opaque/run', 'v2:23', controller.signal);
+  await services.history.page('opaque/run', position(23), controller.signal);
   assert.deepEqual(
     requests.map(({ url }) => url),
     [
       'https://example.test/org/acme/workspace/api/bootstrap',
       'https://example.test/org/acme/workspace/api/profiles/release%2Freview',
       'https://example.test/org/acme/workspace/api/runs/opaque%2Frun',
-      'https://example.test/org/acme/workspace/api/runs/opaque%2Frun/history?after=v2%3A23',
+      'https://example.test/org/acme/workspace/api/runs/opaque%2Frun/history?after=' +
+        encodeURIComponent(position(23)),
     ]
   );
   assert.ok(requests.every(({ init }) => init?.signal === controller.signal));

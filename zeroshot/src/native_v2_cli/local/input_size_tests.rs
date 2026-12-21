@@ -29,10 +29,11 @@ async fn oversized_submission_is_rejected_before_local_run_storage_or_bootstrap(
         let input_bytes = serde_json::to_vec(&submission.initial_input)
             .assert_value()
             .len();
-        let admitted = NativeV2Admission
+        let mut admitted = NativeV2Admission
             .admit(submission.clone())
             .await
             .assert_value();
+        admitted.public_run_id = Some(run_id.clone());
         let submission_bytes = serde_json::to_vec(&admitted).assert_value().len();
         let error = backend
             .submit_prepared(

@@ -15,7 +15,9 @@ mod lifecycle_artifacts;
 pub mod logs;
 mod logs_artifacts;
 mod native_v2_observation_artifacts;
-pub use native_v2_observation_artifacts::{NativeV2ObservationSchema, native_v2_source_fixture};
+pub use native_v2_observation_artifacts::{
+    NativeV2ObservationSchema, delivery_status_fixture, native_v2_source_fixture,
+};
 mod negative_graph_fixtures;
 mod schema_helpers;
 pub mod watch;
@@ -65,3 +67,6 @@ mod request_artifacts;
 
 mod target_files_artifacts;
 pub use target_files_artifacts::TargetFilesSchema;
+
+mod memory_export_artifacts;
+pub use memory_export_artifacts::MemoryExportSchema;

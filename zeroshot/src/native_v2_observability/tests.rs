@@ -43,6 +43,8 @@ async fn ledger_run(run: &str) -> (Arc<FakeRunLedger>, RunId) {
 
 fn reference(run_id: &RunId, node: &str, execution: u64) -> ExecutionRef {
     ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: run_id.clone(),
         node: NodeName::new(node).assert_value(),
         node_instance: crate::native_v2_contract::NodeInstanceId::new(execution).assert_value(),

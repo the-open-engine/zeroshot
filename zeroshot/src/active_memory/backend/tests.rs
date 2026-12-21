@@ -10,7 +10,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let store =
             ActiveMemoryStore::open(&directory.path().join("state/lessons.sqlite")).unwrap();
         Self {

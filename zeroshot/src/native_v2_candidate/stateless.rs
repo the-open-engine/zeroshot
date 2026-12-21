@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use crate::native_v2_runner::NodeSession;
 
 #[derive(Default)]
-pub(super) struct StatelessSession {
+pub(crate) struct StatelessSession {
     closed: AtomicBool,
 }
 

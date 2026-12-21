@@ -1,8 +1,4 @@
 //! OpenCode native JSONL events, settled from native step evidence.
-//!
-//! The OpenCode 2.x `run` client stops reading its event stream once the session is idle, so
-//! the final `step_finish` of a turn that used tools can be lost with its token usage. Only
-//! that exact shape (a tool step, then a tool-free answer step) settles from a clean exit.
 
 use std::collections::BTreeSet;
 
@@ -19,7 +15,7 @@ use crate::native_v2_capsule::provider_process::{
     ProviderResult, ProviderTurnFailure,
 };
 use crate::native_v2_contract::TokenUsageDelta;
-use crate::native_v2_runner::{LiveOutputStream, NodeRunnerError};
+use crate::native_v2_runner::{DriverControl, LiveOutputStream, NodeRunnerError, RetryHint};
 
 const MAX_EVENT_IDENTITIES: usize = 16_384;
 const MAX_NATIVE_SESSION_BYTES: usize = 1024;
@@ -27,14 +23,14 @@ const MAX_NATIVE_SESSION_BYTES: usize = 1024;
 pub(super) struct OpenCodeTranscript {
     lines: ProviderJsonLines,
     output: ProviderText,
+    control: Option<DriverControl>,
     session_id: Option<String>,
     message_id: Option<String>,
     text: String,
     complete: bool,
-    after_tool_step: bool,
     step_open: bool,
-    step_used_tools: bool,
     failure: Option<String>,
+    recovery_blocked: bool,
     rejection: Option<NodeRunnerError>,
     seen: BTreeSet<String>,
     usage: Option<TokenUsageDelta>,
@@ -46,19 +42,24 @@ impl OpenCodeTranscript {
         Self {
             lines: ProviderJsonLines::new(),
             output: ProviderText::new(&redactions),
+            control: None,
             session_id,
             message_id: None,
             text: String::new(),
             complete: false,
-            after_tool_step: false,
             step_open: false,
-            step_used_tools: false,
             failure: None,
+            recovery_blocked: false,
             rejection: None,
             seen: BTreeSet::new(),
             usage: None,
             usage_invalid: false,
         }
+    }
+
+    pub(super) fn with_control(mut self, control: &DriverControl) -> Self {
+        self.control = Some(control.clone());
+        self
     }
 
     fn accept(
@@ -71,11 +72,13 @@ impl OpenCodeTranscript {
                 ProviderJsonLine::Record(bytes) => match parse_provider_json(&bytes) {
                     Ok(value) => self.accept_record(&value, &mut emissions),
                     Err(_) if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) => {
+                        self.recovery_blocked = true;
                         self.usage_invalid = true
                     }
                     Err(_) => {}
                 },
                 _ => {
+                    self.recovery_blocked = true;
                     self.failure = Some("OpenCode emitted an oversized native event".to_owned());
                     self.usage_invalid = true;
                 }
@@ -92,16 +95,28 @@ impl OpenCodeTranscript {
         if !known_event(kind) {
             return;
         }
+        // Only one well-formed failed terminal can authorize another prompt. Never
+        // recover a stream that also contains a conflicting identity or later step.
+        self.recovery_blocked |= self.failure.is_some();
         if !self.observe_session(value) {
+            return;
+        }
+        if kind == "retry" {
+            // The CLI has already scheduled this attempt. Do not start a second retry.
+            if let Some(control) = &self.control {
+                control.provider_retrying();
+            }
+            self.output
+                .emit_progress(emissions, "OpenCode is retrying the model turn");
             return;
         }
         if kind == "error" {
             self.rejection = rejection::classify(&value["error"]);
             self.failure = Some(
                 value
-                    .pointer("/error/data/message")
+                    .pointer("/error/message")
                     .and_then(Value::as_str)
-                    .or_else(|| value.pointer("/error/name").and_then(Value::as_str))
+                    .or_else(|| value.pointer("/error/type").and_then(Value::as_str))
                     .unwrap_or("OpenCode reported a native session error")
                     .to_owned(),
             );
@@ -114,16 +129,17 @@ impl OpenCodeTranscript {
     }
 
     fn dispatch_part(&mut self, kind: &str, part: &Value, emissions: &mut Vec<ProviderEmission>) {
+        // Until step_finish supplies this step's counters, earlier usage is only a subtotal.
+        self.step_open = kind != "step_finish";
         match kind {
             "text" => self.accept_text(part, emissions),
-            "step_start" => {
-                self.complete = false;
-                self.step_open = true;
-                self.step_used_tools = false;
-            }
+            "step_start" => self.complete = false,
             "step_finish" => self.accept_finish(part, emissions),
             "tool_use" => {
-                self.step_used_tools = true;
+                // OpenCode emits the completed tool part on this stream.
+                if let Some(control) = &self.control {
+                    control.provider_tool_receipt();
+                }
                 // Tool failure is evidence for the agent, not a terminal model failure.
                 if let Some(name) = part.get("tool").and_then(Value::as_str) {
                     self.output.emit(
@@ -141,23 +157,7 @@ impl OpenCodeTranscript {
         self.record_usage(part.get("tokens"));
         let reason = part.get("reason").and_then(Value::as_str);
         self.complete = matches!(reason, Some("stop" | "end-turn"));
-        self.after_tool_step = reason == Some("tool-calls");
-        self.step_open = false;
         self.output.boundary(emissions);
-    }
-
-    /// The OpenCode 2.x answer step that follows tool calls and never reports its finish.
-    fn unfinished_answer_step(&self) -> bool {
-        self.after_tool_step && self.step_open && !self.step_used_tools
-    }
-
-    /// A clean exit is required; stderr alone accompanies an unfinished transcript.
-    fn settles_unfinished_answer(&self, process_failure: Option<&ProviderProcessFailure>) -> bool {
-        self.unfinished_answer_step()
-            && self.failure.is_none()
-            && !self.text.is_empty()
-            && process_failure
-                .is_none_or(|failure| failure.kind == ProviderProcessFailureKind::Stderr)
     }
 
     fn part_for_record<'a>(&mut self, value: &'a Value) -> Option<&'a Value> {
@@ -196,7 +196,11 @@ impl OpenCodeTranscript {
             return;
         };
         self.text.push_str(text);
-        self.output.push(emissions, LiveOutputStream::Output, text);
+        self.output.push_delta(
+            emissions,
+            (LiveOutputStream::Output, text),
+            self.control.as_ref(),
+        );
     }
 
     fn observe_session(&mut self, value: &Value) -> bool {
@@ -242,7 +246,7 @@ impl OpenCodeTranscript {
 fn known_event(kind: &str) -> bool {
     matches!(
         kind,
-        "text" | "step_start" | "step_finish" | "tool_use" | "error"
+        "text" | "step_start" | "step_finish" | "tool_use" | "error" | "retry"
     )
 }
 
@@ -286,8 +290,7 @@ impl ProviderTranscript for OpenCodeTranscript {
     }
 
     fn token_usage(&self) -> Option<TokenUsageDelta> {
-        // The unfinished answer step's usage was never reported, so the total is unknown.
-        if self.usage_invalid || self.unfinished_answer_step() {
+        if self.usage_invalid || self.step_open {
             None
         } else {
             self.usage
@@ -310,9 +313,7 @@ impl ProviderTranscript for OpenCodeTranscript {
         process_failure: Option<ProviderProcessFailure>,
     ) -> Result<ProviderAttempt, NodeRunnerError> {
         let _ = self.finish_stream();
-        if (self.is_success() && process_failure.is_none())
-            || self.settles_unfinished_answer(process_failure.as_ref())
-        {
+        if self.is_success() && process_failure.is_none() {
             return Ok(ProviderAttempt::Complete(ProviderResult {
                 session_id: self.session_id,
                 message: self.text,
@@ -325,6 +326,9 @@ impl ProviderTranscript for OpenCodeTranscript {
                 "OpenCode ended without a completed native step".to_owned()
             }
         });
+        let incomplete = process_failure
+            .as_ref()
+            .is_some_and(|failure| failure.kind == ProviderProcessFailureKind::IncompleteInput);
         if let Some(failure) = process_failure.filter(|failure| {
             failure.kind != ProviderProcessFailureKind::Stderr || !failure.detail.is_empty()
         }) {
@@ -335,12 +339,19 @@ impl ProviderTranscript for OpenCodeTranscript {
             .output
             .failure_diagnostic("OpenCode", [detail.as_str()])
             .unwrap_or_else(|| "OpenCode provider execution failed".to_owned());
-        if let Some(error) = self.rejection {
-            return Err(error);
-        }
+        let hint = match self.rejection {
+            Some(NodeRunnerError::ProviderFailure(hint, _)) if hint != RetryHint::Permanent => {
+                if incomplete || self.complete || self.recovery_blocked {
+                    return Err(NodeRunnerError::provider_stopped(diagnostic));
+                }
+                Some(hint)
+            }
+            Some(error) => return Err(error),
+            None => None,
+        };
         Ok(ProviderAttempt::Failed(ProviderTurnFailure {
             session_id: self.session_id,
-            retryable: false,
+            hint,
             diagnostic,
         }))
     }

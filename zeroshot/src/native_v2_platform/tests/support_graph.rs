@@ -41,6 +41,8 @@ pub(super) fn request_with_key(input: Value, submission_key: &str) -> RunSubmitP
     RunSubmitParams {
         run_id: RunId::new(format!("run-{submission_key}")),
         submission: RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -64,6 +66,7 @@ pub(super) fn test_connection_values(value: &str) -> StaticConnectionValues {
 
 pub(super) fn source() -> ResolvedSource {
     ResolvedSource {
+        comparison: None,
         remote: None,
         repository: SourceRepositoryId::new("owner/repo").assert_value_with("repository"),
         branch: SourceBranchId::new("main").assert_value_with("branch"),
@@ -315,6 +318,8 @@ pub(super) fn complex_request() -> RunSubmitParams {
     RunSubmitParams {
         run_id: RunId::new("run-platform-complex"),
         submission: RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,

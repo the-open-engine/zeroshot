@@ -32,6 +32,8 @@ mod delivery_cleanup;
 mod primary_restart;
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(1);
+// Coverage runs these fixtures with the real Restic sidecar.
+const CHECKPOINT_RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct TestDirectory(PathBuf);
 
@@ -143,6 +145,8 @@ async fn checkpoint_scratch_gc_failure_does_not_reject_confirmed_runtime_cleanup
 
 pub(super) fn submission(key: &str) -> RunSubmission {
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,
@@ -154,6 +158,7 @@ pub(super) fn submission(key: &str) -> RunSubmission {
             BTreeMap::new(),
         ),
         source: Some(ResolvedSource {
+            comparison: None,
             remote: None,
 
             repository: SourceRepositoryId::new("open-engine/zeroshot")
@@ -179,7 +184,8 @@ pub(super) fn bootstrap(
     )
     .assert_value_with("exact empty environment");
     PortableControllerBootstrap {
-        managed_restart: false,
+        public_run_id: None,
+        original_input: None,
         predecessor: None,
         request_resolution: None,
         delivery_receipt: None,
@@ -189,6 +195,7 @@ pub(super) fn bootstrap(
 
         checkpoint: None,
         preparation_timeout: super::DEFAULT_PREPARATION_TIMEOUT,
+        wait_in_place_threshold: None,
         delivery_run_id: run_id.clone(),
         adopt_existing_delivery: false,
         run_id,
@@ -210,7 +217,7 @@ async fn wait_terminal(
     client: &ClusterClient<&PortableControllerTransport>,
     run_id: &RunId,
 ) -> TerminalResult {
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(CHECKPOINT_RUN_TIMEOUT, async {
         loop {
             let status = client
                 .run_status(RunStatusParams::new(run_id.clone()))
@@ -249,22 +256,25 @@ async fn one_run_server_is_ready_reconnectable_and_rejects_external_submission()
     let run_id = RunId::new("run-portable-server");
     let mut submitted = submission("portable-server");
     submitted.runtime.size = None;
+    let mut prepared = bootstrap(
+        run_id.clone(),
+        submitted.clone(),
+        workspace,
+        storage.clone(),
+    );
+    prepared.delivery_run_id = RunId::new("independent-delivery");
     let controller = Arc::new(
-        PortableRunController::start(
-            bootstrap(
-                run_id.clone(),
-                submitted.clone(),
-                workspace,
-                storage.clone(),
-            ),
-            |_| Ok::<_, std::convert::Infallible>(PortableRuntime::new(Arc::new(NeverDispatched))),
-        )
+        PortableRunController::start(prepared, |_| {
+            Ok::<_, std::convert::Infallible>(PortableRuntime::new(Arc::new(NeverDispatched)))
+        })
         .await
         .assert_value_with("start portable controller"),
     );
     let ledger = SqliteRunLedger::open(controller.paths().ledger()).assert_value();
     let stored = ledger.get(&run_id).await.assert_value().assert_value();
     assert_eq!(stored.admitted.runtime.size(), Some(&run_size("host")));
+    assert_eq!(stored.admitted.public_run_id.as_ref(), Some(&run_id));
+    assert_eq!(stored.snapshot.public_run_id.as_ref(), Some(&run_id));
     assert_eq!(
         stored.submission_digest,
         crate::native_v2_platform::submission_digest(&submitted).assert_value()
@@ -379,7 +389,8 @@ async fn one_controller_exclusively_owns_a_workspace() {
             Ok::<_, std::convert::Infallible>(PortableRuntime::new(Arc::new(NeverDispatched)))
         })
         .await,
-        Err(PortableControllerError::Lease(ControllerLeaseError::Held))
+        Err(PortableControllerError::Lease(ControllerLeaseError::WorkspaceHeld { owner }))
+            if owner == "run run-workspace-first"
     ));
     drop(first);
 }
@@ -506,12 +517,43 @@ fn bootstrap_is_private_bounded_consumed_and_exact() {
         "headRevision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "pullRequestId":"17"
     }));
     assert!(!format!("{bootstrap:?}").contains("private-value"));
+    bootstrap.wait_in_place_threshold = Some(Duration::from_secs(3600));
     write_bootstrap_file(&path, &bootstrap).assert_value_with("write bootstrap");
     let loaded = load_bootstrap_file(&path).assert_value_with("load bootstrap");
     assert_eq!(loaded.run_id, run_id);
     assert_eq!(loaded.native_environment, bootstrap.native_environment);
     assert_eq!(loaded.delivery_receipt, bootstrap.delivery_receipt);
+    assert_eq!(
+        loaded.wait_in_place_threshold,
+        bootstrap.wait_in_place_threshold
+    );
     assert!(!path.exists(), "bootstrap must be consumed exactly once");
+}
+
+#[test]
+fn bootstrap_wait_threshold_rejects_out_of_bounds_values() {
+    let root = TestDirectory::new("bootstrap-wait");
+    let workspace = root.child("workspace");
+    std::fs::create_dir(&workspace).assert_value();
+    let path = root.child("bootstrap.json");
+    let mut prepared = bootstrap(
+        RunId::new("bootstrap-wait"),
+        submission("bootstrap-wait"),
+        workspace,
+        root.child("state"),
+    );
+    for ms in [0, crate::native_v2_wait::MAX_WAIT_MILLIS + 1] {
+        prepared.wait_in_place_threshold = Some(Duration::from_millis(ms));
+        assert!(write_bootstrap_file(&path, &prepared).is_err());
+        assert!(!path.exists());
+        prepared.wait_in_place_threshold = None;
+        write_bootstrap_file(&path, &prepared).assert_value();
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).assert_value()).assert_value();
+        value["waitInPlaceThresholdMs"] = serde_json::json!(ms);
+        std::fs::write(&path, serde_json::to_vec(&value).assert_value()).assert_value();
+        assert!(load_bootstrap_file(&path).is_err());
+    }
 }
 
 #[test]
@@ -622,7 +664,7 @@ async fn local_portable_controller_admits_contributed_runtime_without_native_pro
     )
     .await
     .assert_value();
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(CHECKPOINT_RUN_TIMEOUT, async {
         loop {
             let status = controller
                 .inner

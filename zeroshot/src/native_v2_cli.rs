@@ -56,6 +56,9 @@ pub(crate) mod execution;
 mod diagnostic;
 pub use diagnostic::{ERROR_FORMAT_ENV, JSON_ERROR_FORMAT, NativeV2CliDiagnostic};
 
+mod definition;
+pub use definition::DefinitionErrors;
+
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
 
@@ -73,6 +76,7 @@ pub(crate) use profiles::{profile_revision, ProfileSaveConflict};
 mod profile_contract;
 pub use profile_contract::*;
 
+pub(crate) mod snapshot;
 mod support;
 use support::{absolute_user_path, nonempty_environment};
 pub(crate) use support::default_local_state_root;
@@ -85,7 +89,7 @@ pub use execution::{
     RunFailure, execute_native_v2_cli, try_execute_native_v2_preflight,
     try_execute_native_v2_static, try_execute_native_v2_static_with_terminal,
 };
-pub use parser::{Cli, parse_native_v2_args};
+pub use parser::{Cli, WorldRenderArgs, parse_native_v2_args};
 
 mod acp;
 pub use acp::{AcpServeError, serve_local_acp};
@@ -193,7 +197,11 @@ pub struct RunSourceForge {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunInput {
     File(PathBuf),
-    TaskFrom(String),
+    TaskFrom {
+        url: String,
+        input: Option<PathBuf>,
+        connection: Option<ConnectionKey>,
+    },
 }
 
 impl From<PathBuf> for RunInput {
@@ -239,6 +247,8 @@ pub enum RunEnvironmentInput {
 pub enum RunRuntime {
     Exact(PathBuf),
     Uniform(PathBuf),
+    /// Typed definition retained by offline preflight, including stream-backed inputs.
+    Parsed(Box<openengine_cluster_protocol::RunResumeRuntime>),
 }
 
 /// CLI-materialized input before a named target resolves its exact source revision.
@@ -323,6 +333,8 @@ pub struct NamedRunSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunGraph {
     File(PathBuf),
+    /// Typed file definition retained by offline preflight.
+    Parsed(Box<openengine_cluster_protocol::GraphSpec>),
     Template {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,
@@ -347,11 +359,15 @@ pub enum SteerText {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunResumeCommand {
+    /// An SDK-observed head guards native/v1 recovery, but is not an explicit v2 pin.
+    pub api_observed_part: Option<openengine_cluster_protocol::RunId>,
+    /// The SDK must retain an explicit v2 key before starting its native subprocess.
+    pub api_require_operation_key: bool,
+    pub operation_key: Option<openengine_cluster_protocol::RecoveryOperationKey>,
     pub runtime: Option<RunRuntime>,
     pub run: RunSelector,
     pub from: Option<RunResumeFrom>,
     /// Preserve API omission semantics for SDK callers instead of the CLI checkpoint default.
-    pub api_default: bool,
     /// Allow a local resume to replace the user-owned checkout with a checkpoint snapshot.
     pub discard_workspace_changes: bool,
     /// Send the caller's `GH_TOKEN` with a named-target resume.
@@ -398,6 +414,47 @@ pub struct RunLogsCommand {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunHistoryCommand {
+    pub run: RunSelector,
+    pub after: Option<Cursor>,
+    pub definition: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, clap::Subcommand)]
+pub enum EffectCommand {
+    /// Atomically import existing reservations from a versioned JSON manifest before handing off execution.
+    ImportHolds { namespace: String, file: PathBuf },
+    /// Look up a script effect and its input fingerprint in this host's journal.
+    Status { namespace: String, key: String },
+    /// Record a provider-verified receipt for an existing reservation. Never schedules the script.
+    Confirm {
+        namespace: String,
+        key: String,
+        #[arg(long)]
+        fingerprint: String,
+        /// File containing exactly the step's JSON output.
+        #[arg(long)]
+        receipt: PathBuf,
+        /// Provider evidence for this reconciliation, excluding credentials.
+        #[arg(long)]
+        evidence: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::Subcommand)]
+pub enum SchemaCommand {
+    /// Print JSON Schema for the graph accepted by --graph.
+    ///
+    /// Structural schema validation does not replace admission checks.
+    Graph,
+    /// Print JSON Schema for the exact runtime accepted by --runtime-config.
+    ///
+    /// This is separate from the --uniform-runtime-config format. Structural schema validation
+    /// does not replace admission checks.
+    Runtime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeV2CliCommand {
     File(FileCommand),
     Memory(MemoryCommand),
@@ -424,6 +481,19 @@ pub enum NativeV2CliCommand {
         json: bool,
     },
     Delegation(DelegationCommand),
+    WorldRender(WorldRenderArgs),
+    World {
+        /// None with `all == true` means explicit broad discovery; None with `all == false`
+        /// means hosted/feed-only mode (e.g. `zeroshot world --target platform`).
+        path: Option<PathBuf>,
+        all: bool,
+        include_agents: bool,
+        no_open: bool,
+        port: Option<u16>,
+        factory_feeds: Vec<String>,
+        agent_feeds: Vec<String>,
+        target: Option<String>,
+    },
     Ui {
         listen: SocketAddr,
         target: Option<String>,
@@ -449,6 +519,8 @@ pub enum NativeV2CliCommand {
         name: Option<RunProfileName>,
     },
     TemplateList,
+    Schema(SchemaCommand),
+    Effect(EffectCommand),
     TemplateShow {
         template: BuiltinGraphTemplate,
         delivery: TemplateDelivery,
@@ -466,6 +538,7 @@ pub enum NativeV2CliCommand {
         target: Option<String>,
     },
     Status(RunSelector),
+    History(RunHistoryCommand),
     Watch(RunWatchCommand),
     Logs(RunLogsCommand),
     Attach {
@@ -481,6 +554,7 @@ pub enum NativeV2CliCommand {
         mode: openengine_cluster_protocol::SteeringMode,
     },
     Answer {
+        request_id: Option<openengine_cluster_protocol::VectorId>,
         run: RunSelector,
         input: PathBuf,
         forward_github_token: bool,
@@ -489,7 +563,7 @@ pub enum NativeV2CliCommand {
         target: Option<String>,
         params: openengine_cluster_protocol::InboxListParams,
     },
-    InboxShow(RunSelector),
+    InboxShow(RunSelector, Option<openengine_cluster_protocol::VectorId>),
     Vectors(RunVectorsCommand),
     Vector {
         run: RunSelector,
@@ -497,6 +571,11 @@ pub enum NativeV2CliCommand {
     },
     ForceStop(RunSelector),
     Resume(RunResumeCommand),
+    ResumeDue {
+        target: Option<String>,
+        controller: local::LocalControllerMode,
+        forward_github_token: bool,
+    },
     Checkpoints(RunCheckpointsCommand),
     ExportWorkspace(RunExportWorkspaceCommand),
     DiscardWorkspace(RunSelector),
@@ -508,6 +587,7 @@ impl NativeV2CliCommand {
         match self {
             Self::Run(run) => run.controller,
             Self::Resume(command) => command.run.controller,
+            Self::ResumeDue { controller, .. } => *controller,
             Self::Answer { run, .. } => run.controller,
             _ => local::LocalControllerMode::Detached,
         }
@@ -517,7 +597,7 @@ impl NativeV2CliCommand {
         self.is_connection_operation()
             || self.is_profile_operation()
             || self.is_target_operation()
-            || matches!(self, Self::Delegation(_))
+            || matches!(self, Self::Delegation(_) | Self::Memory(_))
     }
 
     fn product_info(&self) -> Option<&str> {
@@ -602,6 +682,8 @@ pub enum NativeV2CliError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("{0}")]
+    Definition(#[from] DefinitionErrors),
     #[error("initial input does not match GraphSpec.initialInput: {0}")]
     InitialInput(String),
     #[error("run validation failed: {0}")]
@@ -620,10 +702,16 @@ pub enum NativeV2CliError {
     Local(String),
     #[error(transparent)]
     Ledger(#[from] crate::v2_run_ledger::RunLedgerError),
+    #[error(transparent)]
+    History(#[from] crate::native_v2_observability::history::HistoryError),
     #[error("{0}")]
     LocalRequestTimeout(String),
     #[error("Zeroshot OECP request failed: {0}")]
     Protocol(String),
+    #[error(
+        "run history was rewound; discard the observed history and reload the run without --after"
+    )]
+    HistoryReset,
     #[error("remote operation failed with {code}: {message}")]
     Remote {
         code: String,
@@ -707,6 +795,16 @@ impl DetachSignal for NeverDetach {
 
 #[async_trait]
 pub trait NativeV2CliBackend: Send + Sync {
+    async fn memory_export(
+        &self,
+        _target: Option<&str>,
+        _request: openengine_cluster_protocol::MemoryExportRequest,
+    ) -> Result<openengine_cluster_protocol::MemoryExportResponse, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise openengine.memory-export/v1".into(),
+        ))
+    }
+
     type Watch: CliSubscription<CliRunWatchEventNotification>;
     type Logs: CliSubscription<RunLogEventNotification>;
     type Attach: CliSubscription<RunAttachEventNotification>;
@@ -735,6 +833,14 @@ pub trait NativeV2CliBackend: Send + Sync {
         ))
     }
 
+    /// Stable standalone authority for keyed profile preparation. Unsupported backends stay uncached.
+    async fn profile_retry_namespace(
+        &self,
+        _target: &str,
+    ) -> Result<Option<String>, NativeV2CliError> {
+        Ok(None)
+    }
+
     /// A secret-free namespace separating retry snapshots by execution authority.
     /// Backends without a stable identity leave snapshots uncached.
     async fn review_cache_namespace(
@@ -743,6 +849,15 @@ pub trait NativeV2CliBackend: Send + Sync {
         _github_token: Option<&str>,
     ) -> Result<Option<String>, NativeV2CliError> {
         Ok(target.is_none().then(|| "local".to_owned()))
+    }
+
+    async fn resolve_resource(
+        &self,
+        _target: Option<&str>,
+        _request: openengine_cluster_protocol::ResourceRequest,
+        _runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<Option<openengine_cluster_protocol::PreparedResource>, NativeV2CliError> {
+        Ok(None)
     }
 
     async fn resolve_review(
@@ -910,6 +1025,50 @@ pub trait NativeV2CliBackend: Send + Sync {
         target: Option<&str>,
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError>;
+
+    /// Local retained history only; named targets must never fall back to local storage.
+    async fn run_history(
+        &self,
+        _command: RunHistoryCommand,
+    ) -> Result<serde_json::Value, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "this command cannot read private history from named targets; use a local run"
+                .to_owned(),
+        ))
+    }
+    async fn resume_workspace_choice(
+        &self,
+        _target: Option<&str>,
+        discard: bool,
+        _continuation: bool,
+    ) -> Result<Option<bool>, NativeV2CliError> {
+        Ok(Some(discard))
+    }
+
+    async fn hosted_recovery_version(
+        &self,
+        _target: Option<&str>,
+    ) -> Result<Option<openengine_cluster_protocol::HostedRecoveryVersion>, NativeV2CliError> {
+        Ok(None)
+    }
+    async fn hosted_resume_v2(
+        &self,
+        _target: Option<&str>,
+        _params: openengine_cluster_protocol::HostedRunResumeParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunResumeResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise hosted recovery v2".into(),
+        ))
+    }
+    async fn hosted_checkpoints_v2(
+        &self,
+        _target: Option<&str>,
+        _params: openengine_cluster_protocol::RunCheckpointsParams,
+    ) -> Result<openengine_cluster_protocol::HostedRunCheckpointsResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not advertise hosted recovery v2".into(),
+        ))
+    }
     /// Explicit resume may confirm local controller loss before reading interrupted storage.
     async fn run_resume_status(
         &self,
@@ -1006,10 +1165,28 @@ pub trait NativeV2CliBackend: Send + Sync {
     async fn validate_request_ask(&self, _target: Option<&str>) -> Result<(), NativeV2CliError> {
         Ok(())
     }
+    async fn selected_request_schema(
+        &self,
+        run: &RunSelector,
+        request_id: Option<&openengine_cluster_protocol::VectorId>,
+    ) -> Result<openengine_cluster_protocol::PayloadType, NativeV2CliError> {
+        let request = self
+            .inbox_show(
+                run.target.as_deref(),
+                openengine_cluster_protocol::InboxShowParams {
+                    request_id: request_id.cloned(),
+                    run_id: run.run_id.clone(),
+                    part_id: run.part_id.clone(),
+                },
+            )
+            .await?;
+        Ok(request.request.output)
+    }
     /// Reclaim staged selections when CLI answer preflight refuses before resume dispatch.
     async fn release_rejected_answer_uploads(
         &self,
         _run: &RunSelector,
+        _request_id: Option<&openengine_cluster_protocol::VectorId>,
         _output: &serde_json::Value,
     ) -> Result<(), NativeV2CliError> {
         Ok(())

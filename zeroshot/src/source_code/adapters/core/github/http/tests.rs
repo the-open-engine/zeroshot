@@ -63,6 +63,11 @@ fn routes_rest_and_graphql_on_the_selected_instance() {
             "https://api.team.ghe.com/graphql",
         ),
         (
+            "https://enterprise.example:8443/install",
+            "https://enterprise.example:8443/install/api/v3/",
+            "https://enterprise.example:8443/install/api/graphql",
+        ),
+        (
             "https://enterprise.example:8443",
             "https://enterprise.example:8443/api/v3/",
             "https://enterprise.example:8443/api/graphql",
@@ -73,9 +78,7 @@ fn routes_rest_and_graphql_on_the_selected_instance() {
         assert_eq!(actual_rest.as_str(), rest);
         assert_eq!(actual_graphql.as_str(), graphql);
     }
-    assert!(
-        api_urls(&SourceForgeBaseUrl::new("https://enterprise.example/install").unwrap()).is_err()
-    );
+    assert!(api_urls(&SourceForgeBaseUrl::new("https://github.com/install").unwrap()).is_err());
     assert!(Http::loopback("http://example.com/", API_VERSION).is_err());
 }
 

@@ -139,6 +139,8 @@ fn is_ui_target(target: &str) -> bool {
     path == "/"
         || path == "/ui"
         || path.starts_with("/ui/")
+        || path == "/native-v2/run-timeline"
+        || path.starts_with("/native-v2/run-timeline/")
         || path == "/native-v2/run-history"
         || path.starts_with("/native-v2/run-history/")
 }
@@ -158,7 +160,16 @@ pub(super) async fn read_http_request(
         Some(value) => value.parse::<usize>().map_err(invalid_http)?,
         None => 0,
     };
-    if content_length > MAX_PRIVATE_REQUEST_BYTES {
+    let limit = if head.path == openengine_cluster_protocol::MEMORY_EXPORT_PATH {
+        openengine_cluster_protocol::MAX_MEMORY_EXPORT_REQUEST_BYTES
+    } else {
+        MAX_PRIVATE_REQUEST_BYTES
+    };
+    if content_length > limit {
+        if head.path == openengine_cluster_protocol::MEMORY_EXPORT_PATH {
+            let mut headers = vec![0; head.encoded_len];
+            stream.read_exact(&mut headers).await?;
+        }
         return Err(invalid_http("request body exceeds limit"));
     }
     let mut encoded = vec![0_u8; head.encoded_len.saturating_add(content_length)];
@@ -303,6 +314,7 @@ fn http_reason(status: u16) -> &'static str {
         404 => "Not Found",
         408 => "Request Timeout",
         409 => "Conflict",
+        426 => "Upgrade Required",
         503 => "Service Unavailable",
         _ => "Internal Server Error",
     }

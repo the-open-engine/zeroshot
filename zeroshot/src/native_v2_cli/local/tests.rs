@@ -35,6 +35,27 @@ fn contract_backend(root: &Path) -> LocalCliBackend {
     )
 }
 
+pub(super) fn resume_params(original: &RunId, successor: &RunId) -> RunResumeParams {
+    RunResumeParams {
+        if_revision: None,
+        public_answer: None,
+        answer_actor: None,
+        discard_workspace_changes: None,
+        runtime: None,
+        git_credentials: None,
+        commit_identity: None,
+        answer_vector_id: None,
+        commit_co_author: None,
+        part_id: original.clone(),
+        run_id: original.clone(),
+        successor_run_id: successor.clone(),
+        from: None,
+        connections: BTreeMap::new(),
+        connection_resolver: None,
+        github_token: None,
+    }
+}
+
 pub(super) fn contract_submission(key: &str) -> RunSubmission {
     serde_json::from_value(json!({
         "title": "Local storage contract",
@@ -62,6 +83,7 @@ fn recovery_document(
     resumed_from: Option<RunId>,
 ) -> LocalRecoveryDocument {
     LocalRecoveryDocument {
+        original_input: None,
         delivery_receipt: None,
         local_branch: None,
         invoking_workspace: None,
@@ -105,6 +127,7 @@ pub(super) fn contract_status(
             RunStatus::Admitted {}
         },
         controller: None,
+        delivery_status: None,
         workspace_recovery: Default::default(),
     }
 }
@@ -147,7 +170,7 @@ pub(super) fn prepared_local_run(
     workspace: PathBuf,
 ) -> PreparedLocalRun {
     PreparedLocalRun {
-        managed_restart: false,
+        original_input: None,
         local_branch: None,
         invoking_workspace: None,
         request_digest: None,
@@ -184,6 +207,8 @@ fn prepared_request(run_id: RunId, submission_key: &str) -> PreparedRunRequest {
 
         run_id,
         intent: TargetRunIntent {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             environment: None,
             title: submission.title,
@@ -551,6 +576,7 @@ async fn lane_preflight_checks_the_retained_workspace_only_without_checkpoint_re
 
         let checkpoint = restoring.then(|| {
             crate::native_v2_supervisor::checkpoints::CheckpointRestore {
+                restore_workspace: true,
                 directory: root.child("selected-snapshot"),
                 selection:
                     crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection::Latest,
@@ -619,24 +645,7 @@ async fn local_bootstrap_and_resume_failures_leave_recoverable_state() {
         .write_recovery_document(&original, &recovery)
         .assert_value();
     let error = backend
-        .start_local_successor(
-            RunResumeParams {
-                runtime: None,
-                git_credentials: None,
-                commit_identity: None,
-                commit_co_author: None,
-
-                part_id: original.clone(),
-                run_id: original.clone(),
-                successor_run_id: successor.clone(),
-                from: None,
-                connections: BTreeMap::new(),
-                connection_resolver: None,
-                github_token: None,
-            },
-            recovery,
-            false,
-        )
+        .start_local_successor(resume_params(&original, &successor), recovery, false)
         .await
         .unwrap_err();
     assert!(matches!(error, NativeV2CliError::Local(_)));
@@ -708,6 +717,7 @@ fn local_recovery_lineage_is_bounded_and_honors_root_delivery() {
         backend.create_run_storage(run_id).assert_value();
     }
     let direct = LocalRecoveryDocument {
+        original_input: None,
         delivery_receipt: None,
         local_branch: None,
         invoking_workspace: None,
@@ -894,6 +904,33 @@ async fn local_stale_state_and_readiness_fail_closed() {
                 .to_string()
                 .ends_with("and could not be confirmed stopped after 36.0 s")
         );
+    }
+}
+
+#[test]
+fn wait_threshold_override_is_optional_and_bounded() {
+    assert_eq!(wait_in_place_threshold(None).assert_value(), None);
+    for seconds in [1, 3600, crate::native_v2_wait::MAX_WAIT_MILLIS / 1000] {
+        assert_eq!(
+            wait_in_place_threshold(Some(seconds.to_string().into())).assert_value(),
+            Some(Duration::from_secs(seconds))
+        );
+    }
+    for value in [
+        "",
+        "0",
+        "-1",
+        "+1",
+        "1.5",
+        "1s",
+        " 1",
+        "2592001",
+        "18446744073709551616",
+    ] {
+        assert!(matches!(
+            wait_in_place_threshold(Some(value.into())),
+            Err(NativeV2CliError::Usage(message)) if message.contains(WAIT_THRESHOLD_ENV)
+        ));
     }
 }
 

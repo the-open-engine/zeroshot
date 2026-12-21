@@ -159,6 +159,7 @@ async fn due_wait_successor_opens_the_checkpoint_conversation() {
                 writers,
             )
             .with_conversation_restore(Some(CheckpointRestore {
+                restore_workspace: true,
                 directory: catalog,
                 selection: CheckpointRestoreSelection::Continue,
             })),

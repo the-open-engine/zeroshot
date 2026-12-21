@@ -30,11 +30,17 @@ impl NodeDriver for RecallHarness {
         invocation: DriverInvocation,
         _control: DriverControl,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
-        let output = json!(self.0.tool_context(
-            &invocation,
-            &json!({"tool_name":"Read"}),
-            std::path::Path::new("/workspace"),
-        ));
+        let recall = || {
+            self.0.tool_context(
+                &invocation,
+                &json!({"tool_name":"Read"}),
+                std::path::Path::new("/workspace"),
+            )
+        };
+        let first = recall();
+        assert!(first.contains("offline-recall-marker"));
+        assert!(recall().is_empty());
+        let output = json!(first);
         Ok(match invocation.role {
             crate::native_v2_runner::NodeRole::Verifier => WorkerOutcome::Verifier {
                 output,
@@ -74,6 +80,7 @@ async fn recall_tracks_reused_worker_and_fresh_verifier_homes_independently_of_e
         let memory = Arc::new(RecalledMemory {
             marker: "offline-recall-marker".to_owned(),
             queries: Mutex::default(),
+            delivered: Mutex::default(),
             failures: Mutex::default(),
         });
         let harness = Arc::new(RecallHarness(
@@ -132,6 +139,7 @@ fn recall_rejects_wrong_home_scope_node_and_missing_execution_callback() {
         let memory = RecalledMemory {
             marker: "marker".to_owned(),
             queries: Mutex::new(vec![("worker".to_owned(), "node-instance/1".to_owned())]),
+            delivered: Mutex::default(),
             failures: Mutex::default(),
         };
         let before = memory.queries.lock().assert_value().len();

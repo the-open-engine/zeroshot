@@ -141,13 +141,21 @@ async def observe(runtime: UniformRuntime) -> None:
         run = await client.submit("Update the parser.")
         status = await run.status()
         async for event in run.watch(after=status.cursor):
-            print(event)
+            delivery = event.delivery_status
+            if delivery is not None:
+                print(delivery.state, delivery.url, delivery.checks, delivery.merge_queue)
 ```
+
+Status, watch and list snapshots expose the last confirmed Git observation as `delivery_status`.
+It stays available while a worker repairs a failed check. It is `None` before the first confirmed
+push or when the target does not report delivery. The [delivery fields](observe-and-control.md)
+refer to the observed head, which can differ from the current workspace.
 
 A `RunWaitTimeout` carries the still-active run handle, and cancelling the Python task detaches in
 the same way. The run continues in both cases.
 
-`status.active_executions` entries expose optional `started_at` ledger recording times. Statuses
+Each entry in `status.active_executions` can expose `started_at` and, while a provider
+retry is scheduled, `provider_retry_at`. Both use Unix milliseconds. Statuses
 yielded by `run.watch()` also expose optional `recorded_at` for the event producing that notification.
 Both use Unix milliseconds, remain `None` when unknown, and are not precise provider measurements.
 Imported history reports its import time rather than its original execution time. Use `cursor` for
@@ -280,16 +288,29 @@ the same preflight as the CLI.
 
 The [Python API reference](../reference/python.md) documents the public client surface.
 
-A logical run keeps its `Run.id` through every answer, resume, and checkpoint retry.
-`await run.status()` reports the current part. To inspect an earlier part, use
-`client.get_run(run.id, part_id=part_id)`. Its status reports the selected `part_id` and the
-latest `current_part_id`. Status events, logs, and vector entries identify their originating part.
-`run.watch()` returns at a suspension. Use `run.watch(follow=True)` to follow the run across handoffs. Reconnect with the last cursor from that
-stream. `Run.wait()` and `Client.run()` raise `RunSuspendedError` with the handle and status when
-the current part suspends. `await run.suspend()` returns the status immediately.
-`await run.resume(part_id=status.part_id)` requires that part to still be current. Its returned
-handle has the same `id` and a new `current_part_id`.
+Keep the original `Run.id` and handle through answers, resume, failure and replay. Status,
+logs, vectors and checkpoints are addressed by that same run ID. Stream cursors are opaque:
+pass them back unchanged. `run.watch()` returns at a suspension; use `follow=True` to continue
+across handoffs. `Run.wait()` raises `RunSuspendedError` with the original handle at a current suspension.
 
+Read a question with `question = await run.request(request_id=q)` and answer with
+`await run.answer(answer, request_id=question.request.id)`. After acceptance, read the same Q:
+`detail.answer` preserves the accepted JSON and `detail.answered_by.display_name` gives the
+answer-time person or service label. An identical retry returns the original success; a conflicting
+answer fails without changing the winner. Existing answers with no identity evidence show
+“Answerer unknown”. Local callers without a verified identity show “Unidentified local caller”.
+
+`await run.resume(operation_key="my-recovery")` delegates recovery selection to the target.
+Hosted workspace recovery requires a retained operation key for non-answer recovery. Reuse the
+same key and arguments after a lost reply. Select an exact checkpoint with `from_checkpoint="C1"`
+or the original graph entry with `restart=True`. `await run.checkpoints()` lists surviving
+checkpoints. `await run.export_workspace("workspace.tar", from_checkpoint="C1")` exports C1 exactly.
+
+Recovery keeps the exact current workspace. Pass `discard_workspace_changes=True` to restore
+checkpoint files, or original prepared files with `restart=True`. Unsupported keep choices fail
+before mutation; canonical errors never trigger another recovery mode.
+`await run.export_workspace("workspace.tar", from_checkpoint="C1")` uses the independent export
+capability and exact selection. Removed checkpoints fail without substitution.
 Read the ordered vector record with `await run.vectors(after=None, limit=50)` and a complete
 entry with `await run.vector(id)`. Both use the client's selected target.
 
@@ -302,15 +323,21 @@ workspace discard behavior.
 ## Answer a human request
 
 `await client.inbox(after=None, limit=50)` returns an `InboxPage` with requests and `next_after`.
+Poll the inbox while the run is active to catch questions as soon as the host lists them.
+`Run.wait()` raises `RunSuspendedError` only when the run actually suspends. A question can
+be answered or reach its deadline before then.
 `question = await run.request()` reads the question, its answer contract, deadline, state,
-and `successor_part_id`. Keep `question.part_id` when displaying a question to someone.
-Pass it back with the answer so that a delayed response cannot answer a later question.
+and request identity. Keep `question.request.id` when displaying a question to someone.
+The request ID is required when answering, including retries after the run has continued.
+`question.request.values` contains the exact additional typed inputs selected by the request node,
+including complete issue records. These are the prepared values; later state edits do not replace
+them. Requests created without selections expose an empty mapping.
 
 ```python
 async def approve(run, question):
     continued = await run.answer(
         {"signals": {"decision": "approved"}, "output": {"feedback": ""}},
-        part_id=question.part_id,
+        request_id=question.request.id,
     )
     assert continued.id == run.id
     return continued
@@ -318,9 +345,10 @@ async def approve(run, question):
 
 `RunStatus.request` also carries the human request when suspended. Named targets need
 `openengine.request-ask/v1`. Answers follow resume's credential and forwarding rules.
-Invalid, repeated and late answers raise the existing CLI command error with its message. A late
-answer still starts the `timeout` successor. Deadlines default to 7 days and have a 30-day maximum;
-inbox reads never apply them. See [Ask a person](ask-a-person.md).
+An identical retry returns the original success. Conflicting, invalid and late answers raise the
+existing CLI command error with its message. A late answer still takes the authored `timeout` route.
+Deadlines default to 7 days and have a 30-day maximum; inbox reads never apply them.
+See [Ask a person](ask-a-person.md).
 
 ## Standing direction
 

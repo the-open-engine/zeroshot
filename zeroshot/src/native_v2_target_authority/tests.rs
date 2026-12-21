@@ -112,6 +112,7 @@ fn fixture_run_sizes() -> openengine_cluster_protocol::TargetRunSizesDiscovery {
 
 #[derive(Default)]
 struct FakeFactory {
+    diagnostics: OperatorDiagnosticStore,
     suspension: bool,
     workspace_checkpoints: bool,
     controllers: AtomicUsize,
@@ -128,6 +129,10 @@ type CommitAttribution = (
 
 #[async_trait]
 impl TargetControllerFactory for FakeFactory {
+    fn operator_diagnostics(&self, run_id: &RunId) -> TargetOperatorDiagnostics {
+        self.diagnostics.snapshot(run_id)
+    }
+
     fn supports_run_suspension(&self) -> bool {
         self.suspension
     }
@@ -223,7 +228,7 @@ async fn direct_target_advertises_suspension_and_routes_vector_reads() {
     let ClientError::Rpc(error) = error else {
         panic!("controller response expected")
     };
-    assert_eq!(error.data.assert_value().code, "invalid_request");
+    assert_eq!(error.data.assert_value().code, NOT_FOUND);
     task.abort();
 }
 
@@ -329,6 +334,8 @@ fn request() -> TargetRunRequest {
     TargetRunRequest {
         run_id: run_id(),
         submission: RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -340,6 +347,7 @@ fn request() -> TargetRunRequest {
                 BTreeMap::new(),
             ),
             source: Some(ResolvedSource {
+                comparison: None,
                 repository: SourceRepositoryId::new("owner/repo").assert_value(),
                 branch: SourceBranchId::new("main").assert_value(),
                 revision: SourceRevisionId::new("0123456789abcdef0123456789abcdef01234567")
@@ -355,6 +363,25 @@ fn request() -> TargetRunRequest {
         commit_co_author: None,
         git_credentials: None,
     }
+}
+
+#[tokio::test]
+async fn target_without_issue_records_refuses_before_allocating_a_controller() {
+    let factory = Arc::new(FakeFactory::default());
+    let authority = NativeV2TargetAuthority::new(factory.clone());
+    let mut request = request();
+    request.submission.runtime.nodes_mut().insert(
+        openengine_cluster_protocol::NodeName::new("publish").assert_value(),
+        serde_json::from_value(json!({"kind":"issue_delivery"})).assert_value(),
+    );
+    let error = authority.submit(request).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot retain issue delivery records")
+    );
+    assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
+    assert_eq!(factory.submissions.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -429,8 +456,8 @@ async fn hosted_sessions_are_authenticated_and_run_scoped() {
     assert_eq!(accepted.status, 200);
     let receipt: TargetRunReceipt = serde_json::from_slice(&accepted.body).assert_value();
     assert_eq!(
-        (receipt.run_id, receipt.current_part_id),
-        (run_id(), run_id())
+        serde_json::to_value(receipt).assert_value(),
+        json!({"runId":run_id()})
     );
 
     let session_body = serde_json::to_vec(&TargetOecpSessionRequest {
@@ -644,6 +671,10 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             .expect_err("unsupported checkpoint query must be rejected"),
         client
             .run_resume(RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),
@@ -656,6 +687,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
                 github_token: None,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
             })
             .await
@@ -672,6 +704,10 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
     for from in [None, Some(RunResumeFrom::Restart {})] {
         let error = client
             .run_resume(RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),
@@ -682,6 +718,7 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
                 github_token: None,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
             })
             .await
@@ -699,6 +736,10 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
 
     for params in [
         RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
+            discard_workspace_changes: None,
             runtime: None,
             part_id: RunId::new("not-a-run-id"),
             run_id: RunId::new("not-a-run-id"),
@@ -709,19 +750,25 @@ async fn target_oecp_routes_workspace_recovery_methods_to_the_controller() {
             github_token: None,
             git_credentials: None,
             commit_identity: None,
+            answer_vector_id: None,
             commit_co_author: None,
         },
         RunResumeParams {
+            if_revision: None,
+            public_answer: None,
+            answer_actor: None,
+            discard_workspace_changes: None,
             runtime: None,
             part_id: run_id(),
-            run_id: run_id(),
-            successor_run_id: RunId::new("not-a-run-id"),
+            run_id: RunId::new("not-a-run-id"),
+            successor_run_id: RunId::new("private"),
             from: None,
             connections: BTreeMap::new(),
             connection_resolver: None,
             github_token: None,
             git_credentials: None,
             commit_identity: None,
+            answer_vector_id: None,
             commit_co_author: None,
         },
     ] {
@@ -900,8 +947,8 @@ async fn private_test_server() -> (
     let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
     let address = listener.local_addr().assert_value();
     let endpoint = format!("ws://{address}{OECP_PATH}");
-    let diagnostics = Arc::new(OperatorDiagnosticStore::default());
-    diagnostics.record(NewOperatorDiagnostic {
+    let factory = FakeFactory::default();
+    factory.diagnostics.record(NewOperatorDiagnostic {
         run_id: other_run_id(),
         code: "git_push_failed",
         operation: "delivery.git_push",
@@ -911,7 +958,7 @@ async fn private_test_server() -> (
         stdout_truncated: false,
         stderr_truncated: false,
     });
-    diagnostics.record(NewOperatorDiagnostic {
+    factory.diagnostics.record(NewOperatorDiagnostic {
         run_id: run_id(),
         code: "git_push_failed",
         operation: "delivery.git_push",
@@ -923,10 +970,7 @@ async fn private_test_server() -> (
     });
     let server = Arc::new(
         NativeV2TargetServer::new_private(
-            Arc::new(NativeV2TargetAuthority::new_with_operator_diagnostics(
-                Arc::new(FakeFactory::default()),
-                diagnostics,
-            )),
+            Arc::new(NativeV2TargetAuthority::new(Arc::new(factory))),
             identity(),
             endpoint.clone(),
             bootstrap_key,
@@ -1055,6 +1099,10 @@ async fn assert_workspace_recovery(endpoint: &str, bearer: Option<&str>, adverti
     let errors = [
         client
             .run_resume(RunResumeParams {
+                if_revision: None,
+                public_answer: None,
+                answer_actor: None,
+                discard_workspace_changes: None,
                 runtime: None,
                 part_id: run_id(),
                 run_id: run_id(),
@@ -1065,6 +1113,7 @@ async fn assert_workspace_recovery(endpoint: &str, bearer: Option<&str>, adverti
                 github_token: None,
                 git_credentials: None,
                 commit_identity: None,
+                answer_vector_id: None,
                 commit_co_author: None,
             })
             .await
@@ -1174,6 +1223,10 @@ async fn steer_direct_target_routes_running_suspended_and_finished_records() {
             .assert_value(),
     );
     let admitted = crate::native_v2_contract::AdmittedRun {
+        original_input: None,
+        public_run_id: None,
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         title: RunTitle::new("Steering target").assert_value(),
@@ -1305,3 +1358,79 @@ async fn steer_direct_target_routes_running_suspended_and_finished_records() {
 
 #[path = "tests/files.rs"]
 mod files;
+
+#[tokio::test]
+async fn obsolete_http_write_refuses_a_stalled_body_before_controller_or_submission() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let factory = Arc::new(FakeFactory::default());
+    let (address, _, task) = direct_test_server(factory.clone()).await;
+    let discovery = http(address, TestHttpRequest::empty("GET", DISCOVERY_PATH, None)).await;
+    assert_eq!(discovery.status, 200);
+    let discovery: Value = serde_json::from_slice(&discovery.body).assert_value();
+    assert_eq!(discovery["kind"], "zeroshot.native-v2-target/v7");
+    assert_ne!(discovery["kind"], "zeroshot.native-v2-target/v6");
+    assert_eq!(
+        discovery["runPath"],
+        openengine_cluster_protocol::TARGET_RUN_PATH
+    );
+    for (path, buffered_body) in [
+        ("/native-v2/run", false),
+        ("/native-v2/run", true),
+        ("/native-v2/v5/run", false),
+        ("/native-v2/v5/run", true),
+    ] {
+        let mut stream = tokio::net::TcpStream::connect(address).await.assert_value();
+        let mut request = format!("POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n").into_bytes();
+        if buffered_body {
+            request.extend_from_slice(b"body stays unconsumed");
+        }
+        stream.write_all(&request).await.assert_value();
+        // Keep the write side open: no body completion or EOF can unblock this refusal.
+        let response = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut response = Vec::new();
+            loop {
+                let mut byte = [0];
+                assert_eq!(
+                    stream.read(&mut byte).await.assert_value(),
+                    1,
+                    "truncated upgrade response"
+                );
+                response.push(byte[0]);
+                if let Some(split) = response.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = std::str::from_utf8(&response[..split]).assert_value();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse().assert_value())
+                        })
+                        .assert_value();
+                    if response.len() == split + 4 + length {
+                        break response;
+                    }
+                }
+            }
+        })
+        .await
+        .assert_value();
+        let split = response
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .assert_value();
+        assert!(
+            std::str::from_utf8(&response[..split])
+                .assert_value()
+                .starts_with("HTTP/1.1 426")
+        );
+        let problem: Value = serde_json::from_slice(&response[split + 4..]).assert_value();
+        assert_eq!(problem["code"], "protocol.upgrade_required");
+        assert!(problem["message"].as_str().assert_value().contains("v6"));
+    }
+    assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
+    assert_eq!(factory.submissions.load(Ordering::SeqCst), 0);
+    task.abort();
+}
+
+#[path = "tests/memory_export.rs"]
+mod memory_export;

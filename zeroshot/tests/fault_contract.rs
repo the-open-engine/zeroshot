@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
     ClusterStatus, GetParams, GetResult, InitializeParams, InitializeResult, ServerCapabilities,
-    INTERNAL_ERROR, INTERNAL_ERROR_CODE,
+    INTERNAL_ERROR, INTERNAL_ERROR_CODE, PROTOCOL_VERSION,
 };
 use openengine_cluster_server::{
     BackendError, BackendErrorKind, ClusterBackend, ConnectionContext, Dispatcher,
@@ -434,7 +434,13 @@ async fn internal_projection_is_opaque_and_has_no_details() {
     assert_eq!(direct.message, "Internal error");
     assert_eq!(direct.details, None);
 
-    let response = Dispatcher::new(FaultBackend, ConnectionContext::default())
+    let dispatcher = Dispatcher::new(FaultBackend, ConnectionContext::default());
+    let initialized = dispatcher
+        .dispatch(&json!({"jsonrpc": "2.0", "id": 6, "method": "initialize", "params": {"protocolVersion": PROTOCOL_VERSION}}).to_string())
+        .await;
+    let initialized: Value = serde_json::from_str(&initialized).assert_value();
+    assert!(initialized.get("result").is_some());
+    let response = dispatcher
         .dispatch(&json!({"jsonrpc": "2.0", "id": 7, "method": "get", "params": {}}).to_string())
         .await;
     let response_json: Value = serde_json::from_str(&response).assert_value();

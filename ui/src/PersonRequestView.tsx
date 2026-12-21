@@ -1,6 +1,8 @@
 import { humanize, type PersonRequest } from './run-history';
 import type { PendingHandoff } from './run-story';
 import { RequestAttachments } from './PublishedFiles';
+import { RecordedValue } from './RecordedValue';
+import { smallestValue } from './schema';
 
 /** The run lists' date and time format, local time; another year is named. */
 const dateTime = new Intl.DateTimeFormat(undefined, {
@@ -54,7 +56,7 @@ export type RequestContext = {
   /** The question is unresolved at the selected position. */
   waiting: boolean;
   pendingHandoff?: PendingHandoff;
-  /** The current run is suspended for this question; its deadline is checked below. */
+  /** This question belongs to the current part and can receive an answer. */
   answerable?: boolean;
   /** Wall clock at the head, recorded time in replay, or unknown on untimed history. */
   now?: number;
@@ -69,9 +71,10 @@ export function requestStatus(request: PersonRequest, context: RequestContext, n
     return resolution.at !== undefined && createdAt !== undefined
       ? `Answered after ${formatWait(resolution.at - createdAt)}`
       : 'Answered';
+  if (resolution?.kind === 'unavailable') return 'Historical answer unavailable';
   if (resolution?.kind === 'expiry') return `No answer before ${formatMoment(expiresAt, now)}`;
   if (context.pendingHandoff) return 'Handed off';
-  if (context.successor) return `Handed off to part ${context.successor}`;
+  if (context.successor) return 'Continuing';
   const asked = createdAt !== undefined && formatMoment(createdAt, now);
   if (!context.waiting)
     return [asked && `Asked ${asked}`, 'closed without an answer'].filter(Boolean).join(' · ');
@@ -85,36 +88,48 @@ export function requestStatus(request: PersonRequest, context: RequestContext, n
     .join(' · ');
 }
 
-/**
- * The question and its allowed answers. Who answered is not recorded, so it is never shown;
- * the chosen label is marked, the others stay quiet. The answer's own output is the
- * execution's output, shown with it.
- */
+/** A smallest answer file: the first allowed label of each choice, and a smallest output. */
+export function answerExample(request: PersonRequest): string {
+  const signals = Object.fromEntries(
+    Object.entries(request.signals).map(([field, labels]) => [field, labels[0]])
+  );
+  const output = smallestValue(request.output);
+  return JSON.stringify({ signals, output: output === undefined ? {} : output });
+}
+
+/** The issued question and its immutable accepted answer, including its answer-time label. */
 export function PersonRequestView({
   request,
   runId,
   context,
-  partHref,
 }: {
   request: PersonRequest;
   /** The paused run an answer continues, for the command hint while waiting. */
   runId: string;
   context: RequestContext;
-  partHref?: (partId: string) => string;
 }) {
   const answer = request.resolution?.kind === 'answer' ? request.resolution : undefined;
   const fields = Object.entries(request.signals);
   const pending = !request.resolution;
-  const { successor } = context;
   return (
     <div className="person-request">
       <blockquote>{request.text}</blockquote>
+      {request.values && Object.keys(request.values).length > 0 && (
+        <div className="request-values">
+          <RecordedValue value={request.values} decodeJsonStrings={false} />
+        </div>
+      )}
       <RequestAttachments requestId={request.id} runId={request.runId ?? runId} />
       {fields.length > 0 && (
         <div className="request-options">
           {fields.map(([field, labels]) => (
             <span key={field} className="request-field">
-              {fields.length > 1 && <span className="request-field-name">{humanize(field)}</span>}
+              {fields.length > 1 ? (
+                <span className="request-field-name">{humanize(field)}</span>
+              ) : (
+                // A lone option such as "Answered" would otherwise read as the request's state.
+                pending && <span className="request-field-name">Possible answers</span>
+              )}
               {labels.map((label) => {
                 const chosen = answer?.signals[field] === label;
                 return (
@@ -130,23 +145,30 @@ export function PersonRequestView({
           ))}
         </div>
       )}
-      <p className="request-status">
-        {pending && successor && partHref ? (
-          <>
-            Handed off to part <a href={partHref(successor)}>{successor}</a>
-          </>
-        ) : (
-          requestStatus(request, context)
-        )}
-      </p>
+      <p className="request-status">{requestStatus(request, context)}</p>
+      {(answer || request.resolution?.kind === 'unavailable') && (
+        <div className="request-answer">
+          <p>Answered by {answer?.answeredBy?.displayName ?? 'Answerer unknown'}</p>
+          {answer && (
+            <RecordedValue
+              value={{ signals: answer.signals, output: answer.output }}
+              decodeJsonStrings={false}
+            />
+          )}
+        </div>
+      )}
       {pending &&
         context.answerable &&
         context.waiting &&
-        !successor &&
+        !context.successor &&
         context.now !== undefined &&
         context.now < request.expiresAt && (
           <p className="request-hint">
-            Answer with <code>zeroshot answer {runId} --input answer.json</code>
+            Answer with{' '}
+            <code>
+              zeroshot answer {runId} --request-id {request.id} --input answer.json
+            </code>
+            , where answer.json holds for example <code>{answerExample(request)}</code>
           </p>
         )}
     </div>

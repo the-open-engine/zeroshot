@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use reqwest::Method;
-use serde::Deserialize;
 use serde_json::{Value, json};
+use super::super::instance::CapturedScope;
 use super::*;
 use wire::{Actor, Note};
 
@@ -145,6 +145,7 @@ fn as_comment(note: Note, destination: &SourceCommentDestination) -> SourceComme
         url: format!("{}#note_{}", destination.url, note.id),
         discussion_url: destination.url.clone(),
         author: note.author.id.to_string(),
+        created_at: note.created_at,
         body: note.body,
     }
 }
@@ -368,17 +369,6 @@ impl GitLabDeliveryAuthority {
         }
         Ok(())
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CapturedScope {
-    base_repository: String,
-    base_branch: String,
-    base_revision: String,
-    head_repository: String,
-    head_branch: String,
-    head_revision: String,
 }
 
 impl CapturedScope {

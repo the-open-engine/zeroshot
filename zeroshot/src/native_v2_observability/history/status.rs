@@ -1,5 +1,4 @@
 //! Current runtime failure is observation metadata, never a replacement for retained history.
-#[cfg(feature = "ui")]
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -16,7 +15,6 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub(crate) enum RuntimeStatusReader {
-    #[cfg(feature = "ui")]
     Local(PathBuf),
     Target(NativeV2Observability),
 }
@@ -59,7 +57,6 @@ impl RuntimeStatusReader {
         if snapshot.terminal.is_some() || snapshot.suspension.is_some() {
             return Ok(None);
         }
-        #[cfg(feature = "ui")]
         if let Self::Local(root) = self {
             use crate::native_v2_portable_controller::availability::{
                 check_controller, ControllerAvailability,
@@ -106,7 +103,6 @@ impl RuntimeStatusReader {
                 }
                 Some(status)
             }
-            #[cfg(feature = "ui")]
             Self::Local(root) => {
                 let backend = crate::native_v2_cli::local::LocalCliBackend::new(
                     root.clone(),

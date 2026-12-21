@@ -1,3 +1,5 @@
+#[path = "support/initialize.rs"]
+mod initialized;
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
     ClusterStatus, Cursor, DeleteParams, DeleteResult, DispatchState, Generation, GetParams,
@@ -140,6 +142,7 @@ impl ClusterBackend for RoutingBackend {
 
 async fn dispatch_mutation(id: i64, method: &str, params: Value) -> Value {
     let dispatcher = Dispatcher::new(RoutingBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     serde_json::from_str(
         &dispatcher
             .dispatch(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string())
@@ -151,6 +154,7 @@ async fn dispatch_mutation(id: i64, method: &str, params: Value) -> Value {
 async fn dispatch_default(method: &str, params: Value) -> Value {
     serde_json::from_str(
         &bare_watch_dispatcher(8)
+            .await
             .dispatch(&json!({"jsonrpc":"2.0","id":9,"method":method,"params":params}).to_string())
             .await,
     )
@@ -203,6 +207,7 @@ async fn assert_common_domain_errors(method: &str) {
 #[tokio::test]
 async fn lifecycle_dispatch_routes_typed_methods_and_rejects_mutation_fields() {
     let dispatcher = Dispatcher::new(RoutingBackend, ConnectionContext::default());
+    initialized::initialize(&dispatcher).await;
     let update: serde_json::Value = serde_json::from_str(
         &dispatcher
             .dispatch(

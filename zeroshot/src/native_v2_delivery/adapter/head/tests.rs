@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(unix)]
+#[path = "handoff_tests.rs"]
+mod handoff_tests;
+
 #[test]
 fn uncertain_head_recovery_never_silently_adopts_changed_work() {
     for (outcome, head_changed, expected_diagnostic) in [

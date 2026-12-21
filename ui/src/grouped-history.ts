@@ -37,7 +37,9 @@ function validWindow(page: HistoryPage, part: string) {
   if (
     next.part === part
       ? next.cursor !== page.partNextCursor
-      : next.cursor !== 'v2:0' || upper !== physicalHead
+      : next.cursor !==
+          (page.ledgerRanges?.find((range) => range.partId === next.part)?.afterCursor ?? 'v2:0') ||
+        upper !== physicalHead
   )
     throw invalid();
   return { lower, upper };

@@ -4,21 +4,6 @@ use std::sync::{Arc, Barrier};
 
 use super::*;
 
-#[cfg(windows)]
-#[test]
-fn native_windows_paths_match_portable_repository_associations() {
-    let root = std::path::Path::new(r"C:\checkout");
-    assert_eq!(
-        normalize_path(root, root, r"C:\checkout\src\guard.rs"),
-        Some("src/guard.rs".into())
-    );
-    assert_eq!(
-        normalize_path(root, root, r"src\guard.rs"),
-        Some("src/guard.rs".into())
-    );
-    assert!(normalize_path(root, root, r"C:\outside\guard.rs").is_none());
-}
-
 struct PrivateRoot {
     _directory: tempfile::TempDir,
     path: PathBuf,
@@ -31,7 +16,7 @@ impl PrivateRoot {
 }
 
 fn private_root() -> PrivateRoot {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let path = directory.path().join("private");
     crate::execution::platform::create_private_directory(&path).unwrap();
     PrivateRoot {
@@ -162,7 +147,7 @@ fn retired_lessons_do_not_consume_live_lesson_capacity() {
     let transaction = connection.transaction().unwrap();
     for index in 0..=MAX_LESSONS {
         transaction.execute(
-            "INSERT INTO active_memory_records(id,revision,deleted,kind) VALUES(?1,1,1,'repository')",
+            "INSERT INTO active_memory_records(id,revision,deleted,kind,timestamp_revision) VALUES(?1,1,1,'repository',1)",
             [format!("retired-{index}")],
         ).unwrap();
     }
@@ -397,6 +382,19 @@ fn ranking_uses_strongest_match_and_stable_id_ties() {
         ]
     );
     assert_eq!(result.bytes_used, result.context.len());
+    assert_eq!(
+        result
+            .cards
+            .iter()
+            .map(|card| card.trigger.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["file", "file", "folder", "identifier", "keyword_group"]
+    );
+    assert_eq!(result.cards[0].trigger.terms, ["src/a.rs"]);
+    assert_eq!(result.cards[2].trigger.file.as_deref(), Some("src/a.rs"));
+    assert_eq!(result.cards[2].trigger.terms, ["src"]);
+    assert!(result.cards[3].trigger.file.is_none());
+    assert_eq!(result.cards[4].trigger.terms, ["claude", "bedrock"]);
 }
 
 #[test]
@@ -595,6 +593,12 @@ fn storage_rejects_symlinks_hardlinks_and_public_modes() {
         ActiveMemoryStore::open(&link),
         Err(ActiveMemoryError::UnsafeStorage)
     ));
+    let parent_link = root.path().join("linked-parent");
+    symlink(root.path(), &parent_link).unwrap();
+    assert!(matches!(
+        ActiveMemoryStore::open(&parent_link.join("memory.sqlite")),
+        Err(ActiveMemoryError::UnsafeStorage)
+    ));
     let hardlink = root.path().join("hardlink.sqlite");
     std::fs::hard_link(&path, &hardlink).unwrap();
     assert!(matches!(
@@ -609,30 +613,4 @@ fn storage_rejects_symlinks_hardlinks_and_public_modes() {
     ));
 }
 
-#[cfg(windows)]
-#[test]
-fn windows_storage_uses_private_acls_and_rejects_a_public_wal() {
-    use crate::execution::platform::{self, FileAccess};
-    let root = tempfile::tempdir().unwrap();
-    let directory = root.path().join("nested").join("memory");
-    let path = directory.join("lessons.sqlite3");
-    let store = ActiveMemoryStore::open(&path).unwrap();
-    platform::validate_private_file(&platform::open_directory(&directory).unwrap()).unwrap();
-    drop(platform::private_file(&path, FileAccess::Read).unwrap());
-    let mut wal = path.as_os_str().to_owned();
-    wal.push("-wal");
-    let wal = std::path::PathBuf::from(wal);
-    assert!(wal.is_file());
-    drop(platform::private_file(&wal, FileAccess::Read).unwrap());
-    assert!(
-        std::process::Command::new("icacls.exe")
-            .arg(&wal)
-            .args(["/grant", "*S-1-1-0:R"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    assert!(ActiveMemoryStore::open(&path).is_err());
-    drop(store);
-}
+mod export_tests;

@@ -12,12 +12,15 @@ pub const ERROR_FORMAT_ENV: &str = "ZEROSHOT_ERROR_FORMAT";
 pub const JSON_ERROR_FORMAT: &str = "json";
 const ERROR_SCHEMA: &str = "zeroshot.error/v1";
 const CONNECTION_SET_HELP_COMMAND: &str = "zeroshot connection set --help";
+/// Printed after a failed run's plain-text error. JSON error output never includes it.
+const FAILED_RUN_HELP: &str = "Stuck? Ask in Discord: https://theopenengine.com/discord";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum DiagnosticKind {
     InvalidRequest,
     Protocol,
+    HistoryReset,
     RunFailed,
     RunNotFound,
     SubmissionConflict,
@@ -65,8 +68,21 @@ impl NativeV2CliDiagnostic {
 }
 
 impl NativeV2CliError {
+    /// A line for people reading the plain-text error, printed after it.
+    #[must_use]
+    pub fn human_help(&self) -> Option<&'static str> {
+        matches!(self, Self::RunFailed(_)).then_some(FAILED_RUN_HELP)
+    }
+
     #[must_use]
     pub fn diagnostic(&self) -> NativeV2CliDiagnostic {
+        if matches!(self, Self::HistoryReset) {
+            return NativeV2CliDiagnostic::new(
+                DiagnosticKind::HistoryReset,
+                "history.reset",
+                self.to_string(),
+            );
+        }
         request_diagnostic(self)
             .or_else(|| run_diagnostic(self))
             .or_else(|| protocol_diagnostic(self))
@@ -99,6 +115,28 @@ fn request_diagnostic(error: &NativeV2CliError) -> Option<NativeV2CliDiagnostic>
                 "column": source.column(),
             }),
         ),
+        NativeV2CliError::Definition(errors) => {
+            let first = errors.issues.first();
+            let mut diagnostic = request(
+                if errors.unknown_field {
+                    "json.unknown_field"
+                } else {
+                    "json.invalid"
+                },
+                error.to_string(),
+                first.and_then(|issue| issue.node.clone()),
+                json!({
+                    "fileKind": first.map(|issue| issue.file_kind),
+                    "filePath": first.map(|issue| &issue.file_path),
+                    "line": first.map(|issue| issue.line),
+                    "column": first.map(|issue| issue.column),
+                    "errors": errors.issues,
+                    "truncated": errors.truncated,
+                }),
+            );
+            diagnostic.path = first.map(|issue| issue.path.clone());
+            diagnostic
+        }
         NativeV2CliError::InitialInput(message) => request(
             "input.type_mismatch",
             error.to_string(),
@@ -233,6 +271,18 @@ fn admission_details(source: &NativeV2AdmissionError) -> Value {
 
 fn run_diagnostic(error: &NativeV2CliError) -> Option<NativeV2CliDiagnostic> {
     match error {
+        NativeV2CliError::History(error) => {
+            use crate::native_v2_observability::history::HistoryProblemCode;
+            let kind = match error.code {
+                HistoryProblemCode::RunNotFound => DiagnosticKind::RunNotFound,
+                HistoryProblemCode::InvalidCursor => DiagnosticKind::InvalidRequest,
+                _ => DiagnosticKind::Target,
+            };
+            Some(
+                NativeV2CliDiagnostic::new(kind, error.code.as_str(), &error.message)
+                    .with_details(json!({"status": error.status})),
+            )
+        }
         NativeV2CliError::RunFailed(failure) => Some(
             NativeV2CliDiagnostic::new(DiagnosticKind::RunFailed, "run.failed", error.to_string())
                 .with_details(json!({"runId": failure.run_id().as_str()})),

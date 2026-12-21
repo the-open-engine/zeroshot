@@ -18,26 +18,78 @@ impl NativeV2PlatformController {
         else {
             return Ok(false);
         };
-        let supervisor = NativeV2Supervisor::new(
-            stored.snapshot.run_id.clone(),
-            self.ledger.clone(),
-            Arc::new(ReceiptReplayOnly),
-            Arc::new(RunEnvironment::without_credentials()),
-        )
-        .with_file_publisher(Some(Arc::new(CommittedReceipt {
-            request,
-            files: recovered.files,
-        })))
-        .with_checkpoints(Some(recovered.checkpoints))
-        .with_delivery_policy(self.delivery_policy)
-        .with_runtime_cleanup(Arc::new(RecoveredRuntimeCleanup {
-            allocator: self.allocator.clone(),
-            run_id: stored.snapshot.run_id.clone(),
-        }));
+        let supervisor = self
+            .recovery_supervisor(stored, recovered.checkpoints)
+            .with_file_publisher(Some(Arc::new(CommittedReceipt {
+                request,
+                files: recovered.files,
+            })));
+        if stored
+            .snapshot
+            .pending_request
+            .as_ref()
+            .is_some_and(|pending| pending.branch.is_some())
+        {
+            self.recover_published_branch(&supervisor, stored).await?;
+            return Ok(true);
+        }
         match supervisor.drive().await {
             Ok(_) | Err(NativeV2SupervisorError::Suspended) => Ok(true),
             Err(error) => Err(error.into()),
         }
+    }
+
+    async fn recover_published_branch(
+        &self,
+        supervisor: &NativeV2Supervisor,
+        stored: &StoredRun,
+    ) -> Result<(), NativeV2PlatformError> {
+        if !supervisor.recover_branch_publication(stored).await? {
+            let updated = self
+                .ledger
+                .get(&stored.snapshot.run_id)
+                .await?
+                .ok_or(RunLedgerError::RunNotFound)?;
+            self.finish_lost_runtime(&updated).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn recover_parked_run(
+        &self,
+        stored: &StoredRun,
+    ) -> Result<bool, NativeV2PlatformError> {
+        let Some(hold) = NativeV2Supervisor::parked_frontier(&stored.admitted, &stored.snapshot)?
+        else {
+            return Ok(false);
+        };
+        let Some(recovered) = self.allocator.recover_parked_checkpoints(stored).await? else {
+            return Ok(false);
+        };
+        self.recovery_supervisor(stored, recovered.checkpoints)
+            .suspend_recovered_branch(hold)
+            .await
+            .map_err(Into::into)
+    }
+
+    fn recovery_supervisor(
+        &self,
+        stored: &StoredRun,
+        checkpoints: Arc<dyn crate::native_v2_supervisor::checkpoints::RunCheckpointStore>,
+    ) -> NativeV2Supervisor {
+        let run_id = &stored.snapshot.run_id;
+        NativeV2Supervisor::new(
+            run_id.clone(),
+            self.ledger.clone(),
+            Arc::new(ReceiptReplayOnly),
+            Arc::new(RunEnvironment::without_credentials()),
+        )
+        .with_checkpoints(Some(checkpoints))
+        .with_delivery_policy(self.delivery_policy)
+        .with_runtime_cleanup(Arc::new(RecoveredRuntimeCleanup {
+            allocator: self.allocator.clone(),
+            run_id: run_id.clone(),
+        }))
     }
 }
 

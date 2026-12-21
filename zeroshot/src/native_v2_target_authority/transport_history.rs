@@ -1,5 +1,7 @@
 //! Private capability boundary for the native, credential-free history projection.
-use openengine_cluster_protocol::{is_canonical_uuid_v7, Cursor, RunId};
+use openengine_cluster_protocol::{
+    is_canonical_uuid_v7, Cursor, RunId, RUN_LAUNCH_NAMES_HEADER, RUN_LAUNCH_NAMES_KIND,
+};
 use serde::Deserialize;
 
 use super::NativeV2TargetServer;
@@ -47,10 +49,17 @@ impl HistoryRequest {
         }
     }
 
-    async fn respond(self, history: &RunHistoryService) -> HttpResponse {
+    async fn respond(self, history: &RunHistoryService, launch_names: bool) -> HttpResponse {
         match self {
             Self::Definition(request) => match history.definition(&request.run_id).await {
-                Ok(value) => HttpResponse::private_json(200, &value),
+                Ok(value) => HttpResponse::private_json(
+                    200,
+                    &if launch_names {
+                        value
+                    } else {
+                        value.without_launch_names()
+                    },
+                ),
                 Err(error) => history_error(error),
             },
             Self::Page(request) => match history.page(&request.run_id, request.after).await {
@@ -77,7 +86,9 @@ impl NativeV2TargetServer {
         let Some(history) = self.target.history().await else {
             return history_error(crate::native_v2_observability::history::unavailable());
         };
-        parsed.respond(&history).await
+        let launch_names =
+            request.head.header_exact(RUN_LAUNCH_NAMES_HEADER) == Some(RUN_LAUNCH_NAMES_KIND);
+        parsed.respond(&history, launch_names).await
     }
 }
 

@@ -1,0 +1,131 @@
+{
+  "kind": "world.checkpoint/v1",
+  "data": {
+    "position": {
+      "view": {
+        "id": "opaque-view-a",
+        "scope": {
+          "id": "authorized",
+          "sources": [
+            "demo"
+          ]
+        }
+      },
+      "revision": 12
+    },
+    "coverage": {
+      "git": "unsupported",
+      "history": "complete",
+      "sessions": "redacted"
+    },
+    "capabilities": {
+      "repositoryDetail": false,
+      "executionHistory": true,
+      "actions": false
+    },
+    "state": {
+      "scope": {
+        "id": "authorized",
+        "sources": [
+          "demo"
+        ]
+      },
+      "repositories": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "repo"
+          },
+          "label": "Renamed demo"
+        }
+      ],
+      "factories": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "factory"
+          },
+          "label": "Build"
+        }
+      ],
+      "eligibility": [],
+      "graphs": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "graph-1"
+          },
+          "version": "1",
+          "nodes": [
+            {
+              "name": "build",
+              "kind": "worker",
+              "stage": 0
+            }
+          ],
+          "edges": [],
+          "factory": {
+            "source": "demo",
+            "id": "factory"
+          }
+        },
+        {
+          "id": {
+            "source": "demo",
+            "id": "graph-2"
+          },
+          "version": "2",
+          "nodes": [
+            {
+              "name": "test",
+              "kind": "worker",
+              "stage": 0
+            }
+          ],
+          "edges": []
+        }
+      ],
+      "runs": [
+        {
+          "id": {
+            "source": "demo",
+            "id": "run-1"
+          },
+          "state": "completed",
+          "repository": {
+            "source": "demo",
+            "id": "repo"
+          },
+          "graph": {
+            "source": "demo",
+            "id": "graph-1"
+          }
+        },
+        {
+          "id": {
+            "source": "demo",
+            "id": "run-2"
+          },
+          "repository": {
+            "source": "demo",
+            "id": "repo"
+          },
+          "graph": {
+            "source": "demo",
+            "id": "graph-2"
+          },
+          "parent": {
+            "source": "demo",
+            "id": "run-1"
+          }
+        }
+      ],
+      "executions": [],
+      "sessions": [],
+      "artifacts": [],
+      "work": [],
+      "repositoryRelations": [],
+      "aliases": []
+    }
+  }
+}

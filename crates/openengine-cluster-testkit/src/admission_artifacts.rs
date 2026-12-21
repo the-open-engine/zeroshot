@@ -20,7 +20,7 @@ pub(crate) async fn generate_admission_goldens() -> Vec<Artifact> {
     let lifecycle_requests = vec![
         json!({
             "jsonrpc":"2.0","id":"admission-init","method":"initialize",
-            "params":{"protocolVersion":"openengine.cluster/v4"}
+            "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}
         }),
         json!({
             "jsonrpc":"2.0","id":"admission-plan","method":"plan",
@@ -90,7 +90,9 @@ where
     B: ClusterBackend,
 {
     let mut bytes = Vec::new();
-    for request in requests {
+    let handshake = json!({"jsonrpc":"2.0", "id":"initialize", "method":"initialize",
+        "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}});
+    for request in std::iter::once(handshake).chain(requests) {
         let request = request.to_string();
         let response = dispatcher.dispatch(&request).await;
         bytes.extend_from_slice(request.as_bytes());

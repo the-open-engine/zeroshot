@@ -43,13 +43,11 @@ pub(crate) enum ProviderProcessStart {
 pub(crate) fn failed_before_start(
     error: ProcessRunnerError,
     control: &DriverControl,
-) -> Result<ProviderProcessStart, NodeRunnerError> {
+) -> Result<ProviderAttempt, NodeRunnerError> {
     if control.is_cancelled() {
         return Err(NodeRunnerError::Cancelled);
     }
-    Ok(ProviderProcessStart::Failed(
-        ProviderAttempt::process_failure(error.to_string()),
-    ))
+    Ok(ProviderAttempt::process_failure(error.to_string()))
 }
 
 pub(crate) async fn open(
@@ -59,7 +57,9 @@ pub(crate) async fn open(
 ) -> Result<ProviderProcessStart, NodeRunnerError> {
     let process = match open_provider_process(files, command, control).await? {
         Ok(process) => process,
-        Err(error) => return failed_before_start(error, control),
+        Err(error) => {
+            return failed_before_start(error, control).map(ProviderProcessStart::Failed);
+        }
     };
     Ok(ProviderProcessStart::Ready(process))
 }

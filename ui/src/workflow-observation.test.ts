@@ -74,21 +74,29 @@ test('explicit node navigation reveals only ancestors and preserves other manual
   assert.deepEqual([...revealWorkflowNode(collapsed, graph, 'missing')], [...collapsed]);
 });
 
-test('a run opens with only the groups holding current or failed work expanded', () => {
-  assert.deepEqual([...collapsedRunGroups(graph)], [...collapsedWorkflowGroups(graph)]);
-  const failed = collapsedRunGroups(graph, { check_api: { state: 'failed' } });
+test('a larger run opens with only the groups holding current or failed work expanded', () => {
+  assert.deepEqual([...collapsedRunGroups(graph, {}, 0)], [...collapsedWorkflowGroups(graph)]);
+  const failed = collapsedRunGroups(graph, { check_api: { state: 'failed' } }, 0);
   assert.equal(failed.has('review_rounds'), false);
   assert.equal(failed.has('reviews'), false);
-  const writing = collapsedRunGroups(graph, {
-    write: { state: 'running' },
-    check_api: { state: 'succeeded' },
-  });
+  const writing = collapsedRunGroups(
+    graph,
+    {
+      write: { state: 'running' },
+      check_api: { state: 'succeeded' },
+    },
+    0
+  );
   assert.equal(writing.has('review_rounds'), false);
   assert.equal(writing.has('reviews'), true);
 });
 
+test('a run whose graph is small enough to read whole opens with nothing folded', () => {
+  assert.deepEqual([...collapsedRunGroups(graph)], []);
+});
+
 test('work that becomes current later unfolds its groups without refolding others', () => {
-  const folded = collapsedRunGroups(graph);
+  const folded = collapsedRunGroups(graph, {}, 0);
   assert.deepEqual(currentRunWork(graph), []);
   // Nothing current yet: the same set comes back, so the canvas does not lay out again.
   assert.equal(revealRunWork(folded, graph, currentRunWork(graph)), folded);

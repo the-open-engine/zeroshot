@@ -2,6 +2,35 @@ use openengine_cluster_testkit::fixture::run_size;
 use super::*;
 use crate::native_v2_contract::{RuntimeLane, RuntimePlan};
 
+/// Accept one memory callback within the fixture deadline, then use bounded blocking I/O.
+#[cfg(unix)]
+pub(crate) fn accept_memory_callback(listener: &std::net::TcpListener) -> std::net::TcpStream {
+    use openengine_cluster_testkit::assertions::AssertValue as _;
+    use std::time::{Duration, Instant};
+
+    let timeout = Duration::from_secs(5);
+    let deadline = Instant::now() + timeout;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // Darwin inherits nonblocking mode from the listener.
+                stream.set_nonblocking(false).assert_value();
+                stream.set_read_timeout(Some(timeout)).assert_value();
+                stream.set_write_timeout(Some(timeout)).assert_value();
+                return stream;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "no memory callback before deadline"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("callback accept failed: {error}"),
+        }
+    }
+}
+
 fn registration(id: &'static str, providers: &'static [&'static str]) -> HarnessRegistration {
     HarnessRegistration {
         cli_version: None,

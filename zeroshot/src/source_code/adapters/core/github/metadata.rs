@@ -11,7 +11,10 @@ pub(crate) use crate::source_code_provider::valid_delivery_description as valid_
 pub(super) fn generated_body(description: &str) -> Result<String, SourceDeliveryError> {
     valid_generated_description(description)
         .then(|| format!("{GENERATED_BODY_START}\n{description}\n{GENERATED_BODY_END}"))
-        .ok_or(SourceDeliveryError::Rejected)
+        .ok_or_else(|| {
+            SourceDeliveryError::Rejected
+                .with_context("GitHub build PR body: generated description is invalid")
+        })
 }
 
 pub(super) fn refresh_generated_body(
@@ -37,13 +40,18 @@ pub(super) fn generated_body_range(
 ) -> Result<Option<Range<usize>>, SourceDeliveryError> {
     let starts = body.match_indices(GENERATED_BODY_START).collect::<Vec<_>>();
     let ends = body.match_indices(GENERATED_BODY_END).collect::<Vec<_>>();
-    match (starts.as_slice(), ends.as_slice()) {
-        ([], []) => Ok(None),
+    let reason = match (starts.as_slice(), ends.as_slice()) {
+        ([], []) => return Ok(None),
         ([(start, _)], [(end, _)]) if start < end => {
-            Ok(Some(*start..end + GENERATED_BODY_END.len()))
+            return Ok(Some(*start..end + GENERATED_BODY_END.len()));
         }
-        _ => Err(SourceDeliveryError::Rejected),
-    }
+        ([], _) => "generated section start marker is missing",
+        (_, []) => "generated section end marker is missing",
+        ([_, _, ..], _) => "generated section start marker is duplicated",
+        (_, [_, _, ..]) => "generated section end marker is duplicated",
+        _ => "generated section end marker precedes the start marker",
+    };
+    Err(SourceDeliveryError::Rejected.with_context(format!("GitHub refresh PR: {reason}")))
 }
 
 #[cfg(test)]

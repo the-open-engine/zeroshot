@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from .runtime import GraphSpec, RuntimePlan
-from .source import ResolvedSource
+from .source import DeliveryStatus, ResolvedSource
 from .values import JsonValue
 
 
@@ -69,12 +69,14 @@ class ActiveExecution:
         map_indices: Zero-based map path, outermost first; empty outside maps.
         started_at: Ledger recording time of NodeStarted in Unix milliseconds, or None when
             unknown. This is not a precise provider start measurement.
+        provider_retry_at: Scheduled end of an in-place provider wait in Unix milliseconds.
     """
 
     execution: str
     node: str
     map_indices: tuple[int, ...] = ()
     started_at: int | None = None
+    provider_retry_at: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -135,18 +137,16 @@ class RunResult:
 
     Args:
         run_id: Public durable run identity.
-        part_id: Physical part that owns this projection or event.
         succeeded: Whether the graph completed successfully.
         output: Successful graph-authored output, which may be JSON null.
         delivery_receipt: Native delivery evidence, independent of output; None when unavailable.
         failure: Stable nonempty failure reason when succeeded is false.
         context: Structured safe failure evidence, or None for older run data.
         artifacts: Named explicit publications, with the unchanged CLI managed or live local
-            references. Managed addresses use their producing part ID for file retrieval.
+            references. Retained managed addresses belong to the original public run.
     """
 
     run_id: str
-    part_id: str
     succeeded: bool
     output: JsonValue = None
     delivery_receipt: JsonValue = None
@@ -181,8 +181,6 @@ class RunStatus:
 
     Args:
         run_id: Public durable run identity.
-        part_id: Part represented by this status.
-        current_part_id: Current part at lookup time. None for watch events.
         title: Immutable persisted title.
         source: Immutable Git source snapshot, or None when unavailable for a local run.
         size: Opaque size identifier accepted by the target.
@@ -191,6 +189,7 @@ class RunStatus:
         active_executions: Every currently active graph execution.
         result: Terminal result only when phase is finished.
         graph_result: Recorded graph result while running or stopping, before finalization ends.
+        delivery_status: Last observed delivery facts, including during a repair.
         controller: Availability observation, omitted for responding controllers and ended runs.
         suspend_requested: Whether a running run has a durable suspension request.
         reason: Why an ended attempt suspended.
@@ -207,8 +206,6 @@ class RunStatus:
     """
 
     run_id: str
-    part_id: str
-    current_part_id: str | None = None
     title: str
     source: ResolvedSource | None
     size: str
@@ -228,6 +225,7 @@ class RunStatus:
     omitted_steers: int = 0
     recorded_at: int | None = None
     workspace: JsonValue = None
+    delivery_status: DeliveryStatus | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -236,8 +234,6 @@ class RunSummary:
 
     Args:
         run_id: Public durable run identity.
-        part_id: Part represented by this status.
-        current_part_id: Current part at lookup time.
         title: Immutable persisted title.
         source: Immutable Git source snapshot, or None when unavailable for a local run.
         size: Opaque size identifier accepted by the target.
@@ -245,6 +241,7 @@ class RunSummary:
         phase: queued, admitted, running, stopping, suspended, or finished.
         force_stop_requested: Whether the current projection reflects a force-stop request.
         graph_result: Recorded graph result while running or stopping, before finalization ends.
+        delivery_status: Last observed delivery facts, including during a repair.
         controller: Availability observation, omitted for responding controllers and ended runs.
         suspend_requested: Whether a running run has a durable suspension request.
         reason: Why an ended attempt suspended.
@@ -256,8 +253,6 @@ class RunSummary:
     """
 
     run_id: str
-    part_id: str
-    current_part_id: str
     title: str
     source: ResolvedSource | None
     size: str
@@ -273,6 +268,7 @@ class RunSummary:
     due_at: int | None = None
     request: HumanRequest | None = None
     workspace: JsonValue = None
+    delivery_status: DeliveryStatus | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -281,7 +277,6 @@ class LogEvent:
 
     Args:
         run_id: Public durable run identity.
-        part_id: Physical part that owns this projection or event.
         cursor: Opaque durable log cursor.
         timestamp: Producer-captured Unix epoch milliseconds, preserved by replay.
         execution: Opaque execution selector, or None for run-wide records.
@@ -292,7 +287,6 @@ class LogEvent:
     """
 
     run_id: str
-    part_id: str
     cursor: str
     timestamp: int
     execution: str | None
@@ -337,14 +331,12 @@ class RunVector:
     Args:
         id: Opaque ordered entry identity, preserved by continuation.
         run_id: Stable public run identity.
-        part_id: Physical part that owns this projection or event.
         created_at: Entry time in Unix epoch milliseconds.
         kind: Entry kind.
         content: Complete kind-specific JSON fields.
     """
 
     run_id: str
-    part_id: str
     id: str
     created_at: int
     kind: str
@@ -357,13 +349,11 @@ class RunVectorsPage:
 
     Args:
         run_id: Run whose record was read.
-        part_id: Physical part that owns this projection or event.
         vectors: Ordered bounded summaries; use Run.vector() for complete content.
         next_after: Cursor for the next page, or None at the end.
     """
 
     run_id: str
-    part_id: str
     vectors: tuple[RunVector, ...]
     next_after: str | None
 
@@ -379,6 +369,7 @@ class HumanRequest:
         output: Closed record payload schema.
         expires_at: Exclusive answer deadline in Unix epoch milliseconds.
         artifacts: Explicit attachments on an authorized inbox read; omitted on status views.
+        values: Exact prepared input selections beside text; filepath strings grant no file access.
     """
 
     id: str
@@ -387,6 +378,7 @@ class HumanRequest:
     output: JsonValue
     expires_at: int
     artifacts: dict[str, JsonValue] = field(default_factory=dict)
+    values: dict[str, JsonValue] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -394,33 +386,41 @@ class InboxEntry:
     """One bounded request summary.
 
     Args:
-        run_id: Run held suspended by this request.
-        part_id: Physical part that owns this projection or event.
+        run_id: Logical run that owns the question.
         node: Request verifier name.
         created_at: Creation time in Unix epoch milliseconds.
         expires_at: Exclusive answer deadline in Unix epoch milliseconds.
         state: Pending or expired; reading never applies expiry.
+        request_id: Question identifier, or None when using a legacy target.
     """
 
     run_id: str
-    part_id: str
     node: str
     created_at: int
     expires_at: int
     state: Literal["pending", "expired"]
+    request_id: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InboxPage:
-    """One request page in run ID order.
+    """One request page in logical run and request ID order.
 
     Args:
-        requests: Bounded summaries for runs still held suspended.
-        next_after: Run ID cursor for the next page, or None at the end.
+        requests: Open questions, including branches with working siblings.
+        next_after: Opaque cursor for the next page, or None at the end.
     """
 
     requests: tuple[InboxEntry, ...]
     next_after: str | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AnsweredBy:
+    """Readable identity captured by the authority when the answer won."""
+
+    kind: Literal["person", "service", "unknown"]
+    display_name: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -429,18 +429,19 @@ class InboxRequest:
 
     Args:
         run_id: Run that asked the question.
-        part_id: Physical part that owns this projection or event.
         node: Request verifier name.
         created_at: Creation time in Unix epoch milliseconds.
         request: Complete question and answer contract.
         state: Pending, answered, expired, or stopped.
-        successor_part_id: Part created by the accepted continuation, if any.
+        answer_unavailable: Legacy acceptance is known but its original public JSON is unavailable.
     """
 
     run_id: str
-    part_id: str
     node: str
     created_at: int
     request: HumanRequest
     state: Literal["pending", "answered", "expired", "stopped"]
-    successor_part_id: str | None
+    answer: JsonValue | None = None
+    answered_by: AnsweredBy | None = None
+    answered_at: int | None = None
+    answer_unavailable: bool = False

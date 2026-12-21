@@ -34,6 +34,8 @@ pub(crate) enum InitializationError {
     Io(#[from] std::io::Error),
     #[error("invalid initialization JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("historical ledger unavailable")]
+    Ledger(#[from] crate::v2_run_ledger::RunLedgerError),
     #[error(transparent)]
     Memory(#[from] ActiveMemoryError),
 }
@@ -56,6 +58,8 @@ struct Session {
 #[serde(deny_unknown_fields)]
 struct HistoricalRun {
     run_id: RunId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    definition_position: Option<openengine_cluster_protocol::Cursor>,
     title: String,
     graph_hash: String,
     graph_name: String,
@@ -90,6 +94,8 @@ struct Review {
     workspaces: BTreeSet<PathBuf>,
     snapshot: MemorySnapshot,
     new_ids: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    discovery_rejections: Vec<Value>,
     tasks: Vec<ReviewTask>,
 }
 
@@ -216,8 +222,11 @@ fn initial_files(session: &Session, directory: &Path, excluded: Vec<Value>) -> R
         runs: session
             .runs
             .iter()
-            .map(|run| SelectedRun {
-                run_id: run.run_id.clone(),
+            .map(|run| &run.run_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|run_id| SelectedRun {
+                run_id: run_id.clone(),
                 include: false,
                 reason: "unclassified".to_owned(),
             })
@@ -234,11 +243,10 @@ fn initial_files(session: &Session, directory: &Path, excluded: Vec<Value>) -> R
 
 fn selected_runs(session: &Session, directory: &Path) -> Result<Vec<HistoricalRun>> {
     let selection: Selection = files::read(&directory.join("selection.json"))?;
-    let mut pending = session
-        .runs
-        .iter()
-        .map(|run| (run.run_id.as_str(), run))
-        .collect::<BTreeMap<_, _>>();
+    let mut pending = BTreeMap::<&str, Vec<&HistoricalRun>>::new();
+    for run in &session.runs {
+        pending.entry(run.run_id.as_str()).or_default().push(run);
+    }
     let mut selected = Vec::new();
     for entry in selection.runs {
         let run = pending
@@ -248,7 +256,7 @@ fn selected_runs(session: &Session, directory: &Path) -> Result<Vec<HistoricalRu
             return Err(invalid("classify every run with an explicit reason"));
         }
         if entry.include {
-            selected.push(run.clone());
+            selected.extend(run.into_iter().cloned());
         }
     }
     if !pending.is_empty() {
@@ -265,8 +273,8 @@ pub(super) async fn review(directory: &Path) -> Result<Value> {
         return Err(invalid("no qualified runs selected; nothing to initialize"));
     }
     let snapshot = history::snapshot(&session, &runs)?;
-    let (snapshot, new_ids) = discoveries::collect(&session, &runs, snapshot, directory).await?;
-    finish_review(&session, directory, &runs, (snapshot, new_ids)).await
+    let staged = discoveries::collect(&session, &runs, snapshot, directory).await?;
+    finish_review(&session, directory, &runs, staged).await
 }
 
 async fn refresh_review(session: &Session, directory: &Path) -> Result<Value> {
@@ -281,16 +289,22 @@ async fn refresh_review(session: &Session, directory: &Path) -> Result<Value> {
             snapshot.lessons.push(lesson);
         }
     }
-    finish_review(session, directory, &runs, (snapshot, new_ids)).await
+    finish_review(
+        session,
+        directory,
+        &runs,
+        (snapshot, new_ids, previous.discovery_rejections),
+    )
+    .await
 }
 
 async fn finish_review(
     session: &Session,
     directory: &Path,
     runs: &[HistoricalRun],
-    staged: (MemorySnapshot, BTreeSet<String>),
+    staged: (MemorySnapshot, BTreeSet<String>, Vec<Value>),
 ) -> Result<Value> {
-    let (snapshot, new_ids) = staged;
+    let (snapshot, new_ids, discovery_rejections) = staged;
     let workspaces = runs
         .iter()
         .filter(|run| run.repository.is_some())
@@ -303,6 +317,7 @@ async fn finish_review(
         workspaces,
         snapshot,
         new_ids,
+        discovery_rejections,
         tasks: Vec::new(),
     };
     tasks::final_reviews(session, &mut review, directory, runs).await?;
@@ -310,6 +325,7 @@ async fn finish_review(
     Ok(
         json!({"staged_new_lessons":review.new_ids.len(),"lessons_to_reconcile":review.snapshot.lessons.len(),
         "maintenance_tasks":review.tasks,"source_digest":review.source_digest,
+        "discovery_rejections":review.discovery_rejections,
         "next":"Use one graph maintenance subagent and one repository maintenance subagent for their entire task sets, then call memory init again."}),
     )
 }

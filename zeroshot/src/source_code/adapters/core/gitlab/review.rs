@@ -237,16 +237,6 @@ fn normalized_request(
     })
 }
 
-fn review_read(request: &SourceReviewRequest) -> SourceDeliveryRead<'_> {
-    SourceDeliveryRead {
-        target: &request.target,
-        head_branch: &request.head_branch,
-        known_review: request.known_review.as_ref(),
-        include_review: true,
-        include_terminal_reviews: request.include_terminal_reviews,
-    }
-}
-
 pub(super) async fn open_or_update(
     authority: &GitLabDeliveryAuthority,
     request: &SourceReviewRequest,
@@ -255,14 +245,13 @@ pub(super) async fn open_or_update(
     let project = authority
         .project(&request.target.repository, credential)
         .await?;
-    let request = normalized_request(request)?;
-    let request = &request;
+    let request = &normalized_request(request)?;
     let description = review_body::generated_description(request);
-    let (found, _) = consistent_review_ref(authority, review_read(request), credential).await?;
-    if let Some(found) = found {
-        return update(authority, (request, &found, &description), credential).await;
+    let (found, _) = consistent_review_ref(authority, request.review_read(), credential).await?;
+    match found {
+        Some(found) => update(authority, (request, &found, &description), credential).await,
+        None => create(authority, (request, &description, project.id), credential).await,
     }
-    create(authority, (request, &description, project.id), credential).await
 }
 
 async fn create(
@@ -368,7 +357,7 @@ async fn reconcile_creation(
     original: SourceDeliveryError,
     credential: SourceDeliveryCredential<'_>,
 ) -> Result<MergeRequest, SourceDeliveryError> {
-    match observed_review(authority, review_read(request), credential).await? {
+    match observed_review(authority, request.review_read(), credential).await? {
         Some(value) => Ok(value),
         None if matches!(original.api_status(), Some(400..=499)) => {
             let key = effect_key(&request.target.repository, &request.head_branch);

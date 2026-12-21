@@ -28,44 +28,6 @@ fn coverage_contract_rpc_request_ids_are_bounded_and_never_reused_after_overflow
 }
 
 #[test]
-fn grammar_compilation_rate_limit_classification_is_narrow_and_case_insensitive() {
-    assert!(is_grammar_compilation_rate_limit(
-        "400 Grammar compilation rate limit exceeded. You can try again later."
-    ));
-    assert!(is_grammar_compilation_rate_limit(
-        "GRAMMAR COMPILATION RATE LIMIT EXCEEDED"
-    ));
-    assert!(!is_grammar_compilation_rate_limit(
-        "HTTP 400: Invalid JSON schema"
-    ));
-    assert!(!is_grammar_compilation_rate_limit(
-        "generic rate limit exceeded"
-    ));
-}
-
-#[test]
-fn grammar_compilation_retry_delay_is_exponential_bounded_and_session_staggered() {
-    let first = grammar_rate_limit_retry_delay(0, "session-0");
-    assert!((Duration::from_secs(1)..Duration::from_secs(2)).contains(&first));
-    assert_eq!(first, grammar_rate_limit_retry_delay(0, "session-0"));
-
-    let second = grammar_rate_limit_retry_delay(1, "session-0");
-    assert!((Duration::from_secs(2)..Duration::from_secs(3)).contains(&second));
-    let third = grammar_rate_limit_retry_delay(2, "session-0");
-    assert!((Duration::from_secs(4)..Duration::from_secs(5)).contains(&third));
-    let capped = grammar_rate_limit_retry_delay(usize::MAX, "session-0");
-    assert!((Duration::from_secs(8)..Duration::from_secs(9)).contains(&capped));
-
-    let staggered = (0..16)
-        .map(|index| grammar_rate_limit_retry_delay(0, &format!("session-{index}")))
-        .collect::<BTreeSet<_>>();
-    assert!(
-        staggered.len() > 1,
-        "parallel sessions should not share one delay"
-    );
-}
-
-#[test]
 fn coverage_contract_rpc_responses_validate_identity_error_shape_and_result_presence() {
     let mut pending = BTreeSet::from([1, 2, 3]);
     assert!(resolve_response_message(&mut pending, &json!({}), 1).is_err());
@@ -154,15 +116,85 @@ fn coverage_contract_rpc_stderr_diagnostics_mark_truncated_and_complete_tails() 
 }
 
 #[test]
-fn coverage_contract_rpc_protocol_session_and_dispatch_decisions_fail_closed() {
-    validate_protocol_version(&json!({"protocolVersion": 3})).assert_value();
-    for value in [
-        json!({}),
-        json!({"protocolVersion": 2}),
-        json!({"protocolVersion": "3"}),
+fn protocol_negotiation_diagnostics_distinguish_unsupported_missing_and_malformed_results() {
+    validate_protocol_version(&json!({"protocolVersion": 3, "future": true})).assert_value();
+    validate_protocol_version(&json!({"protocolVersion": 4, "sessionModelSelectionCatalog": true}))
+        .assert_value();
+    for (value, reason) in [
+        (json!({"protocolVersion": 2}), "received protocol 2"),
+        (json!({"protocolVersion": 5}), "received protocol 5"),
+        (json!({"protocolVersion": 0}), "received protocol 0"),
+        (
+            json!({"protocolVersion": u64::MAX}),
+            "received protocol 18446744073709551615",
+        ),
+        (
+            json!({"other": "untrusted-response-secret"}),
+            "protocolVersion is missing",
+        ),
+        (
+            json!({"protocolVersion": null}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": "3"}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": "untrusted-response-secret\n"}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": 3.0}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": 3.5}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": -1}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": true}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": []}),
+            "protocolVersion is malformed",
+        ),
+        (
+            json!({"protocolVersion": {"secret": "untrusted-response-secret"}}),
+            "protocolVersion is malformed",
+        ),
+        (json!(null), "connect result is malformed"),
+        (
+            json!([{"protocolVersion": 3}]),
+            "connect result is malformed",
+        ),
+        (json!(3), "connect result is malformed"),
+        (json!(true), "connect result is malformed"),
+        (
+            json!("untrusted-response-secret"),
+            "connect result is malformed",
+        ),
     ] {
-        assert!(validate_protocol_version(&value).is_err());
+        let detail = validate_protocol_version(&value).assert_error().to_string();
+        assert!(detail.contains("requires RPC protocol 3 or 4"), "{detail}");
+        assert!(detail.contains(reason), "{detail}");
+        assert!(detail.contains("@github/copilot@1.0.129"), "{detail}");
+        assert!(
+            detail.contains("copilot --no-auto-update --version"),
+            "{detail}"
+        );
+        assert!(!detail.contains("untrusted-response-secret"), "{detail}");
+        assert!(!detail.contains("1.0.86"), "{detail}");
     }
+}
+
+#[test]
+fn coverage_contract_rpc_session_and_dispatch_decisions_fail_closed() {
     validate_session_identity(&json!({"sessionId": "expected"}), "expected").assert_value();
     assert!(validate_session_identity(&json!({}), "expected").is_err());
     assert!(validate_session_identity(&json!({"sessionId": "other"}), "expected").is_err());

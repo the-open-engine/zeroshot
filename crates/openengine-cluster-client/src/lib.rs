@@ -47,6 +47,35 @@ use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
+// Older v5 servers ignore extra envelope members. Params and initialize remain strict,
+// and a second reader sharing this transport can keep using the original result shape.
+fn encode_request(
+    id: RequestId,
+    method: &str,
+    params: impl Serialize,
+) -> serde_json::Result<String> {
+    let request = JsonRpcRequest {
+        jsonrpc: JSON_RPC_VERSION.to_owned(),
+        id,
+        method: method.to_owned(),
+        params,
+    };
+    match method {
+        RUN_LIST_METHOD
+        | RUN_STATUS_METHOD
+        | RUN_FORCE_METHOD
+        | openengine_cluster_protocol::RUN_SUSPEND_METHOD
+        | openengine_cluster_protocol::RUN_WATCH_METHOD => {
+            serde_json::to_string(&openengine_cluster_protocol::RunObservationRequest {
+                request,
+                include_delivery_status: true,
+                include_provider_retries: true,
+            })
+        }
+        _ => serde_json::to_string(&request),
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum TransportError {
     #[error("transport I/O failed: {0}")]
@@ -258,9 +287,12 @@ async fn run_pump<R, W>(
     multiplex::finish_pump(&pending, &subscriptions);
 }
 
+// Independent typed clients can share one multiplexed connection, including initialization.
+static NEXT_REQUEST_ID: AtomicI64 = AtomicI64::new(1);
+
 pub struct ClusterClient<T> {
+    initialized: tokio::sync::OnceCell<()>,
     transport: T,
-    next_id: AtomicI64,
 }
 
 impl<T> ClusterClient<T>
@@ -271,7 +303,7 @@ where
     pub const fn new(transport: T) -> Self {
         Self {
             transport,
-            next_id: AtomicI64::new(1),
+            initialized: tokio::sync::OnceCell::const_new(),
         }
     }
 
@@ -285,7 +317,7 @@ where
     ) -> Result<InitializeResult, ClientError> {
         let protocol_version = protocol_version.into();
         let result: InitializeResult = self
-            .call(
+            .call_raw(
                 "initialize",
                 InitializeParams {
                     protocol_version: protocol_version.clone(),
@@ -314,6 +346,7 @@ where
         result
             .validate_protocol_version()
             .map_err(|error| ClientError::InvalidResponse(error.to_string()))?;
+        let _ = self.initialized.set(());
         Ok(result)
     }
 
@@ -397,10 +430,18 @@ where
 
     pub async fn inbox_show(
         &self,
-        params: openengine_cluster_protocol::InboxShowParams,
+        params: impl Into<openengine_cluster_protocol::InboxShowParams>,
     ) -> Result<openengine_cluster_protocol::InboxShowResult, ClientError> {
-        self.call(openengine_cluster_protocol::INBOX_SHOW_METHOD, params)
-            .await
+        let detail: openengine_cluster_protocol::InboxShowResult = self
+            .call(
+                openengine_cluster_protocol::INBOX_SHOW_METHOD,
+                params.into(),
+            )
+            .await?;
+        detail
+            .validate_receipt()
+            .map_err(|message| ClientError::InvalidResponse(message.into()))?;
+        Ok(detail)
     }
 
     pub async fn inbox_list(
@@ -415,8 +456,14 @@ where
         &self,
         params: openengine_cluster_protocol::RunVectorParams,
     ) -> Result<openengine_cluster_protocol::RunVectorResult, ClientError> {
-        self.call(openengine_cluster_protocol::RUN_VECTOR_METHOD, params)
-            .await
+        let vector: openengine_cluster_protocol::RunVectorResult = self
+            .call(openengine_cluster_protocol::RUN_VECTOR_METHOD, params)
+            .await?;
+        vector
+            .content
+            .validate_receipt()
+            .map_err(|message| ClientError::InvalidResponse(message.into()))?;
+        Ok(vector)
     }
 
     pub async fn run_checkpoints(
@@ -456,13 +503,42 @@ where
         P: Serialize + Send,
         R: DeserializeOwned,
     {
-        let id = RequestId::Integer(self.next_id.fetch_add(1, Ordering::Relaxed));
-        let request = serde_json::to_string(&JsonRpcRequest {
-            jsonrpc: JSON_RPC_VERSION.to_owned(),
-            id: id.clone(),
-            method: method.to_owned(),
-            params,
-        })?;
+        self.initialized
+            .get_or_try_init(|| async { self.initialize().await.map(|_| ()) })
+            .await?;
+        self.call_raw(method, params).await
+    }
+
+    async fn call_raw<P, R>(&self, method: &str, params: P) -> Result<R, ClientError>
+    where
+        P: Serialize + Send,
+        R: DeserializeOwned,
+    {
+        let params = serde_json::to_value(params)?;
+        let expected_run = (!matches!(
+            method,
+            openengine_cluster_protocol::RUN_RESUME_REQUIREMENTS_METHOD | RUN_SUBMIT_METHOD
+        ))
+        .then(|| {
+            params
+                .get("runId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .flatten();
+        let expected_request = (method == openengine_cluster_protocol::INBOX_SHOW_METHOD)
+            .then(|| {
+                params
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .flatten();
+        let expected_vector = (method == openengine_cluster_protocol::RUN_VECTOR_METHOD)
+            .then(|| params.get("id").and_then(Value::as_str).map(str::to_owned))
+            .flatten();
+        let id = RequestId::Integer(NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed));
+        let request = encode_request(id.clone(), method, params)?;
         let response = self.transport.request(request).await?;
         let value: Value = openengine_cluster_protocol::bounded_json_from_str(&response)
             .map_err(|error| ClientError::InvalidResponse(error.to_string()))?;
@@ -474,6 +550,27 @@ where
             return Err(ClientError::Rpc(response.error));
         }
 
+        if let Some(expected) = expected_run {
+            if value.pointer("/result/runId").and_then(Value::as_str) != Some(expected.as_str()) {
+                return Err(ClientError::InvalidResponse("run identity mismatch".into()));
+            }
+        }
+        if let Some(expected) = expected_request {
+            if value.pointer("/result/request/id").and_then(Value::as_str)
+                != Some(expected.as_str())
+            {
+                return Err(ClientError::InvalidResponse(
+                    "request identity mismatch".into(),
+                ));
+            }
+        }
+        if let Some(expected) = expected_vector {
+            if value.pointer("/result/id").and_then(Value::as_str) != Some(expected.as_str()) {
+                return Err(ClientError::InvalidResponse(
+                    "vector identity mismatch".into(),
+                ));
+            }
+        }
         let response: JsonRpcSuccess<R> = serde_json::from_value(value)
             .map_err(|error| ClientError::InvalidResponse(error.to_string()))?;
         validate_response_identity(&response.jsonrpc, Some(&response.id), &id)?;

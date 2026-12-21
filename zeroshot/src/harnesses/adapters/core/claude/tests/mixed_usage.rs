@@ -40,6 +40,8 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"{\"response\":\"do
         &["OPENAI_API_KEY"],
     );
     let admitted = admit(RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,
@@ -55,12 +57,27 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"{\"response\":\"do
         submission_key: IdempotencyKey::new("mixed-usage").assert_value(),
     })
     .await;
-    let executable = workspace.write_executable("fake-codex", r#"#!/bin/sh
-if [ "${1-}" = app-server ]; then exit 0; fi
-cat > codex.prompt
-printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"response\":\"done\"}"}}'
-printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":30,"cache_write_input_tokens":20,"output_tokens":7}}'
-"#);
+    let executable = workspace.write_executable("fake-codex", &openengine_cluster_testkit::fixture::python3_script(r#"#!/usr/bin/env python3
+import json, pathlib, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request['method']
+    if method == 'initialize': result = {}
+    elif method == 'account/login/start': result = {'type':'apiKey'}
+    elif method == 'thread/start': result = {'thread':{'id':'thread'}}
+    elif method == 'turn/start':
+        pathlib.Path('codex.prompt').write_text(request['params']['input'][0]['text'])
+        print(json.dumps({'id':request['id'],'result':{'turn':{'id':'turn'}}}), flush=True)
+        for event in [
+            {'method':'item/completed','params':{'threadId':'thread','turnId':'turn','item':{'type':'agentMessage','text':'{"response":"done"}'}}},
+            {'method':'thread/tokenUsage/updated','params':{'threadId':'thread','turnId':'turn','tokenUsage':{'total':{'inputTokens':100,'outputTokens':7,'cachedInputTokens':30,'cacheWriteInputTokens':20}}}},
+            {'method':'turn/completed','params':{'threadId':'thread','turn':{'id':'turn','status':'completed'}}},
+        ]: print(json.dumps(event), flush=True)
+        continue
+    elif 'id' in request: result = None
+    else: continue
+    print(json.dumps({'id':request['id'],'result':result}), flush=True)
+"#));
     let adapter = Arc::new(NativeV2CodexAdapter::new_local(NativeV2CodexConfig {
         provider: CodexProvider::OpenAi,
         executable,

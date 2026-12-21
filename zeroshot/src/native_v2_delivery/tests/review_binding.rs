@@ -61,6 +61,7 @@ async fn interrupted_target_reconciliation(interruption: Interruption) {
             title: "existing review".to_owned(),
             description: "existing work".to_owned(),
             source_issue: None,
+            issue_link: None,
         });
     let storage = repo.root.child("controller");
     fs::create_dir(&storage).assert_value();

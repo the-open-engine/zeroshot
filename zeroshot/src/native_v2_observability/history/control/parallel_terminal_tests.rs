@@ -35,6 +35,8 @@ async fn parallel_terminal_ui_fixture_matches_canonical_control_replay() {
             }
             let admitted = NativeV2Admission
                 .admit(RunSubmission {
+                    profile_name: None,
+                    environment_name: None,
                     workspace: None,
                     context_sources: Vec::new(),
                     environment: None,

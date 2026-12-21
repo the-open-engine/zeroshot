@@ -431,6 +431,21 @@ async fn cleanup_accepts_a_process_group_whose_only_member_has_exited() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn cleanup_confirms_empty_group_across_rapid_dying_helpers_without_path() {
+    for _ in 0..32 {
+        let mut command = Command::new("/bin/sh");
+        command.env_clear().args(["-c", "(exit 0) & exit 0"]);
+        let outcome = capture(&mut command, Duration::from_secs(10))
+            .await
+            .expect("rapid dying helper must not trigger unconfirmed cleanup");
+        assert_eq!(outcome.exit_status, Some(0));
+        assert!(!outcome.timed_out);
+        assert!(!outcome.cleanup_unconfirmed);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn sensitive_capture_keeps_protocol_streams_private_and_errors_sanitized() {
     let stdout = "private-protocol-output-marker";
     let stderr = "private-protocol-error-marker";
@@ -690,4 +705,14 @@ async fn fixed_identity_wins_over_global_and_environment_git_configuration() {
             "Zeroshot <delivery@zeroshot.invalid>|Zeroshot <delivery@zeroshot.invalid>"
         );
     }
+}
+
+#[test]
+fn azure_push_policy_matches_only_the_intended_ref_before_redaction() {
+    let mut failure = failure("");
+    failure.classify_stdout("!\t123:refs/heads/main\t[remote rejected] (TF402455: Pushes to this branch are not permitted; you must use a pull request to update this branch.)",true,|_| "redacted".into());
+    failure.classify_branch_policy("other", "123");
+    assert!(!failure.policy_rejected());
+    failure.classify_branch_policy("main", "123");
+    assert!(failure.policy_rejected());
 }

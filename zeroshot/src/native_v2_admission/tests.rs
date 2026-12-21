@@ -11,8 +11,19 @@ use openengine_cluster_protocol::{
 };
 use serde_json::{json, Value};
 
+#[path = "tests/delivery_metadata.rs"]
+pub(crate) mod delivery_metadata;
+
 #[path = "tests/workspaces.rs"]
 mod workspaces;
+
+fn groups_with_builtin(state: Value, builtin: Value) -> [Value; 2] {
+    let inner = json!({"kind":"seq","name":"inner","state":state,"children":[builtin],"promotedStatePaths":[]});
+    [
+        json!({"kind":"par","name":"parallel","state":state,"branches":[inner.clone()],"join":{"kind":"all"},"promotedStatePaths":[]}),
+        json!({"kind":"map","name":"mapped","state":state,"body":inner,"over":{"source":"state","path":["items"]},"maxItems":10,"promotedStatePaths":[]}),
+    ]
+}
 
 fn null_verifier(name: &str, worker: &str) -> Value {
     let mut node = null_executable("verifier", name, worker);
@@ -132,6 +143,8 @@ fn resolved_source() -> ResolvedSource {
 
 fn submission(graph: GraphSpec, nodes: BTreeMap<NodeName, NodeRuntimeBinding>) -> RunSubmission {
     RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,
@@ -200,6 +213,7 @@ async fn admits_authored_loop_and_parallel_verifiers_without_defaulting_effort()
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
             | NodeRuntimeBinding::GitDelivery { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => None,
         };
         let effort = effort.assert_value_with("fixture has only agent bindings");
@@ -370,6 +384,8 @@ async fn rejects_inconsistent_worker_reuse() {
 async fn admits_bedrock_for_both_harnesses_and_preserves_provider_owned_models() {
     let graph = graph(vec![null_step("work", "agent.work@1"), succeed("done")]);
     let codex_runtime = RunSubmission {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         context_sources: Vec::new(),
         environment: None,
@@ -519,6 +535,8 @@ mod concurrency;
 
 fn submission_intent(request: &RunSubmission) -> RunSubmissionIntent {
     RunSubmissionIntent {
+        profile_name: None,
+        environment_name: None,
         workspace: None,
         environment: request.environment.clone(),
         title: request.title.clone(),
@@ -756,3 +774,6 @@ mod requests;
 mod context;
 #[path = "tests/networks.rs"]
 mod networks_tests;
+
+#[path = "tests/issues.rs"]
+mod issues;

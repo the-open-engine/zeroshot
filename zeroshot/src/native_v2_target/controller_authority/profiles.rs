@@ -59,14 +59,31 @@ trait ProfileBody: serde::Serialize + Sync {
     fn requires_git_transport(&self) -> bool {
         false
     }
+
+    fn requires_comparison(&self) -> bool {
+        false
+    }
+
+    fn issue_references(&self) -> bool {
+        false
+    }
 }
 
 impl ProfileBody for RunProfileListRequest {}
 impl ProfileBody for RunProfileSelector {}
 impl ProfileBody for RunProfileDefaultRequest {}
 impl ProfileBody for RunProfileRunRequest {
+    fn requires_comparison(&self) -> bool {
+        self.source
+            .iter()
+            .chain(&self.context_sources)
+            .any(|s| s.comparison.is_some())
+    }
     fn requires_workspaces(&self) -> bool {
         self.workspace.is_some()
+    }
+    fn issue_references(&self) -> bool {
+        zeroshot_engine::native_v2_admission::input_names_issue_url(&self.initial_input)
     }
     fn requires_git_transport(&self) -> bool {
         self.source
@@ -91,16 +108,27 @@ impl TargetHttpControlAuthority {
         &self,
         target: &TargetRecord,
         input: &impl ProfileBody,
-    ) -> Result<(RunProfilesDescriptor, AccessToken), TargetAuthorityError> {
-        if matches!(target.access, TargetAccess::Direct) {
-            return Err(authority_error(
-                "direct target does not advertise profile management",
-            ));
-        }
-        let (auth, controller) = self.descriptors(target).await?;
-        let routes = auth.run_profiles.clone().ok_or_else(|| {
-            authority_error("hosted target does not advertise profile management")
+    ) -> Result<(RunProfilesDescriptor, Option<AccessToken>, bool), TargetAuthorityError> {
+        let (origin, wire) = self.discovery(target).await?;
+        let controller = super::contract::build_controller_descriptor(
+            &origin,
+            wire.clone(),
+            target.access.authentication(),
+        )?;
+        let routes = controller.run_profiles.clone().ok_or_else(|| {
+            authority_error("target does not advertise zeroshot.run-profiles/v1 profile management")
         })?;
+        let auth = match target.access {
+            TargetAccess::Direct => {
+                self.require_no_machine_for_direct()?;
+                None
+            }
+            TargetAccess::Hosted { .. } => {
+                let auth = self.hosted_auth_descriptor(&origin, &wire)?;
+                self.validate_hosted_metadata(&origin, &auth).await?;
+                Some(auth)
+            }
+        };
         if let Some((graph, runtime)) = input.stored_plan() {
             require_request_capabilities(
                 &controller,
@@ -122,14 +150,20 @@ impl TargetHttpControlAuthority {
             &controller,
             RequestCapabilities {
                 run_workspaces: input.requires_workspaces(),
+                resource_resolution: input.requires_comparison(),
+                issue_references: input.issue_references(),
                 ..RequestCapabilities::default()
             },
         )?;
         require_git_transport(&controller, input.requires_git_transport())?;
-        let access = self
-            .access_token(target, &auth, &controller.audience)
-            .await?;
-        Ok((routes, access))
+        let access = match auth {
+            Some(auth) => Some(
+                self.access_token(target, &auth, &controller.audience)
+                    .await?,
+            ),
+            None => None,
+        };
+        Ok((routes, access, controller.run_launch_names))
     }
 
     async fn profile_json<I, O>(
@@ -142,21 +176,39 @@ impl TargetHttpControlAuthority {
         I: ProfileBody,
         O: serde::de::DeserializeOwned,
     {
-        let (routes, access) = self.profile_access(target, input).await?;
+        let (routes, access, launch_names) = self.profile_access(target, input).await?;
+        let mut body = serde_json::to_value(input)
+            .map_err(|_| authority_error("profile request is malformed"))?;
+        if !launch_names && let Some(body) = body.as_object_mut() {
+            body.remove("profileName");
+            body.remove("environmentName");
+        }
         let url = operation.route(&routes).clone();
         let builder = self
-            .authorized(self.client.post(url.clone()), &access)?
+            .with_access(self.client.post(url.clone()), access.as_deref())?
             .header(ACCEPT, "application/json")
             .header(CACHE_CONTROL, "no-store")
-            .json(input);
-        let result = self
-            .hosted_json(
-                (builder, &access),
+            .json(&body);
+        let result = async {
+            let response = builder
+                .send()
+                .await
+                .map_err(|error| TargetAuthorityError::request_failed(operation.label(), &error))?;
+            self.invalidate_rejected_access(&response, access.as_ref())
+                .await;
+            super::contract::read_success_json_with_limit(
+                response,
+                &url,
                 operation.label(),
-                matches!(&operation, ProfileOperation::Set | ProfileOperation::Show)
-                    .then_some(MAX_PROFILE_RESPONSE_BYTES),
+                if matches!(operation, ProfileOperation::Set | ProfileOperation::Show) {
+                    MAX_PROFILE_RESPONSE_BYTES
+                } else {
+                    super::contract::MAX_RESPONSE_BYTES
+                },
             )
-            .await;
+            .await
+        }
+        .await;
         match operation {
             ProfileOperation::Run => result.map_err(TargetAuthorityError::submission),
             _ => result,

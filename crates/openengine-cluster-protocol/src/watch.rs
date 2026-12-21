@@ -137,6 +137,10 @@ pub enum SubscriptionCloseReason {
     /// stream is incomplete. This is not a successful end or a request to reconnect indefinitely.
     #[serde(rename = "SOURCE_UNAVAILABLE")]
     SourceUnavailable,
+    /// A rewind changed the observed history. Discard derived state and reload the run without
+    /// the old cursor; unlike a slow-consumer close, retrying that cursor cannot rebuild the view.
+    #[serde(rename = "HISTORY_RESET")]
+    HistoryReset,
 }
 
 /// Wire body of the terminal `subscription/closed` server notification.

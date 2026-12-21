@@ -240,10 +240,12 @@ fn hosts_without_cleanup_refuse_it_and_preserve_real_publications_and_pins() {
             &access,
             temp.path(),
             &FilePublication {
+                public_run_id: Some(pin().run_id),
                 owner: FilePublicationOwner::Final {
                     run_id: pin().run_id,
                 },
                 paths: std::collections::BTreeMap::from([(field.clone(), "report".to_owned())]),
+                inputs: Vec::new(),
                 now: UnixTimestampMillis::new(1).unwrap(),
                 cancellation: DriverCancellation::new(signal),
                 preflight: Arc::new(|_| Ok(())),

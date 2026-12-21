@@ -179,6 +179,14 @@ impl NativeCapsuleNodeEndpoint {
 
 #[async_trait]
 impl CapsuleNodeChannel for NativeCapsuleNodeEndpoint {
+    fn replace_file_inputs(&self, roots: Vec<std::path::PathBuf>) {
+        self.runner.replace_file_inputs(roots);
+    }
+
+    fn file_inputs(&self) -> Vec<std::path::PathBuf> {
+        self.runner.file_inputs()
+    }
+
     fn delivery_hooks(&self) -> Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>> {
         self.runner.delivery_hooks()
     }

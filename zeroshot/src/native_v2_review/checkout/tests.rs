@@ -76,6 +76,13 @@ fn review_checkout_uses_the_publishers_bound_caller_paths_and_exact_source() {
     admitted.source = Some(source);
     admitted.source.as_mut().unwrap().revision =
         SourceRevisionId::new("c".repeat(40)).assert_value();
+    let preflight = checkout_references_for(
+        admitted.source.as_ref().unwrap(),
+        &admitted.graph.root,
+        &admitted.runtime,
+        &admitted.initial_input,
+    );
+    assert!(matches!(preflight, Err(ReviewResolveError::Identity)));
     assert!(matches!(
         checkout_references(&admitted),
         Err(ReviewResolveError::Identity)
@@ -115,6 +122,8 @@ mod local_auth {
         declared: bool,
     ) -> PortableControllerBootstrap {
         let submission = RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             title: admitted.title.clone(),
@@ -151,13 +160,15 @@ mod local_auth {
         }
         let environment = RunEnvironment::exact_for_admitted(admitted, values).assert_value();
         PortableControllerBootstrap {
-            managed_restart: false,
+            public_run_id: None,
+            original_input: None,
             predecessor: None,
             request_resolution: None,
             delivery_receipt: None,
             local_branch: None,
             checkpoint: None,
             preparation_timeout: crate::native_v2_portable_controller::DEFAULT_PREPARATION_TIMEOUT,
+            wait_in_place_threshold: None,
             run_id: RunId::new("review-auth"),
             delivery_run_id: RunId::new("review-auth"),
             adopt_existing_delivery: false,

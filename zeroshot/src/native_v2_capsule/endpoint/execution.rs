@@ -46,6 +46,7 @@ struct LocalOutputContext<'a> {
 pub(super) struct TerminalMetadata {
     known_usage: Option<TokenUsageDelta>,
     delivery_state: Option<crate::native_v2_contract::DeliveryCheckpoint>,
+    delivery_progress: Option<Box<openengine_cluster_protocol::DeliveryStatus>>,
     errors: Vec<CapsuleNodeEvent>,
     incomplete: bool,
     overflowed: bool,
@@ -65,6 +66,10 @@ impl TerminalMetadata {
 
     fn retain(&mut self, event: CapsuleNodeEvent) {
         let usage = match event {
+            CapsuleNodeEvent::DeliveryProgress { status } => {
+                self.delivery_progress = Some(status);
+                return;
+            }
             CapsuleNodeEvent::DeliveryState { state } => {
                 self.delivery_state = Some(state);
                 return;
@@ -123,7 +128,10 @@ impl TerminalMetadata {
         completion: Result<NodeCompletion, NodeRunnerError>,
     ) -> Vec<CapsuleNodeEvent> {
         let mut events = self.errors;
-        events.reserve(5);
+        events.reserve(6);
+        if let Some(status) = self.delivery_progress {
+            events.push(CapsuleNodeEvent::DeliveryProgress { status });
+        }
         if let Some(state) = self.delivery_state {
             events.push(CapsuleNodeEvent::DeliveryState { state });
         }
@@ -147,6 +155,7 @@ impl TerminalMetadata {
             error @ (NodeRunnerError::DriverDetail(_)
             | NodeRunnerError::AuthenticationRequired(_)
             | NodeRunnerError::ModelUnavailable(_)
+            | NodeRunnerError::ProviderFailure(..)
             | NodeRunnerError::QuotaExhausted(_)),
         ) = &completion
         {
@@ -265,6 +274,7 @@ async fn apply_local_output(
             output: output.into(),
             timestamp,
         },
+        DurableNodeEvent::DeliveryProgress(status) => CapsuleNodeEvent::DeliveryProgress { status },
         DurableNodeEvent::DeliveryState(state) => CapsuleNodeEvent::DeliveryState { state },
         DurableNodeEvent::TokenUsage(usage) => CapsuleNodeEvent::TokenUsage { usage },
     };

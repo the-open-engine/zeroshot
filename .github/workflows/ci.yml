@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       native: ${{ steps.paths.outputs.native }}
+      world: ${{ steps.paths.outputs.world }}
+      world_rust: ${{ steps.paths.outputs.world_rust }}
       python: ${{ steps.paths.outputs.python }}
       tooling: ${{ steps.paths.outputs.tooling }}
       npm: ${{ steps.paths.outputs.npm }}
@@ -80,7 +82,7 @@ jobs:
         run: opcore check --repo . --committed --comparison all --providers fast
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        if: needs.classify.outputs.native == 'true'
+        if: needs.classify.outputs.native == 'true' || needs.classify.outputs.world_rust == 'true'
         with:
           toolchain: 1.97.0
           components: rustfmt
@@ -91,6 +93,10 @@ jobs:
       - name: Check Rust formatting
         if: needs.classify.outputs.native == 'true'
         run: cargo fmt --all -- --check
+
+      - name: Check World Rust formatting
+        if: needs.classify.outputs.world_rust == 'true'
+        run: cargo fmt --manifest-path world/Cargo.toml --all -- --check
 
       - name: Check repository tooling and workflow formatting
         run: |
@@ -206,237 +212,6 @@ jobs:
 
       - name: Validate distribution contract
         run: npm run distribution:check
-
-  native-check:
-    name: Native product (${{ matrix.os }})
-    needs: classify
-    if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Preserve source line endings on Windows
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: 1.97.0
-          components: clippy,rustfmt
-
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: 1.27.1
-          cache: false
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          cache-on-failure: true
-
-      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-
-      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
-        with:
-          python-version: '3.12'
-
-      - name: Test contributed native bridges
-        run: >-
-          python -m unittest discover
-          -s zeroshot/src/harnesses/adapters/contributed/hermes/tests
-          -p 'native_*_test.py'
-
-      - name: Build pinned Restic sidecar for native tests
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          case "$RUNNER_OS" in
-            Linux)
-              target=x86_64-unknown-linux-musl
-              executable=restic
-              ;;
-            Windows)
-              target=x86_64-pc-windows-msvc
-              executable=restic.exe
-              ;;
-            *)
-              echo "unsupported native test runner: $RUNNER_OS" >&2
-              exit 2
-              ;;
-          esac
-          output_root="${RUNNER_TEMP//\\//}/zeroshot-restic"
-          scripts/distribution/build-restic.sh "$output_root" "$target"
-          restic_path="$output_root/$target/$executable"
-          "$restic_path" version
-          mkdir -p target/debug
-          cp "$restic_path" "target/debug/$executable"
-          chmod +x "target/debug/$executable"
-          restic_test_path="$(pwd)/target/debug/$executable"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            restic_test_path="$(cygpath -w "$restic_test_path")"
-          fi
-          printf 'ZEROSHOT_RESTIC_TEST=%s\n' "$restic_test_path" >> "$GITHUB_ENV"
-
-      - name: Build and test embedded UI
-        shell: bash
-        run: |
-          npm --prefix ui ci --ignore-scripts
-          npm --prefix ui run build
-          npm --prefix ui test
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run Clippy
-        shell: bash
-        run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo check --locked --package zeroshot --lib --features workspace
-          cargo clippy --package zeroshot --all-targets --features ui -- -D warnings
-
-      - name: Exercise Windows checkpoint storage before the full suite
-        if: runner.os == 'Windows'
-        shell: bash
-        run: >-
-          ZEROSHOT_RESTIC="$ZEROSHOT_RESTIC_TEST"
-          cargo test --package zeroshot --lib --
-          native_v2_supervisor::checkpoints::
-          native_v2_cli::local::backend::discard_tests::
-          unsupported_forge_capability_is_rejected_before_source_credential_reads --nocapture
-
-      - name: Install Linux CLI loopback prerequisites
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dbus-daemon dbus-bin gnome-keyring libsecret-tools
-
-      - name: Run workspace tests
-        if: runner.os != 'Windows'
-        run: |
-          cargo test --workspace
-          cargo test --package zeroshot --features ui
-
-      - name: Compile Windows workspace tests before starting the execution host
-        if: runner.os == 'Windows'
-        run: ./scripts/test-windows.ps1 -Ui -BuildOnly
-
-      - name: Run Windows workspace tests including contained controller Jobs
-        if: runner.os == 'Windows'
-        run: ./.github/scripts/test-windows-host.ps1
-
-      - name: Exercise real Restic checkpoint storage
-        shell: bash
-        run: >-
-          ZEROSHOT_RESTIC="$ZEROSHOT_RESTIC_TEST"
-          cargo test --package zeroshot --lib
-          native_v2_supervisor::checkpoints::tests::real_restic_deduplicates_incremental_stages_and_restores_the_latest_bytes
-
-      - name: Test hosted process and filesystem boundaries as root
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          # Exercise mapped namespaces on this disposable runner, including Ubuntu AppArmor hosts.
-          if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
-            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          if [[ -f /proc/sys/kernel/unprivileged_userns_clone ]]; then
-            sudo -n sysctl -w kernel.unprivileged_userns_clone=1
-          fi
-          cargo test --package zeroshot --lib --no-run --message-format=json > "$RUNNER_TEMP/zeroshot-tests.json"
-          python3 - "$RUNNER_TEMP/zeroshot-tests.json" <<'PYTHON'
-          import json
-          import subprocess
-          import sys
-
-          with open(sys.argv[1], encoding='utf-8') as source:
-              artifacts = [json.loads(line) for line in source]
-          executables = [
-              artifact['executable']
-              for artifact in artifacts
-              if artifact.get('reason') == 'compiler-artifact'
-              and artifact['target']['name'] == 'zeroshot_engine'
-              and artifact['profile']['test']
-              and artifact.get('executable')
-          ]
-          assert len(executables) == 1, executables
-          subprocess.run(
-              [
-                  'sudo', '-n', 'env', 'ZEROSHOT_REQUIRE_USER_NAMESPACES=1',
-                  executables[0], 'root_', '--test-threads=1',
-              ],
-              check=True,
-          )
-          PYTHON
-
-      - name: Build documentation with warnings denied
-        env:
-          RUSTDOCFLAGS: -Dwarnings
-        run: cargo doc --workspace --no-deps
-
-      - name: Build and smoke canonical executable
-        shell: bash
-        run: |
-          cargo build --locked --release --package zeroshot --bin zeroshot --features ui
-          target/release/zeroshot --version
-          node tests/tooling/smoke-ui.js --binary target/release/zeroshot${{ runner.os == 'Windows' && '.exe' || '' }}
-
-  macos-check:
-    name: macOS compilation
-    needs: classify
-    if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: 1.97.0
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: Build embedded UI
-        run: |
-          npm --prefix ui ci --ignore-scripts
-          npm --prefix ui run build
-      - name: Check macOS product and test compilation
-        run: cargo check --locked --workspace --all-targets --features ui
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: 1.27.1
-          cache: false
-      - name: Prepare pinned Restic for native controller tests
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          case "$(uname -m)" in
-            arm64) target=aarch64-apple-darwin ;;
-            x86_64) target=x86_64-apple-darwin ;;
-            *) exit 2 ;;
-          esac
-          output_root="$RUNNER_TEMP/zeroshot-restic"
-          scripts/distribution/build-restic.sh "$output_root" "$target"
-          mkdir -p target/debug
-          cp "$output_root/$target/restic" target/debug/restic
-          target/debug/restic version
-      - name: Run macOS regressions
-        run: bash scripts/test-macos.sh
 
   python-check:
     name: Python SDK
@@ -571,10 +346,236 @@ jobs:
         run: |
           python tests/docs/render_metadata.py
           python -m mkdocs build --strict
+          test -f site/guides/index.html
           test -f site/manifest.json
           grep -q 'id="zeroshot.Client"' site/reference/python/client/index.html
           grep -q 'id="zeroshot.RunResult"' site/reference/python/results/index.html
           grep -q 'id="zeroshot.InvalidRequestError"' site/reference/python/errors/index.html
+
+  hosted-runs-conformance:
+    name: Hosted Runs v5 (${{ matrix.os }}, ${{ matrix.suite }})
+    needs: classify
+    if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        suite: [cluster-and-lib, integration-portable, integration-local]
+        exclude:
+          - os: windows-latest
+            suite: integration-local
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.97.0
+      - name: Restore Cargo registry and compiled dependencies from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
+      - name: Build shared standalone and embedded viewer
+        run: |
+          npm --prefix ui ci --ignore-scripts
+          npm --prefix ui run build
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Restore pinned Restic sidecar binary from main
+        id: restic-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: restic-output
+          key: restic-${{ runner.os }}-${{ runner.arch }}-go1.27.1-${{ hashFiles('scripts/distribution/build-restic.sh', 'scripts/distribution/github-release-asset.js') }}
+      - name: Prepare the repository-pinned checkpoint sidecar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOTOOLCHAIN: go1.27.1
+          GOFLAGS: -p=2
+        run: |
+          case "$RUNNER_OS/$RUNNER_ARCH" in
+            Linux/X64) target=x86_64-unknown-linux-musl; executable=restic ;;
+            macOS/ARM64) target=aarch64-apple-darwin; executable=restic ;;
+            macOS/X64) target=x86_64-apple-darwin; executable=restic ;;
+            Windows/X64) target=x86_64-pc-windows-msvc; executable=restic.exe ;;
+            *) exit 1 ;;
+          esac
+          cached="restic-output/$target/$executable"
+          verified=false
+          if [[ -f "$cached" ]]; then
+            metadata="$(go version -m "$cached" 2>/dev/null || true)"
+            if grep --fixed-strings --quiet $'golang.org/x/crypto\tv0.55.0' <<<"$metadata" \
+              && grep --fixed-strings --quiet $'golang.org/x/net\tv0.58.0' <<<"$metadata" \
+              && grep --fixed-strings --quiet $'golang.org/x/text\tv0.41.0' <<<"$metadata" \
+              && grep --fixed-strings --quiet $'google.golang.org/grpc\tv1.83.2' <<<"$metadata"; then
+              verified=true
+            else
+              rm -f "$cached"
+            fi
+          fi
+          if [[ "$verified" != true ]]; then
+            scripts/distribution/build-restic.sh "$PWD/restic-output" "$target"
+          fi
+          mkdir -p target/debug
+          cp "$cached" "target/debug/$executable"
+      - name: Run shared wire and native v5 regressions
+        run: python scripts/test-hosted-runs-v5.py --suite ${{ matrix.suite }}
+      - name: Test SDK request and stream boundaries
+        if: matrix.suite == 'cluster-and-lib'
+        run: |
+          python -m pip install --disable-pip-version-check -e './sdks/python[dev]'
+          python -m pytest sdks/python/tests/test_process.py sdks/python/tests/test_client.py -k "stream_frame or oversized_request_stream or large_request_suspensions or request_selected_values"
+
+  hosted-runs-world-viewer:
+    name: Hosted Runs World & Viewer (${{ matrix.os }})
+    needs: classify
+    if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            world/web/package-lock.json
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.97.0
+      - name: Restore Cargo registry and compiled dependencies from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
+      - name: Build shared standalone and embedded viewer
+        run: |
+          npm --prefix ui ci --ignore-scripts
+          npm --prefix ui run build
+      - &world-build
+        name: Build and test the World player
+        shell: bash
+        run: |
+          npm --prefix world/web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix world/web run build
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            npm --prefix world/web test
+          fi
+      - &world-rust
+        name: Test the World Rust workspace
+        if: runner.os == 'Linux' && needs.classify.outputs.world_rust == 'true'
+        run: cargo test --locked --manifest-path world/Cargo.toml --target-dir target
+      - name: Build the combined CLI
+        run: cargo build --locked -p zeroshot --bin zeroshot --features ui,world
+      - &world-replay
+        name: Exercise the embedded World player
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot.exe --smoke
+          else
+            node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot --smoke
+          fi
+      - name: Test repository viewer
+        if: runner.os == 'Linux'
+        working-directory: ui
+        run: node --import tsx --test --test-concurrency=1 src/*.test.ts
+      - name: Test viewer lifecycle handoffs
+        if: runner.os != 'Linux'
+        working-directory: ui
+        run: node --import tsx --test src/history-v5-lifecycle.test.ts
+
+  # Native changes already exercise the player with the combined CLI above.
+  world-check:
+    name: World replay (${{ matrix.os }})
+    needs: classify
+    if: github.event_name != 'pull_request' && needs.classify.outputs.world == 'true' && needs.classify.outputs.native == 'false'
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        os: ${{ fromJSON(needs.classify.outputs.world_rust == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: world/web/package-lock.json
+      - *world-build
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.97.0
+      - name: Restore Cargo registry and compiled dependencies from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+          key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
+          restore-keys: |
+            hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
+      - *world-rust
+      - name: Build the CLI with World
+        run: cargo build --locked -p zeroshot --bin zeroshot --features world
+      - *world-replay
 
   target-image:
     name: Target image
@@ -630,6 +631,10 @@ jobs:
             --tmpfs /work:rw,nosuid,nodev,exec,size=512m,mode=0700,uid=10001,gid=10001 \
             --user 10001:10001 --env HOME=/work \
             --entrypoint pi zeroshot-target:ci --version
+          docker run --rm --platform linux/amd64 --network none --read-only \
+            --tmpfs /work:rw,nosuid,nodev,exec,size=512m,mode=0700,uid=10001,gid=10001 \
+            --user 10001:10001 --env HOME=/work \
+            --entrypoint agy zeroshot-target:ci --version
 
       - name: Smoke GitHub delivery pagination
         run: |
@@ -652,11 +657,6 @@ jobs:
             zeroshot-target:ci -i HOME=/work/home PATH=/usr/local/bin:/usr/bin:/bin \
             /bin/sh /smoke.sh
 
-  coverage-check:
-    needs: classify
-    if: github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'
-    uses: ./.github/workflows/coverage.yml
-
   opcore-check:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/opcore.yml
@@ -668,16 +668,16 @@ jobs:
       [
         classify,
         quick-check,
-        coverage-check,
         opcore-check,
         readme-check,
         tooling-check,
         npm-check,
-        native-check,
-        macos-check,
         python-check,
         docs-check,
         target-image,
+        hosted-runs-conformance,
+        hosted-runs-world-viewer,
+        world-check,
       ]
     runs-on: ubuntu-latest
     permissions:
@@ -688,10 +688,12 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           QUICK_RESULT: ${{ needs.quick-check.result }}
-          COVERAGE_RESULT: ${{ needs.coverage-check.result }}
           OPCORE_RESULT: ${{ needs.opcore-check.result }}
           CLASSIFY_RESULT: ${{ needs.classify.result }}
           NATIVE_SELECTED: ${{ needs.classify.outputs.native }}
+          WORLD_SELECTED: ${{ needs.classify.outputs.world }}
+          WORLD_RUST_SELECTED: ${{ needs.classify.outputs.world_rust }}
+          WORLD_RESULT: ${{ needs.world-check.result }}
           PYTHON_SELECTED: ${{ needs.classify.outputs.python }}
           TOOLING_SELECTED: ${{ needs.classify.outputs.tooling }}
           NPM_SELECTED: ${{ needs.classify.outputs.npm }}
@@ -701,10 +703,10 @@ jobs:
           TOOLING_RESULT: ${{ needs.tooling-check.result }}
           NPM_RESULT: ${{ needs.npm-check.result }}
           DOCS_RESULT: ${{ needs.docs-check.result }}
-          NATIVE_RESULT: ${{ needs.native-check.result }}
-          MACOS_RESULT: ${{ needs.macos-check.result }}
           PYTHON_RESULT: ${{ needs.python-check.result }}
           IMAGE_RESULT: ${{ needs.target-image.result }}
+          HOSTED_CONFORMANCE_RESULT: ${{ needs.hosted-runs-conformance.result }}
+          HOSTED_WORLD_VIEWER_RESULT: ${{ needs.hosted-runs-world-viewer.result }}
         run: |
           set -euo pipefail
           [[ "$CLASSIFY_RESULT" == "success" ]] || {
@@ -739,14 +741,20 @@ jobs:
           }
           require_result "$QUICK_SELECTED" "$QUICK_RESULT" quick-check
           require_result "$FULL_SELECTED" "$OPCORE_RESULT" opcore-check
-          require_result "$NATIVE_SELECTED" "$COVERAGE_RESULT" coverage-check true
           require_result "$README_SELECTED" "$README_RESULT" readme-check
           require_result "$TOOLING_SELECTED" "$TOOLING_RESULT" tooling-check true
           require_result "$NPM_SELECTED" "$NPM_RESULT" npm-check true
           require_result "$DOCS_SELECTED" "$DOCS_RESULT" docs-check true
-          require_result "$NATIVE_SELECTED" "$NATIVE_RESULT" native-check true
-          require_result "$NATIVE_SELECTED" "$MACOS_RESULT" macos-check true
           require_result "$NATIVE_SELECTED" "$IMAGE_RESULT" target-image true
+          require_result "$NATIVE_SELECTED" "$HOSTED_CONFORMANCE_RESULT" hosted-runs-conformance true
+          require_result "$NATIVE_SELECTED" "$HOSTED_WORLD_VIEWER_RESULT" hosted-runs-world-viewer true
+          case "$WORLD_SELECTED/$WORLD_RUST_SELECTED" in
+            true/true|true/false|false/false) ;;
+            *) echo "::error::Invalid World selection"; exit 1 ;;
+          esac
+          # Hosted Runs includes the same World steps on native and mixed changes.
+          if [[ "$NATIVE_SELECTED" == true ]]; then WORLD_SELECTED=false; fi
+          require_result "$WORLD_SELECTED" "$WORLD_RESULT" world-check true
           require_result "$PYTHON_SELECTED" "$PYTHON_RESULT" python-check true
 
       - name: Wait for Greptile review

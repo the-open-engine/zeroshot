@@ -13,6 +13,9 @@ mod diagnostics_tests;
 mod head;
 mod input;
 mod preflight;
+pub(super) mod progress;
+use progress::Progress;
+use openengine_cluster_protocol::{DeliveryQueue, DeliveryReviewState};
 mod recovery;
 mod review;
 mod sync;
@@ -29,6 +32,12 @@ mod ownership_tests;
 use input::delivery_input;
 use review::{review_completion, ReviewProgress, ReviewStep};
 use super::validation::DeliveryValidationStage;
+
+pub(crate) fn validate_delivery_input(input: &Value) -> Result<(), String> {
+    delivery_input(input)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
 
 #[derive(Clone)]
 pub struct NativeV2DeliveryAdapter {
@@ -289,6 +298,9 @@ impl NativeV2DeliveryAdapter {
                 Err(_) => Err(DeliveryStop::Runner(NodeRunnerError::DriverDetail("Git delivery panicked".to_owned()))),
             },
         };
+        // Settle the retained update before formatting PR/head diagnostics. Handoff below
+        // handles its cached error; it must not replace the original failure diagnostic.
+        let _ = self.settle_pending_head().await;
         // Publish the original failure before cleanup can replace its settlement outcome.
         self.report_delivery_result(
             &result,
@@ -316,7 +328,11 @@ impl NativeV2DeliveryAdapter {
             Err(stop) => stop.result(),
         };
         let outcome = self
-            .finish_merge_handoff((mode, &invocation.response), &mut credentials, outcome)
+            .finish_merge_handoff(
+                (mode, &invocation.response, &control),
+                &mut credentials,
+                outcome,
+            )
             .await;
         let outcome = match outcome {
             Ok(outcome) => {
@@ -727,6 +743,10 @@ impl NativeV2DeliveryAdapter {
             .await?;
         let unchanged = revision.is_none();
         let head_revision = revision.unwrap_or_else(|| self.config.target.base_revision.clone());
+        let (source_issue, issue_link) = input.review_issue(
+            &self.config.target.repository,
+            self.authority.links_github_com_issues(),
+        );
         let review_request = SourceReviewRequest {
             include_terminal_reviews: self.include_terminal_reviews(),
             known_review: self.delivery_state().known_review().cloned(),
@@ -735,7 +755,8 @@ impl NativeV2DeliveryAdapter {
             head_revision,
             title: input.title,
             description: input.description,
-            source_issue: input.source_issue,
+            source_issue,
+            issue_link,
         };
         let pending = SourceReviewReceipt {
             review_id: String::new(),
@@ -757,6 +778,21 @@ impl NativeV2DeliveryAdapter {
         }
         self.publish_review_head(&mut preparation, &review_request, &pending)
             .await?;
+        // Re-publishing the same bound head cannot supersede its review and checks.
+        // A metadata sync receipt alone does not distinguish an open PR from a closed one.
+        let same_review = mode.creates_review()
+            && review_request
+                .known_review
+                .as_ref()
+                .is_some_and(|review| review.head_revision == pending.head_revision);
+        if !same_review {
+            self.report_progress(
+                preparation.control,
+                &pending,
+                Progress::state(DeliveryReviewState::Pushed),
+            )
+            .await?;
+        }
         if !mode.creates_review() {
             self.record_published(pending.clone())?;
             emit(preparation.control, "delivery: exact run branch published").await?;
@@ -1193,11 +1229,15 @@ impl NativeV2DeliveryAdapter {
             ensure_active(drive.control)?;
             match self
                 .authority
-                .inspect_review(&drive.review, drive.credentials.current())
+                .inspect_review_with_queue(&drive.review, drive.credentials.current())
                 .await
             {
-                Ok(observation) => {
-                    return checked_progress(&drive.review, observation);
+                Ok((observation, queued)) => {
+                    let facts = Progress::observed(&observation.state, queued);
+                    let progress = checked_progress(&drive.review, observation)?;
+                    self.report_progress(drive.control, &drive.review, facts)
+                        .await?;
+                    return Ok(progress);
                 }
                 Err(error) if error.authentication_failed() || error.retryable_operation() => {
                     self.retry_operation(
@@ -1242,13 +1282,13 @@ impl NativeV2DeliveryAdapter {
             ensure_active(drive.control)?;
             let result = self
                 .authority
-                .request_merge(
+                .request_merge_with_queue(
                     &drive.review,
                     drive.credentials.current(),
                     &conversations::ConversationCheckpoint(drive.control.clone()),
                 )
                 .await;
-            let Some(outcome) = self
+            let Some((outcome, admitted)) = self
                 .operation_result(
                     result,
                     drive
@@ -1259,6 +1299,10 @@ impl NativeV2DeliveryAdapter {
             else {
                 continue;
             };
+            if admitted {
+                self.report_queue(drive.control, &drive.review, DeliveryQueue::Queued)
+                    .await?;
+            }
             return Ok(outcome);
         }
     }

@@ -508,18 +508,38 @@ fn cleanup_preview_keeps_only_redacted_failure_evidence() {
 
 #[tokio::test]
 async fn exhausted_corrections_publish_only_the_last_validation_error_as_failure() {
-    let directory = TestDirectory::new("pi-exhausted-correction");
-    let adapter = scripted_adapter(&directory, &script(&[REJECTED_ENVELOPE]));
-    let (outcome, seen) = run_turn(&adapter, false).await;
-    assert_eq!(outcome.unwrap(), WorkerOutcome::malformed());
-    let failures = seen
-        .iter()
-        .filter(|output| {
-            output.diagnostic == Some(openengine_cluster_protocol::FailureDiagnosticKind::Failure)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(failures.len(), 1);
-    assert!(failures[0].text.contains("final output rejected:"));
+    for (content, reason) in [
+        (
+            json!([{"type":"thinking","thinking":"checking"}]),
+            "the final reply was empty",
+        ),
+        (
+            json!([{"type":"text","text":"{\"response\":"}]),
+            "the final reply ended before the JSON object was complete",
+        ),
+    ] {
+        let directory = TestDirectory::new("pi-exhausted-correction");
+        let event = json!({
+            "type": "message_end",
+            "message": {"role": "assistant", "stopReason": "stop", "content": content}
+        });
+        let adapter = scripted_adapter(&directory, &script(&[&event.to_string()]));
+        let (outcome, seen) = run_turn(&adapter, false).await;
+        assert_eq!(outcome.unwrap(), WorkerOutcome::malformed());
+        let failures = seen
+            .iter()
+            .filter(|output| {
+                output.diagnostic
+                    == Some(openengine_cluster_protocol::FailureDiagnosticKind::Failure)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(failures.len(), 1);
+        let message = &failures[0].text;
+        assert!(
+            message.contains(&format!("final output rejected: {reason}: EOF")),
+            "{message}"
+        );
+    }
 }
 
 #[tokio::test]

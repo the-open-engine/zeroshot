@@ -382,11 +382,13 @@ pub(crate) fn live_hosting_config(root: &TempRoot, lane: LiveLane) -> Production
                 .unwrap_or_else(|_| "/usr/bin/npx".to_owned()),
             vec![
                 "-y".to_owned(),
-                "@anthropic-ai/claude-code@2.1.310".to_owned(),
+                "@anthropic-ai/claude-code@2.1.353".to_owned(),
             ],
         )
     };
     ProductionHostingConfig {
+        subscription_wait: false,
+        direct_chatgpt: None,
         workspace_files: None,
         file_store: None,
         suspension: None,
@@ -400,6 +402,7 @@ pub(crate) fn live_hosting_config(root: &TempRoot, lane: LiveLane) -> Production
         workspace_storage: None,
         workspace_checkpoint_opt_out: false,
         delivery_validation: None,
+        forge_network: Default::default(),
         copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
         codex_executable,
         claude_executable,
@@ -410,6 +413,7 @@ pub(crate) fn live_hosting_config(root: &TempRoot, lane: LiveLane) -> Production
         // The default executable is the installed CLI, so it takes no package-runner arguments.
         pi_prefix_arguments: Vec::new(),
         pi_process_environment: PiProcessEnvironment::default(),
+        antigravity_executable: PathBuf::from("/usr/local/bin/agy"),
         executable_search_path: std::env::var("ZEROSHOT_NATIVE_V2_LIVE_PATH")
             .unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_owned()),
         git_program: PathBuf::from("/usr/bin/git"),

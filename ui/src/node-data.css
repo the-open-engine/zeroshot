@@ -41,7 +41,8 @@
 .node-data-bound-heading,
 .node-data-declaration-heading {
   display: grid;
-  grid-template-columns: minmax(60px, 1fr) 83px 24px;
+  /* The type column fits the longest choice, "File or folder", unclipped. */
+  grid-template-columns: minmax(60px, 1fr) 118px 24px;
   gap: 5px;
   align-items: center;
 }
@@ -106,7 +107,7 @@
   justify-content: space-between;
 }
 .node-data-items > label select {
-  max-width: 120px;
+  max-width: 150px;
 }
 .node-data-child {
   display: flex;
@@ -127,4 +128,30 @@
 }
 .node-data-child:hover {
   color: var(--rust);
+}
+
+/* One plain sentence under a section title, and pointers about the data as it is wired now. A
+   warning is something that will surprise a run: an amber rule beside ink text, never a box. */
+.node-data-hint {
+  margin: -2px 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+.node-data-guidance {
+  margin: 6px 0 8px;
+  padding-left: 9px;
+  border-left: 2px solid var(--hairline);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+.node-data-guidance.warning {
+  border-left-color: var(--amber);
+  color: var(--ink);
+}
+.node-data-guidance .text-button {
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }

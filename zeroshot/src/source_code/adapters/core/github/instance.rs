@@ -10,12 +10,7 @@ impl GhCliDeliveryAuthority {
     }
 
     pub fn with_base_url(mut self, base: SourceForgeBaseUrl) -> Result<Self, SourceDeliveryError> {
-        let url = url::Url::parse(base.as_str()).map_err(|_| SourceDeliveryError::Rejected)?;
-        if url.path() != "/" {
-            return Err(SourceDeliveryError::identity(
-                "GitHub requires a root instance base URL",
-            ));
-        }
+        super::api_urls(&base)?;
         self.base_url = base;
         self.instance_verified = Arc::new(tokio::sync::OnceCell::new());
         self.http = Arc::new(tokio::sync::OnceCell::new());
@@ -23,9 +18,7 @@ impl GhCliDeliveryAuthority {
     }
 
     pub(super) fn is_cloud(&self) -> bool {
-        let url = url::Url::parse(self.base_url.as_str()).expect("validated instance URL");
-        url.host_str()
-            .is_some_and(|host| host == "github.com" || host.ends_with(".ghe.com"))
+        is_cloud(&self.base_url)
     }
 
     pub(super) async fn ensure_instance(
@@ -41,11 +34,8 @@ impl GhCliDeliveryAuthority {
                 .await.map_err(|failure| self.http_failure(failure, credential))?;
             let value = self.http_json(&reply, credential).map_err(|failure| failure.error)?;
             let version = value.get("installed_version").and_then(serde_json::Value::as_str)
-                .and_then(server_version)
                 .ok_or_else(|| SourceDeliveryError::identity("GitHub Enterprise Server version is unavailable; 3.22.2 or newer is required"))?;
-            if version < (3, 22, 2) {
-                return Err(SourceDeliveryError::identity("GitHub Enterprise Server 3.22.2 or newer is required"));
-            }
+            require_version(version)?;
             Ok(())
         }).await.map(|_| ())
     }
@@ -72,6 +62,22 @@ impl GhCliDeliveryAuthority {
             url: format!("{repository}/pull/{}", review.review_id),
             commit_url: format!("{repository}/commit/{}", review.head_revision),
         })
+    }
+}
+
+pub(crate) fn is_cloud(base: &SourceForgeBaseUrl) -> bool {
+    let url = url::Url::parse(base.as_str()).expect("validated instance URL");
+    url.host_str()
+        .is_some_and(|host| host == "github.com" || host.ends_with(".ghe.com"))
+}
+
+pub(crate) fn require_version(version: &str) -> Result<(), SourceDeliveryError> {
+    if server_version(version).is_some_and(|version| version >= (3, 22, 2)) {
+        Ok(())
+    } else {
+        Err(SourceDeliveryError::identity(
+            "GitHub Enterprise Server version is unsupported or unavailable; 3.22.2 or newer is required",
+        ))
     }
 }
 

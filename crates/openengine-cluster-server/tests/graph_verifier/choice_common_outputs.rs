@@ -115,6 +115,70 @@ async fn common_choice_output_stays_undefined_without_every_selected_success() {
     assert_graph_rejected(&serde_json::from_value(missing).assert_value()).await;
 }
 
+fn ends_the_run() -> Value {
+    json!({"kind":"fail","name":"unrouted","reason":"unrouted"})
+}
+
+#[tokio::test]
+async fn an_alternative_that_ends_the_run_leaves_the_common_output_defined_after_the_choice() {
+    // Whichever alternative ends the run, the check names only the worker that can continue.
+    let mut fallback_ends = source();
+    fallback_ends["root"]["children"][1]["otherwise"] = ends_the_run();
+    fallback_ends["root"]["children"][2]["branches"][0]["when"] =
+        json!({"kind":"all","guards":[route(),errors("left")]});
+    assert_graph_accepted(&serde_json::from_value(fallback_ends).assert_value()).await;
+    let mut branch_ends = source();
+    branch_ends["root"]["children"][1]["branches"][0]["node"] = ends_the_run();
+    branch_ends["root"]["children"][2]["branches"][0]["when"] =
+        json!({"kind":"all","guards":[{"kind":"not","guard":route()},errors("right")]});
+    assert_graph_accepted(&serde_json::from_value(branch_ends).assert_value()).await;
+    // Work before the end changes nothing: that alternative still reaches no reader.
+    let mut works_then_ends = source();
+    works_then_ends["root"]["children"][1]["otherwise"] = json!({
+        "kind":"seq","name":"right_branch","state":record(),
+        "children":[integer_step("right",true),ends_the_run()],"promotedStatePaths":[["result"]]
+    });
+    works_then_ends["root"]["children"][2]["branches"][0]["when"] =
+        json!({"kind":"all","guards":[route(),errors("left")]});
+    assert_graph_accepted(&serde_json::from_value(works_then_ends).assert_value()).await;
+}
+
+#[tokio::test]
+async fn an_alternative_that_ends_the_run_does_not_excuse_the_ones_that_continue() {
+    let mut unguarded = source();
+    unguarded["root"]["children"][1]["otherwise"] = ends_the_run();
+    unguarded["root"]["children"][2] = unguarded["root"]["children"][2]["otherwise"].clone();
+    assert_graph_rejected_with(
+        &serde_json::from_value(unguarded).assert_value(),
+        GraphDiagnosticCode::UndefinedRead,
+    )
+    .await;
+    // Two alternatives continue and one ends the run: both continuing workers stay required.
+    let other = json!({"kind":"in","value":{"name":"second","source":"signal","field":"verdict"},"labels":["accepted"]});
+    let mut partial = source();
+    partial["root"]["children"]
+        .as_array_mut()
+        .assert_value()
+        .insert(1, verifier_node("second"));
+    partial["root"]["children"][2]["branches"]
+        .as_array_mut()
+        .assert_value()
+        .push(json!({"when":other,"node":integer_step("right",true)}));
+    partial["root"]["children"][2]["otherwise"] = ends_the_run();
+    let both = |guards: Vec<Value>| json!({"kind":"any","guards":guards});
+    let left = json!({"kind":"all","guards":[route(),errors("left")]});
+    let right =
+        json!({"kind":"all","guards":[{"kind":"not","guard":route()},other,errors("right")]});
+    partial["root"]["children"][3]["branches"][0]["when"] = left.clone();
+    assert_graph_rejected_with(
+        &serde_json::from_value(partial.clone()).assert_value(),
+        GraphDiagnosticCode::UndefinedRead,
+    )
+    .await;
+    partial["root"]["children"][3]["branches"][0]["when"] = both(vec![left, right]);
+    assert_graph_accepted(&serde_json::from_value(partial).assert_value()).await;
+}
+
 #[tokio::test]
 async fn conditional_errors_require_correct_route_before_the_control_read() {
     for guard in [

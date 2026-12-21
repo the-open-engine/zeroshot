@@ -1,11 +1,12 @@
-//! A public subscription drains one part at a time. Its cursor identifies the
-//! origin ledger, so reconnecting at the pause cannot replay the answer.
+//! Follow the surviving history strictly after the last delivered position.
 use super::*;
-use super::lineage::{part_cursor, LineageError, RunLineage, StreamSelection};
+use super::lineage::{run_position, LineageError, RunLineage, StreamSelection, UnrecordedCut};
 use openengine_cluster_protocol::WorkspaceRecovery;
 
 #[derive(Clone)]
-pub(super) struct RunFollow {
+pub(crate) struct RunFollow {
+    timeline: Option<history::timeline::RunHistoryTimeline>,
+    delivered: Option<Cursor>,
     pub(super) root: RunId,
     observer: NativeV2Observability,
     through_parts: bool,
@@ -46,13 +47,33 @@ impl NativeV2Observability {
         let chain = RunLineage::resolve(id, |part| self.recovery_for_part(part))
             .await
             .map_err(lineage_error)?;
-        let (part, local) = chain.stream_position(id, selected, cursor)?;
+        if id != chain.root() {
+            return Err(NativeV2ObservationError::RunNotFound);
+        }
+        let timeline = if !matches!(selected, StreamSelection::Part(_)) {
+            Some(self.history_timeline(&chain, UnrecordedCut::Refuse).await?)
+        } else {
+            None
+        };
+        let (part, local) = if let Some(timeline) = &timeline {
+            let (at, cursor) = timeline
+                .position(id, cursor)
+                .ok_or(RunLedgerError::InvalidCursor)?;
+            (timeline.ranges[at].part_id.clone(), Some(cursor))
+        } else {
+            chain.stream_position(id, selected, cursor)?
+        };
         let follow = RunFollow {
+            delivered: local
+                .as_ref()
+                .filter(|_| timeline.is_some())
+                .map(|cursor| run_position(chain.root(), &part, cursor)),
+            timeline,
             root: chain.root().clone(),
             observer: self.clone(),
             qualify: !matches!(selected, StreamSelection::Part(_)),
-            through_parts: matches!(selected, StreamSelection::All),
-            wait_at_suspension: matches!(selected, StreamSelection::All),
+            through_parts: !matches!(selected, StreamSelection::Part(_)),
+            wait_at_suspension: !matches!(selected, StreamSelection::Part(_)),
         };
         Ok((part, local, Some(follow)))
     }
@@ -78,11 +99,13 @@ impl NativeV2Observability {
         } else {
             None
         };
-        let (mut receipt, mut stream) = self.watch_part(params, previous_usage).await?;
+        let (mut receipt, mut stream) = self
+            .watch_part(params, previous_usage, follow.clone())
+            .await?;
         if let Some(scope) = &follow {
             receipt.run_id = scope.root.clone();
             if scope.qualify {
-                receipt.at_cursor = part_cursor(&part, &receipt.at_cursor);
+                receipt.at_cursor = run_position(&scope.root, &part, &receipt.at_cursor);
             }
         }
         stream.follow = follow;
@@ -122,16 +145,53 @@ impl NativeV2Observability {
                 params.from_cursor.take(),
             )
             .await?;
+        let (part, cursor) =
+            if let (Some(execution), Some(scope)) = (&params.execution, &mut follow) {
+                let timeline = scope
+                    .timeline
+                    .as_ref()
+                    .ok_or(NativeV2ObservationError::InvalidState)?;
+                let owner = super::lineage::execution_range::<NativeV2ObservationError, _>(
+                    timeline,
+                    execution,
+                    |_| Ok(self.ledger.clone()),
+                )
+                .await?;
+                let current = timeline
+                    .ranges
+                    .iter()
+                    .position(|range| range.part_id == part)
+                    .ok_or(RunLedgerError::InvalidCursor)?;
+                let range = &timeline.ranges[owner];
+                let cursor = if current < owner {
+                    Some(range.after_cursor.clone())
+                } else if current > owner {
+                    Some(range.through_cursor.clone())
+                } else {
+                    cursor
+                };
+                scope.through_parts = false;
+                scope.wait_at_suspension = false;
+                (range.part_id.clone(), cursor)
+            } else {
+                (part, cursor)
+            };
         params.run_id = part.clone();
         params.from_cursor = cursor;
-        let (mut receipt, mut stream) = self.logs_part(params).await?;
+        if let Some(scope) = &mut follow {
+            scope.delivered(
+                &part,
+                params.from_cursor.as_ref().unwrap_or(&initial_cursor()),
+            );
+        }
+        let (mut receipt, mut stream) = self.logs_part(params, follow.clone()).await?;
         if let Some(scope) = &mut follow {
             scope.wait_at_suspension = false;
         }
         if let Some(scope) = &follow {
             receipt.run_id = scope.root.clone();
             if scope.qualify {
-                receipt.at_cursor = part_cursor(&part, &receipt.at_cursor);
+                receipt.at_cursor = run_position(&scope.root, &part, &receipt.at_cursor);
             }
         }
         stream.follow = follow;
@@ -142,26 +202,71 @@ impl NativeV2Observability {
 impl RunFollow {
     /// A current suspension may be continued days later. Terminal failure ends
     /// a live watch, but an already accepted retry is part of retained replay.
-    pub(super) async fn advance(
-        &self,
-        part: &RunId,
-    ) -> Result<Option<RunId>, NativeV2ObservationError> {
+    pub(super) async fn refresh(
+        &mut self,
+    ) -> Result<Option<(RunId, Cursor)>, NativeV2ObservationError> {
+        if self.timeline.is_none() {
+            return Ok(None);
+        }
+        let family = RunLineage::resolve(&self.root, |id| self.observer.recovery_for_part(id))
+            .await
+            .map_err(lineage_error)?;
+        let current = self
+            .observer
+            .history_timeline(&family, UnrecordedCut::Refuse)
+            .await?;
+        let changed = self
+            .timeline
+            .as_ref()
+            .is_some_and(|prior| prior.revision != current.revision);
+        let restart = if changed {
+            let (index, cursor) = current
+                .position(&self.root, self.delivered.clone())
+                .ok_or(NativeV2ObservationError::HistoryReset)?;
+            Some((current.ranges[index].part_id.clone(), cursor))
+        } else {
+            None
+        };
+        self.timeline = Some(current);
+        Ok(restart)
+    }
+
+    pub(super) fn delivered(&mut self, part: &RunId, cursor: &Cursor) {
+        if self.timeline.is_some() {
+            self.delivered = Some(run_position(&self.root, part, cursor));
+        }
+    }
+
+    pub(super) fn advance(&self, part: &RunId) -> Result<Option<RunId>, NativeV2ObservationError> {
         if !self.through_parts {
             return Ok(None);
         }
-        let Some(host) = &self.observer.recovery else {
+        let Some(timeline) = &self.timeline else {
             return Ok(None);
         };
-        let Some(next) = host.committed_recovery(part).await.successor_run_id else {
-            return Ok(None);
-        };
-        if next == *part {
-            return Err(NativeV2ObservationError::InvalidState);
-        }
-        let other = self.observer.recovery_for_part(next.clone()).await?;
-        Ok(other
-            .is_some_and(|record| record.resumed_from.as_ref() == Some(part))
-            .then_some(next))
+        let index = timeline
+            .ranges
+            .iter()
+            .position(|range| &range.part_id == part)
+            .ok_or(RunLedgerError::InvalidCursor)?;
+        Ok(timeline
+            .ranges
+            .get(index + 1)
+            .map(|range| range.part_id.clone()))
+    }
+    pub(super) fn through(&self, part: &RunId) -> Option<&Cursor> {
+        let timeline = self.timeline.as_ref()?;
+        timeline
+            .ranges
+            .iter()
+            .find(|range| {
+                &range.part_id == part
+                    && timeline
+                        .ranges
+                        .last()
+                        .is_some_and(|head| &head.part_id != part)
+            })
+            .map(|range| &range.through_cursor)
     }
     pub(super) fn follows_suspensions(&self) -> bool {
         self.wait_at_suspension
@@ -169,6 +274,17 @@ impl RunFollow {
 }
 
 impl RunWatchSubscription {
+    pub(super) async fn restart_after(
+        &mut self,
+        part: RunId,
+        cursor: Cursor,
+    ) -> Result<(), NativeV2ObservationError> {
+        self.pending.clear();
+        self.enter_part(part).await?;
+        self.after = cursor_sequence(&cursor)?;
+        Ok(())
+    }
+
     pub(super) async fn enter_part(&mut self, part: RunId) -> Result<(), NativeV2ObservationError> {
         let projection = self
             .ledger
@@ -177,10 +293,9 @@ impl RunWatchSubscription {
             .ok_or(NativeV2ObservationError::RunNotFound)?
             .snapshot
             .replay_seed();
-        crate::v2_run_ledger::merge_usage(
-            &mut self.previous_usage,
-            self.projection.token_usage.as_ref(),
-        )?;
+        if let Some(scope) = &self.follow {
+            self.previous_usage = scope.observer.usage_before(&part).await?;
+        }
         self.after = 0;
         self.scanned_through = initial_cursor();
         self.run_id = part;
@@ -190,6 +305,17 @@ impl RunWatchSubscription {
 }
 
 impl RunLogsSubscription {
+    pub(super) async fn restart_after(
+        &mut self,
+        part: RunId,
+        cursor: Cursor,
+    ) -> Result<(), NativeV2ObservationError> {
+        self.pending.clear();
+        self.enter_part(part).await?;
+        self.scanned_through = cursor;
+        Ok(())
+    }
+
     pub(super) async fn enter_part(&mut self, part: RunId) -> Result<(), NativeV2ObservationError> {
         self.scanned_through = initial_cursor();
         self.run_id = part;

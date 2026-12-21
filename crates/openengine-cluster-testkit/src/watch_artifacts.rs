@@ -56,6 +56,11 @@ pub(crate) async fn generate_watch_goldens() -> Vec<Artifact> {
                     reason: SubscriptionCloseReason::SlowConsumer,
                     last_delivered_cursor: Some(Cursor::new("cursor-7")),
                 },
+                SubscriptionClosedNotification {
+                    subscription_id: SubscriptionId::new("sub-3"),
+                    reason: SubscriptionCloseReason::HistoryReset,
+                    last_delivered_cursor: Some(Cursor::new("position-before-rewind")),
+                },
             ]),
         ),
         json_artifact(
@@ -90,6 +95,13 @@ fn non_retryable_backend_fault() -> BackendFault {
 /// by the two synthetic node events.
 async fn watch_session() -> Vec<EventNotification> {
     let (graph, dispatcher, store) = scripted_dispatcher(1);
+    dispatcher
+        .dispatch(
+            &json!({"jsonrpc":"2.0","id":"watch-initialize","method":"initialize",
+        "params":{"protocolVersion":openengine_cluster_protocol::PROTOCOL_VERSION}})
+            .to_string(),
+        )
+        .await;
 
     let apply_request = json!({
         "jsonrpc": "2.0", "id": "watch-golden-apply", "method": "apply",

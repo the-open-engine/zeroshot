@@ -25,13 +25,15 @@ use crate::native_v2_delivery::{
     SourceHeadSynchronization, SourceHeadUpdateOutcome, SourceMergeRequestOutcome,
     SourceMergeWithdrawal, SourcePushRequest, SourceReviewObservation, SourceReviewReceipt,
     SourceReviewRequest, SourceReviewFeedback, SourceReviewFeedbackItem, SourceReviewState,
-    SourceTargetIntegration, SourceTargetReconciliation, valid_head_update, valid_revision,
+    SourceTargetIntegration, SourceTargetReconciliation, valid_revision,
 };
 
 mod access;
 mod api;
 mod comment;
 mod instance;
+pub(crate) use instance::{is_cloud, require_version};
+pub(crate) use http::api_urls;
 pub(crate) use comment::{comment_destination, comment_destination_at, validate_comment_review_scope};
 pub(super) use comment::valid_github_permalink as valid_comment_permalink;
 mod conflict;
@@ -84,6 +86,7 @@ pub struct GhCliDeliveryAuthority {
     operator_diagnostics: Option<OperatorDiagnosticReporter>,
     transport: Option<crate::native_v2_delivery::transport::GitTransport>,
     merge_effects: queue::MergeEffects,
+    head_updates: head::HeadUpdates,
     resolutions: conversations::PendingResolutions,
     published_replies: super::review_responses::PublishedReplies,
     base_url: openengine_cluster_protocol::SourceForgeBaseUrl,
@@ -106,6 +109,7 @@ impl GhCliDeliveryAuthority {
             operator_diagnostics: None,
             transport: None,
             merge_effects: queue::MergeEffects::default(),
+            head_updates: head::HeadUpdates::default(),
             resolutions: conversations::PendingResolutions::default(),
             published_replies: super::review_responses::PublishedReplies::default(),
             base_url: openengine_cluster_protocol::SourceForgeBaseUrl::new("https://github.com")
@@ -184,8 +188,11 @@ impl GhCliDeliveryAuthority {
             let path = repository_path(&request.target.repository, &["pulls", &known.review_id])?;
             let value = self
                 .rest_review_sync(Request::get(&path), credential)
-                .await?;
-            let wire: PullRequestWire = self.decode_response(value, credential)?;
+                .await
+                .map_err(|error| error.with_context("GitHub find bound PR"))?;
+            let wire: PullRequestWire = self
+                .decode_response(value, credential)
+                .map_err(|error| error.with_context("GitHub find bound PR"))?;
             let receipt = review_receipt(wire, request)?;
             if receipt.review_id != known.review_id {
                 return Err(SourceDeliveryError::identity(
@@ -200,15 +207,18 @@ impl GhCliDeliveryAuthority {
                 request.include_terminal_reviews,
                 credential,
             )
-            .await?;
-        let reviews: Vec<PullRequestWire> =
-            serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)?;
+            .await
+            .map_err(|error| error.with_context("GitHub find PR"))?;
+        let reviews: Vec<PullRequestWire> = serde_json::from_value(value).map_err(|_| {
+            SourceDeliveryError::Rejected.with_context("GitHub find PR: invalid PR list response")
+        })?;
         let mut exact = reviews
             .into_iter()
             .map(|review| review_receipt(review, request))
             .collect::<Result<Vec<_>, _>>()?;
         if exact.len() > 1 {
-            return Err(SourceDeliveryError::Rejected);
+            return Err(SourceDeliveryError::Rejected
+                .with_context("GitHub find PR: multiple PRs match the run branch"));
         }
         Ok(exact.pop())
     }
@@ -256,13 +266,17 @@ impl GhCliDeliveryAuthority {
                 },
                 credential,
             )
-            .await?;
-        let review: PullRequestWire =
-            serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)?;
+            .await
+            .map_err(|error| error.with_context("GitHub create PR"))?;
+        let review: PullRequestWire = serde_json::from_value(value).map_err(|_| {
+            SourceDeliveryError::Rejected.with_context("GitHub create PR: invalid PR response")
+        })?;
         if review.title.as_deref() != Some(request.title.as_str())
             || review.body.as_deref() != Some(body.as_str())
         {
-            return Err(SourceDeliveryError::Rejected);
+            return Err(SourceDeliveryError::Rejected.with_context(
+                "GitHub create PR: returned title or body differs from the requested metadata",
+            ));
         }
         review_receipt(review, request)
     }
@@ -294,7 +308,9 @@ impl GhCliDeliveryAuthority {
         if wire.title.as_deref() != Some(request.title.as_str())
             || wire.body.as_deref() != Some(body.as_str())
         {
-            return Err(SourceDeliveryError::Rejected);
+            return Err(SourceDeliveryError::Rejected.with_context(
+                "GitHub refresh PR: returned title or body differs from the requested metadata",
+            ));
         }
         Ok(())
     }
@@ -313,11 +329,14 @@ impl GhCliDeliveryAuthority {
             body: Some(body),
         };
         let value = if bound {
-            self.rest_review_sync(request, credential).await?
+            self.rest_review_sync(request, credential).await
         } else {
-            self.rest(request, credential).await?
-        };
-        let wire = serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)?;
+            self.rest(request, credential).await
+        }
+        .map_err(|error| error.with_context("GitHub patch PR"))?;
+        let wire = serde_json::from_value(value).map_err(|_| {
+            SourceDeliveryError::Rejected.with_context("GitHub patch PR: invalid PR response")
+        })?;
         require_review_identity(&wire, review)?;
         Ok(wire)
     }
@@ -351,7 +370,8 @@ impl GhCliDeliveryAuthority {
                 variables,
                 credential,
             )
-            .await?;
+            .await
+            .map_err(|error| error.with_context("GitHub read delivery policy"))?;
         let mut snapshot = classify_policy(value, review)?;
         if matches!(
             snapshot.state,
@@ -360,13 +380,17 @@ impl GhCliDeliveryAuthority {
             }
         ) {
             if !crate::source_code_provider::valid_git_branch(&review.target_branch) {
-                return Err(SourceDeliveryError::Rejected);
+                return Err(SourceDeliveryError::Rejected
+                    .with_context("GitHub read branch rules: target branch name is invalid"));
             }
             let path = repository_path(
                 &review.repository,
                 &["rules", "branches", &review.target_branch],
             )?;
-            let rules = self.rest_pages(&path, credential, true).await?;
+            let rules = self
+                .rest_pages(&path, credential, true)
+                .await
+                .map_err(|error| error.with_context("GitHub read branch rules"))?;
             snapshot.apply_branch_rules(rules)?;
         }
         Ok(snapshot)
@@ -403,8 +427,11 @@ impl GhCliDeliveryAuthority {
         let path = repository_path(&review.repository, &["pulls", &review.review_id])?;
         let value = self
             .rest_review_sync(Request::get(&path), credential)
-            .await?;
-        serde_json::from_value(value).map_err(|_| SourceDeliveryError::Rejected)
+            .await
+            .map_err(|error| error.with_context("GitHub read PR"))?;
+        serde_json::from_value(value).map_err(|_| {
+            SourceDeliveryError::Rejected.with_context("GitHub read PR: invalid PR response")
+        })
     }
 
     async fn merge_method(
@@ -433,7 +460,8 @@ impl GhCliDeliveryAuthority {
                 review_variables(review)?,
                 credential,
             )
-            .await?;
+            .await
+            .map_err(|error| error.with_context("GitHub read merge policy"))?;
         merge_policy::classify(value, review)
     }
 
@@ -518,8 +546,17 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
     ) -> Result<Option<SourceReviewLinks>, SourceDeliveryError> {
         self.canonical_review_links(review).map(Some)
     }
+    fn forge_provider(&self) -> Option<&'static str> {
+        Some(super::GITHUB_PROVIDER_ID)
+    }
+
     fn forge_credential_field(&self) -> Option<&'static str> {
         Some("GH_TOKEN")
+    }
+
+    fn links_github_com_issues(&self) -> bool {
+        url::Url::parse(self.base_url.as_str())
+            .is_ok_and(|url| url.host_str() == Some("github.com"))
     }
 
     async fn observe_delivery(
@@ -579,13 +616,24 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         review: &SourceReviewReceipt,
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceReviewObservation, SourceDeliveryError> {
+        self.inspect_review_with_queue(review, credential)
+            .await
+            .map(|(observation, _)| observation)
+    }
+
+    async fn inspect_review_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(SourceReviewObservation, Option<bool>), SourceDeliveryError> {
         let snapshot = self.policy_snapshot_with_logs(review, credential).await?;
-        let head_update_required = snapshot.head_update.is_some();
-        Ok(review.observation_with_readiness(
+        let membership = snapshot.queue_membership();
+        let observation = review.observation_with_readiness(
             snapshot.state,
             snapshot.pull_request_ready,
-            head_update_required,
-        ))
+            snapshot.head_update.is_some(),
+        );
+        Ok((observation, membership))
     }
 
     async fn inspect_review_feedback(
@@ -612,26 +660,39 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         credential: SourceDeliveryCredential<'_>,
         checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
     ) -> Result<SourceMergeRequestOutcome, SourceDeliveryError> {
+        self.request_merge_with_queue(review, credential, checkpoint)
+            .await
+            .map(|(outcome, _)| outcome)
+    }
+
+    async fn request_merge_with_queue(
+        &self,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+        checkpoint: &dyn crate::source_code_provider::SourceReviewCheckpoint,
+    ) -> Result<(SourceMergeRequestOutcome, bool), SourceDeliveryError> {
         if conversations::reconcile_resolutions(self, review, credential, checkpoint).await? {
-            return Ok(SourceMergeRequestOutcome::ReviewBlocked);
+            return Ok((SourceMergeRequestOutcome::ReviewBlocked, false));
         }
         let mut snapshot = self.policy_snapshot(review, credential).await?;
         let _ = queue::observe_removal(self, review, &mut snapshot, credential).await?;
         let pull_request_id = snapshot.pull_request_id.clone();
+        let in_queue =
+            snapshot.is_in_merge_queue && matches!(snapshot.state, SourceReviewState::Open { .. });
         let queued = match merge_action(snapshot)? {
-            MergeAction::Complete(outcome) => return Ok(outcome),
+            MergeAction::Complete(outcome) => return Ok((outcome, in_queue)),
             MergeAction::Submit { queued } => queued,
         };
         let merge_method = self.merge_method(review, credential, queued).await?;
         let submitted =
             queue::merge(self, review, (merge_method, &pull_request_id), credential).await;
         match submitted {
-            Ok(()) => Ok(SourceMergeRequestOutcome::Accepted),
+            Ok(admitted) => Ok((SourceMergeRequestOutcome::Accepted, admitted)),
             Err(failure) => match self
                 .classify_rejected_merge(review, credential, (merge_method, &failure))
                 .await
             {
-                Ok(outcome) => Ok(outcome),
+                Ok(outcome) => Ok((outcome, false)),
                 Err(error) if error.retries_exhausted() => Err(self.policy_exhausted(
                     error.with_context(failure.error),
                     "during merge reconciliation",
@@ -681,8 +742,16 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
                 None => Ok(SourceHeadUpdateOutcome::Pending),
             },
             SourceReviewState::Merged { .. } => Ok(SourceHeadUpdateOutcome::Pending),
-            SourceReviewState::Closed => Err(SourceDeliveryError::Rejected),
+            SourceReviewState::Closed => Err(SourceDeliveryError::Rejected
+                .with_context("GitHub update review head: PR is closed")),
         }
+    }
+
+    async fn settle_review_head_update(
+        &self,
+        previous: &SourceReviewReceipt,
+    ) -> Result<Option<SourceReviewReceipt>, SourceDeliveryError> {
+        head::settle_review_head_update(self, previous).await
     }
 
     async fn synchronize_review_head(
@@ -746,7 +815,11 @@ fn merge_action(snapshot: PolicySnapshot) -> Result<MergeAction, SourceDeliveryE
             false,
         ) => SourceMergeRequestOutcome::HeadUpdateRequired,
         (SourceReviewState::Open { .. }, _, _) => SourceMergeRequestOutcome::Pending,
-        (SourceReviewState::Closed, _, _) => return Err(SourceDeliveryError::Rejected),
+        (SourceReviewState::Closed, _, _) => {
+            return Err(
+                SourceDeliveryError::Rejected.with_context("GitHub request merge: PR is closed")
+            );
+        }
     };
     Ok(MergeAction::Complete(outcome))
 }
@@ -788,18 +861,22 @@ pub(super) fn test_review_request() -> SourceReviewRequest {
         title: "fix: repair checkout".to_owned(),
         description: "Repair the checkout flow.".to_owned(),
         source_issue: None,
+        issue_link: None,
     }
 }
 
 fn review_variables(review: &SourceReviewReceipt) -> Result<Value, SourceDeliveryError> {
-    let (owner, name) = review
-        .repository
-        .split_once('/')
-        .ok_or(SourceDeliveryError::Rejected)?;
+    let (owner, name) = review.repository.split_once('/').ok_or_else(|| {
+        SourceDeliveryError::Rejected
+            .with_context("GitHub review query: repository is missing its owner/name separator")
+    })?;
     let number = review
         .review_id
         .parse::<std::num::NonZeroU64>()
-        .map_err(|_| SourceDeliveryError::Rejected)?;
+        .map_err(|_| {
+            SourceDeliveryError::Rejected
+                .with_context("GitHub review query: PR number is not a positive integer")
+        })?;
     Ok(json!({"owner": owner, "name": name, "number": number.get()}))
 }
 

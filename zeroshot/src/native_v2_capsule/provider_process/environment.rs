@@ -153,6 +153,10 @@ pub(crate) fn private_local_values(local: &BTreeMap<String, String>) -> impl Ite
 }
 
 fn private_local_value(name: &str) -> bool {
+    // Node's proxy toggle carries no endpoint or credentials despite its suffix.
+    if name.eq_ignore_ascii_case("NODE_USE_ENV_PROXY") {
+        return false;
+    }
     const PRIVATE_SUFFIXES: &[&str] = &[
         "_BASE_URL",
         "_API_KEY",
@@ -226,6 +230,7 @@ const PUBLIC_SHELL_NAMES: &[&str] = &[
     "LANG",
     "LOCALAPPDATA",
     "LOGNAME",
+    "NODE_USE_ENV_PROXY",
     "OLDPWD",
     "PATH",
     "PATHEXT",

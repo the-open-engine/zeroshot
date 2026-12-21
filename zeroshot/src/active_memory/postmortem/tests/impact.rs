@@ -74,7 +74,11 @@ impl Case {
         let node = NodeSnapshot {
             started_recorded_at: None,
             delivery_state: None,
+            provider_retry_at: None,
+            delivery_progress: None,
             reference: ExecutionRef {
+                origin_run_id: None,
+                public_run_id: None,
                 run_id: self.snapshot.run_id.clone(),
                 node: name.clone(),
                 node_instance: instance,
@@ -382,6 +386,8 @@ async fn retry_seed_and_incomplete_siblings_do_not_hide_a_real_completion() {
         .attempt = PositiveInteger::new(2).assert_value();
     let seed = &case.snapshot.executions[&worker];
     case.snapshot.execution_seed.push(DurableExecution {
+        origin_run_id: None,
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(1).assert_value(),
         node_instance: seed.reference.node_instance,

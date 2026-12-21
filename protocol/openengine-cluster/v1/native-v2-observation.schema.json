@@ -25,6 +25,15 @@
           "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
           "type": "string"
         },
+        "providerRetryAt": {
+          "description": "Scheduled end of an in-place provider wait in Unix milliseconds. Omitted outside a wait.",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "startedAt": {
           "description": "Ledger recording time of this execution's `NodeStarted`, in Unix milliseconds.\nOmitted when unknown; not a precise provider start measurement.",
           "maximum": 9007199254740991,
@@ -91,6 +100,34 @@
         }
       ]
     },
+    "AnsweredBy": {
+      "additionalProperties": false,
+      "description": "Answer-time label attested by the authenticating host, never supplied in an answer.",
+      "properties": {
+        "displayName": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AnswererKind"
+        }
+      },
+      "required": [
+        "kind",
+        "displayName"
+      ],
+      "type": "object"
+    },
+    "AnswererKind": {
+      "enum": [
+        "person",
+        "service",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "CheckpointId": {
       "description": "Opaque run-scoped checkpoint identity. Clients must not interpret its spelling.",
       "maxLength": 256,
@@ -124,6 +161,196 @@
         "unknown"
       ],
       "type": "string"
+    },
+    "DeliveryChecks": {
+      "description": "The delivery adapter's evaluation of checks required for the observed head.",
+      "enum": [
+        "not_required",
+        "pending",
+        "passed",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "DeliveryQueue": {
+      "description": "Explicit queue evidence. Absence means membership is unknown or unsupported.",
+      "enum": [
+        "queued",
+        "inactive"
+      ],
+      "type": "string"
+    },
+    "DeliveryReviewState": {
+      "description": "Observed publication or review state for one exact candidate.",
+      "enum": [
+        "pushed",
+        "open",
+        "conflict",
+        "closed",
+        "merged"
+      ],
+      "type": "string"
+    },
+    "DeliveryStatus": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "provider": {
+                "type": "string"
+              },
+              "pullRequestId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "pullRequestId"
+            ]
+          },
+          "if": {
+            "properties": {
+              "state": {
+                "const": "pushed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "type": "null"
+              },
+              "mergeQueue": {
+                "type": "null"
+              },
+              "pullRequestId": {
+                "type": "null"
+              },
+              "url": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mergeQueue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mergeQueue"
+            ]
+          },
+          "then": {
+            "properties": {
+              "provider": {
+                "const": "source.github"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mergeQueue": {
+                "const": "queued"
+              }
+            },
+            "required": [
+              "mergeQueue"
+            ]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "const": "open"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "checks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryChecks"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headBranch": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        },
+        "headRevision": {
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string"
+        },
+        "mergeQueue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryQueue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "provider": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pullRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/DeliveryReviewState"
+        },
+        "url": {
+          "maxLength": 2048,
+          "minLength": 8,
+          "pattern": "^https://[^\\s?#@]+$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "headBranch",
+        "headRevision",
+        "state",
+        "observedAt"
+      ],
+      "type": "object"
     },
     "DomainErrorData": {
       "properties": {
@@ -346,9 +573,8 @@
           "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
           "type": "string"
         },
-        "partId": {
-          "description": "Part that owns this record.",
-          "type": "string"
+        "requestId": {
+          "$ref": "#/$defs/VectorId"
         },
         "runId": {
           "$ref": "#/$defs/VectorId"
@@ -358,8 +584,8 @@
         }
       },
       "required": [
+        "requestId",
         "runId",
-        "partId",
         "node",
         "createdAt",
         "expiresAt",
@@ -369,7 +595,7 @@
     },
     "InboxListParams": {
       "additionalProperties": false,
-      "description": "Lists requests still holding their own run suspended, in run ID order.",
+      "description": "Lists pending requests, ordered by run ID and request ID.",
       "properties": {
         "after": {
           "type": [
@@ -411,10 +637,64 @@
       ],
       "type": "object"
     },
+    "InboxShowParams": {
+      "additionalProperties": false,
+      "properties": {
+        "requestId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VectorId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
     "InboxShowResult": {
       "additionalProperties": false,
       "description": "The request made by this run, including its current disposition and continuation.",
       "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answerUnavailable": {
+          "description": "Legacy acceptance is known, but the original public value cannot be reconstructed.",
+          "type": "boolean"
+        },
+        "answeredAt": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "answeredBy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnsweredBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "createdAt": {
           "maximum": 9007199254740991,
           "minimum": 1,
@@ -426,10 +706,6 @@
           "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
           "type": "string"
         },
-        "partId": {
-          "description": "Part that owns this record.",
-          "type": "string"
-        },
         "request": {
           "$ref": "#/$defs/RunRequest"
         },
@@ -438,17 +714,10 @@
         },
         "state": {
           "$ref": "#/$defs/RequestState"
-        },
-        "successorPartId": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
         "runId",
-        "partId",
         "node",
         "createdAt",
         "request",
@@ -565,9 +834,18 @@
       "type": "object"
     },
     "JsonRpcRequest": {
+      "description": "Optional JSON-RPC envelope extension for run/list, status, watch, force and suspend.\nStrict v5 clients omit the flag. Older servers ignore it and return the original shape.",
       "properties": {
         "id": {
           "$ref": "#/$defs/RequestId"
+        },
+        "includeDeliveryStatus": {
+          "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
+        },
+        "includeProviderRetries": {
+          "description": "Include a scheduled retry time on waiting executions for this request or watch.",
+          "type": "boolean"
         },
         "jsonrpc": {
           "type": "string"
@@ -588,9 +866,18 @@
       "type": "object"
     },
     "JsonRpcRequest2": {
+      "description": "Optional JSON-RPC envelope extension for run/list, status, watch, force and suspend.\nStrict v5 clients omit the flag. Older servers ignore it and return the original shape.",
       "properties": {
         "id": {
           "$ref": "#/$defs/RequestId"
+        },
+        "includeDeliveryStatus": {
+          "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
+        },
+        "includeProviderRetries": {
+          "description": "Include a scheduled retry time on waiting executions for this request or watch.",
+          "type": "boolean"
         },
         "jsonrpc": {
           "type": "string"
@@ -691,7 +978,7 @@
           "type": "string"
         },
         "params": {
-          "$ref": "#/$defs/RunVectorsParams"
+          "$ref": "#/$defs/InboxShowParams"
         }
       },
       "required": [
@@ -714,7 +1001,7 @@
           "type": "string"
         },
         "params": {
-          "$ref": "#/$defs/RunVectorParams"
+          "$ref": "#/$defs/RunVectorsParams"
         }
       },
       "required": [
@@ -729,6 +1016,38 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/RequestId"
+        },
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/$defs/RunVectorParams"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    "JsonRpcRequest9": {
+      "description": "Optional JSON-RPC envelope extension for run/list, status, watch, force and suspend.\nStrict v5 clients omit the flag. Older servers ignore it and return the original shape.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "includeDeliveryStatus": {
+          "description": "Request the latest confirmed delivery status on this result or watch subscription.",
+          "type": "boolean"
+        },
+        "includeProviderRetries": {
+          "description": "Include a scheduled retry time on waiting executions for this request or watch.",
+          "type": "boolean"
         },
         "jsonrpc": {
           "type": "string"
@@ -1418,6 +1737,17 @@
           "minLength": 1,
           "type": "string"
         },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceComparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "remote": {
           "anyOf": [
             {
@@ -1460,10 +1790,6 @@
           "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
           "type": "string"
         },
-        "partId": {
-          "description": "Part that owns this record.",
-          "type": "string"
-        },
         "runId": {
           "type": "string"
         },
@@ -1474,7 +1800,6 @@
       "required": [
         "subscriptionId",
         "runId",
-        "partId",
         "execution",
         "event"
       ],
@@ -1489,13 +1814,6 @@
           "minLength": 1,
           "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
           "type": "string"
-        },
-        "partId": {
-          "description": "Select one physical part of this run. Omission addresses the logical run.",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "runId": {
           "type": "string"
@@ -1516,10 +1834,6 @@
           "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
           "type": "string"
         },
-        "partId": {
-          "description": "Part that owns this record.",
-          "type": "string"
-        },
         "runId": {
           "type": "string"
         },
@@ -1530,7 +1844,6 @@
       "required": [
         "subscriptionId",
         "runId",
-        "partId",
         "execution"
       ],
       "type": "object"
@@ -1539,13 +1852,6 @@
       "additionalProperties": false,
       "description": "Requests the MVP's only stop mode: force. Repeated requests are idempotent at the run ledger.",
       "properties": {
-        "partId": {
-          "description": "When supplied, the observed part must still be current.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "runId": {
           "type": "string"
         }
@@ -1580,18 +1886,21 @@
           ],
           "description": "Omitted for responding controllers and finished runs. Never durable run state."
         },
-        "currentPartId": {
-          "description": "Latest accepted part, including when inspecting an earlier part.",
-          "type": "string"
+        "deliveryStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Last confirmed delivery observation as of this cursor."
         },
         "omittedSteers": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "partId": {
-          "description": "Part whose state is projected.",
-          "type": "string"
         },
         "runId": {
           "description": "Public identity of the run whose force request was recorded.",
@@ -1648,8 +1957,6 @@
       },
       "required": [
         "runId",
-        "partId",
-        "currentPartId",
         "title",
         "size",
         "atCursor",
@@ -1682,10 +1989,6 @@
           },
           "type": "array"
         },
-        "partId": {
-          "description": "Part that owns this record.",
-          "type": "string"
-        },
         "record": {
           "$ref": "#/$defs/LogRecord"
         },
@@ -1705,7 +2008,6 @@
       "required": [
         "subscriptionId",
         "runId",
-        "partId",
         "cursor",
         "timestamp",
         "record"
@@ -1726,13 +2028,6 @@
           ]
         },
         "fromCursor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "partId": {
-          "description": "Select one physical part of this run. Omission addresses the logical run.",
           "type": [
             "string",
             "null"
@@ -1840,6 +2135,14 @@
         },
         "text": {
           "type": "string"
+        },
+        "values": {
+          "additionalProperties": false,
+          "description": "Exact prepared input fields other than text. Filepath values grant no file access.",
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_.-]*$": true
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -2061,13 +2364,6 @@
     "RunStatusParams": {
       "additionalProperties": false,
       "properties": {
-        "partId": {
-          "description": "Select one physical part of this run. Omission addresses the logical run.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "runId": {
           "type": "string"
         }
@@ -2100,18 +2396,21 @@
           ],
           "description": "Omitted for responding controllers and finished runs. Never durable run state."
         },
-        "currentPartId": {
-          "description": "Latest accepted part, including when inspecting an earlier part.",
-          "type": "string"
+        "deliveryStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Last confirmed delivery observation as of this cursor."
         },
         "omittedSteers": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "partId": {
-          "description": "Part whose state is projected.",
-          "type": "string"
         },
         "runId": {
           "type": "string"
@@ -2163,8 +2462,6 @@
       },
       "required": [
         "runId",
-        "partId",
-        "currentPartId",
         "title",
         "size",
         "atCursor",
@@ -2247,13 +2544,6 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/VectorId"
-        },
-        "partId": {
-          "description": "Select one physical part of this run. Omission addresses the logical run.",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "runId": {
           "type": "string"
@@ -2389,6 +2679,14 @@
             },
             "text": {
               "type": "string"
+            },
+            "values": {
+              "additionalProperties": false,
+              "description": "Immutable selections captured before request publication.",
+              "patternProperties": {
+                "^[A-Za-z_][A-Za-z0-9_.-]*$": true
+              },
+              "type": "object"
             }
           },
           "required": [
@@ -2404,7 +2702,36 @@
         {
           "properties": {
             "answer": {
-              "$ref": "#/$defs/RequestAnswer"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RequestAnswer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "answerUnavailable": {
+              "description": "Original public JSON is unavailable in this legacy record.",
+              "type": "boolean"
+            },
+            "answeredAt": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "answeredBy": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredBy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "kind": {
               "const": "answer",
@@ -2416,8 +2743,7 @@
           },
           "required": [
             "kind",
-            "requestId",
-            "answer"
+            "requestId"
           ],
           "type": "object"
         },
@@ -2488,14 +2814,10 @@
             "kind": {
               "const": "continuation",
               "type": "string"
-            },
-            "resumedFrom": {
-              "$ref": "#/$defs/VectorId"
             }
           },
           "required": [
-            "kind",
-            "resumedFrom"
+            "kind"
           ],
           "type": "object"
         },
@@ -2534,10 +2856,6 @@
         "id": {
           "$ref": "#/$defs/VectorId"
         },
-        "partId": {
-          "$ref": "#/$defs/VectorId",
-          "description": "Physical part that originally recorded this vector, including inherited entries."
-        },
         "runId": {
           "$ref": "#/$defs/VectorId"
         }
@@ -2545,7 +2863,6 @@
       "required": [
         "id",
         "runId",
-        "partId",
         "createdAt"
       ],
       "type": "object"
@@ -2668,14 +2985,10 @@
             "kind": {
               "const": "continuation",
               "type": "string"
-            },
-            "resumedFrom": {
-              "$ref": "#/$defs/VectorId"
             }
           },
           "required": [
-            "kind",
-            "resumedFrom"
+            "kind"
           ],
           "type": "object"
         },
@@ -2771,9 +3084,6 @@
         "id": {
           "$ref": "#/$defs/VectorId"
         },
-        "partId": {
-          "$ref": "#/$defs/VectorId"
-        },
         "runId": {
           "$ref": "#/$defs/VectorId"
         }
@@ -2781,7 +3091,6 @@
       "required": [
         "id",
         "runId",
-        "partId",
         "createdAt"
       ],
       "type": "object"
@@ -2808,13 +3117,6 @@
             "null"
           ]
         },
-        "partId": {
-          "description": "Select one physical part of this run. Omission addresses the logical run.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "runId": {
           "type": "string"
         }
@@ -2837,10 +3139,6 @@
             }
           ]
         },
-        "partId": {
-          "description": "Part that owns this record.",
-          "type": "string"
-        },
         "runId": {
           "type": "string"
         },
@@ -2854,7 +3152,6 @@
       },
       "required": [
         "runId",
-        "partId",
         "vectors"
       ],
       "type": "object"
@@ -2887,9 +3184,16 @@
         "cursor": {
           "type": "string"
         },
-        "partId": {
-          "description": "Part that owns this record.",
-          "type": "string"
+        "deliveryStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Last confirmed delivery observation as of this cursor."
         },
         "recordedAt": {
           "description": "Ledger recording time of the event producing this projection, in Unix milliseconds.\nCursor alone defines ordering. Imported history carries its import time; old times\nremain unknown rather than estimated.",
@@ -2945,7 +3249,6 @@
       "required": [
         "subscriptionId",
         "runId",
-        "partId",
         "title",
         "size",
         "cursor",
@@ -2958,13 +3261,6 @@
       "description": "Establishes a durable run watch.\n\n`fromCursor` is exclusive. Reconnecting with the last delivered cursor therefore returns each\nlater watch record once, with no replayed boundary record and no skipped later record.",
       "properties": {
         "fromCursor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "partId": {
-          "description": "Select one physical part of this run. Omission addresses the logical run.",
           "type": [
             "string",
             "null"
@@ -3025,6 +3321,37 @@
       },
       "required": [
         "placement"
+      ],
+      "type": "object"
+    },
+    "SourceComparison": {
+      "additionalProperties": false,
+      "description": "The admitted source supplies the base repository and branch and the exact head commit.\nThese extra facts identify the comparison to materialize from that repository.",
+      "properties": {
+        "baseRevision": {
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "type": "string"
+        },
+        "headBranch": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        },
+        "headRepository": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "baseRevision",
+        "headRepository",
+        "headBranch"
       ],
       "type": "object"
     },
@@ -3231,20 +3558,6 @@
         "recoverable": {
           "description": "Whether this run can admit a successor from retained workspace state.",
           "type": "boolean"
-        },
-        "resumedFrom": {
-          "description": "Immediate predecessor when this run is itself a recovery successor.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "successorRunId": {
-          "description": "Successor already admitted from this run, if one exists.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -3265,7 +3578,7 @@
       "$ref": "#/$defs/JsonRpcResponse4"
     },
     "force_request": {
-      "$ref": "#/$defs/JsonRpcRequest8"
+      "$ref": "#/$defs/JsonRpcRequest9"
     },
     "force_response": {
       "$ref": "#/$defs/JsonRpcResponse9"
@@ -3277,7 +3590,7 @@
       "$ref": "#/$defs/JsonRpcResponse5"
     },
     "inbox_show_request": {
-      "$ref": "#/$defs/JsonRpcRequest"
+      "$ref": "#/$defs/JsonRpcRequest6"
     },
     "inbox_show_response": {
       "$ref": "#/$defs/JsonRpcResponse6"
@@ -3304,13 +3617,13 @@
       "$ref": "#/$defs/JsonRpcResponse"
     },
     "vector_request": {
-      "$ref": "#/$defs/JsonRpcRequest7"
+      "$ref": "#/$defs/JsonRpcRequest8"
     },
     "vector_response": {
       "$ref": "#/$defs/JsonRpcResponse8"
     },
     "vectors_request": {
-      "$ref": "#/$defs/JsonRpcRequest6"
+      "$ref": "#/$defs/JsonRpcRequest7"
     },
     "vectors_response": {
       "$ref": "#/$defs/JsonRpcResponse7"

@@ -49,6 +49,7 @@ impl SessionFactory for DeliveryLoopLane {
             NodeRuntimeBinding::Request {}
             | NodeRuntimeBinding::Script { .. }
             | NodeRuntimeBinding::Decision { .. }
+            | NodeRuntimeBinding::IssueDelivery { .. }
             | NodeRuntimeBinding::CommentDelivery { .. } => Err(NodeRunnerError::InvalidRole),
         }
     }
@@ -360,6 +361,8 @@ async fn admitted_routing_graph(
     };
     NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,
@@ -494,6 +497,8 @@ fn settled_execution(
     let (execution, node_instance) = identity;
     let (dispatch_position, settle_position) = positions;
     DurableExecution {
+        origin_run_id: None,
+        branch: None,
         delivery_state: None,
         dispatch_position: HistoryPosition::new(dispatch_position).assert_value(),
         node_instance: native_v2_contract::NodeInstanceId::new(node_instance).assert_value(),

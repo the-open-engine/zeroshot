@@ -9,9 +9,13 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 
 use super::{
     ActiveMemoryError, Lesson, LessonMutation, LessonScope, LessonVersion, MAX_LESSONS,
-    MAX_RECORD_BYTES, MAX_STORE_BYTES, MAX_TOMBSTONES, MEMORY_SCHEMA_VERSION, MemorySnapshot,
-    ScopeQuery,
+    MAX_RECORD_BYTES, MAX_STORE_BYTES, MAX_TOMBSTONES, MemorySnapshot, ScopeQuery,
 };
+
+const DATABASE_SCHEMA_VERSION: u32 = 2;
+
+#[path = "store/export.rs"]
+pub(super) mod export;
 
 /// A single synchronous connection. Owners must serialize access before using
 /// `spawn_blocking`; independent processes are serialized by SQLite's writer lock.
@@ -214,7 +218,7 @@ fn read_scoped_lessons(
 fn initialize(connection: &mut Connection) -> Result<(), ActiveMemoryError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: u32 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version != 0 && version != MEMORY_SCHEMA_VERSION {
+    if version != 0 && version != 1 && version != DATABASE_SCHEMA_VERSION {
         return Err(ActiveMemoryError::Invalid(
             "unsupported database schema".into(),
         ));
@@ -238,7 +242,21 @@ fn initialize(connection: &mut Connection) -> Result<(), ActiveMemoryError> {
          CREATE INDEX IF NOT EXISTS active_memory_scope
            ON active_memory_records(deleted,kind,repository,graph_hash,node_id);",
     )?;
-    transaction.pragma_update(None, "user_version", MEMORY_SCHEMA_VERSION)?;
+    if version < DATABASE_SCHEMA_VERSION {
+        transaction.execute_batch(
+            "ALTER TABLE active_memory_records ADD COLUMN created_at INTEGER CHECK(created_at>0);
+             ALTER TABLE active_memory_records ADD COLUMN updated_at INTEGER CHECK(updated_at>0);
+             ALTER TABLE active_memory_records ADD COLUMN timestamp_revision INTEGER;
+             UPDATE active_memory_records SET timestamp_revision=revision;
+             CREATE TRIGGER active_memory_timestamp_insert BEFORE INSERT ON active_memory_records
+               WHEN NEW.timestamp_revision IS NOT NEW.revision
+               BEGIN SELECT RAISE(ABORT, 'memory writer upgrade required'); END;
+             CREATE TRIGGER active_memory_timestamp_update BEFORE UPDATE ON active_memory_records
+               WHEN NEW.timestamp_revision IS NOT NEW.revision
+               BEGIN SELECT RAISE(ABORT, 'memory writer upgrade required'); END;",
+        )?;
+    }
+    transaction.pragma_update(None, "user_version", DATABASE_SCHEMA_VERSION)?;
     transaction.commit()?;
     Ok(())
 }
@@ -289,9 +307,10 @@ fn write_mutations(
     transaction: &rusqlite::Transaction<'_>,
     mutations: &[LessonMutation],
 ) -> Result<Vec<LessonVersion>, ActiveMemoryError> {
+    let timestamp = crate::native_v2_runner::current_timestamp().get();
     let mut versions = Vec::with_capacity(mutations.len());
     for mutation in mutations {
-        versions.push(apply_mutation(transaction, mutation)?);
+        versions.push(apply_mutation(transaction, mutation, timestamp)?);
     }
     check_capacity(transaction)?;
     if !mutations.is_empty() {
@@ -368,6 +387,7 @@ fn check_revision(
 fn apply_mutation(
     transaction: &rusqlite::Transaction<'_>,
     mutation: &LessonMutation,
+    timestamp: u64,
 ) -> Result<LessonVersion, ActiveMemoryError> {
     let (id, expected) = match mutation {
         LessonMutation::Upsert {
@@ -386,12 +406,12 @@ fn apply_mutation(
         .ok_or(ActiveMemoryError::Capacity)?;
     match mutation {
         LessonMutation::Upsert { draft, .. } => {
-            upsert_lesson(transaction, draft.clone().into_lesson(revision))?;
+            upsert_lesson(transaction, draft.clone().into_lesson(revision), timestamp)?;
         }
         LessonMutation::Delete { .. } => {
             transaction.execute(
-                "UPDATE active_memory_records SET revision=?2,deleted=1,body=NULL WHERE id=?1",
-                params![id, revision],
+                "UPDATE active_memory_records SET revision=?2,deleted=1,body=NULL,updated_at=?3,timestamp_revision=?2 WHERE id=?1",
+                params![id, revision, timestamp],
             )?;
         }
     }
@@ -401,17 +421,22 @@ fn apply_mutation(
     })
 }
 
-fn upsert_lesson(connection: &Connection, lesson: Lesson) -> Result<(), ActiveMemoryError> {
+fn upsert_lesson(
+    connection: &Connection,
+    lesson: Lesson,
+    timestamp: u64,
+) -> Result<(), ActiveMemoryError> {
     lesson.validate()?;
     let body = serde_json::to_string(&lesson)?;
     let (kind, repository, graph_hash, node_id) = scope_columns(&lesson.scope);
     connection.execute(
-        "INSERT INTO active_memory_records(id,revision,deleted,kind,repository,graph_hash,node_id,body)
-         VALUES(?1,?2,0,?3,?4,?5,?6,?7)
+        "INSERT INTO active_memory_records(id,revision,deleted,kind,repository,graph_hash,node_id,body,created_at,updated_at,timestamp_revision)
+         VALUES(?1,?2,0,?3,?4,?5,?6,?7,?8,?8,?2)
          ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,deleted=0,
            kind=excluded.kind,repository=excluded.repository,graph_hash=excluded.graph_hash,
-           node_id=excluded.node_id,body=excluded.body",
-        params![lesson.id, lesson.revision, kind, repository, graph_hash, node_id, body],
+           node_id=excluded.node_id,body=excluded.body,updated_at=excluded.updated_at,
+           timestamp_revision=excluded.timestamp_revision",
+        params![lesson.id, lesson.revision, kind, repository, graph_hash, node_id, body, timestamp],
     )?;
     Ok(())
 }

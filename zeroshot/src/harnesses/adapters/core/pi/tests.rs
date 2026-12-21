@@ -139,6 +139,8 @@ fn invocation(
 
 fn execution_ref() -> ExecutionRef {
     ExecutionRef {
+        origin_run_id: None,
+        public_run_id: None,
         run_id: RunId::new("run-pi"),
         node: NodeName::new("agent").assert_value_with("node"),
         node_instance: NodeInstanceId::new(1).assert_value_with("node instance"),
@@ -192,6 +194,7 @@ fn coverage_contract_pi_argv_uses_pi_own_provider_names() {
         (PiProvider::OpenAi, "openai"),
         (PiProvider::OpenRouter, "openrouter"),
         (PiProvider::Bedrock, "amazon-bedrock"),
+        (PiProvider::Google, "google"),
     ] {
         assert_eq!(
             value(&argv_for(provider, false), "--provider").as_deref(),
@@ -338,6 +341,7 @@ fn coverage_contract_pi_schema_dialect_matches_the_wire_protocol() {
     for (provider, expected) in [
         (PiProvider::Anthropic, ProviderSchemaDialect::Standard),
         (PiProvider::Bedrock, ProviderSchemaDialect::Standard),
+        (PiProvider::Google, ProviderSchemaDialect::Standard),
         (PiProvider::OpenAi, ProviderSchemaDialect::OpenAiStrict),
         (PiProvider::OpenRouter, ProviderSchemaDialect::OpenAiStrict),
     ] {
@@ -385,6 +389,7 @@ fn coverage_contract_pi_local_configuration_only_inherits_its_own_lane_credentia
             "ambient-anthropic".to_owned(),
         ),
         ("OPENAI_API_KEY".to_owned(), "ambient-openai".to_owned()),
+        ("GEMINI_API_KEY".to_owned(), "ambient-gemini".to_owned()),
         ("AWS_REGION".to_owned(), "us-east-1".to_owned()),
         (
             "AWS_BEARER_TOKEN_BEDROCK".to_owned(),
@@ -419,6 +424,14 @@ fn coverage_contract_pi_local_configuration_only_inherits_its_own_lane_credentia
     ))
     .assert_value();
     assert!(openai.local_environment.contains_key("OPENAI_API_KEY"));
+    let google = PiAdapter::new_local(adapter_configuration(
+        PiProvider::Google,
+        "pi",
+        native.clone(),
+    ))
+    .assert_value();
+    assert!(google.local_environment.contains_key("GEMINI_API_KEY"));
+    assert!(!google.local_environment.contains_key("OPENAI_API_KEY"));
     // A Bedrock region is foreign to every lane but Bedrock, so a non-bedrock lane drops it before
     // the credential boundary can reject the turn. The Bedrock lane still reads its own region,
     // though its bearer token remains a declared requirement.
@@ -450,6 +463,7 @@ fn coverage_contract_pi_local_configuration_only_inherits_its_own_lane_credentia
             .contains_key("ANTHROPIC_API_KEY")
     );
     assert!(!openrouter.local_environment.contains_key("OPENAI_API_KEY"));
+    assert!(!openrouter.local_environment.contains_key("GEMINI_API_KEY"));
     assert!(!openrouter.local_environment.contains_key("AWS_REGION"));
     // Transport selectors are shared by every lane.
     assert!(openrouter.local_environment.contains_key("HTTPS_PROXY"));
@@ -1012,45 +1026,42 @@ fn coverage_contract_pi_ambient_endpoint_becomes_a_provider_override() {
 fn coverage_contract_pi_a_declared_credential_ends_native_login_reuse() {
     // Pi resolves its agent directory before the process environment, so without a private agent
     // directory a declared scoped key would be silently outranked by the broader stored login.
-    let directory = TestDirectory::new("pi-declared-credential");
-    let files = files(&directory);
-    let agent_dir = files.home().to_path_buf();
-    let adapter = PiAdapter::new_local(adapter_configuration(
-        PiProvider::Anthropic,
-        "pi",
-        BTreeMap::new(),
-    ))
-    .assert_value();
-    let invocation = invocation(
-        agent_binding(
-            "claude-sonnet-4-5",
-            None,
-            SessionScope::Execution,
-            &["ANTHROPIC_API_KEY"],
-        ),
-        NodeRole::Worker,
-        resolved(&["ANTHROPIC_API_KEY"], &[("ANTHROPIC_API_KEY", "declared")]),
-    );
-    let command = adapter
-        .command_for_test(&invocation, &files, "zs-fixed")
-        .assert_value_with("declared credential launch");
-    assert_eq!(
-        command
-            .environment
-            .get("PI_CODING_AGENT_DIR")
-            .map(String::as_str),
-        Some(agent_dir.to_string_lossy().as_ref()),
-        "a declared credential requires a private agent directory"
-    );
-    // The declared key must reach the child, since a declared credential is not a caller-owned
-    // endpoint and therefore writes no provider document.
-    assert_eq!(
-        command
-            .environment
-            .get("ANTHROPIC_API_KEY")
-            .map(String::as_str),
-        Some("declared")
-    );
+    for (provider, field) in [
+        (PiProvider::Anthropic, "ANTHROPIC_API_KEY"),
+        (PiProvider::Google, "GEMINI_API_KEY"),
+    ] {
+        let directory = TestDirectory::new("pi-declared-credential");
+        let files = files(&directory);
+        let agent_dir = files.home().to_path_buf();
+        let adapter = PiAdapter::new_local(adapter_configuration(
+            provider,
+            "pi",
+            BTreeMap::from([(field.to_owned(), "ambient".to_owned())]),
+        ))
+        .assert_value();
+        let invocation = invocation(
+            agent_binding("provider-model", None, SessionScope::Execution, &[field]),
+            NodeRole::Worker,
+            resolved(&[field], &[(field, "declared")]),
+        );
+        let command = adapter
+            .command_for_test(&invocation, &files, "zs-fixed")
+            .assert_value_with("declared credential launch");
+        assert_eq!(
+            command
+                .environment
+                .get("PI_CODING_AGENT_DIR")
+                .map(String::as_str),
+            Some(agent_dir.to_string_lossy().as_ref()),
+            "a declared {field} requires a private agent directory"
+        );
+        // The declared key must reach the child, since a declared credential is not a
+        // caller-owned endpoint and therefore writes no provider document.
+        assert_eq!(
+            command.environment.get(field).map(String::as_str),
+            Some("declared")
+        );
+    }
 }
 
 #[test]
@@ -1224,23 +1235,15 @@ fn coverage_contract_pi_session_identity_is_derived_per_scope() {
 #[test]
 fn coverage_contract_pi_provider_failures_carry_a_bounded_redacted_diagnostic() {
     let mut transcript = super::PiTranscript::new(vec!["sk-secret".to_owned()]);
-    transcript.push(
-        serde_json::json!({
-            "type": "message_end",
-            "message": {"role": "assistant", "content": [], "stopReason": "error",
-                        "errorMessage": "rejected sk-secret"}
-        })
-        .to_string()
-        .as_bytes(),
-    );
+    let rejection = serde_json::json!({"type":"message_end", "message": {
+        "role":"assistant", "stopReason":"error", "errorMessage":"rejected sk-secret"
+    }});
+    transcript.push(rejection.to_string().as_bytes());
     let super::PiAttempt::Failed(failure) = transcript.finish(None).unwrap() else {
         panic!("expected a failure");
     };
-    assert!(
-        failure.retryable,
-        "a failed model response is retryable once"
-    );
-    assert!(!failure.diagnostic.contains("sk-secret"));
+    assert_eq!(failure.diagnostic, "rejected [REDACTED]");
+    assert!(failure.hint.is_none(), "no native retry evidence");
 }
 
 #[test]
@@ -1261,6 +1264,7 @@ fn coverage_contract_pi_tool_output_and_retries_surface_as_system_output() {
         .map(|emission| emission.text.as_str())
         .collect();
     assert!(system.contains("retrying"));
+    assert!(system.contains("2000 ms"));
     let super::PiAttempt::Complete(result) = transcript.finish(None).unwrap() else {
         panic!("expected a complete attempt");
     };
@@ -1428,4 +1432,23 @@ fn coverage_contract_pi_child_receives_the_provider_home() {
         hosted_command.environment.get("HOME").map(String::as_str),
         Some("/runtime")
     );
+}
+
+#[tokio::test]
+async fn exhausted_native_retries_continue_once_in_the_derived_session() {
+    let directory = TestDirectory::new("pi-scripted-native-retry");
+    let source = r#"#!/bin/sh
+cat > prompt
+if [ ! -f first-args ]; then
+    printf '%s' "$*" > first-args
+    printf '%s\n' '{"type":"auto_retry_start","attempt":1}' \
+        '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"transient"}}'
+    exit 0
+fi
+test "$*" = "$(cat first-args)" && test "$(cat prompt)" = Continue || exit 2
+printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"response\":null}"}]}}'
+"#;
+    let adapter = process::scripted_adapter(&directory, source);
+    let (outcome, _) = process::run_turn(&adapter, false).await;
+    outcome.assert_value();
 }

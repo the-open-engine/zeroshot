@@ -1,4 +1,6 @@
-use openengine_cluster_protocol::{RUN_HISTORY_KIND, TargetRunHistoryDiscovery, TargetRunHistoryRoutes};
+use openengine_cluster_protocol::{
+    RUN_HISTORY_KIND, RUN_HISTORY_TIMELINE_KIND, TargetRunHistoryDiscovery, TargetRunHistoryRoutes,
+};
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 
 use super::*;
@@ -9,7 +11,7 @@ fn extensions(
     routes: TargetRunHistoryRoutes,
 ) -> TargetDiscoveryExtensions {
     TargetDiscoveryExtensions {
-        run_history: Some(TargetRunHistoryDiscovery {
+        run_history_timeline: Some(TargetRunHistoryDiscovery {
             kind: kind.to_owned(),
             base_url: base_url.to_owned(),
             route_templates: routes,
@@ -31,7 +33,11 @@ fn expands_only_the_advertised_same_origin_routes() {
     let origin = Url::parse("https://target.example").assert_value();
     let descriptor = build_run_history_descriptor(
         &origin,
-        &extensions("https://target.example/api/", RUN_HISTORY_KIND, routes()),
+        &extensions(
+            "https://target.example/api/",
+            RUN_HISTORY_TIMELINE_KIND,
+            routes(),
+        ),
     )
     .assert_value();
     let id = RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991");
@@ -49,10 +55,10 @@ fn expands_only_the_advertised_same_origin_routes() {
     );
     assert_eq!(
         descriptor
-            .page_url(&id, &Cursor::new("v2:17"))
+            .timeline_page_url(&id, Some(&Cursor::new("opaque-position")))
             .assert_value()
             .as_str(),
-        "https://target.example/api/native-v2/history/018f5e78-7f95-7c22-8d98-3f15af20c991/page?after=v2%3A17"
+        "https://target.example/api/native-v2/history/018f5e78-7f95-7c22-8d98-3f15af20c991/page?after=opaque-position"
     );
 }
 
@@ -62,7 +68,7 @@ fn rejects_absent_wrong_kind_cross_origin_and_unsafe_routes() {
     assert!(build_run_history_descriptor(&origin, &TargetDiscoveryExtensions::default()).is_err());
     for (base_url, kind) in [
         ("https://target.example", "zeroshot.run-history/v2"),
-        ("https://attacker.example", RUN_HISTORY_KIND),
+        ("https://attacker.example", RUN_HISTORY_TIMELINE_KIND),
     ] {
         assert!(
             build_run_history_descriptor(&origin, &extensions(base_url, kind, routes())).is_err()
@@ -82,7 +88,7 @@ fn rejects_absent_wrong_kind_cross_origin_and_unsafe_routes() {
         assert!(
             build_run_history_descriptor(
                 &origin,
-                &extensions("https://target.example", RUN_HISTORY_KIND, invalid),
+                &extensions("https://target.example", RUN_HISTORY_TIMELINE_KIND, invalid),
             )
             .is_err()
         );
@@ -128,6 +134,89 @@ fn compiled_routes_reject_missing_inputs_and_non_hierarchical_bases() {
             &Url::parse("mailto:history@target.example").assert_value(),
             None,
             None,
+        )
+        .is_err()
+    );
+}
+
+const PART: &str = "018f5e78-7f95-7c22-8d98-3f15af20c991";
+
+fn capability(
+    kind: &str,
+    base_url: &str,
+    routes: TargetRunHistoryRoutes,
+) -> TargetRunHistoryDiscovery {
+    TargetRunHistoryDiscovery {
+        kind: kind.to_owned(),
+        base_url: base_url.to_owned(),
+        route_templates: routes,
+    }
+}
+
+fn timeline_routes() -> TargetRunHistoryRoutes {
+    TargetRunHistoryRoutes {
+        list: "/runs{?after}".into(),
+        detail: "/runs/{run_id}".into(),
+        page: "/runs/{run_id}/timeline{?after}".into(),
+    }
+}
+
+fn timeline_extensions(
+    timeline: TargetRunHistoryDiscovery,
+    physical: Option<TargetRunHistoryDiscovery>,
+) -> TargetDiscoveryExtensions {
+    TargetDiscoveryExtensions {
+        run_history: physical,
+        run_history_timeline: Some(timeline),
+        ..TargetDiscoveryExtensions::default()
+    }
+}
+
+#[test]
+fn canonical_history_never_uses_an_obsolete_physical_capability() {
+    let origin = Url::parse("https://target.example").assert_value();
+    let timeline = || {
+        capability(
+            RUN_HISTORY_TIMELINE_KIND,
+            "https://target.example/logical/",
+            timeline_routes(),
+        )
+    };
+    let obsolete = capability(RUN_HISTORY_KIND, "https://attacker.example", routes());
+    let physical_only = TargetDiscoveryExtensions {
+        run_history: Some(obsolete.clone()),
+        ..TargetDiscoveryExtensions::default()
+    };
+    assert!(build_run_history_descriptor(&origin, &physical_only).is_err());
+    for physical in [None, Some(obsolete)] {
+        let descriptor =
+            build_run_history_descriptor(&origin, &timeline_extensions(timeline(), physical))
+                .assert_value();
+        let id = RunId::new(PART);
+        assert!(descriptor.canonical);
+        assert_eq!(
+            descriptor.detail_url(&id).assert_value().as_str(),
+            format!("https://target.example/logical/runs/{PART}")
+        );
+        assert_eq!(
+            descriptor
+                .timeline_page_url(&id, Some(&Cursor::new("opaque")))
+                .assert_value()
+                .as_str(),
+            format!("https://target.example/logical/runs/{PART}/timeline?after=opaque")
+        );
+    }
+    assert!(
+        build_run_history_descriptor(
+            &origin,
+            &timeline_extensions(
+                capability(
+                    RUN_HISTORY_KIND,
+                    "https://target.example",
+                    timeline_routes()
+                ),
+                None
+            )
         )
         .is_err()
     );

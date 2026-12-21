@@ -89,6 +89,7 @@ where
         &self,
         params: RunWatchParams,
     ) -> Result<(RunWatchResult, RunWatchEventStream), BackendError> {
+        self.require_initialized()?;
         self.backend().run_watch(self.context(), params).await
     }
 
@@ -96,6 +97,7 @@ where
         &self,
         params: RunLogsParams,
     ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
+        self.require_initialized()?;
         self.backend().run_logs(self.context(), params).await
     }
 
@@ -103,6 +105,7 @@ where
         &self,
         params: RunAttachParams,
     ) -> Result<(RunAttachResult, RunAttachEventStream), BackendError> {
+        self.require_initialized()?;
         self.backend().run_attach(self.context(), params).await
     }
 
@@ -179,6 +182,21 @@ where
         &self,
         params: RunResumeParams,
     ) -> Result<RunResumeResult, BackendError> {
+        if matches!(
+            &params.from,
+            Some(
+                openengine_cluster_protocol::RunResumeFrom::Answer {
+                    request_id: None,
+                    ..
+                } | openengine_cluster_protocol::RunResumeFrom::Expiry { request_id: None }
+            )
+        ) {
+            return Err(BackendError::invalid_params(
+                openengine_cluster_protocol::SCHEMA_VIOLATION,
+                "Answer and expiry operations require the original requestId".to_owned(),
+                None,
+            ));
+        }
         self.backend().run_resume(self.context(), params).await
     }
 

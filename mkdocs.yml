@@ -1,5 +1,5 @@
 site_name: Zeroshot
-site_description: The engine for autonomous software production. A workflow engine for coding agents, code review and QA automation. CLI, protocol and Python SDK docs.
+site_description: Build your own software factory. A workflow engine for coding agents, code review and QA automation. CLI, protocol and Python SDK docs.
 site_url: https://zeroshot.sh/docs/
 repo_url: https://github.com/the-open-engine/zeroshot
 repo_name: the-open-engine/zeroshot
@@ -9,6 +9,8 @@ docs_dir: docs
 site_dir: site
 strict: true
 exclude_docs: |
+  AGENTS.md
+  CLAUDE.md
   brand/README.md
   requirements.lock
   requirements.txt
@@ -25,6 +27,7 @@ theme:
     - navigation.footer
     - navigation.indexes
     - navigation.sections
+    - navigation.tabs
     - navigation.top
     - search.highlight
     - search.suggest
@@ -45,32 +48,46 @@ theme:
         name: Use light mode
 
 nav:
-  - Overview: index.md
-  - Get started:
-      - Install: getting-started/install.md
-      - Run a first task: getting-started/first-run.md
-  - Concepts:
-      - What a graph is made of: concepts/graphs.md
-      - How execution works: concepts/execution.md
-      - Runtimes and connections: concepts/runtimes-and-connections.md
-      - Targets: concepts/targets.md
-      - Delivery validation: concepts/delivery-validation.md
+  - Docs:
+      - Overview: index.md
+      - Get started:
+          - Install: getting-started/install.md
+          - Run a first task: getting-started/first-run.md
+      - Concepts:
+          - What a graph is made of: concepts/graphs.md
+          - How execution works: concepts/execution.md
+          - Runtimes and connections: concepts/runtimes-and-connections.md
+          - Targets: concepts/targets.md
+          - Delivery validation: concepts/delivery-validation.md
   - Guides:
-      - Use zeroshot through a plugin: guides/plugins.md
-      - Plan work before running it: guides/planning.md
-      - Prepare a runtime environment: guides/runtime-environments.md
-      - Active Memory: guides/active-memory.md
-      - Build a review loop: guides/review-loop.md
-      - Ask a person: guides/ask-a-person.md
-      - Wait until a time: guides/wait.md
-      - Work with files and folders: guides/file-workflows.md
-      - Review an issue or PR: guides/review.md
-      - Review a PR in depth: guides/code-review.md
-      - GitHub and GitLab delivery: guides/forge-delivery.md
-      - Submit a stack: guides/stacks.md
-      - Observe and control runs: guides/observe-and-control.md
-      - Use a local graph as an ACP agent: guides/acp.md
-      - Python SDK: guides/python-sdk.md
+      - Overview: guides/index.md
+      - Author workflows:
+          - Plan work before running it: guides/planning.md
+          - Build a review loop: guides/review-loop.md
+          - Ask a person: guides/ask-a-person.md
+          - Wait until a time: guides/wait.md
+          - Work with files and folders: guides/file-workflows.md
+          - Active Memory: guides/active-memory.md
+      - Review and delivery:
+          - Review an issue or PR: guides/review.md
+          - Review a PR in depth: guides/code-review.md
+          - Work from an issue: guides/issue-trackers.md
+          - Forge delivery: guides/forge-delivery.md
+          - Submit a stack: guides/stacks.md
+      - Run and operate:
+          - Prepare a runtime environment: guides/runtime-environments.md
+          - Observe and control runs: guides/observe-and-control.md
+          - Start runs from a scheduler: guides/schedulers.md
+      - Integrations:
+          - Use zeroshot through a plugin: guides/plugins.md
+          - Use a local graph as an ACP agent: guides/acp.md
+          - Python SDK: guides/python-sdk.md
+  - World:
+      - Overview: world/index.md
+      - Export a video: world/render.md
+      - Factory feeds: world/factory-feeds.md
+      - Agent feeds: world/agent-feeds.md
+      - Embed and public snapshots: world/embedding.md
   - Reference:
       - CLI: zeroshot-cli.md
       - Implementation details:
@@ -100,8 +117,7 @@ nav:
       - Distribution contract: zeroshot-distribution.md
       - Source-code adapters: project/source-code-adapters.md
       - Harness adapters: project/harness-adapters.md
-  - zeroshot Platform: https://app.zeroshot.sh/docs
-  - zeroshot.sh: https://zeroshot.sh/?utm_source=github&utm_medium=docs&utm_campaign=zeroshot
+  - Platform: https://app.zeroshot.sh/docs
 
 plugins:
   - search

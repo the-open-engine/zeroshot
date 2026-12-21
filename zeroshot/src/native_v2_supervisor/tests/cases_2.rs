@@ -210,7 +210,7 @@ async fn nodes_without_deadlines_finish_after_the_old_worker_limit() {
             Value::Null,
             FakeDriver::scripted([(
                 "worker",
-                vec![Behavior::Complete {
+                vec![Behavior::RunTool {
                     delay: Duration::from_secs(2 * 60 * 60),
                     outcome: outcome.clone(),
                 }],
@@ -240,7 +240,13 @@ async fn unbounded_worker_survives_seven_hours_and_can_be_stopped() {
             null_type(),
         ),
         Value::Null,
-        FakeDriver::scripted([("worker", vec![Behavior::Hang])]),
+        FakeDriver::scripted([(
+            "worker",
+            vec![Behavior::RunTool {
+                delay: Duration::from_secs(8 * 60 * 60),
+                outcome: success_for(NodeRole::Worker),
+            }],
+        )]),
     )
     .await;
     let drive = harness.spawn_drive();

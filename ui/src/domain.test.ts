@@ -11,6 +11,7 @@ import {
   wrapBody,
   uniqueName,
   type Document,
+  newAgentBinding,
 } from './domain';
 const node = (name: string) => ({
   kind: 'step',
@@ -195,7 +196,11 @@ for (const kind of ['loop', 'map']) {
     assert.equal(d.graph.root.children[0].body.name, 'worker');
     const agent = replaceBody(replaced, 'container', 'step');
     const name = agent.graph.root.children[0].body.name;
-    assert.deepEqual(agent.runtime.nodes[name], { kind: 'agent', model: '' });
+    // The new agent starts on the model the profile's remaining agent already uses.
+    assert.deepEqual(agent.runtime.nodes[name], {
+      kind: 'agent',
+      model: replaced.runtime.nodes.review.model,
+    });
   });
 }
 test('wrapping preserves runtime identity, literal path segments, and exposed writes', () => {
@@ -306,5 +311,126 @@ test('native configuration is lossless through document JSON and lane changes', 
   assert.deepEqual(
     roundTrip.runtime.nodes.worker.harnessConfig,
     doc.runtime.nodes.worker.harnessConfig
+  );
+});
+
+test('a new agent takes the model only when every other agent agrees on it', () => {
+  const runtime = (nodes: Record<string, any>) => ({ harness: 'h', provider: 'p', nodes });
+  assert.deepEqual(newAgentBinding(runtime({})), { kind: 'agent', model: '' });
+  assert.deepEqual(
+    newAgentBinding(
+      runtime({
+        a: { kind: 'agent', model: 'opaque-1', effort: 'low' },
+        b: { kind: 'agent', model: 'opaque-1', effort: 'low' },
+        delivery: { kind: 'git_delivery' },
+      })
+    ),
+    { kind: 'agent', model: 'opaque-1', effort: 'low' }
+  );
+  // Agents that share a model but not an effort hand on the model alone.
+  assert.deepEqual(
+    newAgentBinding(
+      runtime({
+        a: { kind: 'agent', model: 'opaque-1', effort: 'low' },
+        b: { kind: 'agent', model: 'opaque-1' },
+      })
+    ),
+    { kind: 'agent', model: 'opaque-1' }
+  );
+  // Two models in use, or a model on a lane of its own, give no answer.
+  assert.deepEqual(
+    newAgentBinding(
+      runtime({ a: { kind: 'agent', model: 'opaque-1' }, b: { kind: 'agent', model: 'opaque-2' } })
+    ),
+    { kind: 'agent', model: '' }
+  );
+  assert.deepEqual(
+    newAgentBinding(
+      runtime({ a: { kind: 'agent', model: 'x', lane: { harness: 'other', provider: 'q' } } })
+    ),
+    { kind: 'agent', model: '' }
+  );
+});
+
+test('removing a step also removes the failure route that only caught its errors', () => {
+  const errorOf = (name: string) => ({
+    kind: 'in',
+    value: { name, source: 'error', field: null },
+    labels: ['crash', 'malformed', 'refusal', 'timeout'],
+  });
+  const step = (name: string) => ({ kind: 'step', name, worker: `agent.${name}@1` });
+  const fail = (name: string) => ({ kind: 'fail', name, reason: 'activity_failed' });
+  const document = {
+    name: 'p',
+    graph: {
+      initialInput: { kind: 'record', fields: {} },
+      root: {
+        kind: 'seq',
+        name: 'run',
+        children: [
+          step('first'),
+          {
+            kind: 'choice',
+            name: 'on_error',
+            branches: [{ when: errorOf('first'), node: fail('first_failed') }],
+            otherwise: {
+              kind: 'seq',
+              name: 'continuation',
+              children: [
+                step('second'),
+                {
+                  kind: 'choice',
+                  name: 'on_error_2',
+                  branches: [
+                    // Inside a "for each item" group the same route counts failed items.
+                    {
+                      when: { ...errorOf('second'), kind: 'k_of_map', count: 1 },
+                      node: fail('second_failed'),
+                    },
+                    // A route that also asks about something else stays as authored.
+                    {
+                      when: {
+                        kind: 'in',
+                        value: { name: 'first', source: 'signal', field: 'x' },
+                        labels: ['a'],
+                      },
+                      node: fail('other'),
+                    },
+                  ],
+                  otherwise: { kind: 'succeed', name: 'done' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    runtime: {
+      harness: 'h',
+      provider: 'p',
+      nodes: { first: { kind: 'agent', model: 'm' }, second: { kind: 'agent', model: 'm' } },
+    },
+  } as unknown as Document;
+  const before = structuredClone(document);
+  const next = removeNode(document, 'run', 'first');
+  assert.deepEqual(document, before, 'the source document is not changed');
+  // The decision that only caught the removed step's error gives way to what it continued with.
+  assert.deepEqual(
+    next.graph.root.children.map((child: any) => child.name),
+    ['continuation']
+  );
+  assert.equal(next.runtime.nodes.first, undefined);
+  const continuation = next.graph.root.children[0];
+  assert.deepEqual(
+    continuation.children.map((child: any) => child.name),
+    ['second', 'on_error_2']
+  );
+  assert.equal(continuation.children[1].branches.length, 2, 'other routes are untouched');
+  // Removing the second step drops only its own error route.
+  const last = removeNode(next, 'continuation', 'second');
+  const decision = last.graph.root.children[0].children[0];
+  assert.deepEqual(
+    decision.branches.map((branch: any) => branch.node.name),
+    ['other']
   );
 });

@@ -204,6 +204,7 @@ fn subscription_close_reason_uses_mixed_case_wire_values() {
     for (reason, wire) in [
         (SubscriptionCloseReason::Done, "done"),
         (SubscriptionCloseReason::SlowConsumer, "SLOW_CONSUMER"),
+        (SubscriptionCloseReason::HistoryReset, "HISTORY_RESET"),
         (
             SubscriptionCloseReason::SourceUnavailable,
             "SOURCE_UNAVAILABLE",

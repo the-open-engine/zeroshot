@@ -48,6 +48,35 @@ fn coverage_contract_codex_local_configuration_filters_cross_provider_auth_but_k
 }
 
 #[test]
+fn remote_control_is_disabled_despite_declared_and_base_environment() {
+    const MARKER: &str = "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED";
+    let declared = binding(SessionScope::Execution, &["OPENAI_API_KEY", MARKER]);
+    let resolved = ResolvedEnvironment::exact(
+        &declared,
+        BTreeMap::from([
+            (environment_name("OPENAI_API_KEY"), "fixture-key".to_owned()),
+            (environment_name(MARKER), "0".to_owned()),
+        ]),
+    )
+    .assert_value();
+    for local in [false, true] {
+        let mut config = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
+        config
+            .base_environment
+            .insert(MARKER.to_owned(), "0".to_owned());
+        let adapter = if local {
+            NativeV2CodexAdapter::new_local(config)
+        } else {
+            NativeV2CodexAdapter::new(config)
+        };
+        let environment = adapter
+            .provider_environment(&resolved, Path::new("/runtime"))
+            .assert_value();
+        assert_eq!(environment.get(MARKER).map(String::as_str), Some("1"));
+    }
+}
+
+#[test]
 fn coverage_contract_codex_declared_auth_suppresses_ambient_auth_and_paths_fail_closed() {
     let declared = binding(SessionScope::Execution, &["OPENAI_API_KEY"]);
     let resolved = ResolvedEnvironment::exact(
@@ -79,11 +108,18 @@ fn coverage_contract_codex_declared_auth_suppresses_ambient_auth_and_paths_fail_
         .err()
         .assert_value();
     assert!(error.to_string().contains("runtime home"));
-
     #[cfg(unix)]
     {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
+
+        // macOS rejects invalid UTF-8 filenames, so exercise conversion without creating one.
+        let invalid = PathBuf::from(OsString::from_vec(vec![0xfd]));
+        let error = adapter
+            .provider_environment(&empty, &invalid)
+            .err()
+            .assert_value();
+        assert!(error.to_string().contains("runtime home"));
 
         for (home, codex_home, expected) in [
             (
@@ -129,7 +165,7 @@ fn non_utf8_path(directory: &TestDirectory, byte: u8) -> PathBuf {
 }
 
 #[tokio::test]
-async fn coverage_contract_command_path_failures_preserve_driver_detail_across_one_continuation() {
+async fn invalid_command_paths_fail_immediately_with_driver_detail() {
     async fn rejected(
         directory: &TestDirectory,
         mut configuration: NativeV2CodexConfig,
@@ -145,10 +181,10 @@ async fn coverage_contract_command_path_failures_preserve_driver_detail_across_o
         let (logs, completion) = complete_with_logs(start(&runtime, &admitted, 1, &[]).await).await;
 
         assert!(
-            matches!(completion, Err(NodeRunnerError::DriverDetail(ref detail)) if detail.contains(expected))
+            matches!(completion, Err(NodeRunnerError::ProviderFailure(RetryHint::Permanent, ref detail)) if detail.contains(expected)),
+            "{completion:?}; {logs}"
         );
-        assert!(logs.contains(expected), "missing {expected:?} in {logs:?}");
-        assert!(logs.contains("Codex provider failed; continuing once"));
+        assert!(!logs.contains("continuing once"));
     }
 
     let directory = TestDirectory::new("codex-command-path-errors");
@@ -156,15 +192,14 @@ async fn coverage_contract_command_path_failures_preserve_driver_detail_across_o
     fs::create_dir(&runtime_home).assert_value();
     let mut invalid_executable = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
     invalid_executable.executable = non_utf8_path(&directory, 0xfe);
-    invalid_executable.runtime_home = runtime_home;
+    invalid_executable.runtime_home = runtime_home.clone();
     rejected(&directory, invalid_executable, "executable path").await;
 
-    let invalid_runtime_home = non_utf8_path(&directory, 0xfd);
-    fs::create_dir(&invalid_runtime_home).assert_value();
-    let mut invalid_schema = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
-    invalid_schema.executable = PathBuf::from("/bin/false");
-    invalid_schema.runtime_home = invalid_runtime_home;
-    rejected(&directory, invalid_schema, "response schema path").await;
+    let mut invalid_home = local_configuration(CodexProvider::OpenAi, BTreeMap::new());
+    invalid_home.executable = directory.write_executable("unused-codex", "#!/bin/sh\nexit 1\n");
+    invalid_home.runtime_home = runtime_home;
+    invalid_home.local_user.as_mut().assert_value().home = non_utf8_path(&directory, 0xfd);
+    rejected(&directory, invalid_home, "user home").await;
 }
 
 #[test]
@@ -282,7 +317,7 @@ fn bedrock_environment_requires_aws_values_and_rejects_conflicting_codex_control
 fn assert_bedrock_capture(capture: &str) {
     for expected in [
         "arg=model_provider=\"amazon-bedrock\"",
-        "arg=--model\narg=global.anthropic.provider-owned-model",
+        "arg=model=\"global.anthropic.provider-owned-model\"",
         "bedrock_key=fake-bedrock-key",
         "aws_region=us-east-1",
         "openai_key=unset",
@@ -435,7 +470,9 @@ async fn foundry_script_configures_an_azure_responses_provider_with_the_api_key_
                 .to_owned(),
             "arg=model_providers.foundry.wire_api=\"responses\"".to_owned(),
             "arg=model_providers.foundry.requires_openai_auth=false".to_owned(),
-            "arg=--model\narg=provider-owned-deployment".to_owned(),
+            "arg=model_providers.foundry.request_max_retries=0".to_owned(),
+            "arg=model_providers.foundry.stream_max_retries=0".to_owned(),
+            "arg=model=\"provider-owned-deployment\"".to_owned(),
             "foundry_key=fake-foundry-key".to_owned(),
             "openai_key=unset".to_owned(),
             "codex_key=unset".to_owned(),

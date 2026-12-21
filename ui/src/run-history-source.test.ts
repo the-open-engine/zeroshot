@@ -1,3 +1,4 @@
+import { position, v5Detail, v5Event } from './v5-test-support';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, createApiClient } from './api';
@@ -10,6 +11,55 @@ import {
 import type { HistoryEvent, HistoryPage } from './run-history';
 import { HISTORY_PENDING_RETRY_MS } from './history-response';
 import { runDetailFixture as detail } from './test-support';
+
+test('downloaded v5 histories preserve exact integers through definitions and accepted answer pages', async () => {
+  const id = 'original-run';
+  for (const integer of ['9007199254740993', '18446744073709551615', '-9223372036854775808']) {
+    const accepted = v5Event(1, {
+      kind: 'vector',
+      vector: {
+        id: 'answer',
+        runId: id,
+        kind: 'answer',
+        createdAt: 2000,
+        requestId: 'question',
+        answer: { signals: {}, output: { count: 'EXACT' } },
+        answeredBy: { kind: 'person', displayName: 'Example reviewer' },
+        answeredAt: 2000,
+      },
+    });
+    const definition = {
+      ...v5Detail(id),
+      initialInput: { count: 'EXACT' },
+      phase: 'finished',
+      terminal: { status: 'succeeded', output: { count: 'EXACT' } },
+      cursor: position(1),
+      history: { initialCursor: position(0), cursor: position(1), complete: true, limitations: [] },
+    };
+    const text = JSON.stringify([
+      { detail: definition, definitions: [definition], events: [accepted] },
+    ]).replaceAll('"EXACT"', integer);
+    const fetcher = async () => new Response(text);
+    const http = await createApiClient(new URL('https://example.test/'), fetcher)('example');
+    const source = createExampleRunHistory(new URL('https://example.test/'), fetcher);
+    const selected = await source.detail(id);
+    assert.equal(JSON.stringify(selected.initialInput), `{"count":${integer}}`);
+    assert.equal(
+      JSON.stringify(selected.terminal),
+      `{"status":"succeeded","output":{"count":${integer}}}`
+    );
+    assert.equal(
+      JSON.stringify(await source.forDefinition!(position(0)).detail(id)),
+      JSON.stringify(selected)
+    );
+    const page = await source.page(id, position(0));
+    assert.equal(JSON.stringify(page.events[0]), JSON.stringify((http as any)[0].events[0]));
+    assert.equal(
+      JSON.stringify(page.events[0].event.vector?.answer?.output),
+      `{"count":${integer}}`
+    );
+  }
+});
 
 test('the HTTP source maps only the pending history problem to a retry delay', () => {
   const base = new URL('https://example.test/ui/api/');
@@ -27,15 +77,15 @@ test('the HTTP source maps only the pending history problem to a retry delay', (
 
 test('HTTP history details require supported definition and projection versions before replay', async () => {
   const base = new URL('https://example.test/ui/api/');
-  let response: unknown = detail();
+  let response: unknown = v5Detail();
   const source = createRunHistorySource(
     createApiClient(base, async () => Response.json(response)),
     base
   );
-  assert.deepEqual(await source.detail('run/selected'), detail());
+  assert.deepEqual(await source.detail('run/selected'), v5Detail());
   for (const field of ['version', 'projectionVersion']) {
-    for (const version of [0, 2, '1', null, undefined]) {
-      response = { ...detail(), [field]: version };
+    for (const version of [0, 1, '2', null, undefined]) {
+      response = { ...v5Detail(), [field]: version };
       await assert.rejects(
         source.detail('run/selected'),
         (error: unknown) => error instanceof ApiError && error.code === 'incompatible_history'
@@ -45,8 +95,8 @@ test('HTTP history details require supported definition and projection versions 
 });
 
 test('run definition identity must exactly match the selected run', async () => {
-  const expected = detail();
-  assert.equal(readRunDetail(expected, expected.runId), expected);
+  const expected = v5Detail();
+  assert.equal(expected.runId, 'run/selected');
   for (const runId of ['other-run', '', undefined]) {
     const base = new URL('https://example.test/ui/api/');
     const source = createRunHistorySource(
@@ -261,5 +311,46 @@ test('cursor comparisons retain native integer precision and reject invalid curs
     'other:1',
   ]) {
     assert.throws(() => appendHistory([], { ...first, headCursor }), /gap or inconsistent cursor/);
+  }
+});
+
+test('remote launch names are independent recorded text, with no catalog lookup', () => {
+  for (const profileName of [undefined, 'saved-profile']) {
+    for (const environmentName of [undefined, 'Saved environment']) {
+      const value = { ...detail('launch'), profileName, environmentName };
+      const recorded = readRunDetail(value, 'launch');
+      assert.equal(recorded.profileName, profileName);
+      assert.equal(recorded.environmentName, environmentName);
+    }
+  }
+  for (const invalid of ['', 'x'.repeat(129), 'bad\nname', { name: 'profile' }]) {
+    for (const field of ['profileName', 'environmentName']) {
+      assert.throws(() => readRunDetail({ ...detail('launch'), [field]: invalid }, 'launch'));
+    }
+  }
+});
+
+test('canonical bookmark resolution is bound to the requested alias without adding replay parts', () => {
+  const resolved = {
+    ...detail('root'),
+    currentPartId: 'current',
+    parts: ['root', 'current'],
+    requestedRunId: 'discarded',
+    historyRevision: 3,
+    ledgerRanges: [{ partId: 'root', afterCursor: 'v2:0', throughCursor: 'v2:1' }],
+  };
+  assert.equal(readRunDetail(resolved, 'discarded'), resolved);
+  assert.equal(resolved.parts.includes('discarded'), false);
+  const laterStart = { ...resolved, parts: ['surviving', 'current'] };
+  assert.equal(readRunDetail(laterStart, 'discarded'), laterStart);
+  for (const invalid of [
+    { ...resolved, requestedRunId: 'another' },
+    { ...resolved, requestedRunId: undefined },
+    { ...resolved, historyRevision: undefined },
+  ]) {
+    assert.throws(
+      () => readRunDetail(invalid, 'discarded'),
+      (error: unknown) => error instanceof ApiError && error.code === 'run_identity_mismatch'
+    );
   }
 });

@@ -2,8 +2,10 @@ use async_trait::async_trait;
 use openengine_cluster_protocol::{TokenCount, WorkerOutcome};
 use tokio::sync::Mutex;
 
-use crate::native_v2_capsule::provider_process::{ProviderSessionCore, impl_provider_node_session};
-use crate::native_v2_contract::{NodeRuntimeBinding, TokenUsageDelta};
+use crate::native_v2_capsule::provider_process::{
+    ProviderSessionCore, impl_provider_node_session, reuses_session,
+};
+use crate::native_v2_contract::TokenUsageDelta;
 use crate::native_v2_runner::{
     AgentResponse, DriverControl, DriverInvocation, NodeDriver, NodeRunnerError,
 };
@@ -134,14 +136,8 @@ impl CodexSession {
         if matches!(response, AgentResponse::Correction { .. }) {
             return Some("Codex output did not provide a thread ID required for correction");
         }
-        matches!(
-            &invocation.node.binding,
-            NodeRuntimeBinding::Agent {
-                session_scope: crate::execution::SessionScope::NodeInstance,
-                ..
-            }
-        )
-        .then_some("Codex output did not provide a thread ID required for reusable session")
+        reuses_session(&invocation.node.binding)
+            .then_some("Codex output did not provide a thread ID required for reusable session")
     }
 }
 
@@ -181,7 +177,8 @@ impl_provider_node_session!(CodexSession);
 
 crate::native_v2_capsule::provider_process::impl_provider_session_factory!(
     NativeV2CodexAdapter,
-    CodexSession::new()
+    CodexSession::new(),
+    super::conversation::FORMAT
 );
 
 #[async_trait]

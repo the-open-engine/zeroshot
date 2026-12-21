@@ -18,9 +18,17 @@ pub(super) struct PreparationStart {
 }
 
 pub(super) struct ResumePreparation {
+    pub restore_workspace: bool,
+    pub history_through: Option<openengine_cluster_protocol::Cursor>,
     pub source_run_id: RunId,
     pub request_resolution: Option<openengine_cluster_protocol::RequestResolution>,
     pub selection: CheckpointRestoreSelection,
+}
+
+pub(super) struct WakePreparation {
+    pub continuing: bool,
+    pub cancellation: watch::Receiver<bool>,
+    pub deadline: tokio::time::Instant,
 }
 
 pub(super) struct PreparationTask {
@@ -33,12 +41,22 @@ pub(super) struct PreparationTask {
 }
 
 #[derive(Clone, Copy)]
-struct PreparationFailure {
+pub(super) struct PreparationFailure {
     reason: &'static str,
     exit: RunRuntimeExit,
 }
 
 impl PreparationFailure {
+    pub(super) fn during_handoff(cancelled: bool, error: &NativeV2PlatformError) -> Self {
+        match error {
+            _ if cancelled => Self::cancelled(),
+            NativeV2PlatformError::PreparationTimeout => {
+                Self::unavailable("environment_preparation_timeout")
+            }
+            _ => Self::unavailable("runtime_unavailable"),
+        }
+    }
+
     fn unavailable(reason: &'static str) -> Self {
         Self {
             reason,
@@ -93,6 +111,23 @@ impl PreparationProgress for LedgerPreparationProgress {
 }
 
 impl NativeV2PlatformController {
+    pub(super) async fn cleanup_allocated_start(
+        &self,
+        run_id: &RunId,
+        cleanup: Arc<dyn CapsuleCleanup>,
+        failure: PreparationFailure,
+    ) -> Result<(), NativeV2PlatformError> {
+        // Runtime-loss cleanup preserves the restored workspace and its recovery lineage.
+        cleanup
+            .destroy_or_confirm_absent(failure.exit)
+            .await
+            .map_err(|_| NativeV2SupervisorError::RuntimeCleanup(RuntimeCleanupUnavailable))?;
+        if failure.reason == "force_stopped" {
+            self.ledger.request_force_stop(run_id).await?;
+        }
+        self.append_unavailable(run_id, failure.reason).await
+    }
+
     pub(super) async fn start_preparation(
         &self,
         start: PreparationStart,
@@ -144,6 +179,7 @@ impl NativeV2PlatformController {
         reserved: tokio::sync::oneshot::Sender<()>,
     ) -> Result<(), PreparationFailure> {
         let mut cancellation = task.cancellation.subscribe();
+        let deadline = tokio::time::Instant::now() + PREPARATION_TIMEOUT;
         let progress: Arc<dyn PreparationProgress> = Arc::new(LedgerPreparationProgress {
             ledger: self.ledger.clone(),
             run_id: start.stored.snapshot.run_id.clone(),
@@ -154,11 +190,12 @@ impl NativeV2PlatformController {
                 .map_err(|_| PreparationFailure::unavailable("runtime_unavailable"))?;
             if let Some(resume) = &start.resume {
                 self.allocator
-                    .reserve_retained_workspace(
-                        &resume.source_run_id,
-                        &start.stored.snapshot.run_id,
-                        &resume.selection,
-                    )
+                    .reserve_retained_workspace(RetainedWorkspaceReservation {
+                        source_run_id: &resume.source_run_id,
+                        run_id: &start.stored.snapshot.run_id,
+                        selection: &resume.selection,
+                        restore_workspace: resume.restore_workspace,
+                    })
                     .await
                     .map_err(retained_failure)?;
             }
@@ -169,7 +206,7 @@ impl NativeV2PlatformController {
         let capsule = tokio::select! {
             biased;
             _ = cancellation.wait_for(|value| *value) => return Err(PreparationFailure::cancelled()),
-            _ = tokio::time::sleep(PREPARATION_TIMEOUT) => {
+            _ = tokio::time::sleep_until(deadline) => {
                 return Err(PreparationFailure::unavailable("environment_preparation_timeout"));
             }
             result = allocation => match result {
@@ -177,7 +214,7 @@ impl NativeV2PlatformController {
                 Err(_) => return Err(PreparationFailure::unavailable("runtime_unavailable")),
             },
         };
-        // Handoff is not interruptible: force waits for it, then signals the owning engine.
+        // Force waits for the final handoff, then signals the owning engine.
         if *task.cancellation.borrow() {
             return Err(PreparationFailure::cancelled());
         }
@@ -186,9 +223,16 @@ impl NativeV2PlatformController {
             environment: start.secrets.environment,
             controller_claim: task.controller_claim.clone(),
             capsule,
+            wake_preparation: Some(WakePreparation {
+                continuing: start.resume.is_some_and(|resume| {
+                    matches!(resume.selection, CheckpointRestoreSelection::Continue)
+                }),
+                cancellation,
+                deadline,
+            }),
         })
         .await
-        .map_err(|_| PreparationFailure::unavailable("runtime_unavailable"))?;
+        .map_err(|error| PreparationFailure::during_handoff(*task.cancellation.borrow(), &error))?;
         Ok(())
     }
 
@@ -196,7 +240,8 @@ impl NativeV2PlatformController {
         &self,
         start: &mut PreparationStart,
     ) -> Result<(), NativeV2PlatformError> {
-        self.observability.track_runtime(&start.stored.snapshot)?;
+        self.observability
+            .track_runtime(&start.stored.snapshot, Some(&start.stored.admitted))?;
         crate::native_v2_supervisor::logging::record_run_version(
             self.ledger.as_ref(),
             &mut start.stored,
@@ -219,7 +264,10 @@ impl NativeV2PlatformController {
                 self.ledger.as_ref(),
                 self.ledger.as_ref(),
                 (&resume.source_run_id, run_id),
-                resume.selection.checkpoint_id().cloned(),
+                (
+                    resume.selection.checkpoint_id().cloned(),
+                    resume.history_through.clone(),
+                ),
             )
             .await?;
             if matches!(resume.selection, CheckpointRestoreSelection::Continue) {
@@ -229,9 +277,14 @@ impl NativeV2PlatformController {
                     }
                     None => crate::native_v2_supervisor::continuation_history(&source.snapshot)?,
                 };
-                let expiry = match (&resume.request_resolution, &source.snapshot.suspension) {
+                let expiry = match (
+                    &resume.request_resolution,
+                    resume.request_resolution.as_ref().and_then(|r| {
+                        crate::native_v2_request::selected(&source.snapshot, r.request_id()).ok()
+                    }),
+                ) {
                     (
-                        Some(openengine_cluster_protocol::RequestResolution::Expiry {}),
+                        Some(openengine_cluster_protocol::RequestResolution::Expiry { .. }),
                         Some(openengine_cluster_protocol::RunSuspension::Request { node, .. }),
                     ) => Some(node),
                     _ => None,
@@ -246,33 +299,18 @@ impl NativeV2PlatformController {
                     events.push(RunEvent::PriorExecution { execution });
                     self.ledger.append(run_id, events).await?;
                 }
-            } else if matches!(resume.selection, CheckpointRestoreSelection::Latest) {
-                let source = self
-                    .ledger
-                    .get(&resume.source_run_id)
-                    .await?
-                    .ok_or(RunLedgerError::RunNotFound)?;
-                let events: Vec<_> = crate::native_v2_supervisor::restart_history(&source.snapshot)
-                    .into_iter()
-                    .map(|execution| RunEvent::PriorExecution { execution })
-                    .collect();
-                if !events.is_empty() {
-                    self.ledger.append(run_id, events).await?;
-                }
             }
             if let Some(resolution) = &resume.request_resolution {
-                let Some(openengine_cluster_protocol::RunSuspension::Request { request, .. }) =
-                    &source.snapshot.suspension
+                let openengine_cluster_protocol::RunSuspension::Request { request, .. } =
+                    crate::native_v2_request::selected(&source.snapshot, resolution.request_id())
+                        .map_err(NativeV2PlatformError::InvalidRequest)?
                 else {
                     return Err(NativeV2SupervisorError::InvalidState.into());
                 };
                 self.ledger
                     .append(
                         run_id,
-                        vec![crate::v2_run_ledger::vector_event(
-                            run_id,
-                            crate::native_v2_request::resolution_vector(request, resolution),
-                        )?],
+                        crate::native_v2_request::acceptance_events(run_id, request, resolution)?,
                     )
                     .await?;
             }
@@ -312,6 +350,7 @@ impl NativeV2PlatformController {
                     commit_identity: credentials.commit_identity.as_ref(),
                     commit_co_author: credentials.commit_co_author.as_ref(),
                     preparation,
+                    restore_workspace: resume.restore_workspace,
                     selection: resume.selection.clone(),
                     source_run_id: &resume.source_run_id,
                 })

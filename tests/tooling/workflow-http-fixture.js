@@ -32,7 +32,7 @@ async function runWorkflowStep(t, config) {
       'bash',
       ['--noprofile', '--norc', '-c', (config.prefix ?? '') + step.run],
       {
-        timeout: 10000,
+        timeout: config.timeout ?? 10000,
         env: {
           PATH: process.env.PATH,
           GH_CONFIG_DIR: directory,

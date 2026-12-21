@@ -1,6 +1,8 @@
 //! Shipped CLI entrypoint.
 
 mod native_v2_target;
+#[cfg(feature = "world")]
+mod world_target;
 
 use std::future::Future;
 use std::io::{IsTerminal, Write};
@@ -25,8 +27,10 @@ use native_v2_target::{
     default_target_registry_path, serve_direct_target, FileTargetRegistry, NativeV2TargetConnector,
     TargetConnectorError, TargetHttpControlAuthority, TargetOecpWebSocketDialer, TargetServeError,
 };
+#[cfg(any(feature = "ui", feature = "world"))]
+use native_v2_target::{TargetRecord, TargetRegistry};
 #[cfg(feature = "ui")]
-use native_v2_target::{TargetRecord, TargetRegistry, TargetRunHistoryTransport};
+use native_v2_target::TargetRunHistoryTransport;
 
 #[derive(Debug, Error)]
 enum ProcessError {
@@ -65,6 +69,45 @@ fn dispatch(
         NativeV2CliCommand::Acp { profile } => {
             Box::pin(async move { serve_local_acp(profile).await.map_err(ProcessError::from) })
         }
+        #[cfg(feature = "world")]
+        NativeV2CliCommand::WorldRender(args) => Box::pin(async move {
+            let out = zeroshot_world_cli::render(zeroshot_world_cli::Clip {
+                paths: args.paths,
+                out: args.out,
+                size: args.size,
+                skin: args.skin,
+                duration: args.duration,
+                fps: args.fps,
+                title: args.title,
+                watermark: args.watermark,
+                chrome: args.chrome,
+            })
+            .await
+            .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
+            println!("{}", out.display());
+            Ok(())
+        }),
+        #[cfg(not(feature = "world"))]
+        NativeV2CliCommand::WorldRender(_) => Box::pin(async { Err(world_unavailable()) }),
+        NativeV2CliCommand::World {
+            path,
+            all,
+            include_agents,
+            no_open,
+            port,
+            factory_feeds,
+            agent_feeds,
+            target,
+        } => Box::pin(serve_world(WorldCommandOptions {
+            path,
+            all,
+            include_agents,
+            no_open,
+            port,
+            factory_feeds,
+            agent_feeds,
+            target,
+        })),
         NativeV2CliCommand::Ui { listen, target } => Box::pin(serve_ui(listen, target)),
         NativeV2CliCommand::TargetServe(config) => Box::pin(async move {
             serve_direct_target(config)
@@ -94,14 +137,14 @@ async fn run_public_command(command: NativeV2CliCommand) -> Result<(), ProcessEr
 }
 
 async fn execute_public_command(
-    command: NativeV2CliCommand,
+    mut command: NativeV2CliCommand,
     output: &mut impl Write,
     is_terminal: bool,
 ) -> Result<(), ProcessError> {
     if try_execute_native_v2_static_with_terminal(&command, output, is_terminal)?.is_some() {
         return Ok(());
     }
-    if try_execute_native_v2_preflight(&command, output)
+    if try_execute_native_v2_preflight(&mut command, output)
         .await?
         .is_some()
     {
@@ -165,7 +208,8 @@ fn run_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
         | NativeV2CliCommand::Suspend(run)
         | NativeV2CliCommand::DiscardWorkspace(run) => run.target.is_none(),
         NativeV2CliCommand::Resume(command) => command.run.target.is_none(),
-        NativeV2CliCommand::Answer { run, .. } | NativeV2CliCommand::InboxShow(run) => {
+        NativeV2CliCommand::ResumeDue { target, .. } => target.is_none(),
+        NativeV2CliCommand::Answer { run, .. } | NativeV2CliCommand::InboxShow(run, _) => {
             run.target.is_none()
         }
         NativeV2CliCommand::InboxList { target, .. } => target.is_none(),
@@ -175,6 +219,7 @@ fn run_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
         NativeV2CliCommand::Checkpoints(command) => command.run.target.is_none(),
         NativeV2CliCommand::Watch(command) => command.run.target.is_none(),
         NativeV2CliCommand::Logs(command) => command.run.target.is_none(),
+        NativeV2CliCommand::History(command) => command.run.target.is_none(),
         NativeV2CliCommand::Attach { run, .. } => run.target.is_none(),
         _ => return None,
     };
@@ -183,6 +228,7 @@ fn run_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
 
 fn management_operation_is_local(command: &NativeV2CliCommand) -> Option<bool> {
     let local = match command {
+        NativeV2CliCommand::Memory(command) => command.is_local(),
         NativeV2CliCommand::ConnectionList(route)
         | NativeV2CliCommand::ConnectionDelete { route, .. } => route.target.is_none(),
         NativeV2CliCommand::ConnectionSet(command) => command.route.target.is_none(),
@@ -250,6 +296,16 @@ fn write_process_error(error: &ProcessError) {
         }
     } else {
         eprintln!("zeroshot: {error}");
+        if let Some(help) = human_help(error) {
+            eprintln!("{help}");
+        }
+    }
+}
+
+fn human_help(error: &ProcessError) -> Option<&'static str> {
+    match error {
+        ProcessError::Cli(error) => error.human_help(),
+        _ => None,
     }
 }
 
@@ -259,6 +315,77 @@ fn process_error_diagnostic(error: &ProcessError) -> NativeV2CliDiagnostic {
         ProcessError::Target(error) => error.to_cli_error().diagnostic(),
         error => NativeV2CliDiagnostic::target(error.to_string()),
     }
+}
+
+#[cfg_attr(not(feature = "world"), allow(dead_code))]
+struct WorldCommandOptions {
+    path: Option<PathBuf>,
+    all: bool,
+    include_agents: bool,
+    no_open: bool,
+    port: Option<u16>,
+    factory_feeds: Vec<String>,
+    agent_feeds: Vec<String>,
+    target: Option<String>,
+}
+
+async fn serve_world(options: WorldCommandOptions) -> Result<(), ProcessError> {
+    #[cfg(feature = "world")]
+    {
+        use std::sync::Arc;
+        let mut feeds = zeroshot_world_cli::factory_feeds_from_cli(&options.factory_feeds)
+            .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
+        if let Some(target_name) = options.target {
+            let registry = FileTargetRegistry::new(default_target_registry_path()?);
+            let record: TargetRecord = registry.get(&target_name)?;
+            let authority = TargetHttpControlAuthority::production()
+                .map_err(TargetConnectorError::Authority)?;
+            let hosted_feed = world_target::HostedTargetFactoryFeed::new(
+                target_name,
+                record,
+                authority,
+                tokio::runtime::Handle::current(),
+            );
+            feeds.push(Arc::new(hosted_feed));
+        }
+        zeroshot_world_cli::replay_with_readers(zeroshot_world_cli::ReplayConfig {
+            path: options.path,
+            all: options.all,
+            include_agents: options.include_agents,
+            no_open: options.no_open,
+            port: options.port,
+            feeds,
+            agent_feeds: zeroshot_world_cli::agent_feeds_from_cli(&options.agent_feeds)
+                .map_err(|error| NativeV2CliError::Local(error.to_string()))?,
+            run_feeds: zeroshot_world_cli::zeroshot_world_core::feeds::RunFeedSet::new(vec![
+                Arc::new(world_target::NativeRunFeed::new(
+                    LocalCliBackend::production()?,
+                    tokio::runtime::Handle::current(),
+                )),
+            ]),
+        })
+        .await
+        .map_err(|error| NativeV2CliError::Local(error.to_string()))?;
+        Ok(())
+    }
+    #[cfg(not(feature = "world"))]
+    {
+        let _ = options;
+        Err(world_unavailable())
+    }
+}
+
+#[cfg(not(feature = "world"))]
+fn world_unavailable() -> ProcessError {
+    NativeV2CliError::Local(
+        concat!(
+            "This build omits World. Use a native release or build with ",
+            "npm --prefix world/web ci && npm --prefix world/web run build && ",
+            "cargo build -p zeroshot --features world"
+        )
+        .to_owned(),
+    )
+    .into()
 }
 
 async fn serve_ui(

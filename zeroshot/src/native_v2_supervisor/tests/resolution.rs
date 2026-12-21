@@ -183,6 +183,26 @@ async fn confirmed_refusal_and_invalid_response_are_not_retried() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn unavailable_and_stalled_connections_have_a_finite_budget_without_node_timeout() {
+    for (reply, calls) in [
+        (Reply::Fail(ConnectionResolutionError::Unavailable), 6),
+        (Reply::Pending, 1),
+    ] {
+        let resolver = Resolver::new("worker", [reply; 7]);
+        let harness = with_resolver(worker_graph(None), resolver.clone()).await;
+        let start = tokio::time::Instant::now();
+        let result = harness.supervisor.drive().await.assert_value();
+        assert!(matches!(result, TerminalResult::Failed { .. }));
+        assert!(start.elapsed() <= Duration::from_secs(301));
+        assert_eq!(resolver.calls.load(Ordering::SeqCst), calls);
+        assert_eq!(
+            unstarted_outcome(&harness).await,
+            WorkerOutcome::declared_failure(WorkerErrorCode::Refusal)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn node_deadline_includes_initial_resolution_and_stops_its_future() {
     let resolver = Resolver::new("worker", [Reply::Pending]);
     let harness = with_resolver(worker_graph(Some(20)), resolver.clone()).await;
@@ -281,7 +301,7 @@ async fn credential_retry_does_not_reset_the_workers_remaining_deadline() {
             Reply::Ready,
         ],
     );
-    let harness = with_resolver(worker_graph(Some(1_500)), resolver).await;
+    let harness = with_resolver(worker_graph(Some(7_500)), resolver).await;
     harness
         .driver
         .state()
@@ -289,7 +309,7 @@ async fn credential_retry_does_not_reset_the_workers_remaining_deadline() {
         .insert("worker".to_owned(), VecDeque::from([Behavior::Hang]));
     let started = tokio::time::Instant::now();
     harness.supervisor.drive().await.assert_value();
-    assert_eq!(started.elapsed(), Duration::from_millis(1_500));
+    assert_eq!(started.elapsed(), Duration::from_millis(7_500));
     assert_eq!(harness.driver.starts("worker"), 1);
     assert_eq!(harness.driver.cancellations("worker"), 1);
 }

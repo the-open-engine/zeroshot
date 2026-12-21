@@ -27,6 +27,7 @@ impl ProductionCapsuleAllocator {
         Ok(PreparedDelivery {
             delivery,
             trusted: TrustedDeliveryCapabilities {
+                issues: self.candidate_issue_delivery(request, pending).await?,
                 token: request.github_token.map(Arc::<str>::from),
                 validator,
                 ..Default::default()
@@ -120,6 +121,7 @@ impl ProductionCapsuleAllocator {
                     private_directory: &prepared.paths.runtime_home,
                     git_identity: Some(pending.git_identity),
                     local_environment: None,
+                    forge_network: self.config.forge_network.clone(),
                     required_capabilities: &capabilities,
                     operator_diagnostics: Some((
                         request.run_id.clone(),

@@ -33,13 +33,20 @@ fn oecp_status_conversion_never_synthesizes_queued() {
 
 #[test]
 fn closed_stream_frame_has_stable_ndjson_shape() {
-    let frame = HostedRunStreamFrame::<serde_json::Value>::Closed {
-        reason: SubscriptionCloseReason::Done,
-    };
-    let serialized = serde_json::to_value(frame);
-    assert!(
-        serialized
-            .as_ref()
-            .is_ok_and(|value| value == &json!({"type":"closed","reason":"done"}))
-    );
+    for (reason, wire) in [
+        (SubscriptionCloseReason::Done, "done"),
+        (SubscriptionCloseReason::HistoryReset, "HISTORY_RESET"),
+    ] {
+        let frame = HostedRunStreamFrame::<serde_json::Value>::Closed { reason };
+        let serialized = serde_json::to_value(frame);
+        assert!(
+            serialized
+                .as_ref()
+                .is_ok_and(|value| value == &json!({"type":"closed","reason":wire}))
+        );
+        let decoded: HostedRunStreamFrame<serde_json::Value> =
+            serde_json::from_value(serialized.expect("stream frame must serialize"))
+                .expect("stream frame must decode");
+        assert_eq!(decoded, HostedRunStreamFrame::Closed { reason });
+    }
 }

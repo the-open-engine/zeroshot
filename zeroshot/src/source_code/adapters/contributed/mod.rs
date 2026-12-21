@@ -4,21 +4,22 @@ use crate::source_code_provider::{SourceCodeProviderRegistry, SourceProviderRef,
 
 use super::SourceAdapterContext;
 
-mod forgejo;
+pub(crate) mod forgejo;
 
 pub fn register(
     registry: &mut SourceCodeProviderRegistry,
     context: SourceAdapterContext<'_>,
 ) -> Result<(), SourceRegistryError> {
-    register_with_selection(registry, context, None)
+    register_with_selection(registry, context, None, None)
 }
 
 pub(super) fn register_with_selection(
     registry: &mut SourceCodeProviderRegistry,
     context: SourceAdapterContext<'_>,
     selected: Option<&SourceProviderRef>,
+    comments: Option<std::sync::Arc<dyn crate::source_code_provider::SourceCommentAuthority>>,
 ) -> Result<(), SourceRegistryError> {
-    forgejo::register(registry, context.source, context.transport, selected)?;
+    forgejo::register(registry, context, selected, comments)?;
     #[cfg(test)]
     registration_tests::register(registry, context)?;
     Ok(())

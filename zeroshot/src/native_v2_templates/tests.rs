@@ -78,6 +78,7 @@ fn catalog_and_template_inputs_are_closed() {
             BuiltinGraphTemplate::IssueReview,
             BuiltinGraphTemplate::PrReview,
             BuiltinGraphTemplate::CodeReview,
+            BuiltinGraphTemplate::CodeReviewFocused,
         ]
     );
     assert_eq!(
@@ -738,6 +739,8 @@ async fn assert_admissible(
     let admitted = NativeV2Admission
         .validate_intent(
             &RunSubmissionIntent {
+                profile_name: None,
+                environment_name: None,
                 workspace: None,
                 environment: None,
                 title: RunTitle::new("Built-in template admission").assert_value(),
@@ -780,6 +783,8 @@ async fn verified_software_template(
     };
     let admitted = NativeV2Admission
         .admit(RunSubmission {
+            profile_name: None,
+            environment_name: None,
             workspace: None,
             context_sources: Vec::new(),
             environment: None,

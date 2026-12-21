@@ -6,6 +6,7 @@
 //! conflict and CI failure remain routable attempt results.
 
 mod adapter;
+pub(crate) use adapter::validate_delivery_input;
 mod authority_error;
 pub(crate) mod command;
 pub(crate) mod contract;
@@ -301,13 +302,22 @@ mod token_file;
 pub use token_file::TrustedGitHubTokenFile;
 pub(crate) use token_file::{GITHUB_TOKEN_FILE_ENV, validate_token as validate_github_delivery_token};
 
+/// Microsoft Entra access tokens can contain substantially more claims than forge PATs.
+pub(crate) fn forge_token_limit(field: &str) -> usize {
+    if field == "AZURE_DEVOPS_TOKEN" {
+        16 * 1024
+    } else {
+        MAX_TOKEN_BYTES
+    }
+}
+
 pub(crate) fn forge_credential<'a>(
     environment: &'a ResolvedEnvironment,
     field: &str,
 ) -> Option<&'a str> {
     let name = EnvironmentVariableName::new(field).ok()?;
     let token = environment.get(&name)?;
-    (!token.trim().is_empty() && token.len() <= MAX_TOKEN_BYTES).then_some(token)
+    (!token.trim().is_empty() && token.len() <= forge_token_limit(field)).then_some(token)
 }
 
 /// Selects and validates the declared GitHub Git token before trusted local authority.
@@ -538,6 +548,20 @@ fn valid_observation(review: &SourceReviewReceipt, observation: &SourceReviewObs
         && observation.target_branch == review.target_branch
         && observation.head_branch == review.head_branch
         && observation.head_revision == review.head_revision
+}
+
+/// Unidentified Git sources may store a transport locator as their repository ID.
+/// Match the local source fallback so public progress never copies that locator.
+pub(crate) fn progress_repository(repository: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let fingerprint = repository
+        .strip_prefix("git:")
+        .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if !fingerprint && openengine_cluster_protocol::GitRemoteUrl::new(repository).is_ok() {
+        format!("git:{:x}", Sha256::digest(repository.as_bytes()))
+    } else {
+        repository.to_owned()
+    }
 }
 
 /// Head branch that Git delivery pushes for a delivery run and opens its pull request from.

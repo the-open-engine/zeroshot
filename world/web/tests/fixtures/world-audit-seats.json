@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "at": "2026-12-08T00:00:00Z",
+  "factories": [
+    {
+      "factory": "mill",
+      "repoRoot": "/mill",
+      "kind": "factory",
+      "active": true,
+      "folders": [
+        {
+          "name": "src",
+          "loc": 18000,
+          "files": 100,
+          "commits": 20
+        },
+        {
+          "name": "docs",
+          "loc": 1500,
+          "files": 10,
+          "commits": 10
+        }
+      ],
+      "settlement": {
+        "totalCommits": 30,
+        "totalLoc": 19500,
+        "firstAt": "2026-12-01T00:00:00Z",
+        "lastAt": "2026-12-05T00:00:00Z",
+        "timeline": [
+          {
+            "at": "2026-12-01T00:00:00Z",
+            "total": 20,
+            "totalLoc": 9500,
+            "folders": {
+              "src": 10,
+              "docs": 10
+            },
+            "folderLoc": {
+              "src": 8000,
+              "docs": 1500
+            }
+          },
+          {
+            "at": "2026-12-05T00:00:00Z",
+            "total": 30,
+            "totalLoc": 19500,
+            "folders": {
+              "src": 20,
+              "docs": 10
+            },
+            "folderLoc": {
+              "src": 18000,
+              "docs": 1500
+            }
+          }
+        ]
+      },
+      "lanes": [
+        {
+          "lane": "build",
+          "state": "idle",
+          "crew": [
+            {
+              "step": "code",
+              "active": false
+            },
+            {
+              "step": "review",
+              "active": false
+            }
+          ]
+        }
+      ],
+      "runTimeline": [
+        {
+          "id": "run-1",
+          "lane": "build",
+          "started": "2026-12-02T00:00:00Z",
+          "ended": "2026-12-03T00:00:00Z",
+          "folders": [
+            "src"
+          ],
+          "steps": [
+            [
+              "code",
+              1796169600000,
+              1796256000000
+            ]
+          ],
+          "outcome": "succeeded"
+        }
+      ],
+      "queueTimeline": [
+        {
+          "number": 2,
+          "title": "Passing issue",
+          "createdAt": "2026-12-02T00:00:00Z",
+          "closedAt": "2026-12-03T00:00:00Z"
+        }
+      ],
+      "operations": {
+        "workflows": [
+          {
+            "name": "ci",
+            "state": "idle",
+            "jobs": []
+          }
+        ]
+      },
+      "workSource": "issues"
+    },
+    {
+      "factory": "neighbour",
+      "repoRoot": "/neighbour",
+      "kind": "repo",
+      "folders": [
+        {
+          "name": "src",
+          "loc": 5000,
+          "files": 20,
+          "commits": 10
+        }
+      ],
+      "settlement": {
+        "firstAt": "2026-12-01T00:00:00Z",
+        "lastAt": "2026-12-01T00:00:00Z",
+        "totalCommits": 10,
+        "totalLoc": 5000,
+        "timeline": [
+          {
+            "at": "2026-12-01T00:00:00Z",
+            "total": 10,
+            "totalLoc": 5000,
+            "folders": {
+              "src": 10
+            },
+            "folderLoc": {
+              "src": 5000
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "externalAgentTimeline": [
+    {
+      "attachedTo": "mill",
+      "repoRoot": "/mill",
+      "tool": "codex",
+      "state": "idle",
+      "id": "a",
+      "startedAt": "2026-12-01T00:00:00Z",
+      "observations": [
+        {
+          "atMs": 1796169600000,
+          "state": "working",
+          "folder": "src"
+        },
+        {
+          "atMs": 1796688000000,
+          "state": "idle"
+        }
+      ]
+    },
+    {
+      "attachedTo": "mill",
+      "repoRoot": "/mill",
+      "tool": "codex",
+      "state": "idle",
+      "id": "b",
+      "startedAt": "2026-12-02T00:00:00Z",
+      "observations": [
+        {
+          "atMs": 1796169600000,
+          "state": "idle",
+          "folder": "src"
+        },
+        {
+          "atMs": 1796688000000,
+          "state": "idle"
+        }
+      ]
+    }
+  ],
+  "externalAgents": [
+    {
+      "attachedTo": "mill",
+      "repoRoot": "/mill",
+      "tool": "codex",
+      "state": "idle",
+      "id": "a",
+      "startedAt": "2026-12-01T00:00:00Z"
+    },
+    {
+      "attachedTo": "mill",
+      "repoRoot": "/mill",
+      "tool": "codex",
+      "state": "idle",
+      "id": "b",
+      "startedAt": "2026-12-02T00:00:00Z"
+    }
+  ]
+}

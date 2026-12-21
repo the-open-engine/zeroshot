@@ -4,7 +4,9 @@ use crate::native_v2_hosting::{ProductionHostingConfig, ProductionTargetControll
 use crate::v2_run_ledger::{
     CreateRun, MAX_EVENT_BYTES, PrimaryGraphCompletion, sqlite::SqliteRunLedger,
 };
-use openengine_cluster_protocol::{FieldName, PublishedFile, RunSuspension, MAX_REQUEST_RESPONSE_BYTES};
+use openengine_cluster_protocol::{
+    FieldName, PublishedFile, RunSuspension, MAX_REQUEST_DECLARATION_BYTES,
+};
 
 fn field(index: usize) -> String {
     format!("f{index:04}{}", "x".repeat(122))
@@ -22,7 +24,12 @@ fn receipt(count: usize) -> PublishedFiles {
                         scope: FileScope::Run {
                             run_id: RunId::new("run-supervisor-test"),
                         },
-                        path: FilePath::new(format!("final/{field}/{}", "x".repeat(128))).unwrap(),
+                        path: FilePath::new(format!(
+                            "publications/{}/final/{field}/{}",
+                            "0".repeat(64),
+                            "x".repeat(128)
+                        ))
+                        .unwrap(),
                     },
                 },
             )
@@ -85,7 +92,7 @@ async fn receipt_preflight_uses_the_complete_existing_ledger_and_request_envelop
     }))
     .unwrap();
     let request_check =
-        super::super::super::publication::request_preflight(&snapshot.run_id, &suspension);
+        super::super::super::publication::request_preflight(&snapshot.run_id, &suspension, None);
     let RunSuspension::Request { request, .. } = &mut suspension else {
         panic!()
     };
@@ -97,7 +104,7 @@ async fn receipt_preflight_uses_the_complete_existing_ledger_and_request_envelop
             .unwrap()
             .len(),
     );
-    let remaining = MAX_REQUEST_RESPONSE_BYTES - 1024 - overhead;
+    let remaining = MAX_REQUEST_DECLARATION_BYTES - overhead;
     let PublishedFile::Local { root, .. } = files.values_mut().next().unwrap() else {
         panic!()
     };
@@ -150,11 +157,6 @@ async fn publication_size_boundary_replays_and_oversized_sets_cannot_poison_prod
             serde_json::to_vec(&admitted).unwrap().len()
                 < crate::v2_run_ledger::MAX_ADMITTED_RUN_BYTES
         );
-        if request {
-            let (supervisor, _) =
-                super::super::checkpoint_tests::RecordingCheckpointStore::attach(&harness);
-            harness.supervisor = supervisor;
-        }
         let production = temp.path().join("production");
         std::fs::create_dir(&production).unwrap();
         let ledger = Arc::new(SqliteRunLedger::open(production.join("runs.sqlite3")).unwrap());
@@ -170,6 +172,10 @@ async fn publication_size_boundary_replays_and_oversized_sets_cannot_poison_prod
             .await
             .unwrap();
         harness.supervisor.ledger = ledger.clone();
+        if request {
+            harness.supervisor =
+                super::super::checkpoint_tests::RecordingCheckpointStore::attach(&harness).0;
+        }
         let store = attach(&mut harness, temp.path(), true);
         std::fs::write(temp.path().join("workspace").join(&filename), b"captured").unwrap();
         let result = harness.supervisor.drive().await;

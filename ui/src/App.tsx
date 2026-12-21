@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppView } from './AppView';
 import { applyWorker } from './workers';
 import type { WorkflowAction } from './WorkflowCanvas';
@@ -7,6 +7,7 @@ import {
   addOutcome,
   appendActivity,
   automaticProtectionTarget,
+  keepDecisionChecks,
   wrapActivity,
   wrapParallelActivities,
 } from './workflow-authoring';
@@ -42,9 +43,17 @@ import {
   usePendingEdits,
   usePendingText,
 } from './pending-edits';
+import { graphProblems, problemSummary, type GraphProblems } from './graph-problems';
+import { openCalls, supplyCallInputs } from './profile-calls';
+import { useCalledProfiles } from './useCalledProfiles';
 const stringify = (v: unknown) => JSON.stringify(v);
 const content = (v: Document): Document => ({ name: v.name, graph: v.graph, runtime: v.runtime });
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** What went wrong, in one line. A refusal by the graph check names the step it is about. */
+const message = (e: unknown, document?: Document | null) => {
+  const found = graphProblems(e);
+  if (found) return problemSummary(found, document ?? undefined);
+  return e instanceof Error ? e.message : String(e);
+};
 const runtimeText = (runtime: Runtime) => JSON.stringify(runtime, null, 2);
 function loadDraft(key: string) {
   try {
@@ -114,6 +123,7 @@ function useAppState({ services, bootstrap, host }: AppProps) {
       state: 'checking' | 'valid' | 'invalid';
       message?: string;
       field?: string;
+      problems?: GraphProblems;
     }>({ state: 'checking' }),
     [issues, setIssues] = useState(false);
   const [modal, setModal] = useState<
@@ -155,6 +165,8 @@ function useAppState({ services, bootstrap, host }: AppProps) {
   const saveAction = useRef<() => void>(() => {});
   const editTime = useRef({ key: '', time: 0 });
   const dirty = !!doc && (!base || stringify(doc) !== stringify(base));
+  // The starter profile the editor opens with, as it was offered: leaving it loses nothing.
+  const pristine = useRef<string>(undefined);
   useEffect(() => {
     if (!historyPage) window.document.title = `${doc?.name || 'Profiles'} · Zeroshot`;
   }, [historyPage, doc?.name]);
@@ -193,18 +205,21 @@ function useAppState({ services, bootstrap, host }: AppProps) {
     }
     setDoc((previous) => {
       if (!previous) return next;
-      if (stringify(previous) === stringify(next)) return previous;
+      // Whatever edited a decision, the failure check after it follows.
+      const kept = keepDecisionChecks(previous, next);
+      if (stringify(previous) === stringify(kept)) return previous;
       const now = Date.now();
       if (!key || key !== editTime.current.key || now - editTime.current.time > 900)
         setPast((p) => [...p.slice(-59), clone(previous)]);
       editTime.current = { key, time: now };
       setFuture([]);
-      return next;
+      return kept;
     });
     setError('');
     setNotice('');
   }, []);
   function adopt(next: Document, saved?: Document, rev?: string, layout?: Positions) {
+    pristine.current = undefined;
     numericDrafts.clear();
     runtimeNumericDrafts.clear();
     documentGeneration.current++;
@@ -320,6 +335,7 @@ function useAppState({ services, bootstrap, host }: AppProps) {
     saveAction,
     editTime,
     dirty,
+    pristine,
     pendingEdits,
     modalDirty,
     refresh,
@@ -351,8 +367,6 @@ function useProfileEffects(
     setValidation,
     modalDirty,
     numericDrafts,
-    selected,
-    setSelected,
     adopt,
   } = state;
   useEffect(() => {
@@ -389,7 +403,10 @@ function useProfileEffects(
             list.profiles.find((profile) => profile.name === last) ?? list.profiles[0];
           const result = await services.profiles.load(profile.name, controller.signal);
           if (live) adopt(result.profile, result.profile, result.revision);
-        } else if (bootstrap.templates[0]) adopt(newDocument(bootstrap.templates[0]));
+        } else if (bootstrap.templates[0]) {
+          adopt(newDocument(bootstrap.templates[0]));
+          state.pristine.current = stringify(state.current.current);
+        }
       })
       .catch((e) => {
         if (live) setError(message(e));
@@ -446,7 +463,12 @@ function useProfileEffects(
           if (!controller.signal.aborted) setValidation({ state: 'valid' });
         })
         .catch((e) => {
-          if (!controller.signal.aborted) setValidation({ state: 'invalid', message: message(e) });
+          if (!controller.signal.aborted)
+            setValidation({
+              state: 'invalid',
+              message: message(e, doc),
+              problems: graphProblems(e),
+            });
         });
     }, 450);
     return () => {
@@ -467,8 +489,7 @@ function useProfileEffects(
   useEffect(() => {
     if (!doc) return;
     numericDrafts.prune(doc.graph.root, doc.runtime);
-    if (!findNode(doc.graph.root, selected)) setSelected(doc.graph.root.name);
-  }, [doc, selected, numericDrafts]);
+  }, [doc, numericDrafts]);
 }
 
 function closeEditorModal(state: ReturnType<typeof useAppState>) {
@@ -947,7 +968,8 @@ function useProfileActions(
   });
   function guard(action: () => void) {
     if (busy || loading) return;
-    if (dirty || hasPendingEdits())
+    const untouched = !base && !!doc && state.pristine.current === stringify(doc);
+    if ((dirty && !untouched) || hasPendingEdits())
       setConfirm({
         title: 'Discard unsaved changes?',
         body: 'Your saved profile will stay unchanged.',
@@ -1011,8 +1033,8 @@ function useProfileActions(
       acceptSaved(acknowledged);
       await refresh().catch(() => setNotice('Profile saved. Reload to refresh the profile list.'));
     } catch (e) {
-      setModalError(message(e));
-      setError(message(e));
+      setModalError(message(e, current.current));
+      setError(message(e, current.current));
       setIssues(true);
     } finally {
       savePending.current = false;
@@ -1026,15 +1048,78 @@ function useProfileActions(
   return { hosted, undo, redo, saveDialog, guard, load, save };
 }
 
+/**
+ * Steps that run a saved profile. The editor reads those profiles to show what each takes and
+ * returns, and can show their steps on the canvas, where they are looked at and never edited.
+ */
+function useProfileCalls({ services }: AppProps, state: ReturnType<typeof useAppState>) {
+  const { doc, profiles, documentGeneration, selected, setSelected } = state;
+  const savedCalls = useCalledProfiles(services.profiles, doc, profiles);
+  const [open, setOpen] = useState<{ generation: number; names: ReadonlySet<string> }>({
+    generation: -1,
+    names: new Set(),
+  });
+  const generation = documentGeneration.current;
+  const openedCalls = useMemo(
+    () => (open.generation === generation ? open.names : new Set<string>()),
+    [open, generation]
+  );
+  const calls = useMemo(
+    () => (doc ? openCalls(doc, savedCalls, openedCalls) : undefined),
+    [doc, savedCalls, openedCalls]
+  );
+  // A selection that names nothing drawn falls back to the run itself. A step shown inside an
+  // opened call is drawn, though the edited document does not hold it.
+  useEffect(() => {
+    if (doc && !findNode(doc.graph.root, selected) && !calls?.inside.has(selected))
+      setSelected(doc.graph.root.name);
+  }, [doc, selected, calls]);
+  const toggle = (name: string, shown: boolean) => {
+    const names = new Set(openedCalls);
+    if (shown) names.add(name);
+    else names.delete(name);
+    setOpen({ generation, names });
+    // A step that is no longer drawn cannot stay selected.
+    if (!shown && selected.startsWith(`${name}.`)) setSelected(name);
+  };
+  const called = (name: string) => {
+    const node = doc ? findNode(doc.graph.root, name) : undefined;
+    const saved = node?.kind === 'profile' ? savedCalls[node.profile] : undefined;
+    return node && saved ? { node, saved } : undefined;
+  };
+  return {
+    savedCalls,
+    openedCalls,
+    calls,
+    openCall: (name: string) => toggle(name, true),
+    closeCall: (name: string) => toggle(name, false),
+    supplyCall: (name: string) => {
+      const call = called(name);
+      if (doc && call) state.apply(supplyCallInputs(doc, name, call.saved));
+    },
+  };
+}
+
 function useAppController({ services, bootstrap, host, renderRun }: AppProps) {
   const state = useAppState({ services, bootstrap, host });
   const profile = useProfileActions({ services, bootstrap, host }, state);
   const workflow = createWorkflowEditor({ services, bootstrap }, state);
+  const calling = useProfileCalls({ services, bootstrap, host }, state);
   const profileNames =
     bootstrap.workspace.kind === 'local'
       ? state.profiles.filter(({ name }) => name !== state.doc?.name).map(({ name }) => name)
       : [];
-  return { services, bootstrap, host, renderRun, ...state, ...profile, ...workflow, profileNames };
+  return {
+    services,
+    bootstrap,
+    host,
+    renderRun,
+    ...state,
+    ...profile,
+    ...workflow,
+    ...calling,
+    profileNames,
+  };
 }
 
 export type AppModel = ReturnType<typeof useAppController>;
