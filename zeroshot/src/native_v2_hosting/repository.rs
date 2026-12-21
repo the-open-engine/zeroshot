@@ -335,6 +335,27 @@ impl RepositoryInstallError {
         }
     }
 
+    pub(super) fn checkout_failure(
+        &self,
+        source: &ResolvedSource,
+    ) -> crate::native_v2_platform::CapsuleAllocationUnavailable {
+        use crate::native_v2_platform::CapsuleAllocationUnavailable;
+        if crate::native_v2_candidate::is_github_com_source(source)
+            && self.git_failure().is_some_and(|git| {
+                git.authentication_failed()
+                    || matches!(git.http_status(), Some(403 | 404))
+                    || git
+                        .stderr
+                        .lines()
+                        .any(|line| line == "remote: Repository not found.")
+            })
+        {
+            CapsuleAllocationUnavailable::GitHubAccess
+        } else {
+            CapsuleAllocationUnavailable::SourceCheckout
+        }
+    }
+
     fn operator_stderr(&self) -> String {
         match self {
             Self::Git(error) => error.operator_stderr(),

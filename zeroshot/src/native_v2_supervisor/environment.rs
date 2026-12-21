@@ -51,6 +51,8 @@ pub(crate) struct DynamicConnectionPlan {
 /// Source-only fields stay private unless a node or preparation hook also explicitly declares them.
 #[derive(Clone)]
 pub struct RunEnvironment {
+    // Ephemeral primary checkout authority. Excluded from connection lookup and all delivery fallbacks.
+    pub(crate) github_checkout_token: Option<Arc<str>>,
     values: Arc<RunConnectionValues>,
     variables: Arc<BTreeMap<EnvironmentVariableName, String>>,
     dynamic_keys: Arc<BTreeSet<ConnectionKey>>,
@@ -64,6 +66,7 @@ impl RunEnvironment {
     /// Startup receipt replay cannot invoke providers or resolve any credentials.
     pub(crate) fn without_credentials() -> Self {
         Self {
+            github_checkout_token: None,
             values: Arc::default(),
             variables: Arc::default(),
             dynamic_keys: Arc::default(),
@@ -159,6 +162,7 @@ impl RunEnvironment {
         validate_bootstrap(&admission.requirements, &values, &keys)?;
         let source_connection = admission.source.connection(source);
         Ok(Self {
+            github_checkout_token: None,
             values: Arc::new(values),
             variables: admission.variables,
             dynamic_keys: Arc::new(keys),
@@ -219,7 +223,23 @@ impl RunEnvironment {
                     .clone()
                     .filter(|key| self.dynamic_keys.contains(key)),
             });
-        Self::from_admission(admission, self.values.as_ref().clone(), dynamic)
+        let mut rebound = Self::from_admission(admission, self.values.as_ref().clone(), dynamic)?;
+        rebound.github_checkout_token = self.github_checkout_token.clone();
+        Ok(rebound)
+    }
+
+    /// Keep implicit read access separate from the token available to delivery and other sources.
+    pub(crate) fn scope_github_token(
+        &mut self,
+        token: Option<String>,
+        checkout_only: bool,
+    ) -> Option<String> {
+        if checkout_only {
+            self.github_checkout_token = token.map(Arc::from);
+            None
+        } else {
+            token
+        }
     }
 
     /// Refresh only the declared generic source authority; native/public sources return None.

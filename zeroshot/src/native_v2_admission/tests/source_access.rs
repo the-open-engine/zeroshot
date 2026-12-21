@@ -157,6 +157,31 @@ fn missing_or_unselected_source_refuses_implicit_forge_credentials() {
 }
 
 #[test]
+fn checkout_only_github_access_is_unavailable_to_git_push() {
+    use crate::native_v2_supervisor::RunEnvironment;
+    let mut request = delivery_request(DeliveryMode::Push);
+    request.source = Some(forge_source(
+        "source.github",
+        "https://github.com",
+        "team/project",
+    ));
+    materialize_delivery_access(&mut request).assert_value();
+    let mut environment =
+        RunEnvironment::exact_for_submission(&request, BTreeMap::new()).assert_value();
+    let delivery = environment.scope_github_token(Some("checkout-secret".into()), true);
+    assert!(delivery.is_none());
+    let environment = environment
+        .for_runtime(&request.runtime, None)
+        .assert_value();
+    assert_eq!(
+        environment.github_checkout_token.as_deref(),
+        Some("checkout-secret")
+    );
+    assert!(environment.bootstrap_values().is_empty());
+    assert!(!format!("{environment:?}").contains("checkout-secret"));
+}
+
+#[test]
 fn git_push_has_no_implicit_forge_api_requirement() {
     let mut request = delivery_request(DeliveryMode::Push);
     request.source = None;

@@ -579,12 +579,14 @@ fn provider_scope(
     invocation: &DriverInvocation,
     identity: NodeInstanceId,
 ) -> Result<HostedProcessScope, NodeRunnerError> {
-    let NodeRuntimeBinding::Agent { session_scope, .. } = &invocation.node.binding else {
-        return Err(NodeRunnerError::Driver);
+    let scope = match &invocation.node.binding {
+        NodeRuntimeBinding::Agent { session_scope, .. } => *session_scope,
+        NodeRuntimeBinding::Script { .. } => SessionScope::Execution,
+        _ => return Err(NodeRunnerError::Driver),
     };
     let node_instance = identity.get();
     let execution = node_instance;
-    match (invocation.role, *session_scope) {
+    match (invocation.role, scope) {
         (NodeRole::Worker, SessionScope::NodeInstance) => {
             Ok(HostedProcessScope::WriterNodeInstance(node_instance))
         }

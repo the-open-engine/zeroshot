@@ -140,6 +140,9 @@ pub struct ProductionHostingConfig {
     /// forge HTTP clients of delivery and comments. Empty means direct connections; the target's
     /// own process environment is consulted only through [`process_forge_network`].
     pub forge_network: std::collections::BTreeMap<String, String>,
+    /// Public proxy and CA defaults for untrusted scripts. Never copy the host environment
+    /// or the private forge client settings here. Leave empty for direct execution.
+    pub script_transport: std::collections::BTreeMap<String, String>,
     pub storage_root: PathBuf,
     pub copilot_executable: PathBuf,
     pub codex_executable: PathBuf,
@@ -341,6 +344,10 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
 
     fn supports_comment_delivery(&self) -> bool {
         true
+    }
+
+    fn supports_script_bindings(&self) -> bool {
+        cfg!(target_os = "linux")
     }
 
     fn supports_resource_delivery(&self) -> bool {
@@ -616,6 +623,7 @@ impl ProductionTargetControllerFactory {
         }
         self.prepare_submission_files(&mut request)?;
         let TargetRunRequest {
+            github_token_checkout_only,
             requests: _,
             run_id,
             mut submission,
@@ -706,7 +714,7 @@ impl ProductionTargetControllerFactory {
             }
             .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
         })();
-        let environment = match environment {
+        let mut environment = match environment {
             Ok(environment) => environment,
             Err(error) => {
                 if let Some(files) = workspace_files {
@@ -725,7 +733,7 @@ impl ProductionTargetControllerFactory {
             submission,
         };
         let credentials = crate::native_v2_platform::RunSourceCredentials {
-            github_token,
+            github_token: environment.scope_github_token(github_token, github_token_checkout_only),
             git_credentials,
             commit_identity,
             commit_co_author,
@@ -823,14 +831,9 @@ fn validate_contained_runtime(
             "this target does not support disabling workspace checkpoints",
         ));
     }
-    if runtime.nodes().values().any(|binding| {
-        matches!(
-            binding,
-            openengine_cluster_protocol::NodeRuntimeBinding::Script { .. }
-        )
-    }) {
+    if runtime.has_script_effects() {
         return Err(TargetAuthorityError::invalid(
-            "script bindings currently require local execution",
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY,
         ));
     }
     registry
@@ -994,6 +997,7 @@ impl Default for ProductionHostingConfig {
             request_ask: false,
             delivery_validation: None,
             forge_network: std::collections::BTreeMap::new(),
+            script_transport: std::collections::BTreeMap::new(),
             storage_root: PathBuf::from("/var/lib/zeroshot/native-v2"),
             copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
             direct_chatgpt: None,

@@ -114,6 +114,7 @@ pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
         workspace_checkpoint_opt_out: false,
         delivery_validation: None,
         forge_network: Default::default(),
+        script_transport: Default::default(),
         storage_root,
         copilot_executable: PathBuf::from("/usr/bin/false"),
         codex_executable: PathBuf::from("/usr/bin/false"),
@@ -152,6 +153,7 @@ pub(super) fn target_request(
     submission: RunSubmission,
 ) -> crate::native_v2_target_authority::TargetRunRequest {
     crate::native_v2_target_authority::TargetRunRequest {
+        github_token_checkout_only: false,
         requests: None,
         run_id: openengine_cluster_protocol::RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
         submission,

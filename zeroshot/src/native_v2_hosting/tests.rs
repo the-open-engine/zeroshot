@@ -45,6 +45,7 @@ mod checkout;
 mod delivery_validation;
 pub(super) mod fixtures;
 mod harnesses;
+mod scripts;
 
 use fixtures::*;
 
@@ -181,6 +182,7 @@ fn run_environment_is_exact_and_request_debug_is_redacted() {
     assert!(!selected_debug.contains("unused-secret"));
 
     let request = crate::native_v2_target_authority::TargetRunRequest {
+        github_token_checkout_only: false,
         requests: None,
         run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
         submission: submission(
@@ -605,6 +607,7 @@ async fn delivery_metadata_rejection_precedes_hosted_allocation_and_execution() 
                 .submit(
                     &controller,
                     crate::native_v2_target_authority::TargetRunRequest {
+                        github_token_checkout_only: false,
                         requests: None,
                         run_id: RunId::new("hosted-delivery-metadata"),
                         submission: request,
@@ -663,6 +666,7 @@ async fn invalid_run_environment_fails_before_allocation() {
         .submit(
             &controller,
             crate::native_v2_target_authority::TargetRunRequest {
+                github_token_checkout_only: false,
                 requests: None,
                 run_id: RunId::new("018f5e78-7f96-7c22-8d98-3f15af20c991"),
                 submission: sourceful,

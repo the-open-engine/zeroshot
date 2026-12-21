@@ -260,6 +260,9 @@ pub struct TargetRunRequest {
     pub connection_resolver: Option<TargetConnectionResolver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_token: Option<String>,
+    /// Limit this token to the primary source checkout. Never lend it to delivery or context repositories.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub github_token_checkout_only: bool,
     /// Author and committer of every commit this run's delivery creates. Omission keeps the
     /// target's default delivery identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -636,6 +639,15 @@ pub struct TargetWorkspaceRecoveryDiscovery {
     pub kind: String,
 }
 
+pub const SCRIPT_BINDINGS_KIND: &str = "openengine.script-bindings/v1";
+pub const SCRIPT_EFFECTS_LOCAL_ONLY: &str = "Durable script effects require local execution.";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetScriptBindingsDiscovery {
+    pub kind: String,
+}
+
 pub const DECISION_MODELS_KIND: &str = "openengine.decision-models/v1";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -852,6 +864,8 @@ pub struct TargetDiscoveryExtensions {
     )]
     pub run_size_catalog: Option<TargetRunSizesDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_bindings: Option<TargetScriptBindingsDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub decision_models: Option<TargetDecisionModelsDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue_references: Option<TargetIssueReferencesDiscovery>,
@@ -931,6 +945,7 @@ impl TargetDiscoveryExtensions {
             && self.saved_profile_imports.is_none()
             && self.runtime_harnesses.is_none()
             && self.run_size_catalog.is_none()
+            && self.script_bindings.is_none()
             && self.decision_models.is_none()
             && self.issue_references.is_none()
             && self.run_workspaces.is_none()
@@ -979,6 +994,15 @@ impl TargetDiscoveryDocument {
     #[must_use]
     pub fn with_run_sizes(mut self, catalog: TargetRunSizesDiscovery) -> Self {
         self.extensions.run_size_catalog = Some(catalog);
+        self
+    }
+
+    /// Advertises contained script steps and verifiers without durable effects.
+    #[must_use]
+    pub fn with_script_bindings(mut self) -> Self {
+        self.extensions.script_bindings = Some(TargetScriptBindingsDiscovery {
+            kind: SCRIPT_BINDINGS_KIND.to_owned(),
+        });
         self
     }
 

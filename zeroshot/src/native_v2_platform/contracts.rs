@@ -20,6 +20,10 @@ pub enum CapsuleAllocationUnavailable {
     Runtime,
     #[error("source checkout failed: repository access, branch, or revision is unavailable")]
     SourceCheckout,
+    #[error(
+        "GitHub repository access unavailable. Check the repository name and grant the target access to private repositories."
+    )]
+    GitHubAccess,
     #[error("context repository checkout failed; inspect the operator diagnostic")]
     ContextCheckout,
     #[error("environment setup failed; inspect the preparation log")]
@@ -34,6 +38,7 @@ impl CapsuleAllocationUnavailable {
         match self {
             Self::Runtime => "runtime_unavailable",
             Self::SourceCheckout => "source_checkout_unavailable",
+            Self::GitHubAccess => "github_repository_access_unavailable",
             Self::ContextCheckout => "context_checkout_unavailable",
             Self::EnvironmentSetup => "environment_setup_failed",
             Self::EnvironmentStartup => "environment_startup_failed",

@@ -295,6 +295,7 @@ impl NativeV2TargetServer {
                 private_tasks: matches!(&self.access, TargetServerAccess::Private { .. }),
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
+                script_bindings: self.target.factory.supports_script_bindings(),
                 workspace_checkpoint_opt_out: self.target.supports_workspace_checkpoint_opt_out(),
                 run_suspension: self.target.supports_run_suspension(),
                 request_ask: self.target.supports_request_ask(),
@@ -573,6 +574,9 @@ impl NativeV2TargetServer {
         if self.target.supports_git_transport() {
             document = document.with_git_transport();
         }
+        if self.target.factory.supports_script_bindings() {
+            document = document.with_script_bindings();
+        }
         if self.target.factory.supports_resource_delivery() {
             document = document.with_resource_delivery();
         }
@@ -711,6 +715,7 @@ struct TargetOecpBackend {
     private_tasks: bool,
     workspace_recovery: bool,
     workspace_checkpoints: bool,
+    script_bindings: bool,
     workspace_checkpoint_opt_out: bool,
     run_suspension: bool,
     request_ask: bool,
@@ -969,11 +974,7 @@ impl ClusterBackend for TargetOecpBackend {
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
         }
-        prepare_resume_runtime(
-            &mut params.runtime,
-            self.workspace_checkpoint_opt_out,
-            &self.controller.harnesses,
-        )?;
+        self.prepare_resume_runtime(&mut params.runtime)?;
         if self.private_tasks {
             return self.controller.resume_requirements_private(params).await;
         }
@@ -1008,11 +1009,7 @@ impl ClusterBackend for TargetOecpBackend {
             return Err(workspace_recovery_invalid_run_id());
         }
         if let Some(runtime) = &mut params.runtime {
-            prepare_resume_runtime(
-                runtime,
-                self.workspace_checkpoint_opt_out,
-                &self.controller.harnesses,
-            )?;
+            self.prepare_resume_runtime(runtime)?;
         }
         if self.private_tasks {
             let task = params.run_id.clone();
@@ -1060,17 +1057,24 @@ fn workspace_checkpoints_unavailable() -> BackendError {
     )
 }
 
-fn prepare_resume_runtime(
-    runtime: &mut openengine_cluster_protocol::RunResumeRuntime,
-    workspace_checkpoint_opt_out: bool,
-    registry: &crate::harnesses::HarnessRegistry,
-) -> Result<(), BackendError> {
-    crate::native_v2_hosting::prepare_contained_resume_runtime(
-        runtime,
-        workspace_checkpoint_opt_out,
-        registry,
-    )
-    .map_err(|error| BackendError::invalid_params(SCHEMA_VIOLATION, error.to_string(), None))
+impl TargetOecpBackend {
+    fn prepare_resume_runtime(
+        &self,
+        runtime: &mut openengine_cluster_protocol::RunResumeRuntime,
+    ) -> Result<(), BackendError> {
+        let refusal = |error: TargetAuthorityError| {
+            BackendError::invalid_params(SCHEMA_VIOLATION, error.to_string(), None)
+        };
+        if let openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } = runtime {
+            super::require_script_support(runtime, self.script_bindings).map_err(refusal)?;
+        }
+        crate::native_v2_hosting::prepare_contained_resume_runtime(
+            runtime,
+            self.workspace_checkpoint_opt_out,
+            &self.controller.harnesses,
+        )
+        .map_err(refusal)
+    }
 }
 
 fn workspace_recovery_unavailable() -> BackendError {

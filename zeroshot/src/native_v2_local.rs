@@ -640,6 +640,7 @@ fn build_local_candidate_config(
                 token: github_token.map(Arc::<str>::from),
                 token_file: github_token_file,
                 validator: delivery_validator,
+                hosted_scripts: None,
                 script_effects_root: storage
                     .parent()
                     .and_then(Path::parent)

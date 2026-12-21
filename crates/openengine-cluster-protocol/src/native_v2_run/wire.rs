@@ -149,6 +149,28 @@ impl RuntimePlan {
             .collect()
     }
 
+    /// Whether the plan needs a host that can execute script steps or verifiers.
+    #[must_use]
+    pub fn has_scripts(&self) -> bool {
+        self.nodes()
+            .values()
+            .any(|binding| matches!(binding, NodeRuntimeBinding::Script { .. }))
+    }
+
+    /// Durable effects require a local controller journal.
+    #[must_use]
+    pub fn has_script_effects(&self) -> bool {
+        self.nodes().values().any(|binding| {
+            matches!(
+                binding,
+                NodeRuntimeBinding::Script {
+                    effect: Some(_),
+                    ..
+                }
+            )
+        })
+    }
+
     /// Whether any agent binding carries its own `lane`, even one equal to the run-level lane.
     #[must_use]
     pub fn has_lane_overrides(&self) -> bool {

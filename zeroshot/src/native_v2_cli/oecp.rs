@@ -281,6 +281,10 @@ where
             .await
     }
 
+    async fn validate_script_bindings(&self, target: &str) -> Result<(), NativeV2CliError> {
+        self.connector.validate_script_bindings(target).await
+    }
+
     async fn validate_profile_imports(&self, target: &str) -> Result<(), NativeV2CliError> {
         self.connector.validate_profile_imports(target).await
     }

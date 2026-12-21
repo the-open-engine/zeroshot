@@ -59,6 +59,7 @@ fn factory(root: &Path) -> (ProductionTargetControllerFactory, WorkspaceFiles) {
         request_ask: false,
         delivery_validation: None,
         forge_network: Default::default(),
+        script_transport: Default::default(),
         storage_root: root.join("host"),
         copilot_executable: unavailable.clone(),
         codex_executable: unavailable.clone(),

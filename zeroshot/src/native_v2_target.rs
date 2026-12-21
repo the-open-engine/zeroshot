@@ -427,6 +427,14 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn validate_script_bindings(&self, name: &str) -> Result<(), NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .validate_script_bindings(&target)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn validate_profile_imports(&self, name: &str) -> Result<(), NativeV2CliError> {
         let target = self.target(name)?;
         self.authority
@@ -583,6 +591,7 @@ where
             .await?
         } else {
             let request = TargetRunRequest {
+                github_token_checkout_only: false,
                 requests: request.requests,
                 run_id: request.run_id,
                 submission: RunSubmission {

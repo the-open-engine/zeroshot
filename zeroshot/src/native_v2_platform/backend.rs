@@ -677,13 +677,10 @@ pub(crate) fn platform_backend_error(error: NativeV2PlatformError) -> BackendErr
         NativeV2PlatformError::Admission(error) => {
             BackendError::invalid_params(GRAPH_INVALID, error.to_string(), None)
         }
-        NativeV2PlatformError::Allocation(CapsuleAllocationUnavailable::SourceCheckout) => {
-            BackendError::application(
-                "source_checkout_unavailable",
-                "source checkout failed: repository access, branch, or revision is unavailable",
-                None,
-            )
-        }
+        NativeV2PlatformError::Allocation(
+            failure @ (CapsuleAllocationUnavailable::SourceCheckout
+            | CapsuleAllocationUnavailable::GitHubAccess),
+        ) => BackendError::application(failure.failure_code(), failure.to_string(), None),
         NativeV2PlatformError::Allocation(CapsuleAllocationUnavailable::ContextCheckout) => {
             BackendError::application(
                 "context_checkout_unavailable",

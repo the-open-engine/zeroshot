@@ -106,7 +106,7 @@ impl CapsuleBuildRequest<'_> {
             connections
                 .values()
                 .flat_map(|values| values.as_map().values().map(String::as_str))
-                .chain(self.github_token)
+                .chain(self.checkout_token())
                 .chain(git_secret),
         )
     }
@@ -598,7 +598,7 @@ impl ProductionCapsuleAllocator {
             resolved,
             workspace: &filesystem.workspace,
             process_pool,
-            github_token: request.github_token,
+            github_token: request.checkout_token(),
             git_credentials: request.git_credentials,
             private_directory: &run_directory(&self.config.storage_root, request.run_id)
                 .join("runtime"),
@@ -607,7 +607,7 @@ impl ProductionCapsuleAllocator {
         .map(|_| ())
         .map_err(|error| {
             error.record_diagnostic(request.run_id, &self.operator_diagnostics);
-            CapsuleAllocationUnavailable::SourceCheckout
+            error.checkout_failure(resolved)
         })
     }
 

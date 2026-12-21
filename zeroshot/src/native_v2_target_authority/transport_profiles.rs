@@ -251,6 +251,10 @@ impl super::NativeV2TargetAuthority {
         } else {
             let selector = request.profile.clone();
             let profile = blocking(move || store.show(selector)).await?;
+            super::super::require_script_support(
+                &profile.runtime,
+                self.factory.supports_script_bindings(),
+            )?;
             let submission = RunSubmission {
                 profile_name: request.profile_name,
                 environment_name: request.environment_name,
@@ -268,6 +272,7 @@ impl super::NativeV2TargetAuthority {
                 .submit_profile(
                     &controller,
                     TargetRunRequest {
+                        github_token_checkout_only: false,
                         requests: None,
                         run_id: request.run_id,
                         submission,
@@ -282,14 +287,7 @@ impl super::NativeV2TargetAuthority {
                 )
                 .await?
         };
-        let family = controller
-            .run_lineage(&receipt.run_id)
-            .await
-            .map_err(|_| TargetAuthorityError::unavailable("run lineage is unavailable"))?;
-        Ok(TargetRunReceipt {
-            run_id: family.root().clone(),
-            current_part_id: family.current().clone(),
-        })
+        Self::public_receipt(&controller, &receipt.run_id).await
     }
 }
 

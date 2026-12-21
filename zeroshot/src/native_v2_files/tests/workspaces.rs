@@ -487,6 +487,7 @@ async fn queued_factory_run_keeps_pinned_inputs_after_conflicting_run_id_submiss
     })).assert_value();
     let run = RunId::new("queued-run");
     let request = |submission| TargetRunRequest {
+        github_token_checkout_only: false,
         requests: None,
         run_id: run.clone(),
         submission,
