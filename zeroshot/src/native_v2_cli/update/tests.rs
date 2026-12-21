@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc;
@@ -11,7 +11,17 @@ use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 
 use super::*;
 
+mod https_tests;
 mod recovery_tests;
+
+// Existing body, status and installation fixtures speak HTTP only on loopback.
+fn fixture_client() -> reqwest::Client {
+    http_client_builder()
+        .https_only(false)
+        .no_proxy()
+        .build()
+        .unwrap()
+}
 
 fn rerun_without_skill_opt_out(test_name: &str) -> bool {
     if std::env::var_os("ZEROSHOT_SKIP_SKILLS").is_none() {
@@ -176,7 +186,7 @@ fn assert_release_archive_rejects_wrong_paths_types_duplicates_and_missing_execu
 
 #[tokio::test]
 async fn release_lookup_rate_limits_end_with_the_npm_command() {
-    let client = http_client().assert_value();
+    let client = fixture_client();
     for status in ["403 Forbidden", "429 Too Many Requests"] {
         let server = TestServer::start(vec![fixed_response(
             status,
@@ -205,7 +215,7 @@ async fn bounded_download_accepts_success_and_rejects_status_and_both_oversize_f
         chunked_response(&[b"abc", b"def"]),
         truncated_response(8, b"short"),
     ]);
-    let client = http_client().assert_value();
+    let client = fixture_client();
     let success = download(&client, &server.url("success"), 4, "success").await;
     let status = download(&client, &server.url("status"), 64, "status").await;
     let declared = download(&client, &server.url("declared"), 4, "declared").await;
@@ -271,7 +281,7 @@ async fn update_failures_name_their_cause() {
     );
 
     let github = TestServer::start(vec![github_rate_limit_response()]);
-    let client = http_client().assert_value();
+    let client = fixture_client();
     let rate_limited = latest_version_at(
         &client,
         &github.url(&format!(
@@ -315,7 +325,7 @@ async fn update_failures_report_stalls_as_timeouts_without_cutting_off_progressi
     );
     let chunk = b"0123456789abcdef".repeat(512);
     let progressing = ProgressingServer::start(chunk.clone(), Duration::from_millis(500));
-    let client = http_client().assert_value();
+    let client = fixture_client();
     let silent_url = silent.url(&format!("releases/latest?{SIGNED_QUERY}"));
     let stalled_url = stalled.url(&format!("releases/latest?{SIGNED_QUERY}"));
     let archive_url = progressing.url("zeroshot-release.tar.gz");
@@ -390,7 +400,7 @@ async fn github_failure_explanations_are_bounded_single_line_text() {
         declared.into_bytes(),
         chunked.into_bytes(),
     ]);
-    let client = http_client().assert_value();
+    let client = fixture_client();
     let mut errors = Vec::new();
     for label in ["explained", "declared", "chunked"] {
         let error = download(&client, &server.url(label), 64, label).await;
@@ -433,7 +443,7 @@ async fn wave5_cli_contract_release_metadata_and_verified_assets_are_self_consis
         fixed_response("200 OK", br#"{"tag_name":"v7.9.9"}"#),
         fixed_response("200 OK", b"not json"),
     ]);
-    let client = http_client().assert_value();
+    let client = fixture_client();
     assert_eq!(
         latest_version_at(&client, &metadata.url("canonical"))
             .await
@@ -856,7 +866,7 @@ fn assert_update_process_boundaries_fail_before_replacement() {
 async fn assert_update_short_circuits_and_serializes_without_release_io() {
     let current = ReleaseVersion([8, 4, 0]);
     let older = ReleaseVersion([8, 3, 9]);
-    let client = http_client().assert_value();
+    let client = fixture_client();
     assert_eq!(
         apply_release(
             &client,
@@ -929,7 +939,7 @@ async fn wave11_cli_contract_update_wrappers_fail_before_remote_or_replacement_e
     );
     assert!(output.is_empty());
 
-    let client = http_client().assert_value();
+    let client = fixture_client();
     let error = download(&client, "not a URL", 1, "malformed release URL")
         .await
         .assert_error()
@@ -939,14 +949,47 @@ async fn wave11_cli_contract_update_wrappers_fail_before_remote_or_replacement_e
         "{error}"
     );
 
-    let error = install(
-        &std::env::current_exe().unwrap(),
-        &test_executables(),
-        ReleaseVersion([8, 11, 0]),
-    )
-    .assert_error()
-    .to_string();
-    assert!(error.contains("could not verify the update"), "{error}");
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let current = root.join(format!("zeroshot{}", std::env::consts::EXE_SUFFIX));
+    let restic = root.join("restic");
+    fs::write(&current, b"installed CLI").unwrap();
+    fs::write(&restic, b"installed Restic").unwrap();
+    // Arbitrary invalid bytes can fail at launch or run and fail verification, depending on OS.
+    let cases = [
+        (
+            format!("#!{}\n", root.join("missing-interpreter").display()).into_bytes(),
+            "could not verify the update",
+        ),
+        #[cfg(unix)]
+        (
+            b"#!/bin/sh\nprintf 'zeroshot 8.10.0\\n'\n".to_vec(),
+            "downloaded release executable failed verification",
+        ),
+        #[cfg(unix)]
+        (
+            b"#!/bin/sh\nprintf 'zeroshot 8.11.0\\n'\nexit 1\n".to_vec(),
+            "downloaded release executable failed verification",
+        ),
+    ];
+    for (contents, expected) in cases {
+        let executables = ReleaseExecutables {
+            zeroshot: contents,
+            ..test_executables()
+        };
+        let error = install(&current, &executables, ReleaseVersion([8, 11, 0]))
+            .assert_error()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+        assert!(
+            error.ends_with("npm install --global @the-open-engine-company/zeroshot@8.11.0"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&current).unwrap(), b"installed CLI");
+        assert_eq!(fs::read(&restic).unwrap(), b"installed Restic");
+        // Only the installed pair and persistent update lock remain.
+        assert_eq!(root.read_dir().unwrap().count(), 3);
+    }
 }
 
 enum ArchiveEntry<'a> {
@@ -1052,7 +1095,7 @@ fn truncated_response(declared_length: usize, body: &[u8]) -> Vec<u8> {
     response
 }
 
-fn read_request_head(stream: &mut TcpStream) -> Vec<u8> {
+fn read_request_head(stream: &mut impl Read) -> Vec<u8> {
     let mut request = Vec::new();
     while !request.windows(4).any(|window| window == b"\r\n\r\n") {
         let mut chunk = [0; 512];
@@ -1299,7 +1342,7 @@ async fn skill_opt_out_updates_executables_without_touching_user_skills() {
     ]);
     // No skill assets or checksums are available: opting out needs only the executables.
     let manifest = format!("{:x}  {filename}\n", Sha256::digest(&archive));
-    let client = http_client().unwrap();
+    let client = fixture_client();
     let native = tempfile::tempdir().unwrap();
     let candidate = native.path().join(executable);
     fs::write(&candidate, b"old binary").unwrap();
@@ -1377,7 +1420,7 @@ async fn a_verified_but_invalid_auxiliary_skill_aborts_release_preparation() {
                 .map(|document| fixed_response("200 OK", document)),
         );
         let server = TestServer::start(responses);
-        let client = http_client().unwrap();
+        let client = fixture_client();
         let latest = ReleaseVersion([8, 2, 1]);
         let result = download_release_at(&client, latest, latest, &server.base_url).await;
         assert!(result.err().unwrap().to_string().contains("not UTF-8"));

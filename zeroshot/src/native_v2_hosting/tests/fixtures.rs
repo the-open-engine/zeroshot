@@ -19,10 +19,12 @@ use crate::native_v2_capsule::CapsuleFilesystem;
 use crate::native_v2_claude::ClaudeProcessEnvironment;
 use crate::native_v2_pi::PiProcessEnvironment;
 use crate::native_v2_platform::CapsuleAllocationUnavailable;
-use crate::native_v2_contract::{
-    ClaudeProvider, EnvironmentVariableName, NodeRuntimeBinding, RunSubmission,
-};
-use crate::worker_catalog::{self, ReasoningEffort};
+use crate::native_v2_contract::{EnvironmentVariableName, NodeRuntimeBinding, RunSubmission};
+#[cfg(target_os = "linux")]
+use crate::native_v2_contract::ClaudeProvider;
+use crate::worker_catalog;
+#[cfg(target_os = "linux")]
+use crate::worker_catalog::ReasoningEffort;
 
 use super::super::ProductionHostingConfig;
 use super::super::allocator::ProductionCapsuleAllocator;
@@ -33,7 +35,9 @@ use std::sync::Arc;
 pub(super) struct RepositoryFixture {
     _root: TestDirectory,
     pub(super) remote: PathBuf,
+    #[cfg(target_os = "linux")]
     pub(super) main_revision: String,
+    #[cfg(target_os = "linux")]
     pub(super) feature_revision: String,
 }
 
@@ -46,11 +50,13 @@ impl RepositoryFixture {
         fs::write(seed.join("README.md"), "base\n").assert_value_with("write base");
         git(&seed, &["add", "README.md"]);
         commit(&seed, "base");
+        #[cfg(target_os = "linux")]
         let main_revision = git_output(&seed, &["rev-parse", "HEAD"]);
         git(&seed, &["switch", "-c", "feature"]);
         fs::write(seed.join("feature.txt"), "feature\n").assert_value_with("write feature");
         git(&seed, &["add", "feature.txt"]);
         commit(&seed, "feature");
+        #[cfg(target_os = "linux")]
         let feature_revision = git_output(&seed, &["rev-parse", "HEAD"]);
         git(&seed, &["switch", "main"]);
         git(
@@ -58,6 +64,7 @@ impl RepositoryFixture {
             &["clone", "--bare", text(&seed), text(&remote)],
         );
         git(&remote, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        #[cfg(target_os = "linux")]
         if unsafe { libc::geteuid() } == 0 {
             // The local upload-pack reads this directory as the contained checkout writer.
             let writer = test_process_pool()
@@ -74,11 +81,14 @@ impl RepositoryFixture {
         Self {
             _root: root,
             remote,
+            #[cfg(target_os = "linux")]
             main_revision,
+            #[cfg(target_os = "linux")]
             feature_revision,
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn move_feature_to(&self, revision: &str) {
         git(
             &self.remote,
@@ -188,6 +198,7 @@ pub(super) fn runtime(environment: BTreeSet<EnvironmentVariableName>) -> Runtime
     )
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn claude_runtime() -> RuntimePlan {
     RuntimePlan::new(
         openengine_cluster_protocol::RuntimeLane::new("claude", (ClaudeProvider::Anthropic).name())
@@ -292,6 +303,7 @@ pub(super) fn git(repository: &Path, arguments: &[&str]) {
     );
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn git_output(repository: &Path, arguments: &[&str]) -> String {
     let output = git_command(repository)
         .args(arguments)

@@ -275,6 +275,84 @@ it('still lints the proposed squash title', { skip: process.platform === 'win32'
   assert.match(result.stdout, /type-empty/);
 });
 
+for (const [name, source, rule] of [
+  ['valid tooling', 'module.exports = 1;', null],
+  ['unused variables', 'const unused = 1;', 'no-unused-vars'],
+  ['loose equality', 'module.exports = (left, right) => left == right;', 'eqeqeq'],
+]) {
+  it(`preserves ESLint enforcement for ${name}`, () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(root, 'node_modules/eslint/bin/eslint.js'),
+        '--stdin',
+        '--stdin-filename',
+        'scripts/lint-probe.js',
+        '--format',
+        'json',
+      ],
+      { cwd: root, encoding: 'utf8', input: source }
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, rule ? 1 : 0, result.stderr);
+    const messages = JSON.parse(result.stdout).flatMap((file) => file.messages);
+    assert.deepEqual(
+      messages.map((message) => message.ruleId),
+      rule ? [rule] : []
+    );
+  });
+}
+
+it('executes hosted platform coverage on each applicable OS and rejects empty selections', () => {
+  const venvPython = path.join(
+    root,
+    '.venv',
+    process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+  );
+  const python = fs.existsSync(venvPython)
+    ? venvPython
+    : process.platform === 'win32'
+      ? 'python'
+      : 'python3';
+  const result = spawnSync(
+    python,
+    [
+      '-c',
+      `import importlib.util, subprocess, types
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location('hosted_checks', 'scripts/test-hosted-runs-v5.py')
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+run_compiled = runner.run_compiled
+hosting = 'native_v2_hosting::tests::'
+identity = 'execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes'
+for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]:
+    selected = []
+    runner.os = types.SimpleNamespace(name=name)
+    runner.run = lambda *args: None
+    runner.build_test_executable = lambda *args: 'prepared-tests'
+    runner.run_compiled = lambda executable, selection, *args: selected.append(selection)
+    with patch.object(runner.subprocess, 'run'):
+        runner.run_cluster_and_lib()
+    assert [s for s in selected if s.startswith(hosting)] == ([hosting] if name != 'nt' else []), (platform, selected)
+    assert selected.count(identity) == 1, (platform, selected)
+for count in [0, 1]:
+    output = f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'
+    with patch.object(runner.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output)):
+        try:
+            run_compiled('prepared-tests', hosting)
+        except RuntimeError as error:
+            assert count == 0 and 'No regressions selected' in str(error), error
+        else:
+            assert count == 1, 'zero-test selections must fail'
+`,
+    ],
+    { cwd: root, encoding: 'utf8' }
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
 it('runs bounded v5 conformance on all native OSes and preserves owned prefixes', () => {
   for (const job of ['native-check', 'macos-check', 'coverage-check']) {
     assert.equal(Object.hasOwn(ci.jobs, job), false, job);

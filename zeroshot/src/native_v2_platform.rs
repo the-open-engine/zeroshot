@@ -559,7 +559,7 @@ impl NativeV2PlatformController {
     }
 
     /// Profile retries precede catalog reads, so only the admitted schema may reclaim uploads.
-    #[cfg(any(feature = "ui", all(test, unix)))]
+    #[cfg(any(feature = "ui", all(test, target_os = "linux")))]
     pub(crate) async fn resolve_profile_submission(
         &self,
         submission_key: &openengine_cluster_protocol::IdempotencyKey,
