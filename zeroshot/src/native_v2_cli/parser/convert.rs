@@ -237,7 +237,15 @@ impl UtilityCommand {
         match self {
             Self::Update => Ok(NativeV2CliCommand::Update),
             Self::List(args) => {
-                validated_target(args.target).map(|target| NativeV2CliCommand::List { target })
+                let params = openengine_cluster_protocol::HostedRunListPageParams {
+                    limit: args.limit,
+                    cursor: args.cursor,
+                };
+                params.validate().map_err(usage)?;
+                Ok(NativeV2CliCommand::List {
+                    target: validated_target(args.route.target)?,
+                    params,
+                })
             }
             Self::Status(args) => args.into_selector().map(NativeV2CliCommand::Status),
             Self::History(args) => args.into_command(),

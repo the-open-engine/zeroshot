@@ -14,7 +14,18 @@ This page is generated from the checked-in OpenRPC document. Method names, param
   <li><a href="../compiled-ir.schema.json" download>Compiled graph IR schema</a></li>
   <li><a href="../worker.schema.json" download>Worker schema</a></li>
   <li><a href="../run-observation.schema.json" download>Run observation schema</a></li>
+  <li><a href="../hosted-run-list-page.schema.json" download>Hosted run list page schema</a></li>
 </ul>
+
+## Hosted run inventory
+
+Hosted `list` requires the optional discovery sibling `extensions.hosted_run_list_page` with exact kind `zeroshot.hosted-run-list-page/v1` and route `/native-v2/run-list-page`. Missing or incompatible discovery refuses listing before any inventory GET. Other hosted operations keep their existing capabilities.
+
+Each GET returns one newest-first page: `{runs: [...], nextCursor?: string}`. `limit` is an ASCII decimal integer from 1 to 50 (default 20); `cursor` is an opaque continuation of 1–512 ASCII base64url characters without padding. Raw queries are limited to 1,024 bytes; empty, duplicate, unknown or malformed parameters are rejected. A continuation may change the limit. `nextCursor` is omitted at exhaustion, and never accompanies an empty page. Cursors preserve the boundary when newer runs arrive, including tied creation times.
+
+Successful UTF-8 JSON responses are capped at 262144 bytes, including the envelope and cursor. Oversized pages return 413; try a smaller limit. At limit 1, the entry cannot fit. Invalid or stale cursors return 400. The CLI prints one page and never falls back to the legacy list. Local and direct listings retain their inventory format and reject explicit paging flags.
+
+Discovery `zeroshot.native-v2-target/v7`, `hosted_runs` `zeroshot.hosted-runs/v6`, its legacy list URL and OECP `run/list` remain unchanged by pagination. Legacy hosted listing returns a complete inventory only within its count, work and byte budgets; it refuses overflow with upgrade guidance instead of returning a partial list.
 
 ## Generic subscription framing
 

@@ -293,11 +293,12 @@ enum UtilityCommand {
     /// updating the executable.
     Update,
 
-    /// List runs as JSON. Local reads never change run state.
+    /// List runs as JSON. Hosted targets return one newest-first page (20 runs by default).
     ///
     /// An unfinished local run whose controller does not answer includes optional controller
     /// metadata: state (lost or unknown) and observedAt (Unix epoch milliseconds). Exit status is 0.
-    List(TargetRouteArgs),
+    /// Hosted pages include nextCursor when older runs remain; pass it with --cursor to continue.
+    List(RunListArgs),
 
     /// Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence.
     ///
@@ -1013,6 +1014,18 @@ struct TargetRouteArgs {
     /// Use this named target. If omitted, use the local controller.
     #[arg(long, value_name = "NAME")]
     target: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct RunListArgs {
+    #[command(flatten)]
+    route: TargetRouteArgs,
+    /// Maximum hosted runs in this page (1–50; default 20). Hosted targets only.
+    #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=50))]
+    limit: Option<u32>,
+    /// Continue a hosted listing using its opaque nextCursor. Hosted targets only.
+    #[arg(long, value_name = "CURSOR", allow_hyphen_values = true)]
+    cursor: Option<String>,
 }
 
 #[derive(Debug, Args)]

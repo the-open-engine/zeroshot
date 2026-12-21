@@ -663,9 +663,14 @@ impl NativeV2CliBackend for LocalCliBackend {
     async fn run_list(
         &self,
         target: Option<&str>,
-        _params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError> {
         require_local(target)?;
+        if params.is_explicit() {
+            return Err(NativeV2CliError::Usage(
+                "--limit and --cursor require a hosted target".to_owned(),
+            ));
+        }
         self.logical_list().await.map(Into::into)
     }
 

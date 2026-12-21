@@ -1,9 +1,9 @@
 use openengine_cluster_protocol::{
     ConnectionDeleteRequest, ConnectionKey, ConnectionListRequest, ConnectionScope,
-    ConnectionSetRequest, EnvironmentVariableName, StackId, RunForceParams, RunId, RunListParams,
-    RunLogsParams, RunProfileDefaultRequest, RunProfileListRequest, RunProfileName,
-    RunProfileRunRequest, RunProfileScope, RunProfileSelector, RunProfileSetRequest,
-    RunStatusParams, RunWatchParams, StaticConnectionValues,
+    ConnectionSetRequest, EnvironmentVariableName, StackId, RunForceParams, RunId,
+    HostedRunListPageParams, RunLogsParams, RunProfileDefaultRequest, RunProfileListRequest,
+    RunProfileName, RunProfileRunRequest, RunProfileScope, RunProfileSelector,
+    RunProfileSetRequest, RunStatusParams, RunWatchParams, StaticConnectionValues,
 };
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 
@@ -488,7 +488,7 @@ async fn connector_preserves_hosted_lifecycle_failures_without_fallback() {
     let run_id = RunId::new("run-hosted");
     let errors = [
         connector
-            .hosted_run_list("platform", RunListParams {})
+            .hosted_run_list("platform", HostedRunListPageParams::default())
             .await
             .assert_error(),
         connector

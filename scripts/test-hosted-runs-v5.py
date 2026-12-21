@@ -35,9 +35,11 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_portable_controller::availability::tests::",
     "native_v2_cli::local::local_contract_tests::stream_tests::",
     "native_v2_cli::local::backend::discard_tests::",
+    "native_v2_cli::local::backend::tests::pagination_",
     "native_v2_cli::local::backend::tests::logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids",
     "native_v2_cli::oecp::tests::",
     "native_v2_cli::tests::checkpoint_tests::",
+    "native_v2_cli::tests::parser_tests::hosted_list_",
     "native_v2_observability::history::contract::tests::canonical_projections::",
     "native_v2_observability::lineage::tests::",
     "native_v2_observability::history::timeline::tests::",
@@ -61,6 +63,8 @@ ZEROSHOT_LIB_SELECTIONS = (
 )
 
 ZEROSHOT_BIN_SELECTIONS = (
+    "native_v2_target::tests::hosted_authority::pagination::",
+    "native_v2_target::controller_authority::hosted_runs::list_tests::",
     "native_v2_target::tests::hosted_authority::memory_export::",
     "native_v2_target::controller_authority::hosted_runs::stream_tests::",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::hosted_inbox_details_are_bound_to_the_requested_run_and_question",

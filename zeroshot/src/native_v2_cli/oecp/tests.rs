@@ -124,6 +124,37 @@ impl StubConnector {
     }
 }
 
+#[tokio::test]
+async fn direct_list_paging_flags_never_reach_oecp_inventory() {
+    let connector = StubConnector::new(None);
+    let requests = connector.transport.requests.clone();
+    let backend = NamedTargetCliBackend::new(connector);
+    for params in [
+        HostedRunListPageParams {
+            limit: Some(20),
+            cursor: None,
+        },
+        HostedRunListPageParams {
+            limit: None,
+            cursor: Some("older".into()),
+        },
+    ] {
+        let error = backend.run_list(Some("direct"), params).await.unwrap_err();
+        assert!(
+            matches!(error, NativeV2CliError::Usage(message) if message.contains("hosted target"))
+        );
+    }
+    assert!(requests.lock().unwrap().is_empty());
+    backend
+        .run_list(Some("direct"), HostedRunListPageParams::default())
+        .await
+        .unwrap_err();
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["method"], "run/list");
+    assert_eq!(requests[0]["params"], json!({}));
+}
+
 fn called(operation: &str) -> NativeV2CliError {
     NativeV2CliError::Target(format!("connector called {operation}"))
 }
@@ -286,7 +317,7 @@ where
     async fn hosted_run_list(
         &self,
         _name: &str,
-        _params: RunListParams,
+        _params: HostedRunListPageParams,
     ) -> Result<Option<CliRunListResult>, NativeV2CliError> {
         Ok(None)
     }

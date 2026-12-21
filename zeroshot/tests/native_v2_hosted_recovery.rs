@@ -1,6 +1,15 @@
 //! Real CLI processes and the Python bridge against frozen v1 and run-wide v2 fixtures.
 #[tokio::test]
 async fn hosted_recovery_cli_and_sdk_process_contract() {
+    run_fixture("hosted_recovery_fixture.py").await;
+}
+
+#[tokio::test]
+async fn hosted_pagination_cli_and_sdk_process_contract() {
+    run_fixture("hosted_pagination_fixture.py").await;
+}
+
+async fn run_fixture(name: &str) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
@@ -26,7 +35,7 @@ async fn hosted_recovery_cli_and_sdk_process_contract() {
     let mut command = tokio::process::Command::new(python);
     command
         .kill_on_drop(true)
-        .arg(root.join("zeroshot/tests/hosted_recovery_fixture.py"))
+        .arg(root.join("zeroshot/tests").join(name))
         .env("PYTHONPATH", root.join("sdks/python/src"))
         .env(
             "ZEROSHOT_PYTHON_NATIVE_BINARY",

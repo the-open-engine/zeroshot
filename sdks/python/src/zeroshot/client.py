@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import tempfile
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
@@ -371,12 +372,48 @@ class Client:
         return Run(self, run_id)
 
     async def list_runs(self) -> tuple[RunSummary, ...]:
-        """Return summaries for runs retained by this client's target."""
+        """Return retained run summaries, following hosted inventory pages.
+
+        Paginated inventories are limited to 10,000 entries and 1,024 requests. Invalid
+        continuation or a refused page raises ProtocolError or TargetError without returning
+        a partial inventory. Local and direct inventories retain their one-call behavior.
+        """
         await self._ready()
-        value = await self._native().json(["list", *self._route_arguments()])
+        route = self._route_arguments()
+        value = await self._native().json(["list", *route])
         if not isinstance(value, dict) or not isinstance(value.get("runs"), list):
             raise ProtocolError("Zeroshot returned a malformed run inventory")
-        return tuple(_summary(_status(item)) for item in value["runs"])
+        if "nextCursor" not in value:
+            return tuple(_summary(_status(item)) for item in value["runs"])
+
+        summaries: list[RunSummary] = []
+        ids: set[str] = set()
+        cursors: set[str] = set()
+        requests = 1
+        while True:
+            if not isinstance(value, dict) or not isinstance(value.get("runs"), list):
+                raise ProtocolError("Zeroshot returned a malformed run inventory page")
+            entries = value["runs"]
+            if len(entries) > 50 or len(summaries) + len(entries) > 10_000:
+                raise ProtocolError("Zeroshot paginated inventory exceeds its entry limit")
+            for item in entries:
+                summary = _summary(_status(item))
+                if summary.run_id in ids:
+                    raise ProtocolError("Zeroshot paginated inventory repeated a run ID")
+                ids.add(summary.run_id)
+                summaries.append(summary)
+            if "nextCursor" not in value:
+                return tuple(summaries)
+            cursor = value["nextCursor"]
+            if not isinstance(cursor, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", cursor):
+                raise ProtocolError("Zeroshot returned an invalid inventory cursor")
+            if not entries or cursor in cursors:
+                raise ProtocolError("Zeroshot paginated inventory cursor did not advance")
+            cursors.add(cursor)
+            if requests >= 1_024:
+                raise ProtocolError("Zeroshot paginated inventory exceeds 1,024 requests")
+            value = await self._native().json(["list", *route, "--cursor", cursor])
+            requests += 1
 
     async def stage_file(
         self,

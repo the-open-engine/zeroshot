@@ -9,7 +9,7 @@ use openengine_cluster_client::{
 use openengine_cluster_protocol::{
     ConnectionDeleteRequest, ConnectionDeleteResult, ConnectionListRequest, ConnectionListResult,
     ConnectionMutationResult, ConnectionSetRequest, Stack, StackId, RunAttachEventNotification,
-    RunAttachParams, RunForceParams, RunListParams, RunConnectionRequirements,
+    RunAttachParams, RunForceParams, HostedRunListPageParams, RunConnectionRequirements,
     RunLogEventNotification, RunLogsParams, RunProfile, RunProfileDefaultRequest,
     RunProfileDefaultResult, RunProfileDeleteResult, RunProfileListRequest, RunProfileListResult,
     RunProfileMutationResult, RunProfileSelector, RunProfileSetRequest, RunStatus, RunStatusParams,
@@ -362,9 +362,12 @@ where
     async fn run_list(
         &self,
         target: Option<&str>,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError> {
         let target = require_named_target(target)?;
+        params
+            .validate()
+            .map_err(|error| NativeV2CliError::Usage(error.to_owned()))?;
         if let Some(result) = self
             .connector
             .hosted_run_list(target, params.clone())
@@ -372,9 +375,14 @@ where
         {
             return Ok(result);
         }
+        if params.is_explicit() {
+            return Err(NativeV2CliError::Usage(
+                "--limit and --cursor require a hosted target".to_owned(),
+            ));
+        }
         let transport = self.connector.connect(target, None).await?;
         ClusterClient::new(transport.as_ref())
-            .run_list(params)
+            .run_list(openengine_cluster_protocol::RunListParams::default())
             .await
             .map(Into::into)
             .map_err(protocol_error)

@@ -70,7 +70,8 @@ async fn hosted_request_profile_checks_its_graph_before_tokens_or_storage() {
 #[tokio::test]
 async fn hosted_request_status_list_and_watch_accept_large_requests_with_bounded_reads() {
     use openengine_cluster_protocol::{
-        RunListParams, RunLogsParams, RunStatusParams, RunWatchParams, MAX_REQUEST_RESPONSE_BYTES,
+        HostedRunListPageParams, RunLogsParams, RunStatusParams, RunWatchParams,
+        MAX_REQUEST_RESPONSE_BYTES,
     };
     use zeroshot_engine::native_v2_cli::{CliSubscription, CliSubscriptionItem};
     for text_bytes in [1000, 70_000, 1024 * 1024 - 1024, MAX_REQUEST_RESPONSE_BYTES] {
@@ -83,7 +84,7 @@ async fn hosted_request_status_list_and_watch_accept_large_requests_with_bounded
             let run = json!({"runId":"question-run","title":"Approval","size":"medium","atCursor":"v2:1","status":returned});
             match (request.method.as_str(), request.path.as_str()) {
                 DISCOVERY => ("200 OK", control_document(origin).to_string()),
-                ("GET", "/native-v2/runs") => ("200 OK", json!({"runs":[run]}).to_string()),
+                ("GET", "/native-v2/run-list-page?limit=20") => ("200 OK", json!({"runs":[run]}).to_string()),
                 ("GET", "/native-v2/runs/question-run") => ("200 OK", run.to_string()),
                 ("GET", "/native-v2/runs/question-run/watch") => ("200 OK", format!("{}\n{}\n",
                     json!({"type":"event","event":{"subscriptionId":"watch-1","runId":"question-run","title":"Approval",
@@ -98,7 +99,9 @@ async fn hosted_request_status_list_and_watch_accept_large_requests_with_bounded
         let observed = authority
             .hosted_run_status(&record, RunStatusParams::new(RunId::new("question-run")))
             .await;
-        let listed = authority.hosted_run_list(&record, RunListParams {}).await;
+        let listed = authority
+            .hosted_run_list(&record, HostedRunListPageParams::default())
+            .await;
         let mut watch = authority
             .hosted_run_watch(
                 &record,
@@ -120,10 +123,14 @@ async fn hosted_request_status_list_and_watch_accept_large_requests_with_bounded
                 serde_json::to_value(observed.assert_value().status).assert_value(),
                 status
             );
-            assert_eq!(
-                serde_json::to_value(&listed.assert_value().runs[0].status).assert_value(),
-                status
-            );
+            if text_bytes > openengine_cluster_protocol::HOSTED_RUN_LIST_MAX_RESPONSE_BYTES {
+                assert!(listed.assert_error().to_string().contains("too large"));
+            } else {
+                assert_eq!(
+                    serde_json::to_value(&listed.assert_value().runs[0].status).assert_value(),
+                    status
+                );
+            }
             let Some(CliSubscriptionItem::Event(event)) = event.assert_value() else {
                 panic!("expected request watch event")
             };
@@ -156,14 +163,16 @@ async fn hosted_request_status_list_and_watch_accept_large_requests_with_bounded
             target
                 .stop()
                 .iter()
-                .filter(|request| request.path.starts_with("/native-v2/runs"))
+                .filter(|request| request
+                    .path
+                    .starts_with("/native-v2/run-list-page?limit=20"))
                 .all(|request| request.authorization.as_deref() == Some("Bearer access-1"))
         );
     }
 }
 
 #[tokio::test]
-async fn hosted_request_list_bounds_each_status_in_a_collection_of_large_requests() {
+async fn hosted_request_list_bounds_the_complete_page_of_large_requests() {
     let root = temp_root();
     let runs = (0..12).map(|index| json!({
         "runId":format!("request-{index}"),"title":"Approval","size":"medium","atCursor":"v2:1",
@@ -173,24 +182,26 @@ async fn hosted_request_list_bounds_each_status_in_a_collection_of_large_request
                 "output":{"kind":"record","fields":{}},"expiresAt":2000},"metadata":{}}
     })).collect::<Vec<_>>();
     let returned = json!({"runs":runs});
-    let expected = returned.clone();
     assert!(
         returned.to_string().len() > 2 * openengine_cluster_protocol::MAX_REQUEST_RESPONSE_BYTES
     );
     let target = RecordingTarget::spawn(move |request, origin, tokens| {
         match (request.method.as_str(), request.path.as_str()) {
             DISCOVERY => ("200 OK", control_document(origin).to_string()),
-            ("GET", "/native-v2/runs") => ("200 OK", returned.to_string()),
+            ("GET", "/native-v2/run-list-page?limit=20") => ("200 OK", returned.to_string()),
             _ => hosted_response(request, origin, tokens, true),
         }
     })
     .await;
     let (record, authority) = authenticated_authority(&root, &target.origin).await;
     let result = authority
-        .hosted_run_list(&record, openengine_cluster_protocol::RunListParams {})
+        .hosted_run_list(
+            &record,
+            openengine_cluster_protocol::HostedRunListPageParams::default(),
+        )
         .await
-        .assert_value();
-    assert_eq!(serde_json::to_value(result).assert_value(), expected);
+        .assert_error();
+    assert!(result.to_string().contains("too large"));
     assert_eq!(
         routes(&target.stop()),
         [
@@ -198,7 +209,7 @@ async fn hosted_request_list_bounds_each_status_in_a_collection_of_large_request
             OAUTH_METADATA,
             TOKEN,
             SESSION,
-            ("GET", "/native-v2/runs")
+            ("GET", "/native-v2/run-list-page?limit=20")
         ]
     );
 }

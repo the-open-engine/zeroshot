@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use openengine_cluster_protocol::{
     ConnectionScope, EnvironmentVariableName, ExecutionRef, StackId, RunAttachParams,
-    RunDiscardWorkspaceParams, RunForceParams, RunListParams, RunLogsParams, RunProfileName,
-    RunProfileScope, RunResumeParams, RunStatusParams, RunTitle, RunWatchParams, RuntimePlan,
-    SourceBranchId, SourceRevisionId, StaticConnectionValues,
+    RunDiscardWorkspaceParams, RunForceParams, HostedRunListPageParams, RunLogsParams,
+    RunProfileName, RunProfileScope, RunResumeParams, RunStatusParams, RunTitle, RunWatchParams,
+    RuntimePlan, SourceBranchId, SourceRevisionId, StaticConnectionValues,
 };
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use serde_json::{json, Value};
@@ -254,7 +254,7 @@ impl NativeV2CliBackend for DefaultContractBackend {
     async fn run_list(
         &self,
         _: Option<&str>,
-        _: RunListParams,
+        _: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError> {
         unreachable!("default-contract test does not route run operations")
     }

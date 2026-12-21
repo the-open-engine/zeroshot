@@ -15,6 +15,10 @@ const DOWNLOADS: &[(&str, &str)] = &[
     ("compiled-ir.schema.json", "Compiled graph IR schema"),
     ("worker.schema.json", "Worker schema"),
     ("run-observation.schema.json", "Run observation schema"),
+    (
+        "hosted-run-list-page.schema.json",
+        "Hosted run list page schema",
+    ),
 ];
 
 pub(super) fn render(document: &Value) -> String {
@@ -30,6 +34,7 @@ pub(super) fn render(document: &Value) -> String {
          ## Machine-readable definitions\n\n"
     );
     render_downloads(&mut output);
+    render_hosted_run_list(&mut output);
     render_subscription_framing(document, &mut output);
     if let Some(delivery) = document.get("x-delivery-status") {
         output.push_str("## Delivery status\n\n");
@@ -47,6 +52,36 @@ pub(super) fn render(document: &Value) -> String {
     output.truncate(output.trim_end_matches('\n').len());
     output.push('\n');
     output
+}
+
+fn render_hosted_run_list(output: &mut String) {
+    use openengine_cluster_protocol::{
+        HOSTED_RUN_LIST_DEFAULT_LIMIT, HOSTED_RUN_LIST_MAX_LIMIT,
+        HOSTED_RUN_LIST_MAX_RESPONSE_BYTES, HOSTED_RUN_LIST_PAGE_KIND, HOSTED_RUN_LIST_PAGE_ROUTE,
+        HOSTED_RUNS_KIND, TARGET_DISCOVERY_KIND,
+    };
+    writeln!(output, "## Hosted run inventory\n\n\
+        Hosted `list` requires the optional discovery sibling `extensions.hosted_run_list_page` \
+        with exact kind `{HOSTED_RUN_LIST_PAGE_KIND}` and route `{HOSTED_RUN_LIST_PAGE_ROUTE}`. \
+        Missing or incompatible discovery refuses listing before any inventory GET. \
+        Other hosted operations keep their existing capabilities.\n\n\
+        Each GET returns one newest-first page: `{{runs: [...], nextCursor?: string}}`. \
+        `limit` is an ASCII decimal integer from 1 to {HOSTED_RUN_LIST_MAX_LIMIT} \
+        (default {HOSTED_RUN_LIST_DEFAULT_LIMIT}); `cursor` is an opaque continuation of 1–512 \
+        ASCII base64url characters without padding. Raw queries are limited to 1,024 bytes; \
+        empty, duplicate, unknown or malformed parameters are rejected. A continuation may change \
+        the limit. `nextCursor` is omitted at exhaustion, and never accompanies an empty page. \
+        Cursors preserve the boundary when newer runs arrive, including tied creation times.\n\n\
+        Successful UTF-8 JSON responses are capped at {HOSTED_RUN_LIST_MAX_RESPONSE_BYTES} bytes, \
+        including the envelope and cursor. Oversized pages return 413; try a smaller limit. \
+        At limit 1, the entry cannot fit. Invalid or stale cursors return 400. \
+        The CLI prints one page and never falls back to the legacy list. \
+        Local and direct listings retain their inventory format and reject explicit paging flags.\n\n\
+        Discovery `{TARGET_DISCOVERY_KIND}`, `hosted_runs` `{HOSTED_RUNS_KIND}`, \
+        its legacy list URL and OECP `run/list` remain unchanged by pagination. \
+        Legacy hosted listing returns a complete inventory only within its count, work and byte \
+        budgets; it refuses overflow with upgrade guidance instead of returning a partial list.\n")
+        .assert_value_with("writing hosted inventory reference must succeed");
 }
 
 fn render_downloads(output: &mut String) {

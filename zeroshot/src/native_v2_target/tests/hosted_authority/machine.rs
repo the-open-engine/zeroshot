@@ -1,4 +1,6 @@
-use openengine_cluster_protocol::{ConnectionScope, RunId, RunListParams, TargetOecpSessionRequest};
+use openengine_cluster_protocol::{
+    ConnectionScope, RunId, HostedRunListPageParams, TargetOecpSessionRequest,
+};
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use zeroshot_engine::native_v2_cli::DelegationAction;
 use super::*;
@@ -20,7 +22,7 @@ async fn machine_http_problem_echoes_are_redacted_before_cli_diagnostics() {
                 let body = hosted_discovery(&server_origin);
                 write_http_response(&mut stream, &body).await;
             } else {
-                assert_eq!(request.path, "/native-v2/runs");
+                assert_eq!(request.path, "/native-v2/run-list-page?limit=20");
                 assert_eq!(
                     request.authorization.as_deref(),
                     Some(format!("Bearer {API_KEY}").as_str())
@@ -50,7 +52,7 @@ async fn machine_http_problem_echoes_are_redacted_before_cli_diagnostics() {
         super::super::fixtures::FakeDialer::default(),
     ));
     let error = backend
-        .run_list(Some("prod"), RunListParams {})
+        .run_list(Some("prod"), HostedRunListPageParams::default())
         .await
         .assert_error();
     assert!(!format!("{error:?}").contains(API_KEY));
@@ -97,7 +99,7 @@ async fn machine_auth_uses_key_for_all_target_transports_without_oauth_or_keyrin
         .await
         .assert_value();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     authority

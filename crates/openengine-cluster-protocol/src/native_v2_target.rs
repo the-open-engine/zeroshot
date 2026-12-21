@@ -804,6 +804,12 @@ pub struct TargetDiscoveryExtensions {
     pub api_key: Option<crate::TargetApiKeyDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hosted_runs: Option<TargetHostedRunsDiscovery>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::native_v2_hosted::deserialize_list_page_capability"
+    )]
+    pub hosted_run_list_page: Option<crate::TargetHostedRunListPageDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hosted_run_controls: Option<TargetHostedRunControlsDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -883,6 +889,7 @@ impl TargetDiscoveryExtensions {
             && self.files.is_none()
             && self.api_key.is_none()
             && self.hosted_runs.is_none()
+            && self.hosted_run_list_page.is_none()
             && self.history_extensions_empty()
             && self.stacks.is_none()
             && self.connections.is_none()
