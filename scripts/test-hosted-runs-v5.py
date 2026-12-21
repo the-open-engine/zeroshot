@@ -33,6 +33,7 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::execution::resume_due::tests::",
     "native_v2_cli::local::inspection::tests::request_tests::force_uses_the_first_connection_without_a_status_read_or_reconnect",
     "native_v2_portable_controller::availability::tests::",
+    "native_v2_portable_controller::tests::token_file_bootstrap_keeps_credentials_out_of_submission_and_consumes_private_path",
     "native_v2_cli::local::local_contract_tests::stream_tests::",
     "native_v2_cli::local::backend::discard_tests::",
     "native_v2_cli::local::backend::tests::logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids",
@@ -183,6 +184,7 @@ def run_cluster_and_lib() -> None:
         for selection in (
             "native_v2_hosting::tests::",
             "native_v2_delivery::tests::queue_conflict::",
+            "native_v2_local::token_file::tests::delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable",
             "native_v2_cli::local::inspection::tests::",
             "native_v2_claude::tests::failure::",
             "source_code_provider::adapters::core::github::target::tests::",

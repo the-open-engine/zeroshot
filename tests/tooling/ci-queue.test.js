@@ -327,6 +327,7 @@ run_compiled = runner.run_compiled
 hosting = 'native_v2_hosting::tests::'
 identity = 'execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes'
 unix_fixtures = [
+    'native_v2_local::token_file::tests::delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable',
     'native_v2_claude::tests::failure::',
     'source_code_provider::adapters::core::github::target::tests::',
     'native_v2_hosting::repository::tests::',
@@ -347,7 +348,7 @@ for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]
     assert selected.count(identity) == 1, (platform, selected)
     for selection in unix_fixtures:
         assert selected.count(selection) == (0 if name == 'nt' else 1), (platform, selection, selected)
-    for selection in ['native_v2_cli::update::tests::', 'native_v2_target_authority::tests::history::', 'native_v2_target_authority::tests::http_fixture::']:
+    for selection in ['native_v2_cli::update::tests::', 'native_v2_target_authority::tests::history::', 'native_v2_target_authority::tests::http_fixture::', 'native_v2_portable_controller::tests::token_file_bootstrap_keeps_credentials_out_of_submission_and_consumes_private_path']:
         assert selected.count(selection) == 1, (platform, selection, selected)
     commands = []
     runner.run = lambda *args: commands.append(args)
