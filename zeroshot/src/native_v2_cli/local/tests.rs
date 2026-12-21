@@ -35,6 +35,14 @@ fn contract_backend(root: &Path) -> LocalCliBackend {
     )
 }
 
+#[cfg(unix)]
+fn noop_controller(root: &TestDirectory) -> PathBuf {
+    root.write_executable(
+        "controller-stub",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n",
+    )
+}
+
 pub(super) fn resume_params(original: &RunId, successor: &RunId) -> RunResumeParams {
     RunResumeParams {
         if_revision: None,
@@ -1031,7 +1039,7 @@ async fn assert_local_start_deduplicates_before_controller_launch() {
     let state = root.child("state");
     let backend = LocalCliBackend::new(
         state,
-        PathBuf::from("/bin/true"),
+        noop_controller(&root),
         repository.clone(),
         PathBuf::from("git"),
     )
@@ -1118,7 +1126,7 @@ async fn slow_remote_preflight_does_not_block_unrelated_submission() {
 
     let slow_backend = LocalCliBackend::new(
         state.clone(),
-        PathBuf::from("/bin/true"),
+        noop_controller(&root),
         remote_workspace,
         git_program,
     )
@@ -1168,7 +1176,7 @@ async fn slow_remote_preflight_does_not_block_unrelated_submission() {
 
     let unrelated_backend = LocalCliBackend::new(
         state,
-        PathBuf::from("/bin/true"),
+        noop_controller(&root),
         unrelated_workspace,
         PathBuf::from("git"),
     )
@@ -1234,7 +1242,7 @@ async fn assert_successor_claim_and_submission_lock_edges(
     assert!(
         LocalCliBackend::new(
             blocked_state,
-            PathBuf::from("/bin/true"),
+            noop_controller(root),
             root.path().to_owned(),
             PathBuf::from("git"),
         )
@@ -1285,7 +1293,7 @@ async fn assert_zero_deadline_cleanup_and_recovery_claim_edges() {
     let root = TestDirectory::new("l11c");
     let backend = LocalCliBackend::new(
         root.child("state"),
-        PathBuf::from("/bin/true"),
+        noop_controller(&root),
         root.path().to_owned(),
         PathBuf::from("git"),
     )

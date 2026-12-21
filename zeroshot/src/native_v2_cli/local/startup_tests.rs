@@ -2,6 +2,28 @@
 
 use super::*;
 
+#[cfg(unix)]
+#[tokio::test]
+async fn local_controller_stub_accepts_controller_arguments() {
+    let root = TestDirectory::new("local-controller-stub");
+    let backend = LocalCliBackend::new(
+        root.child("state"),
+        noop_controller(&root),
+        root.path().to_owned(),
+        PathBuf::from("git"),
+    );
+    let bootstrap = root.child("bootstrap with spaces.json");
+    let mut child = backend.spawn_controller(&bootstrap).assert_value();
+    assert!(child.wait().await.assert_value().success());
+    assert_eq!(
+        root.read("controller-stub.args"),
+        format!(
+            "{LOCAL_CONTROLLER_MODE}\n--bootstrap\n{}\n",
+            bootstrap.display()
+        )
+    );
+}
+
 #[tokio::test]
 async fn fresh_start_failure_after_storage_creation_keeps_the_original_error() {
     let root = TestDirectory::new("fresh-setup");

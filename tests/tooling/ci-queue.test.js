@@ -202,6 +202,14 @@ spec.loader.exec_module(runner)
 run_compiled = runner.run_compiled
 hosting = 'native_v2_hosting::tests::'
 identity = 'execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes'
+unix_fixtures = [
+    'native_v2_claude::tests::failure::',
+    'source_code_provider::adapters::core::github::target::tests::',
+    'native_v2_hosting::repository::tests::',
+    'native_v2_cli::local::local_contract_tests::',
+    'native_v2_delivery::transport::chaos_tests::cancelled_git_',
+    'native_v2_pi::tests::process::',
+]
 for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]:
     selected = []
     runner.os = types.SimpleNamespace(name=name)
@@ -212,6 +220,20 @@ for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]
         runner.run_cluster_and_lib()
     assert [s for s in selected if s.startswith(hosting)] == ([hosting] if name != 'nt' else []), (platform, selected)
     assert selected.count(identity) == 1, (platform, selected)
+    for selection in unix_fixtures:
+        assert selected.count(selection) == (0 if name == 'nt' else 1), (platform, selection, selected)
+    for selection in ['native_v2_cli::update::tests::', 'native_v2_target_authority::tests::history::']:
+        assert selected.count(selection) == 1, (platform, selection, selected)
+    commands = []
+    runner.run = lambda *args: commands.append(args)
+    try:
+        runner.run_integration_local()
+    except RuntimeError:
+        assert name == 'nt', platform
+    else:
+        assert name != 'nt', platform
+        assert any(('--test', 'streaming_process_runner') == command[i:i+2]
+                   for command in commands for i in range(len(command)-1)), commands
 for count in [0, 1]:
     output = f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'
     with patch.object(runner.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output)):

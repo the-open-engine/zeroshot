@@ -61,7 +61,7 @@ impl Fixture {
         Self {
             backend: LocalCliBackend::new(
                 root.child("s"),
-                PathBuf::from("/bin/true"),
+                noop_controller(&root),
                 workspace,
                 git_program,
             )
