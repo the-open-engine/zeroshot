@@ -3,18 +3,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use openengine_cluster_testkit::assertions::AssertValue;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use openengine_cluster_testkit::assertions::AssertError;
 
 #[cfg(unix)]
 use super::session_io::PROCESS_OUTPUT_CHUNK_BYTES;
 use super::write_new_file;
 #[cfg(target_os = "linux")]
-use super::{HostedProcessPool, HostedProcessScope};
+use super::{HostedProcessPool, HostedProcessScope, ProcessRunnerError, prepare_local_private_home};
 #[cfg(unix)]
 use super::{
     LocalProcessRunner, PROCESS_STDOUT_CAPACITY, ProcessCleanupEvidence, ProcessSession,
-    ProcessRunnerError, ProcessSessionCommand, ProcessSessionOutput, prepare_local_private_home,
+    ProcessSessionCommand, ProcessSessionOutput,
 };
 #[cfg(unix)]
 use crate::execution::WorkspaceAccessMode;
