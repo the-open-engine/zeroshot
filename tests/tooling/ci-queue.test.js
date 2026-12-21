@@ -151,6 +151,34 @@ it('still lints the proposed squash title', { skip: process.platform === 'win32'
   assert.match(result.stdout, /type-empty/);
 });
 
+for (const [name, source, rule] of [
+  ['valid tooling', 'module.exports = 1;', null],
+  ['unused variables', 'const unused = 1;', 'no-unused-vars'],
+  ['loose equality', 'module.exports = (left, right) => left == right;', 'eqeqeq'],
+]) {
+  it(`preserves ESLint enforcement for ${name}`, () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(root, 'node_modules/eslint/bin/eslint.js'),
+        '--stdin',
+        '--stdin-filename',
+        'scripts/lint-probe.js',
+        '--format',
+        'json',
+      ],
+      { cwd: root, encoding: 'utf8', input: source }
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, rule ? 1 : 0, result.stderr);
+    const messages = JSON.parse(result.stdout).flatMap((file) => file.messages);
+    assert.deepEqual(
+      messages.map((message) => message.ruleId),
+      rule ? [rule] : []
+    );
+  });
+}
+
 it('runs bounded v5 conformance on all native OSes and preserves owned prefixes', () => {
   for (const job of ['native-check', 'macos-check', 'coverage-check']) {
     assert.equal(Object.hasOwn(ci.jobs, job), false, job);
