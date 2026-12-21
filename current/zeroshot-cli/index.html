@@ -925,6 +925,8 @@
       
         
       
+        
+      
     
     
     
@@ -1069,6 +1071,34 @@
     
   
     Wait until a time
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/request-inbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Private child requests
   
 
     
@@ -6740,233 +6770,238 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-69-9" name="__codelineno-69-9" href="#__codelineno-69-9"></a>Usage: zeroshot run [OPTIONS] --title &lt;TITLE&gt;
 <a id="__codelineno-69-10" name="__codelineno-69-10" href="#__codelineno-69-10"></a>
 <a id="__codelineno-69-11" name="__codelineno-69-11" href="#__codelineno-69-11"></a>Options:
-<a id="__codelineno-69-12" name="__codelineno-69-12" href="#__codelineno-69-12"></a>      --controller &lt;MODE&gt;
-<a id="__codelineno-69-13" name="__codelineno-69-13" href="#__codelineno-69-13"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
+<a id="__codelineno-69-12" name="__codelineno-69-12" href="#__codelineno-69-12"></a>      --requests &lt;REQUESTS&gt;
+<a id="__codelineno-69-13" name="__codelineno-69-13" href="#__codelineno-69-13"></a>          Deliver this ordinary hosted run's requests exclusively to the authenticated calling run
 <a id="__codelineno-69-14" name="__codelineno-69-14" href="#__codelineno-69-14"></a>
-<a id="__codelineno-69-15" name="__codelineno-69-15" href="#__codelineno-69-15"></a>          [possible values: detached, contained]
+<a id="__codelineno-69-15" name="__codelineno-69-15" href="#__codelineno-69-15"></a>          [possible values: invoker]
 <a id="__codelineno-69-16" name="__codelineno-69-16" href="#__codelineno-69-16"></a>
-<a id="__codelineno-69-17" name="__codelineno-69-17" href="#__codelineno-69-17"></a>      --title &lt;TITLE&gt;
-<a id="__codelineno-69-18" name="__codelineno-69-18" href="#__codelineno-69-18"></a>          Human-readable title recorded with the run
+<a id="__codelineno-69-17" name="__codelineno-69-17" href="#__codelineno-69-17"></a>      --controller &lt;MODE&gt;
+<a id="__codelineno-69-18" name="__codelineno-69-18" href="#__codelineno-69-18"></a>          Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
 <a id="__codelineno-69-19" name="__codelineno-69-19" href="#__codelineno-69-19"></a>
-<a id="__codelineno-69-20" name="__codelineno-69-20" href="#__codelineno-69-20"></a>      --graph &lt;FILE&gt;
-<a id="__codelineno-69-21" name="__codelineno-69-21" href="#__codelineno-69-21"></a>          Load a custom graph specification from this JSON file
-<a id="__codelineno-69-22" name="__codelineno-69-22" href="#__codelineno-69-22"></a>
-<a id="__codelineno-69-23" name="__codelineno-69-23" href="#__codelineno-69-23"></a>      --template &lt;TEMPLATE&gt;
-<a id="__codelineno-69-24" name="__codelineno-69-24" href="#__codelineno-69-24"></a>          Materialize and run this built-in graph template
-<a id="__codelineno-69-25" name="__codelineno-69-25" href="#__codelineno-69-25"></a>
-<a id="__codelineno-69-26" name="__codelineno-69-26" href="#__codelineno-69-26"></a>          Possible values:
-<a id="__codelineno-69-27" name="__codelineno-69-27" href="#__codelineno-69-27"></a>          - single-worker:       A single general-purpose worker
-<a id="__codelineno-69-28" name="__codelineno-69-28" href="#__codelineno-69-28"></a>          - software-change:     A review, validation, and optional delivery workflow for code changes
-<a id="__codelineno-69-29" name="__codelineno-69-29" href="#__codelineno-69-29"></a>          - auto-research:       Research with ten iterations by default and independent evidence gates
-<a id="__codelineno-69-30" name="__codelineno-69-30" href="#__codelineno-69-30"></a>          - issue-review:        Inspect an issue proposal and post a review report
-<a id="__codelineno-69-31" name="__codelineno-69-31" href="#__codelineno-69-31"></a>          - pr-review:           Review a PR diff, conditionally reproduce behavior, and post a concise report
-<a id="__codelineno-69-32" name="__codelineno-69-32" href="#__codelineno-69-32"></a>          - code-review:         Review a PR with parallel specialist reviewers, verify their findings, and post one report
-<a id="__codelineno-69-33" name="__codelineno-69-33" href="#__codelineno-69-33"></a>          - code-review-focused: Review a PR for concrete bugs, regressions and severe inefficiencies and post one report
-<a id="__codelineno-69-34" name="__codelineno-69-34" href="#__codelineno-69-34"></a>
-<a id="__codelineno-69-35" name="__codelineno-69-35" href="#__codelineno-69-35"></a>      --input &lt;FILE&gt;
-<a id="__codelineno-69-36" name="__codelineno-69-36" href="#__codelineno-69-36"></a>          Load graph input from JSON. With --task-from, supply only additional graph fields
-<a id="__codelineno-69-37" name="__codelineno-69-37" href="#__codelineno-69-37"></a>
-<a id="__codelineno-69-38" name="__codelineno-69-38" href="#__codelineno-69-38"></a>      --task-from &lt;URL&gt;
-<a id="__codelineno-69-39" name="__codelineno-69-39" href="#__codelineno-69-39"></a>          Read an issue or pull request into the task, url, context and issueNumber fields the graph declares
-<a id="__codelineno-69-40" name="__codelineno-69-40" href="#__codelineno-69-40"></a>
-<a id="__codelineno-69-41" name="__codelineno-69-41" href="#__codelineno-69-41"></a>      --task-connection &lt;KEY&gt;
-<a id="__codelineno-69-42" name="__codelineno-69-42" href="#__codelineno-69-42"></a>          Read the URL using this connection at the selected target
-<a id="__codelineno-69-43" name="__codelineno-69-43" href="#__codelineno-69-43"></a>
-<a id="__codelineno-69-44" name="__codelineno-69-44" href="#__codelineno-69-44"></a>      --runtime-config &lt;FILE&gt;
-<a id="__codelineno-69-45" name="__codelineno-69-45" href="#__codelineno-69-45"></a>          Load an exact secret-free runtime plan from this JSON file
-<a id="__codelineno-69-46" name="__codelineno-69-46" href="#__codelineno-69-46"></a>
-<a id="__codelineno-69-47" name="__codelineno-69-47" href="#__codelineno-69-47"></a>      --uniform-runtime-config &lt;FILE&gt;
-<a id="__codelineno-69-48" name="__codelineno-69-48" href="#__codelineno-69-48"></a>          Expand one secret-free agent runtime across every executable graph node
-<a id="__codelineno-69-49" name="__codelineno-69-49" href="#__codelineno-69-49"></a>
-<a id="__codelineno-69-50" name="__codelineno-69-50" href="#__codelineno-69-50"></a>      --environment &lt;FILE&gt;
-<a id="__codelineno-69-51" name="__codelineno-69-51" href="#__codelineno-69-51"></a>          Load setup, startup, teardown, public variables, and hook connections from JSON.
-<a id="__codelineno-69-52" name="__codelineno-69-52" href="#__codelineno-69-52"></a>
-<a id="__codelineno-69-53" name="__codelineno-69-53" href="#__codelineno-69-53"></a>          Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
+<a id="__codelineno-69-20" name="__codelineno-69-20" href="#__codelineno-69-20"></a>          [possible values: detached, contained]
+<a id="__codelineno-69-21" name="__codelineno-69-21" href="#__codelineno-69-21"></a>
+<a id="__codelineno-69-22" name="__codelineno-69-22" href="#__codelineno-69-22"></a>      --title &lt;TITLE&gt;
+<a id="__codelineno-69-23" name="__codelineno-69-23" href="#__codelineno-69-23"></a>          Human-readable title recorded with the run
+<a id="__codelineno-69-24" name="__codelineno-69-24" href="#__codelineno-69-24"></a>
+<a id="__codelineno-69-25" name="__codelineno-69-25" href="#__codelineno-69-25"></a>      --graph &lt;FILE&gt;
+<a id="__codelineno-69-26" name="__codelineno-69-26" href="#__codelineno-69-26"></a>          Load a custom graph specification from this JSON file
+<a id="__codelineno-69-27" name="__codelineno-69-27" href="#__codelineno-69-27"></a>
+<a id="__codelineno-69-28" name="__codelineno-69-28" href="#__codelineno-69-28"></a>      --template &lt;TEMPLATE&gt;
+<a id="__codelineno-69-29" name="__codelineno-69-29" href="#__codelineno-69-29"></a>          Materialize and run this built-in graph template
+<a id="__codelineno-69-30" name="__codelineno-69-30" href="#__codelineno-69-30"></a>
+<a id="__codelineno-69-31" name="__codelineno-69-31" href="#__codelineno-69-31"></a>          Possible values:
+<a id="__codelineno-69-32" name="__codelineno-69-32" href="#__codelineno-69-32"></a>          - single-worker:       A single general-purpose worker
+<a id="__codelineno-69-33" name="__codelineno-69-33" href="#__codelineno-69-33"></a>          - software-change:     A review, validation, and optional delivery workflow for code changes
+<a id="__codelineno-69-34" name="__codelineno-69-34" href="#__codelineno-69-34"></a>          - auto-research:       Research with ten iterations by default and independent evidence gates
+<a id="__codelineno-69-35" name="__codelineno-69-35" href="#__codelineno-69-35"></a>          - issue-review:        Inspect an issue proposal and post a review report
+<a id="__codelineno-69-36" name="__codelineno-69-36" href="#__codelineno-69-36"></a>          - pr-review:           Review a PR diff, conditionally reproduce behavior, and post a concise report
+<a id="__codelineno-69-37" name="__codelineno-69-37" href="#__codelineno-69-37"></a>          - code-review:         Review a PR with parallel specialist reviewers, verify their findings, and post one report
+<a id="__codelineno-69-38" name="__codelineno-69-38" href="#__codelineno-69-38"></a>          - code-review-focused: Review a PR for concrete bugs, regressions and severe inefficiencies and post one report
+<a id="__codelineno-69-39" name="__codelineno-69-39" href="#__codelineno-69-39"></a>
+<a id="__codelineno-69-40" name="__codelineno-69-40" href="#__codelineno-69-40"></a>      --input &lt;FILE&gt;
+<a id="__codelineno-69-41" name="__codelineno-69-41" href="#__codelineno-69-41"></a>          Load graph input from JSON. With --task-from, supply only additional graph fields
+<a id="__codelineno-69-42" name="__codelineno-69-42" href="#__codelineno-69-42"></a>
+<a id="__codelineno-69-43" name="__codelineno-69-43" href="#__codelineno-69-43"></a>      --task-from &lt;URL&gt;
+<a id="__codelineno-69-44" name="__codelineno-69-44" href="#__codelineno-69-44"></a>          Read an issue or pull request into the task, url, context and issueNumber fields the graph declares
+<a id="__codelineno-69-45" name="__codelineno-69-45" href="#__codelineno-69-45"></a>
+<a id="__codelineno-69-46" name="__codelineno-69-46" href="#__codelineno-69-46"></a>      --task-connection &lt;KEY&gt;
+<a id="__codelineno-69-47" name="__codelineno-69-47" href="#__codelineno-69-47"></a>          Read the URL using this connection at the selected target
+<a id="__codelineno-69-48" name="__codelineno-69-48" href="#__codelineno-69-48"></a>
+<a id="__codelineno-69-49" name="__codelineno-69-49" href="#__codelineno-69-49"></a>      --runtime-config &lt;FILE&gt;
+<a id="__codelineno-69-50" name="__codelineno-69-50" href="#__codelineno-69-50"></a>          Load an exact secret-free runtime plan from this JSON file
+<a id="__codelineno-69-51" name="__codelineno-69-51" href="#__codelineno-69-51"></a>
+<a id="__codelineno-69-52" name="__codelineno-69-52" href="#__codelineno-69-52"></a>      --uniform-runtime-config &lt;FILE&gt;
+<a id="__codelineno-69-53" name="__codelineno-69-53" href="#__codelineno-69-53"></a>          Expand one secret-free agent runtime across every executable graph node
 <a id="__codelineno-69-54" name="__codelineno-69-54" href="#__codelineno-69-54"></a>
-<a id="__codelineno-69-55" name="__codelineno-69-55" href="#__codelineno-69-55"></a>      --no-environment
-<a id="__codelineno-69-56" name="__codelineno-69-56" href="#__codelineno-69-56"></a>          Send an empty environment ({}) to bypass the target's configured default
+<a id="__codelineno-69-55" name="__codelineno-69-55" href="#__codelineno-69-55"></a>      --environment &lt;FILE&gt;
+<a id="__codelineno-69-56" name="__codelineno-69-56" href="#__codelineno-69-56"></a>          Load setup, startup, teardown, public variables, and hook connections from JSON.
 <a id="__codelineno-69-57" name="__codelineno-69-57" href="#__codelineno-69-57"></a>
-<a id="__codelineno-69-58" name="__codelineno-69-58" href="#__codelineno-69-58"></a>      --profile &lt;[SCOPE:]NAME&gt;
-<a id="__codelineno-69-59" name="__codelineno-69-59" href="#__codelineno-69-59"></a>          Use a profile: NAME, local:NAME, user:NAME, or org:NAME.
-<a id="__codelineno-69-60" name="__codelineno-69-60" href="#__codelineno-69-60"></a>
-<a id="__codelineno-69-61" name="__codelineno-69-61" href="#__codelineno-69-61"></a>          When no profile or inline graph/runtime is supplied, scoped defaults are checked.
+<a id="__codelineno-69-58" name="__codelineno-69-58" href="#__codelineno-69-58"></a>          Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
+<a id="__codelineno-69-59" name="__codelineno-69-59" href="#__codelineno-69-59"></a>
+<a id="__codelineno-69-60" name="__codelineno-69-60" href="#__codelineno-69-60"></a>      --no-environment
+<a id="__codelineno-69-61" name="__codelineno-69-61" href="#__codelineno-69-61"></a>          Send an empty environment ({}) to bypass the target's configured default
 <a id="__codelineno-69-62" name="__codelineno-69-62" href="#__codelineno-69-62"></a>
-<a id="__codelineno-69-63" name="__codelineno-69-63" href="#__codelineno-69-63"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-69-64" name="__codelineno-69-64" href="#__codelineno-69-64"></a>          Run on this named target; if omitted, run locally
+<a id="__codelineno-69-63" name="__codelineno-69-63" href="#__codelineno-69-63"></a>      --profile &lt;[SCOPE:]NAME&gt;
+<a id="__codelineno-69-64" name="__codelineno-69-64" href="#__codelineno-69-64"></a>          Use a profile: NAME, local:NAME, user:NAME, or org:NAME.
 <a id="__codelineno-69-65" name="__codelineno-69-65" href="#__codelineno-69-65"></a>
-<a id="__codelineno-69-66" name="__codelineno-69-66" href="#__codelineno-69-66"></a>      --cwd &lt;FOLDER&gt;
-<a id="__codelineno-69-67" name="__codelineno-69-67" href="#__codelineno-69-67"></a>          Working folder (default: invoking folder). File arguments stay relative to the invoking folder
-<a id="__codelineno-69-68" name="__codelineno-69-68" href="#__codelineno-69-68"></a>
-<a id="__codelineno-69-69" name="__codelineno-69-69" href="#__codelineno-69-69"></a>      --workspace
-<a id="__codelineno-69-70" name="__codelineno-69-70" href="#__codelineno-69-70"></a>          Execute without a Git source. Issue and comment delivery can use destination connections
-<a id="__codelineno-69-71" name="__codelineno-69-71" href="#__codelineno-69-71"></a>
-<a id="__codelineno-69-72" name="__codelineno-69-72" href="#__codelineno-69-72"></a>      --workspace-placement &lt;WORKSPACE_PLACEMENT&gt;
-<a id="__codelineno-69-73" name="__codelineno-69-73" href="#__codelineno-69-73"></a>          Workspace placement; defaults to in-place locally and managed on targets
-<a id="__codelineno-69-74" name="__codelineno-69-74" href="#__codelineno-69-74"></a>
-<a id="__codelineno-69-75" name="__codelineno-69-75" href="#__codelineno-69-75"></a>          [possible values: in-place, managed]
+<a id="__codelineno-69-66" name="__codelineno-69-66" href="#__codelineno-69-66"></a>          When no profile or inline graph/runtime is supplied, scoped defaults are checked.
+<a id="__codelineno-69-67" name="__codelineno-69-67" href="#__codelineno-69-67"></a>
+<a id="__codelineno-69-68" name="__codelineno-69-68" href="#__codelineno-69-68"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-69-69" name="__codelineno-69-69" href="#__codelineno-69-69"></a>          Run on this named target; if omitted, run locally
+<a id="__codelineno-69-70" name="__codelineno-69-70" href="#__codelineno-69-70"></a>
+<a id="__codelineno-69-71" name="__codelineno-69-71" href="#__codelineno-69-71"></a>      --cwd &lt;FOLDER&gt;
+<a id="__codelineno-69-72" name="__codelineno-69-72" href="#__codelineno-69-72"></a>          Working folder (default: invoking folder). File arguments stay relative to the invoking folder
+<a id="__codelineno-69-73" name="__codelineno-69-73" href="#__codelineno-69-73"></a>
+<a id="__codelineno-69-74" name="__codelineno-69-74" href="#__codelineno-69-74"></a>      --workspace
+<a id="__codelineno-69-75" name="__codelineno-69-75" href="#__codelineno-69-75"></a>          Execute without a Git source. Issue and comment delivery can use destination connections
 <a id="__codelineno-69-76" name="__codelineno-69-76" href="#__codelineno-69-76"></a>
-<a id="__codelineno-69-77" name="__codelineno-69-77" href="#__codelineno-69-77"></a>      --workspace-seed &lt;SCOPE:PATH&gt;
-<a id="__codelineno-69-78" name="__codelineno-69-78" href="#__codelineno-69-78"></a>          Seed from a target library path, USER:PATH or ORG:PATH (optionally #MEMBER). Repeatable
+<a id="__codelineno-69-77" name="__codelineno-69-77" href="#__codelineno-69-77"></a>      --workspace-placement &lt;WORKSPACE_PLACEMENT&gt;
+<a id="__codelineno-69-78" name="__codelineno-69-78" href="#__codelineno-69-78"></a>          Workspace placement; defaults to in-place locally and managed on targets
 <a id="__codelineno-69-79" name="__codelineno-69-79" href="#__codelineno-69-79"></a>
-<a id="__codelineno-69-80" name="__codelineno-69-80" href="#__codelineno-69-80"></a>      --copy-workspace
-<a id="__codelineno-69-81" name="__codelineno-69-81" href="#__codelineno-69-81"></a>          Copy the selected local folder's contents into a disposable managed workspace
-<a id="__codelineno-69-82" name="__codelineno-69-82" href="#__codelineno-69-82"></a>
-<a id="__codelineno-69-83" name="__codelineno-69-83" href="#__codelineno-69-83"></a>      --worktree
-<a id="__codelineno-69-84" name="__codelineno-69-84" href="#__codelineno-69-84"></a>          Run in a retained Git worktree on a new managed branch. Local runs only
-<a id="__codelineno-69-85" name="__codelineno-69-85" href="#__codelineno-69-85"></a>
-<a id="__codelineno-69-86" name="__codelineno-69-86" href="#__codelineno-69-86"></a>      --worktree-base &lt;BASE&gt;
-<a id="__codelineno-69-87" name="__codelineno-69-87" href="#__codelineno-69-87"></a>          Start the worktree at local HEAD (default) or fetch the invoking branch's upstream
-<a id="__codelineno-69-88" name="__codelineno-69-88" href="#__codelineno-69-88"></a>
-<a id="__codelineno-69-89" name="__codelineno-69-89" href="#__codelineno-69-89"></a>          [possible values: local, remote]
+<a id="__codelineno-69-80" name="__codelineno-69-80" href="#__codelineno-69-80"></a>          [possible values: in-place, managed]
+<a id="__codelineno-69-81" name="__codelineno-69-81" href="#__codelineno-69-81"></a>
+<a id="__codelineno-69-82" name="__codelineno-69-82" href="#__codelineno-69-82"></a>      --workspace-seed &lt;SCOPE:PATH&gt;
+<a id="__codelineno-69-83" name="__codelineno-69-83" href="#__codelineno-69-83"></a>          Seed from a target library path, USER:PATH or ORG:PATH (optionally #MEMBER). Repeatable
+<a id="__codelineno-69-84" name="__codelineno-69-84" href="#__codelineno-69-84"></a>
+<a id="__codelineno-69-85" name="__codelineno-69-85" href="#__codelineno-69-85"></a>      --copy-workspace
+<a id="__codelineno-69-86" name="__codelineno-69-86" href="#__codelineno-69-86"></a>          Copy the selected local folder's contents into a disposable managed workspace
+<a id="__codelineno-69-87" name="__codelineno-69-87" href="#__codelineno-69-87"></a>
+<a id="__codelineno-69-88" name="__codelineno-69-88" href="#__codelineno-69-88"></a>      --worktree
+<a id="__codelineno-69-89" name="__codelineno-69-89" href="#__codelineno-69-89"></a>          Run in a retained Git worktree on a new managed branch. Local runs only
 <a id="__codelineno-69-90" name="__codelineno-69-90" href="#__codelineno-69-90"></a>
-<a id="__codelineno-69-91" name="__codelineno-69-91" href="#__codelineno-69-91"></a>      --source-connection &lt;KEY&gt;
-<a id="__codelineno-69-92" name="__codelineno-69-92" href="#__codelineno-69-92"></a>          Named connection for Git checkout and push.
+<a id="__codelineno-69-91" name="__codelineno-69-91" href="#__codelineno-69-91"></a>      --worktree-base &lt;BASE&gt;
+<a id="__codelineno-69-92" name="__codelineno-69-92" href="#__codelineno-69-92"></a>          Start the worktree at local HEAD (default) or fetch the invoking branch's upstream
 <a id="__codelineno-69-93" name="__codelineno-69-93" href="#__codelineno-69-93"></a>
-<a id="__codelineno-69-94" name="__codelineno-69-94" href="#__codelineno-69-94"></a>          HTTPS uses GIT_USERNAME and GIT_PASSWORD; SSH uses GIT_SSH_PRIVATE_KEY and GIT_SSH_KNOWN_HOSTS.
+<a id="__codelineno-69-94" name="__codelineno-69-94" href="#__codelineno-69-94"></a>          [possible values: local, remote]
 <a id="__codelineno-69-95" name="__codelineno-69-95" href="#__codelineno-69-95"></a>
-<a id="__codelineno-69-96" name="__codelineno-69-96" href="#__codelineno-69-96"></a>      --source-provider &lt;PROVIDER&gt;
-<a id="__codelineno-69-97" name="__codelineno-69-97" href="#__codelineno-69-97"></a>          Forge provider ID for the selected Git remote (for example source.github or source.gitlab)
+<a id="__codelineno-69-96" name="__codelineno-69-96" href="#__codelineno-69-96"></a>      --source-connection &lt;KEY&gt;
+<a id="__codelineno-69-97" name="__codelineno-69-97" href="#__codelineno-69-97"></a>          Named connection for Git checkout and push.
 <a id="__codelineno-69-98" name="__codelineno-69-98" href="#__codelineno-69-98"></a>
-<a id="__codelineno-69-99" name="__codelineno-69-99" href="#__codelineno-69-99"></a>      --source-base-url &lt;URL&gt;
-<a id="__codelineno-69-100" name="__codelineno-69-100" href="#__codelineno-69-100"></a>          Public HTTPS base URL of the forge instance, including any installation path
-<a id="__codelineno-69-101" name="__codelineno-69-101" href="#__codelineno-69-101"></a>
-<a id="__codelineno-69-102" name="__codelineno-69-102" href="#__codelineno-69-102"></a>      --repository &lt;REPOSITORY&gt;
-<a id="__codelineno-69-103" name="__codelineno-69-103" href="#__codelineno-69-103"></a>          Repository in GitHub owner/name form or a credential-free HTTPS/SSH Git URL. Requires --target
-<a id="__codelineno-69-104" name="__codelineno-69-104" href="#__codelineno-69-104"></a>
-<a id="__codelineno-69-105" name="__codelineno-69-105" href="#__codelineno-69-105"></a>      --branch &lt;BRANCH&gt;
-<a id="__codelineno-69-106" name="__codelineno-69-106" href="#__codelineno-69-106"></a>          Source branch to resolve for the named run. Requires --target
-<a id="__codelineno-69-107" name="__codelineno-69-107" href="#__codelineno-69-107"></a>
-<a id="__codelineno-69-108" name="__codelineno-69-108" href="#__codelineno-69-108"></a>      --revision &lt;SHA&gt;
-<a id="__codelineno-69-109" name="__codelineno-69-109" href="#__codelineno-69-109"></a>          Exact source commit SHA. Requires --target
-<a id="__codelineno-69-110" name="__codelineno-69-110" href="#__codelineno-69-110"></a>
-<a id="__codelineno-69-111" name="__codelineno-69-111" href="#__codelineno-69-111"></a>      --submission-key &lt;KEY&gt;
-<a id="__codelineno-69-112" name="__codelineno-69-112" href="#__codelineno-69-112"></a>          Stable idempotency key for safely retrying submission
-<a id="__codelineno-69-113" name="__codelineno-69-113" href="#__codelineno-69-113"></a>
-<a id="__codelineno-69-114" name="__codelineno-69-114" href="#__codelineno-69-114"></a>  -d, --detach
-<a id="__codelineno-69-115" name="__codelineno-69-115" href="#__codelineno-69-115"></a>          Return after submission instead of following NDJSON run events
-<a id="__codelineno-69-116" name="__codelineno-69-116" href="#__codelineno-69-116"></a>
-<a id="__codelineno-69-117" name="__codelineno-69-117" href="#__codelineno-69-117"></a>      --validate-only
-<a id="__codelineno-69-118" name="__codelineno-69-118" href="#__codelineno-69-118"></a>          Validate and materialize the run without submitting it or running preparation scripts.
-<a id="__codelineno-69-119" name="__codelineno-69-119" href="#__codelineno-69-119"></a>
-<a id="__codelineno-69-120" name="__codelineno-69-120" href="#__codelineno-69-120"></a>          Checks structure and known static target restrictions. Remote profiles still require target access. This does not check dependency installation or connection availability, and success does not guarantee authentication or final admission.
+<a id="__codelineno-69-99" name="__codelineno-69-99" href="#__codelineno-69-99"></a>          HTTPS uses GIT_USERNAME and GIT_PASSWORD; SSH uses GIT_SSH_PRIVATE_KEY and GIT_SSH_KNOWN_HOSTS.
+<a id="__codelineno-69-100" name="__codelineno-69-100" href="#__codelineno-69-100"></a>
+<a id="__codelineno-69-101" name="__codelineno-69-101" href="#__codelineno-69-101"></a>      --source-provider &lt;PROVIDER&gt;
+<a id="__codelineno-69-102" name="__codelineno-69-102" href="#__codelineno-69-102"></a>          Forge provider ID for the selected Git remote (for example source.github or source.gitlab)
+<a id="__codelineno-69-103" name="__codelineno-69-103" href="#__codelineno-69-103"></a>
+<a id="__codelineno-69-104" name="__codelineno-69-104" href="#__codelineno-69-104"></a>      --source-base-url &lt;URL&gt;
+<a id="__codelineno-69-105" name="__codelineno-69-105" href="#__codelineno-69-105"></a>          Public HTTPS base URL of the forge instance, including any installation path
+<a id="__codelineno-69-106" name="__codelineno-69-106" href="#__codelineno-69-106"></a>
+<a id="__codelineno-69-107" name="__codelineno-69-107" href="#__codelineno-69-107"></a>      --repository &lt;REPOSITORY&gt;
+<a id="__codelineno-69-108" name="__codelineno-69-108" href="#__codelineno-69-108"></a>          Repository in GitHub owner/name form or a credential-free HTTPS/SSH Git URL. Requires --target
+<a id="__codelineno-69-109" name="__codelineno-69-109" href="#__codelineno-69-109"></a>
+<a id="__codelineno-69-110" name="__codelineno-69-110" href="#__codelineno-69-110"></a>      --branch &lt;BRANCH&gt;
+<a id="__codelineno-69-111" name="__codelineno-69-111" href="#__codelineno-69-111"></a>          Source branch to resolve for the named run. Requires --target
+<a id="__codelineno-69-112" name="__codelineno-69-112" href="#__codelineno-69-112"></a>
+<a id="__codelineno-69-113" name="__codelineno-69-113" href="#__codelineno-69-113"></a>      --revision &lt;SHA&gt;
+<a id="__codelineno-69-114" name="__codelineno-69-114" href="#__codelineno-69-114"></a>          Exact source commit SHA. Requires --target
+<a id="__codelineno-69-115" name="__codelineno-69-115" href="#__codelineno-69-115"></a>
+<a id="__codelineno-69-116" name="__codelineno-69-116" href="#__codelineno-69-116"></a>      --submission-key &lt;KEY&gt;
+<a id="__codelineno-69-117" name="__codelineno-69-117" href="#__codelineno-69-117"></a>          Stable idempotency key for safely retrying submission
+<a id="__codelineno-69-118" name="__codelineno-69-118" href="#__codelineno-69-118"></a>
+<a id="__codelineno-69-119" name="__codelineno-69-119" href="#__codelineno-69-119"></a>  -d, --detach
+<a id="__codelineno-69-120" name="__codelineno-69-120" href="#__codelineno-69-120"></a>          Return after submission instead of following NDJSON run events
 <a id="__codelineno-69-121" name="__codelineno-69-121" href="#__codelineno-69-121"></a>
-<a id="__codelineno-69-122" name="__codelineno-69-122" href="#__codelineno-69-122"></a>      --forward-gh-token
-<a id="__codelineno-69-123" name="__codelineno-69-123" href="#__codelineno-69-123"></a>          Send the GH_TOKEN from this shell with the submission.
+<a id="__codelineno-69-122" name="__codelineno-69-122" href="#__codelineno-69-122"></a>      --validate-only
+<a id="__codelineno-69-123" name="__codelineno-69-123" href="#__codelineno-69-123"></a>          Validate and materialize the run without submitting it or running preparation scripts.
 <a id="__codelineno-69-124" name="__codelineno-69-124" href="#__codelineno-69-124"></a>
-<a id="__codelineno-69-125" name="__codelineno-69-125" href="#__codelineno-69-125"></a>          Without this flag the target uses its own stored GitHub connection, and a GH_TOKEN in this shell is not sent. Fails when GH_TOKEN is unset.
+<a id="__codelineno-69-125" name="__codelineno-69-125" href="#__codelineno-69-125"></a>          Checks structure and known static target restrictions. Remote profiles still require target access. This does not check dependency installation or connection availability, and success does not guarantee authentication or final admission.
 <a id="__codelineno-69-126" name="__codelineno-69-126" href="#__codelineno-69-126"></a>
-<a id="__codelineno-69-127" name="__codelineno-69-127" href="#__codelineno-69-127"></a>      --delivery &lt;MODE&gt;
-<a id="__codelineno-69-128" name="__codelineno-69-128" href="#__codelineno-69-128"></a>          Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none
+<a id="__codelineno-69-127" name="__codelineno-69-127" href="#__codelineno-69-127"></a>      --forward-gh-token
+<a id="__codelineno-69-128" name="__codelineno-69-128" href="#__codelineno-69-128"></a>          Send the GH_TOKEN from this shell with the submission.
 <a id="__codelineno-69-129" name="__codelineno-69-129" href="#__codelineno-69-129"></a>
-<a id="__codelineno-69-130" name="__codelineno-69-130" href="#__codelineno-69-130"></a>      --push
-<a id="__codelineno-69-131" name="__codelineno-69-131" href="#__codelineno-69-131"></a>          Commit and push the run's working branch without opening a pull request: the checked-out branch locally, or the managed run branch with --worktree or on a target
-<a id="__codelineno-69-132" name="__codelineno-69-132" href="#__codelineno-69-132"></a>
-<a id="__codelineno-69-133" name="__codelineno-69-133" href="#__codelineno-69-133"></a>      --pr
-<a id="__codelineno-69-134" name="__codelineno-69-134" href="#__codelineno-69-134"></a>          Materialize pull-request delivery for the software-change template
-<a id="__codelineno-69-135" name="__codelineno-69-135" href="#__codelineno-69-135"></a>
-<a id="__codelineno-69-136" name="__codelineno-69-136" href="#__codelineno-69-136"></a>      --ship
-<a id="__codelineno-69-137" name="__codelineno-69-137" href="#__codelineno-69-137"></a>          Materialize merge delivery for the software-change template
-<a id="__codelineno-69-138" name="__codelineno-69-138" href="#__codelineno-69-138"></a>
-<a id="__codelineno-69-139" name="__codelineno-69-139" href="#__codelineno-69-139"></a>      --no-pr-feedback
-<a id="__codelineno-69-140" name="__codelineno-69-140" href="#__codelineno-69-140"></a>          Do not route visible pull-request feedback through the autonomous repair loop
-<a id="__codelineno-69-141" name="__codelineno-69-141" href="#__codelineno-69-141"></a>
-<a id="__codelineno-69-142" name="__codelineno-69-142" href="#__codelineno-69-142"></a>  -h, --help
-<a id="__codelineno-69-143" name="__codelineno-69-143" href="#__codelineno-69-143"></a>          Print help (see a summary with '-h')
-<a id="__codelineno-69-144" name="__codelineno-69-144" href="#__codelineno-69-144"></a>
-<a id="__codelineno-69-145" name="__codelineno-69-145" href="#__codelineno-69-145"></a>RUNTIME CONFIGURATION
-<a id="__codelineno-69-146" name="__codelineno-69-146" href="#__codelineno-69-146"></a>    The file is secret-free JSON. For example:
-<a id="__codelineno-69-147" name="__codelineno-69-147" href="#__codelineno-69-147"></a>
-<a id="__codelineno-69-148" name="__codelineno-69-148" href="#__codelineno-69-148"></a>      {
-<a id="__codelineno-69-149" name="__codelineno-69-149" href="#__codelineno-69-149"></a>        "harness": "codex",
-<a id="__codelineno-69-150" name="__codelineno-69-150" href="#__codelineno-69-150"></a>        "provider": "openrouter",
-<a id="__codelineno-69-151" name="__codelineno-69-151" href="#__codelineno-69-151"></a>        "nodes": {
-<a id="__codelineno-69-152" name="__codelineno-69-152" href="#__codelineno-69-152"></a>          "worker": {
-<a id="__codelineno-69-153" name="__codelineno-69-153" href="#__codelineno-69-153"></a>            "kind": "agent",
-<a id="__codelineno-69-154" name="__codelineno-69-154" href="#__codelineno-69-154"></a>            "model": "provider-model-id",
-<a id="__codelineno-69-155" name="__codelineno-69-155" href="#__codelineno-69-155"></a>            "connections": {"openrouter": ["OPENROUTER_API_KEY"]}
-<a id="__codelineno-69-156" name="__codelineno-69-156" href="#__codelineno-69-156"></a>          }
-<a id="__codelineno-69-157" name="__codelineno-69-157" href="#__codelineno-69-157"></a>        }
-<a id="__codelineno-69-158" name="__codelineno-69-158" href="#__codelineno-69-158"></a>      }
-<a id="__codelineno-69-159" name="__codelineno-69-159" href="#__codelineno-69-159"></a>
-<a id="__codelineno-69-160" name="__codelineno-69-160" href="#__codelineno-69-160"></a>    The host's adapter registry admits supported harness/provider pairs. See the Harness adapters
-<a id="__codelineno-69-161" name="__codelineno-69-161" href="#__codelineno-69-161"></a>    documentation for available pairs. Official local builds include contributed opencode and hermes.
-<a id="__codelineno-69-162" name="__codelineno-69-162" href="#__codelineno-69-162"></a>    Contributed adapters use the same feature contract; compatibility is community-maintained.
-<a id="__codelineno-69-163" name="__codelineno-69-163" href="#__codelineno-69-163"></a>    Platform and the default target image enable only core harnesses. Gateway connections
-<a id="__codelineno-69-164" name="__codelineno-69-164" href="#__codelineno-69-164"></a>    require GATEWAY_BASE_URL and GATEWAY_API_KEY. Codex uses Responses and Claude uses Messages.
-<a id="__codelineno-69-165" name="__codelineno-69-165" href="#__codelineno-69-165"></a>    Pi, Copilot, OpenCode, and Hermes gateway lanes also carry GATEWAY_API, which names the protocol as
-<a id="__codelineno-69-166" name="__codelineno-69-166" href="#__codelineno-69-166"></a>    openai-responses, openai-completions, or anthropic-messages.
-<a id="__codelineno-69-167" name="__codelineno-69-167" href="#__codelineno-69-167"></a>    Declaring ANTHROPIC_BASE_URL with ANTHROPIC_API_KEY sends the pi/anthropic lane to a
-<a id="__codelineno-69-168" name="__codelineno-69-168" href="#__codelineno-69-168"></a>    caller-owned Anthropic Messages endpoint.
-<a id="__codelineno-69-169" name="__codelineno-69-169" href="#__codelineno-69-169"></a>    The codex/foundry and claude/foundry lanes require AZURE_FOUNDRY_API_KEY with either
-<a id="__codelineno-69-170" name="__codelineno-69-170" href="#__codelineno-69-170"></a>    AZURE_FOUNDRY_RESOURCE or AZURE_FOUNDRY_BASE_URL; the model is the Foundry deployment name.
-<a id="__codelineno-69-171" name="__codelineno-69-171" href="#__codelineno-69-171"></a>    Known-incompatible harness/provider pairs include
-<a id="__codelineno-69-172" name="__codelineno-69-172" href="#__codelineno-69-172"></a>    codex/anthropic and claude/openai. Local copilot/github reuses native login; contained
-<a id="__codelineno-69-173" name="__codelineno-69-173" href="#__codelineno-69-173"></a>    copilot/github uses a user-backed GitHub connection with COPILOT_GITHUB_TOKEN.
-<a id="__codelineno-69-174" name="__codelineno-69-174" href="#__codelineno-69-174"></a>    Copilot's other lanes use native BYOK transports; its Bedrock lane uses AWS's Responses API. Pi has no permission
-<a id="__codelineno-69-175" name="__codelineno-69-175" href="#__codelineno-69-175"></a>    control of its own, so its contained runs rely on the disposable capsule rather than a bypass
-<a id="__codelineno-69-176" name="__codelineno-69-176" href="#__codelineno-69-176"></a>    argument. Use the provider's model ID. The adapter formats native arguments, such as OpenCode's
-<a id="__codelineno-69-177" name="__codelineno-69-177" href="#__codelineno-69-177"></a>    &lt;provider&gt;/&lt;model&gt; locator. Zeroshot does not maintain or validate provider model catalogs.
-<a id="__codelineno-69-178" name="__codelineno-69-178" href="#__codelineno-69-178"></a>
-<a id="__codelineno-69-179" name="__codelineno-69-179" href="#__codelineno-69-179"></a>    Size identifiers are target-owned strings. List offered sizes with `zeroshot target sizes NAME`.
-<a id="__codelineno-69-180" name="__codelineno-69-180" href="#__codelineno-69-180"></a>    Omit size to use the target default; the target decides whether a requested size is available.
-<a id="__codelineno-69-181" name="__codelineno-69-181" href="#__codelineno-69-181"></a>
-<a id="__codelineno-69-182" name="__codelineno-69-182" href="#__codelineno-69-182"></a>    Every executable graph node needs a same-named binding. Agent bindings require kind and model.
-<a id="__codelineno-69-183" name="__codelineno-69-183" href="#__codelineno-69-183"></a>    Optional fields are effort (low, medium, high, xhigh, or max when supported), sessionScope
-<a id="__codelineno-69-184" name="__codelineno-69-184" href="#__codelineno-69-184"></a>    (execution or node_instance), and connections. Each connection key maps to the exact
-<a id="__codelineno-69-185" name="__codelineno-69-185" href="#__codelineno-69-185"></a>    environment variable names required by that node; never put values in this file.
+<a id="__codelineno-69-130" name="__codelineno-69-130" href="#__codelineno-69-130"></a>          Without this flag the target uses its own stored GitHub connection, and a GH_TOKEN in this shell is not sent. Fails when GH_TOKEN is unset.
+<a id="__codelineno-69-131" name="__codelineno-69-131" href="#__codelineno-69-131"></a>
+<a id="__codelineno-69-132" name="__codelineno-69-132" href="#__codelineno-69-132"></a>      --delivery &lt;MODE&gt;
+<a id="__codelineno-69-133" name="__codelineno-69-133" href="#__codelineno-69-133"></a>          Template delivery mode. Defaults to pull_request for software-change, comment for review templates, otherwise none
+<a id="__codelineno-69-134" name="__codelineno-69-134" href="#__codelineno-69-134"></a>
+<a id="__codelineno-69-135" name="__codelineno-69-135" href="#__codelineno-69-135"></a>      --push
+<a id="__codelineno-69-136" name="__codelineno-69-136" href="#__codelineno-69-136"></a>          Commit and push the run's working branch without opening a pull request: the checked-out branch locally, or the managed run branch with --worktree or on a target
+<a id="__codelineno-69-137" name="__codelineno-69-137" href="#__codelineno-69-137"></a>
+<a id="__codelineno-69-138" name="__codelineno-69-138" href="#__codelineno-69-138"></a>      --pr
+<a id="__codelineno-69-139" name="__codelineno-69-139" href="#__codelineno-69-139"></a>          Materialize pull-request delivery for the software-change template
+<a id="__codelineno-69-140" name="__codelineno-69-140" href="#__codelineno-69-140"></a>
+<a id="__codelineno-69-141" name="__codelineno-69-141" href="#__codelineno-69-141"></a>      --ship
+<a id="__codelineno-69-142" name="__codelineno-69-142" href="#__codelineno-69-142"></a>          Materialize merge delivery for the software-change template
+<a id="__codelineno-69-143" name="__codelineno-69-143" href="#__codelineno-69-143"></a>
+<a id="__codelineno-69-144" name="__codelineno-69-144" href="#__codelineno-69-144"></a>      --no-pr-feedback
+<a id="__codelineno-69-145" name="__codelineno-69-145" href="#__codelineno-69-145"></a>          Do not route visible pull-request feedback through the autonomous repair loop
+<a id="__codelineno-69-146" name="__codelineno-69-146" href="#__codelineno-69-146"></a>
+<a id="__codelineno-69-147" name="__codelineno-69-147" href="#__codelineno-69-147"></a>  -h, --help
+<a id="__codelineno-69-148" name="__codelineno-69-148" href="#__codelineno-69-148"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-69-149" name="__codelineno-69-149" href="#__codelineno-69-149"></a>
+<a id="__codelineno-69-150" name="__codelineno-69-150" href="#__codelineno-69-150"></a>RUNTIME CONFIGURATION
+<a id="__codelineno-69-151" name="__codelineno-69-151" href="#__codelineno-69-151"></a>    The file is secret-free JSON. For example:
+<a id="__codelineno-69-152" name="__codelineno-69-152" href="#__codelineno-69-152"></a>
+<a id="__codelineno-69-153" name="__codelineno-69-153" href="#__codelineno-69-153"></a>      {
+<a id="__codelineno-69-154" name="__codelineno-69-154" href="#__codelineno-69-154"></a>        "harness": "codex",
+<a id="__codelineno-69-155" name="__codelineno-69-155" href="#__codelineno-69-155"></a>        "provider": "openrouter",
+<a id="__codelineno-69-156" name="__codelineno-69-156" href="#__codelineno-69-156"></a>        "nodes": {
+<a id="__codelineno-69-157" name="__codelineno-69-157" href="#__codelineno-69-157"></a>          "worker": {
+<a id="__codelineno-69-158" name="__codelineno-69-158" href="#__codelineno-69-158"></a>            "kind": "agent",
+<a id="__codelineno-69-159" name="__codelineno-69-159" href="#__codelineno-69-159"></a>            "model": "provider-model-id",
+<a id="__codelineno-69-160" name="__codelineno-69-160" href="#__codelineno-69-160"></a>            "connections": {"openrouter": ["OPENROUTER_API_KEY"]}
+<a id="__codelineno-69-161" name="__codelineno-69-161" href="#__codelineno-69-161"></a>          }
+<a id="__codelineno-69-162" name="__codelineno-69-162" href="#__codelineno-69-162"></a>        }
+<a id="__codelineno-69-163" name="__codelineno-69-163" href="#__codelineno-69-163"></a>      }
+<a id="__codelineno-69-164" name="__codelineno-69-164" href="#__codelineno-69-164"></a>
+<a id="__codelineno-69-165" name="__codelineno-69-165" href="#__codelineno-69-165"></a>    The host's adapter registry admits supported harness/provider pairs. See the Harness adapters
+<a id="__codelineno-69-166" name="__codelineno-69-166" href="#__codelineno-69-166"></a>    documentation for available pairs. Official local builds include contributed opencode and hermes.
+<a id="__codelineno-69-167" name="__codelineno-69-167" href="#__codelineno-69-167"></a>    Contributed adapters use the same feature contract; compatibility is community-maintained.
+<a id="__codelineno-69-168" name="__codelineno-69-168" href="#__codelineno-69-168"></a>    Platform and the default target image enable only core harnesses. Gateway connections
+<a id="__codelineno-69-169" name="__codelineno-69-169" href="#__codelineno-69-169"></a>    require GATEWAY_BASE_URL and GATEWAY_API_KEY. Codex uses Responses and Claude uses Messages.
+<a id="__codelineno-69-170" name="__codelineno-69-170" href="#__codelineno-69-170"></a>    Pi, Copilot, OpenCode, and Hermes gateway lanes also carry GATEWAY_API, which names the protocol as
+<a id="__codelineno-69-171" name="__codelineno-69-171" href="#__codelineno-69-171"></a>    openai-responses, openai-completions, or anthropic-messages.
+<a id="__codelineno-69-172" name="__codelineno-69-172" href="#__codelineno-69-172"></a>    Declaring ANTHROPIC_BASE_URL with ANTHROPIC_API_KEY sends the pi/anthropic lane to a
+<a id="__codelineno-69-173" name="__codelineno-69-173" href="#__codelineno-69-173"></a>    caller-owned Anthropic Messages endpoint.
+<a id="__codelineno-69-174" name="__codelineno-69-174" href="#__codelineno-69-174"></a>    The codex/foundry and claude/foundry lanes require AZURE_FOUNDRY_API_KEY with either
+<a id="__codelineno-69-175" name="__codelineno-69-175" href="#__codelineno-69-175"></a>    AZURE_FOUNDRY_RESOURCE or AZURE_FOUNDRY_BASE_URL; the model is the Foundry deployment name.
+<a id="__codelineno-69-176" name="__codelineno-69-176" href="#__codelineno-69-176"></a>    Known-incompatible harness/provider pairs include
+<a id="__codelineno-69-177" name="__codelineno-69-177" href="#__codelineno-69-177"></a>    codex/anthropic and claude/openai. Local copilot/github reuses native login; contained
+<a id="__codelineno-69-178" name="__codelineno-69-178" href="#__codelineno-69-178"></a>    copilot/github uses a user-backed GitHub connection with COPILOT_GITHUB_TOKEN.
+<a id="__codelineno-69-179" name="__codelineno-69-179" href="#__codelineno-69-179"></a>    Copilot's other lanes use native BYOK transports; its Bedrock lane uses AWS's Responses API. Pi has no permission
+<a id="__codelineno-69-180" name="__codelineno-69-180" href="#__codelineno-69-180"></a>    control of its own, so its contained runs rely on the disposable capsule rather than a bypass
+<a id="__codelineno-69-181" name="__codelineno-69-181" href="#__codelineno-69-181"></a>    argument. Use the provider's model ID. The adapter formats native arguments, such as OpenCode's
+<a id="__codelineno-69-182" name="__codelineno-69-182" href="#__codelineno-69-182"></a>    &lt;provider&gt;/&lt;model&gt; locator. Zeroshot does not maintain or validate provider model catalogs.
+<a id="__codelineno-69-183" name="__codelineno-69-183" href="#__codelineno-69-183"></a>
+<a id="__codelineno-69-184" name="__codelineno-69-184" href="#__codelineno-69-184"></a>    Size identifiers are target-owned strings. List offered sizes with `zeroshot target sizes NAME`.
+<a id="__codelineno-69-185" name="__codelineno-69-185" href="#__codelineno-69-185"></a>    Omit size to use the target default; the target decides whether a requested size is available.
 <a id="__codelineno-69-186" name="__codelineno-69-186" href="#__codelineno-69-186"></a>
-<a id="__codelineno-69-187" name="__codelineno-69-187" href="#__codelineno-69-187"></a>    The run-level harness and provider are the default lane. An agent binding may add
-<a id="__codelineno-69-188" name="__codelineno-69-188" href="#__codelineno-69-188"></a>    "lane": {"harness": "claude", "provider": "anthropic"} to run that node on another accepted
-<a id="__codelineno-69-189" name="__codelineno-69-189" href="#__codelineno-69-189"></a>    pair; git_delivery, comment_delivery and issue_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
-<a id="__codelineno-69-190" name="__codelineno-69-190" href="#__codelineno-69-190"></a>    node. Named targets must advertise per-node lane support (openengine.node-runtime-lanes/v1), and
-<a id="__codelineno-69-191" name="__codelineno-69-191" href="#__codelineno-69-191"></a>    targets advertise enabled pairs through openengine.runtime-harnesses/v1. A local run first checks
-<a id="__codelineno-69-192" name="__codelineno-69-192" href="#__codelineno-69-192"></a>    that each registered lane's executable is on PATH.
-<a id="__codelineno-69-193" name="__codelineno-69-193" href="#__codelineno-69-193"></a>
-<a id="__codelineno-69-194" name="__codelineno-69-194" href="#__codelineno-69-194"></a>    Use `zeroshot template show TEMPLATE` to inspect node names. With --push, --pr, or --ship, omit the
-<a id="__codelineno-69-195" name="__codelineno-69-195" href="#__codelineno-69-195"></a>    template-owned delivery binding.
-<a id="__codelineno-69-196" name="__codelineno-69-196" href="#__codelineno-69-196"></a>
-<a id="__codelineno-69-197" name="__codelineno-69-197" href="#__codelineno-69-197"></a>    --uniform-runtime-config requires harness, provider, and model. It accepts optional size,
-<a id="__codelineno-69-198" name="__codelineno-69-198" href="#__codelineno-69-198"></a>    effort, sessionScope, connections, activeMemory, and globalAgents fields without nodes.
-<a id="__codelineno-69-199" name="__codelineno-69-199" href="#__codelineno-69-199"></a>    Zeroshot expands that agent binding
-<a id="__codelineno-69-200" name="__codelineno-69-200" href="#__codelineno-69-200"></a>    across every executable graph node and supplies graph-visible Git delivery bindings itself.
-<a id="__codelineno-69-201" name="__codelineno-69-201" href="#__codelineno-69-201"></a>    Omitted connections reuse native local authentication when the selected adapter supports it;
-<a id="__codelineno-69-202" name="__codelineno-69-202" href="#__codelineno-69-202"></a>    other local lanes and contained targets derive their canonical connection requirements.
-<a id="__codelineno-69-203" name="__codelineno-69-203" href="#__codelineno-69-203"></a>
-<a id="__codelineno-69-204" name="__codelineno-69-204" href="#__codelineno-69-204"></a>ENVIRONMENT PREPARATION
-<a id="__codelineno-69-205" name="__codelineno-69-205" href="#__codelineno-69-205"></a>    For Docker or Platform targets, pass --environment environment.json with a separate, flat JSON
-<a id="__codelineno-69-206" name="__codelineno-69-206" href="#__codelineno-69-206"></a>    definition (not a profile field or an "environment" wrapper):
-<a id="__codelineno-69-207" name="__codelineno-69-207" href="#__codelineno-69-207"></a>
-<a id="__codelineno-69-208" name="__codelineno-69-208" href="#__codelineno-69-208"></a>      {
-<a id="__codelineno-69-209" name="__codelineno-69-209" href="#__codelineno-69-209"></a>        "setup": "apt-get update &amp;&amp; apt-get install -y jq",
-<a id="__codelineno-69-210" name="__codelineno-69-210" href="#__codelineno-69-210"></a>        "startup": "npm ci",
-<a id="__codelineno-69-211" name="__codelineno-69-211" href="#__codelineno-69-211"></a>        "variables": {"CI": "true"}
-<a id="__codelineno-69-212" name="__codelineno-69-212" href="#__codelineno-69-212"></a>      }
-<a id="__codelineno-69-213" name="__codelineno-69-213" href="#__codelineno-69-213"></a>
-<a id="__codelineno-69-214" name="__codelineno-69-214" href="#__codelineno-69-214"></a>    Setup runs as root before checkout or workspace restore. Startup runs as the non-root
-<a id="__codelineno-69-215" name="__codelineno-69-215" href="#__codelineno-69-215"></a>    workspace owner in the checkout before any agent starts. Workers and reviewers share the
-<a id="__codelineno-69-216" name="__codelineno-69-216" href="#__codelineno-69-216"></a>    prepared workspace. Every attempt, including a resumed one, runs setup and startup again;
-<a id="__codelineno-69-217" name="__codelineno-69-217" href="#__codelineno-69-217"></a>    startup must tolerate files an earlier attempt prepared.
+<a id="__codelineno-69-187" name="__codelineno-69-187" href="#__codelineno-69-187"></a>    Every executable graph node needs a same-named binding. Agent bindings require kind and model.
+<a id="__codelineno-69-188" name="__codelineno-69-188" href="#__codelineno-69-188"></a>    Optional fields are effort (low, medium, high, xhigh, or max when supported), sessionScope
+<a id="__codelineno-69-189" name="__codelineno-69-189" href="#__codelineno-69-189"></a>    (execution or node_instance), and connections. Each connection key maps to the exact
+<a id="__codelineno-69-190" name="__codelineno-69-190" href="#__codelineno-69-190"></a>    environment variable names required by that node; never put values in this file.
+<a id="__codelineno-69-191" name="__codelineno-69-191" href="#__codelineno-69-191"></a>
+<a id="__codelineno-69-192" name="__codelineno-69-192" href="#__codelineno-69-192"></a>    The run-level harness and provider are the default lane. An agent binding may add
+<a id="__codelineno-69-193" name="__codelineno-69-193" href="#__codelineno-69-193"></a>    "lane": {"harness": "claude", "provider": "anthropic"} to run that node on another accepted
+<a id="__codelineno-69-194" name="__codelineno-69-194" href="#__codelineno-69-194"></a>    pair; git_delivery, comment_delivery and issue_delivery bindings cannot. --uniform-runtime-config applies one lane to every agent
+<a id="__codelineno-69-195" name="__codelineno-69-195" href="#__codelineno-69-195"></a>    node. Named targets must advertise per-node lane support (openengine.node-runtime-lanes/v1), and
+<a id="__codelineno-69-196" name="__codelineno-69-196" href="#__codelineno-69-196"></a>    targets advertise enabled pairs through openengine.runtime-harnesses/v1. A local run first checks
+<a id="__codelineno-69-197" name="__codelineno-69-197" href="#__codelineno-69-197"></a>    that each registered lane's executable is on PATH.
+<a id="__codelineno-69-198" name="__codelineno-69-198" href="#__codelineno-69-198"></a>
+<a id="__codelineno-69-199" name="__codelineno-69-199" href="#__codelineno-69-199"></a>    Use `zeroshot template show TEMPLATE` to inspect node names. With --push, --pr, or --ship, omit the
+<a id="__codelineno-69-200" name="__codelineno-69-200" href="#__codelineno-69-200"></a>    template-owned delivery binding.
+<a id="__codelineno-69-201" name="__codelineno-69-201" href="#__codelineno-69-201"></a>
+<a id="__codelineno-69-202" name="__codelineno-69-202" href="#__codelineno-69-202"></a>    --uniform-runtime-config requires harness, provider, and model. It accepts optional size,
+<a id="__codelineno-69-203" name="__codelineno-69-203" href="#__codelineno-69-203"></a>    effort, sessionScope, connections, activeMemory, and globalAgents fields without nodes.
+<a id="__codelineno-69-204" name="__codelineno-69-204" href="#__codelineno-69-204"></a>    Zeroshot expands that agent binding
+<a id="__codelineno-69-205" name="__codelineno-69-205" href="#__codelineno-69-205"></a>    across every executable graph node and supplies graph-visible Git delivery bindings itself.
+<a id="__codelineno-69-206" name="__codelineno-69-206" href="#__codelineno-69-206"></a>    Omitted connections reuse native local authentication when the selected adapter supports it;
+<a id="__codelineno-69-207" name="__codelineno-69-207" href="#__codelineno-69-207"></a>    other local lanes and contained targets derive their canonical connection requirements.
+<a id="__codelineno-69-208" name="__codelineno-69-208" href="#__codelineno-69-208"></a>
+<a id="__codelineno-69-209" name="__codelineno-69-209" href="#__codelineno-69-209"></a>ENVIRONMENT PREPARATION
+<a id="__codelineno-69-210" name="__codelineno-69-210" href="#__codelineno-69-210"></a>    For Docker or Platform targets, pass --environment environment.json with a separate, flat JSON
+<a id="__codelineno-69-211" name="__codelineno-69-211" href="#__codelineno-69-211"></a>    definition (not a profile field or an "environment" wrapper):
+<a id="__codelineno-69-212" name="__codelineno-69-212" href="#__codelineno-69-212"></a>
+<a id="__codelineno-69-213" name="__codelineno-69-213" href="#__codelineno-69-213"></a>      {
+<a id="__codelineno-69-214" name="__codelineno-69-214" href="#__codelineno-69-214"></a>        "setup": "apt-get update &amp;&amp; apt-get install -y jq",
+<a id="__codelineno-69-215" name="__codelineno-69-215" href="#__codelineno-69-215"></a>        "startup": "npm ci",
+<a id="__codelineno-69-216" name="__codelineno-69-216" href="#__codelineno-69-216"></a>        "variables": {"CI": "true"}
+<a id="__codelineno-69-217" name="__codelineno-69-217" href="#__codelineno-69-217"></a>      }
 <a id="__codelineno-69-218" name="__codelineno-69-218" href="#__codelineno-69-218"></a>
-<a id="__codelineno-69-219" name="__codelineno-69-219" href="#__codelineno-69-219"></a>    Install OS packages in setup, project dependencies in startup, and shared executable tools
-<a id="__codelineno-69-220" name="__codelineno-69-220" href="#__codelineno-69-220"></a>    under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
-<a id="__codelineno-69-221" name="__codelineno-69-221" href="#__codelineno-69-221"></a>    for that hook; use variables for public values shared with agents. Scripts and variables
-<a id="__codelineno-69-222" name="__codelineno-69-222" href="#__codelineno-69-222"></a>    are public. If hooks need secrets, add e.g. "connections": {"package-registry": ["NPM_TOKEN"]}.
-<a id="__codelineno-69-223" name="__codelineno-69-223" href="#__codelineno-69-223"></a>    Hook connections are separate from node connections.
-<a id="__codelineno-69-224" name="__codelineno-69-224" href="#__codelineno-69-224"></a>
-<a id="__codelineno-69-225" name="__codelineno-69-225" href="#__codelineno-69-225"></a>    Hook failures stop the run before agents start and use no graph retry attempts.
-<a id="__codelineno-69-226" name="__codelineno-69-226" href="#__codelineno-69-226"></a>    Inspect `zeroshot logs RUN_ID --target NAME` for preparation output.
-<a id="__codelineno-69-227" name="__codelineno-69-227" href="#__codelineno-69-227"></a>    Omit both flags to allow host defaults; direct Docker defaults to the base environment.
-<a id="__codelineno-69-228" name="__codelineno-69-228" href="#__codelineno-69-228"></a>    --no-environment sends {} to bypass host defaults. Linux/macOS local hooks run as the invoking
-<a id="__codelineno-69-229" name="__codelineno-69-229" href="#__codelineno-69-229"></a>    user in the selected workspace. Windows local runs reject hooks and hook connections.
-<a id="__codelineno-69-230" name="__codelineno-69-230" href="#__codelineno-69-230"></a>
-<a id="__codelineno-69-231" name="__codelineno-69-231" href="#__codelineno-69-231"></a>    Installation, services, limits, and recovery:
-<a id="__codelineno-69-232" name="__codelineno-69-232" href="#__codelineno-69-232"></a>    https://the-open-engine.github.io/zeroshot/current/guides/runtime-environments/
-<a id="__codelineno-69-233" name="__codelineno-69-233" href="#__codelineno-69-233"></a>
-<a id="__codelineno-69-234" name="__codelineno-69-234" href="#__codelineno-69-234"></a>EXIT STATUS
-<a id="__codelineno-69-235" name="__codelineno-69-235" href="#__codelineno-69-235"></a>    0  The run succeeded, --detach or Ctrl-C returned before it finished, or --validate-only
-<a id="__codelineno-69-236" name="__codelineno-69-236" href="#__codelineno-69-236"></a>       accepted it.
-<a id="__codelineno-69-237" name="__codelineno-69-237" href="#__codelineno-69-237"></a>    1  The run finished failed, or the command failed. A failed run's summary is printed on
-<a id="__codelineno-69-238" name="__codelineno-69-238" href="#__codelineno-69-238"></a>       stderr. `zeroshot watch RUN_ID` waits for a detached run and exits the same way.
+<a id="__codelineno-69-219" name="__codelineno-69-219" href="#__codelineno-69-219"></a>    Setup runs as root before checkout or workspace restore. Startup runs as the non-root
+<a id="__codelineno-69-220" name="__codelineno-69-220" href="#__codelineno-69-220"></a>    workspace owner in the checkout before any agent starts. Workers and reviewers share the
+<a id="__codelineno-69-221" name="__codelineno-69-221" href="#__codelineno-69-221"></a>    prepared workspace. Every attempt, including a resumed one, runs setup and startup again;
+<a id="__codelineno-69-222" name="__codelineno-69-222" href="#__codelineno-69-222"></a>    startup must tolerate files an earlier attempt prepared.
+<a id="__codelineno-69-223" name="__codelineno-69-223" href="#__codelineno-69-223"></a>
+<a id="__codelineno-69-224" name="__codelineno-69-224" href="#__codelineno-69-224"></a>    Install OS packages in setup, project dependencies in startup, and shared executable tools
+<a id="__codelineno-69-225" name="__codelineno-69-225" href="#__codelineno-69-225"></a>    under $ZEROSHOT_TOOLS/bin (already on every hook and agent's PATH). Shell exports last only
+<a id="__codelineno-69-226" name="__codelineno-69-226" href="#__codelineno-69-226"></a>    for that hook; use variables for public values shared with agents. Scripts and variables
+<a id="__codelineno-69-227" name="__codelineno-69-227" href="#__codelineno-69-227"></a>    are public. If hooks need secrets, add e.g. "connections": {"package-registry": ["NPM_TOKEN"]}.
+<a id="__codelineno-69-228" name="__codelineno-69-228" href="#__codelineno-69-228"></a>    Hook connections are separate from node connections.
+<a id="__codelineno-69-229" name="__codelineno-69-229" href="#__codelineno-69-229"></a>
+<a id="__codelineno-69-230" name="__codelineno-69-230" href="#__codelineno-69-230"></a>    Hook failures stop the run before agents start and use no graph retry attempts.
+<a id="__codelineno-69-231" name="__codelineno-69-231" href="#__codelineno-69-231"></a>    Inspect `zeroshot logs RUN_ID --target NAME` for preparation output.
+<a id="__codelineno-69-232" name="__codelineno-69-232" href="#__codelineno-69-232"></a>    Omit both flags to allow host defaults; direct Docker defaults to the base environment.
+<a id="__codelineno-69-233" name="__codelineno-69-233" href="#__codelineno-69-233"></a>    --no-environment sends {} to bypass host defaults. Linux/macOS local hooks run as the invoking
+<a id="__codelineno-69-234" name="__codelineno-69-234" href="#__codelineno-69-234"></a>    user in the selected workspace. Windows local runs reject hooks and hook connections.
+<a id="__codelineno-69-235" name="__codelineno-69-235" href="#__codelineno-69-235"></a>
+<a id="__codelineno-69-236" name="__codelineno-69-236" href="#__codelineno-69-236"></a>    Installation, services, limits, and recovery:
+<a id="__codelineno-69-237" name="__codelineno-69-237" href="#__codelineno-69-237"></a>    https://the-open-engine.github.io/zeroshot/current/guides/runtime-environments/
+<a id="__codelineno-69-238" name="__codelineno-69-238" href="#__codelineno-69-238"></a>
+<a id="__codelineno-69-239" name="__codelineno-69-239" href="#__codelineno-69-239"></a>EXIT STATUS
+<a id="__codelineno-69-240" name="__codelineno-69-240" href="#__codelineno-69-240"></a>    0  The run succeeded, --detach or Ctrl-C returned before it finished, or --validate-only
+<a id="__codelineno-69-241" name="__codelineno-69-241" href="#__codelineno-69-241"></a>       accepted it.
+<a id="__codelineno-69-242" name="__codelineno-69-242" href="#__codelineno-69-242"></a>    1  The run finished failed, or the command failed. A failed run's summary is printed on
+<a id="__codelineno-69-243" name="__codelineno-69-243" href="#__codelineno-69-243"></a>       stderr. `zeroshot watch RUN_ID` waits for a detached run and exits the same way.
 </code></pre></div>
 <h3 id="zeroshot-update"><code>zeroshot update</code><a class="headerlink" href="#zeroshot-update" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>Update this executable and managed agent skills to the newest canonical release.
@@ -7525,7 +7560,7 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-20">20 December 2026</time>
+    Last updated <time datetime="2026-12-21">21 December 2026</time>
   </span>
 
     

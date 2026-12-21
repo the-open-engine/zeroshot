@@ -925,6 +925,8 @@
       
         
       
+        
+      
     
     
     
@@ -1069,6 +1071,34 @@
     
   
     Wait until a time
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../guides/request-inbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Private child requests
   
 
     
@@ -4330,7 +4360,7 @@ and never stops runs.</p>
     <ul>
         <li class="doc-section-item field-body">
             <b><code>task</code></b>
-              (<code><span title="str">str</span> | <a class="autorefs autorefs-internal" title="              RunRequest(*, title: str, graph: GraphSpec, initial_input: JsonValue, runtime: RuntimePlan, cwd: str | Path | None = None, worktree: bool = False, worktree_base: Literal['local', 'remote'] | None = None, repository: str | None = None, source_connection: str | None = None, branch: str | None = None, revision: str | None = None, submission_key: str | None = None, workspace: bool = False, workspace_placement: Literal['in-place', 'managed'] | None = None, workspace_seeds: tuple[str, ...] = (), copy_workspace: bool = False)
+              (<code><span title="str">str</span> | <a class="autorefs autorefs-internal" title="              RunRequest(*, title: str, graph: GraphSpec, initial_input: JsonValue, runtime: RuntimePlan, cwd: str | Path | None = None, worktree: bool = False, worktree_base: Literal['local', 'remote'] | None = None, repository: str | None = None, source_connection: str | None = None, branch: str | None = None, revision: str | None = None, submission_key: str | None = None, workspace: bool = False, workspace_placement: Literal['in-place', 'managed'] | None = None, workspace_seeds: tuple[str, ...] = (), copy_workspace: bool = False, requests: Literal['invoker'] | None = None)
 
   
       dataclass
@@ -4349,7 +4379,7 @@ and never stops runs.</p>
           <div class="doc-md-description">
             <p>Typed keyword options. title, preset, runtime, cwd, worktree, worktree_base,
 repository, source_connection, branch, revision, submission_key, workspace,
-workspace_placement, workspace_seeds, and copy_workspace apply to
+workspace_placement, workspace_seeds, copy_workspace, and requests apply to
 string submissions. worktree defaults to False; worktree_base accepts local or
 remote. See RunRequest for local-only worktree and cleanup semantics.
 wait_timeout is a non-negative observation deadline in seconds; omit it to wait
@@ -4447,7 +4477,7 @@ or Zeroshot rejects the request.</p>
     <ul>
         <li class="doc-section-item field-body">
             <b><code>task</code></b>
-              (<code><span title="str">str</span> | <a class="autorefs autorefs-internal" title="              RunRequest(*, title: str, graph: GraphSpec, initial_input: JsonValue, runtime: RuntimePlan, cwd: str | Path | None = None, worktree: bool = False, worktree_base: Literal['local', 'remote'] | None = None, repository: str | None = None, source_connection: str | None = None, branch: str | None = None, revision: str | None = None, submission_key: str | None = None, workspace: bool = False, workspace_placement: Literal['in-place', 'managed'] | None = None, workspace_seeds: tuple[str, ...] = (), copy_workspace: bool = False)
+              (<code><span title="str">str</span> | <a class="autorefs autorefs-internal" title="              RunRequest(*, title: str, graph: GraphSpec, initial_input: JsonValue, runtime: RuntimePlan, cwd: str | Path | None = None, worktree: bool = False, worktree_base: Literal['local', 'remote'] | None = None, repository: str | None = None, source_connection: str | None = None, branch: str | None = None, revision: str | None = None, submission_key: str | None = None, workspace: bool = False, workspace_placement: Literal['in-place', 'managed'] | None = None, workspace_seeds: tuple[str, ...] = (), copy_workspace: bool = False, requests: Literal['invoker'] | None = None)
 
   
       dataclass
@@ -4467,8 +4497,10 @@ or Zeroshot rejects the request.</p>
             <p>Typed keyword options for string submissions: title, preset, runtime,
 cwd, worktree, worktree_base, repository, source_connection, branch, revision,
 submission_key, workspace, workspace_placement, workspace_seeds, and
-copy_workspace. worktree defaults to False; worktree_base accepts local or
-remote. See RunRequest for local-only worktree and cleanup semantics.</p>
+copy_workspace, and requests. requests="invoker" requires HostedTarget and routes
+questions exclusively to the authenticated calling run. worktree defaults to False;
+worktree_base accepts local or remote. See RunRequest for local-only worktree and
+cleanup semantics.</p>
           </div>
         </li>
     </ul>
@@ -5596,7 +5628,7 @@ local outputs, logs and ledgers are outside cleanup's scope.</p>
 <p><span class="doc-section-title">Returns:</span></p>
     <ul>
         <li class="doc-section-item field-body">
-              <code><a class="autorefs autorefs-internal" title="              RunStatus(*, run_id: str, title: str, source: ResolvedSource | None, size: str, cursor: str, phase: Literal['queued', 'admitted', 'running', 'stopping', 'suspended', 'finished'], active_executions: tuple[ActiveExecution, ...] = (), result: RunResult | None = None, graph_result: RunResult | None = None, controller: ControllerObservation | None = None, suspend_requested: bool = False, reason: Literal['command', 'wait', 'request'] | None = None, node: str | None = None, created_at: int | None = None, due_at: int | None = None, request: HumanRequest | None = None, steers: tuple[RunSteer, ...] = (), omitted_steers: int = 0, recorded_at: int | None = None, workspace: JsonValue = None, delivery_status: DeliveryStatus | None = None)
+              <code><a class="autorefs autorefs-internal" title="              RunStatus(*, run_id: str, title: str, source: ResolvedSource | None, size: str, cursor: str, phase: Literal['queued', 'admitted', 'running', 'stopping', 'suspended', 'finished'], graph_result: RunResult | None = None, controller: ControllerObservation | None = None, suspend_requested: bool = False, reason: Literal['command', 'wait', 'request', 'inbox'] | None = None, node: str | None = None, created_at: int | None = None, due_at: int | None = None, request: HumanRequest | None = None, inbox_wait: JsonValue = None, workspace: JsonValue = None, delivery_status: DeliveryStatus | None = None, active_executions: tuple[ActiveExecution, ...] = (), result: RunResult | None = None, steers: tuple[RunSteer, ...] = (), omitted_steers: int = 0, recorded_at: int | None = None)
 
   
       dataclass
@@ -5685,7 +5717,7 @@ local outputs, logs and ledgers are outside cleanup's scope.</p>
 <p><span class="doc-section-title">Returns:</span></p>
     <ul>
         <li class="doc-section-item field-body">
-              <code><span title="collections.abc.AsyncGenerator">AsyncGenerator</span>[<a class="autorefs autorefs-internal" title="              RunStatus(*, run_id: str, title: str, source: ResolvedSource | None, size: str, cursor: str, phase: Literal['queued', 'admitted', 'running', 'stopping', 'suspended', 'finished'], active_executions: tuple[ActiveExecution, ...] = (), result: RunResult | None = None, graph_result: RunResult | None = None, controller: ControllerObservation | None = None, suspend_requested: bool = False, reason: Literal['command', 'wait', 'request'] | None = None, node: str | None = None, created_at: int | None = None, due_at: int | None = None, request: HumanRequest | None = None, steers: tuple[RunSteer, ...] = (), omitted_steers: int = 0, recorded_at: int | None = None, workspace: JsonValue = None, delivery_status: DeliveryStatus | None = None)
+              <code><span title="collections.abc.AsyncGenerator">AsyncGenerator</span>[<a class="autorefs autorefs-internal" title="              RunStatus(*, run_id: str, title: str, source: ResolvedSource | None, size: str, cursor: str, phase: Literal['queued', 'admitted', 'running', 'stopping', 'suspended', 'finished'], graph_result: RunResult | None = None, controller: ControllerObservation | None = None, suspend_requested: bool = False, reason: Literal['command', 'wait', 'request', 'inbox'] | None = None, node: str | None = None, created_at: int | None = None, due_at: int | None = None, request: HumanRequest | None = None, inbox_wait: JsonValue = None, workspace: JsonValue = None, delivery_status: DeliveryStatus | None = None, active_executions: tuple[ActiveExecution, ...] = (), result: RunResult | None = None, steers: tuple[RunSteer, ...] = (), omitted_steers: int = 0, recorded_at: int | None = None)
 
   
       dataclass
@@ -5912,7 +5944,7 @@ A history rewind refreshes status and continues within the same observation dead
 <p><span class="doc-section-title">Returns:</span></p>
     <ul>
         <li class="doc-section-item field-body">
-              <code><a class="autorefs autorefs-internal" title="              RunStatus(*, run_id: str, title: str, source: ResolvedSource | None, size: str, cursor: str, phase: Literal['queued', 'admitted', 'running', 'stopping', 'suspended', 'finished'], active_executions: tuple[ActiveExecution, ...] = (), result: RunResult | None = None, graph_result: RunResult | None = None, controller: ControllerObservation | None = None, suspend_requested: bool = False, reason: Literal['command', 'wait', 'request'] | None = None, node: str | None = None, created_at: int | None = None, due_at: int | None = None, request: HumanRequest | None = None, steers: tuple[RunSteer, ...] = (), omitted_steers: int = 0, recorded_at: int | None = None, workspace: JsonValue = None, delivery_status: DeliveryStatus | None = None)
+              <code><a class="autorefs autorefs-internal" title="              RunStatus(*, run_id: str, title: str, source: ResolvedSource | None, size: str, cursor: str, phase: Literal['queued', 'admitted', 'running', 'stopping', 'suspended', 'finished'], graph_result: RunResult | None = None, controller: ControllerObservation | None = None, suspend_requested: bool = False, reason: Literal['command', 'wait', 'request', 'inbox'] | None = None, node: str | None = None, created_at: int | None = None, due_at: int | None = None, request: HumanRequest | None = None, inbox_wait: JsonValue = None, workspace: JsonValue = None, delivery_status: DeliveryStatus | None = None, active_executions: tuple[ActiveExecution, ...] = (), result: RunResult | None = None, steers: tuple[RunSteer, ...] = (), omitted_steers: int = 0, recorded_at: int | None = None)
 
   
       dataclass
@@ -6872,7 +6904,7 @@ Read complete text through <code>Run.vector(receipt.id)</code>.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-20">20 December 2026</time>
+    Last updated <time datetime="2026-12-21">21 December 2026</time>
   </span>
 
     
