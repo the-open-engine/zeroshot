@@ -705,19 +705,26 @@ fn require_git_transport(
     Ok(())
 }
 
+fn require_script_bindings(controller: &ControllerDescriptor) -> Result<(), TargetAuthorityError> {
+    if !controller.script_bindings {
+        return Err(authority_error(
+            "target does not advertise openengine.script-bindings/v1",
+        ));
+    }
+    Ok(())
+}
+
 fn require_runtime_capabilities(
     controller: &ControllerDescriptor,
     runtime: &RuntimePlan,
 ) -> Result<(), TargetAuthorityError> {
-    if runtime.nodes().values().any(|binding| {
-        matches!(
-            binding,
-            openengine_cluster_protocol::NodeRuntimeBinding::Script { .. }
-        )
-    }) {
+    if runtime.has_script_effects() {
         return Err(authority_error(
-            "script bindings currently require local execution",
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY,
         ));
+    }
+    if runtime.has_scripts() {
+        require_script_bindings(controller)?;
     }
     if runtime.nodes().values().any(|binding| {
         matches!(

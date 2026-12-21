@@ -1,4 +1,4 @@
-//! Local deterministic steps and verifiers with JSON I/O and shared process containment.
+//! Deterministic steps and verifiers with JSON I/O and shared process containment.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,12 +12,14 @@ use super::stateless::StatelessSession;
 use crate::execution::WorkspaceAccessMode;
 use crate::execution::driver::WorkspaceCapability;
 use crate::execution::process::{
-    LocalProcessRunner, MAX_PROCESS_MESSAGE_BYTES, ProcessLaunchEvidence, ProcessSessionCommand,
-    ProcessStdout,
+    HostedProcessPool, LocalProcessRunner, MAX_PROCESS_MESSAGE_BYTES, ProcessLaunchEvidence,
+    ProcessSessionCommand, ProcessStdout,
 };
 use crate::native_v2_capsule::provider_process::{
     LocalHarnessEnvironment, apply_execution_environment, current_process_environment,
-    redaction_values, report_verifier_result, safe_provider_text, send_process_input,
+    ProviderExecution, ProviderExecutionFiles, ProviderFilesystemConfig, ProviderProcessRunners,
+    ProviderSessionCore, extend_declared_environment, redaction_values, report_verifier_result,
+    safe_provider_text, send_process_input,
 };
 use crate::native_v2_contract::{NodeCompletion, NodeInvocation, NodeRuntimeBinding, TokenUsageDelta};
 use crate::native_v2_runner::{
@@ -32,6 +34,7 @@ mod stderr;
 
 pub(crate) struct ScriptAdapter {
     effects_root: Option<PathBuf>,
+    hosted: Option<(HostedProcessPool, PathBuf)>,
     workspace: PathBuf,
     environment: BTreeMap<String, String>,
 }
@@ -77,8 +80,23 @@ impl ScriptAdapter {
         let environment = script_environment(&captured);
         Self {
             effects_root: None,
+            hosted: None,
             workspace,
             environment,
+        }
+    }
+
+    pub(crate) fn hosted(
+        workspace: PathBuf,
+        runtime_home: PathBuf,
+        pool: HostedProcessPool,
+        environment: BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            workspace,
+            environment,
+            hosted: Some((pool, runtime_home)),
+            effects_root: None,
         }
     }
 
@@ -87,23 +105,45 @@ impl ScriptAdapter {
         self
     }
 
-    fn specification(
+    async fn specification(
         &self,
         invocation: &DriverInvocation,
-    ) -> Result<ProcessSessionCommand, NodeRunnerError> {
+        control: &DriverControl,
+    ) -> Result<ScriptLaunch, NodeRunnerError> {
         let NodeRuntimeBinding::Script { command, .. } = &invocation.node.binding else {
             return Err(NodeRunnerError::InvalidRole);
         };
         let mut environment = self.environment.clone();
-        environment.extend(
-            invocation
-                .environment
-                .iter()
-                .map(|(key, value)| (key.as_str().to_owned(), value.to_owned())),
-        );
+        let files = if let Some((pool, root)) = &self.hosted {
+            let config = ProviderFilesystemConfig {
+                runners: ProviderProcessRunners::hosted(*pool),
+                root,
+                workspace: &self.workspace,
+            };
+            let session = ProviderSessionCore::new();
+            let files = ProviderExecution::new(config, invocation, &session)
+                .prepare(control)
+                .await
+                .map_err(|_| NodeRunnerError::Driver)?;
+            environment.insert("HOME".into(), files.home().to_string_lossy().into_owned());
+            environment.insert(
+                "TMPDIR".into(),
+                files.scratch_text().map_err(|_| NodeRunnerError::Driver)?,
+            );
+            extend_declared_environment(&mut environment, &invocation.environment)?;
+            Some(files)
+        } else {
+            environment.extend(
+                invocation
+                    .environment
+                    .iter()
+                    .map(|(key, value)| (key.as_str().to_owned(), value.to_owned())),
+            );
+            None
+        };
         apply_execution_environment(&mut environment, invocation)?;
         let argv = command.as_slice();
-        Ok(ProcessSessionCommand {
+        let command = ProcessSessionCommand {
             program: argv[0].clone(),
             argv: argv[1..].to_vec(),
             environment,
@@ -112,7 +152,8 @@ impl ScriptAdapter {
                 mode: WorkspaceAccessMode::ReadWrite,
             },
             deadline: None,
-        })
+        };
+        Ok(ScriptLaunch { command, files })
     }
 
     async fn execute(
@@ -123,7 +164,7 @@ impl ScriptAdapter {
         if control.is_cancelled() {
             return Err(NodeRunnerError::Cancelled);
         }
-        let specification = self.specification(invocation)?;
+        let specification = self.specification(invocation, control).await?;
         let input =
             serde_json::to_vec(&invocation.node.input).map_err(|_| NodeRunnerError::Driver)?;
         if input.len() > MAX_PROCESS_MESSAGE_BYTES {
@@ -254,20 +295,35 @@ struct ScriptOutput {
     transfer: ScriptTransfer,
 }
 
+struct ScriptLaunch {
+    command: ProcessSessionCommand,
+    files: Option<Arc<ProviderExecutionFiles>>,
+}
+
 async fn run_process(
-    specification: ProcessSessionCommand,
+    launch: ScriptLaunch,
     input: &[u8],
     invocation: &DriverInvocation,
     control: &DriverControl,
 ) -> Result<ScriptOutput, NodeRunnerError> {
     let (stderr_tx, stderr_rx) = tokio::sync::mpsc::channel(1);
-    let mut process = LocalProcessRunner::new()
-        .open_with_stderr(specification, control.cancellation(), stderr_tx)
+    let runner = match &launch.files {
+        Some(files) => {
+            files.begin_process();
+            files.runner
+        }
+        None => LocalProcessRunner::new(),
+    };
+    let mut process = runner
+        .open_with_stderr(launch.command, control.cancellation(), stderr_tx)
         .await
         .map_err(|error| {
             if error.launch_evidence() == ProcessLaunchEvidence::MayHaveStarted {
                 NodeRunnerError::CleanupUnconfirmed
             } else {
+                if let Some(files) = &launch.files {
+                    files.process_reaped();
+                }
                 NodeRunnerError::DriverDetail(redact(
                     &format!("script launch failed: {error}"),
                     &invocation.environment,
@@ -311,6 +367,9 @@ async fn run_process(
     let completion = completion.map_err(|_| NodeRunnerError::CleanupUnconfirmed)?;
     if !completion.cleanup.proves_tree_empty() {
         return Err(NodeRunnerError::CleanupUnconfirmed);
+    }
+    if let Some(files) = &launch.files {
+        files.process_reaped();
     }
     if control.is_cancelled() || completion.cancelled {
         return Err(NodeRunnerError::Cancelled);

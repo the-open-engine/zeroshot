@@ -140,6 +140,10 @@ pub trait TargetControllerFactory: Send + Sync {
         false
     }
 
+    fn supports_script_bindings(&self) -> bool {
+        false
+    }
+
     fn supports_resource_delivery(&self) -> bool {
         false
     }
@@ -373,6 +377,10 @@ impl NativeV2TargetAuthority {
                 "this target does not support disabling workspace checkpoints",
             ));
         }
+        require_script_support(
+            &request.submission.runtime,
+            self.factory.supports_script_bindings(),
+        )?;
         if !self.factory.supports_resource_delivery()
             && request
                 .submission
@@ -392,8 +400,15 @@ impl NativeV2TargetAuthority {
         let _turn = self.submission_turn.lock().await;
         let controller = self.controller().await?;
         let receipt = self.factory.submit(&controller, request).await?;
+        Self::public_receipt(&controller, &receipt.run_id).await
+    }
+
+    async fn public_receipt(
+        controller: &NativeV2PlatformController,
+        run_id: &openengine_cluster_protocol::RunId,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         let family = controller
-            .run_lineage(&receipt.run_id)
+            .run_lineage(run_id)
             .await
             .map_err(|_| TargetAuthorityError::unavailable("run lineage is unavailable"))?;
         Ok(TargetRunReceipt {
@@ -401,6 +416,23 @@ impl NativeV2TargetAuthority {
             current_part_id: family.current().clone(),
         })
     }
+}
+
+fn require_script_support(
+    runtime: &openengine_cluster_protocol::RuntimePlan,
+    supported: bool,
+) -> Result<(), TargetAuthorityError> {
+    if runtime.has_script_effects() {
+        return Err(TargetAuthorityError::invalid(
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY,
+        ));
+    }
+    if !supported && runtime.has_scripts() {
+        return Err(TargetAuthorityError::invalid(
+            "target does not advertise openengine.script-bindings/v1",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn require_issue_records(

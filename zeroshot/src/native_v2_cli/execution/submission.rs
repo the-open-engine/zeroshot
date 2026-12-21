@@ -128,6 +128,10 @@ where
         return Ok(None);
     };
     let (graph, runtime) = materialize_profile(graph, runtime, run.target.as_deref()).await?;
+    // Named scripts need read-only capability discovery through the configured backend.
+    if run.target.is_some() && runtime.has_scripts() {
+        return Ok(None);
+    }
     prepare_validated_submission_with_environment(
         run,
         ResolvedRunProfile {
@@ -346,16 +350,9 @@ where
             .await
             .map_err(NativeV2CliError::InvalidRun)?;
     }
-    if run.target.is_some()
-        && params
-            .intent
-            .runtime
-            .nodes()
-            .values()
-            .any(|binding| matches!(binding, NodeRuntimeBinding::Script { .. }))
-    {
+    if run.target.is_some() && params.intent.runtime.has_script_effects() {
         return Err(NativeV2CliError::Usage(
-            "script bindings currently require local execution".into(),
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY.into(),
         ));
     }
     if run.target.is_none() {
@@ -569,6 +566,13 @@ where
                 input,
             )
             .await?;
+            // Inline submissions check their runtime in transport. A saved-profile request
+            // sends only its selector, and validation never submits a request.
+            if (run.validate_only || params.profile.is_some()) && params.intent.runtime.has_scripts()
+                && let Some(target) = run.target.as_deref()
+            {
+                context.backend.validate_script_bindings(target).await?;
+            }
             if let Some((retry, frozen)) = retry.zip(frozen) {
                 retry.save(&frozen)?;
             }

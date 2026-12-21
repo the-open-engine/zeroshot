@@ -367,20 +367,31 @@ fn request() -> TargetRunRequest {
 }
 
 #[tokio::test]
-async fn target_without_issue_records_refuses_before_allocating_a_controller() {
+async fn target_refuses_unsupported_bindings_before_allocating_a_controller() {
     let factory = Arc::new(FakeFactory::default());
     let authority = NativeV2TargetAuthority::new(factory.clone());
-    let mut request = request();
-    request.submission.runtime.nodes_mut().insert(
-        openengine_cluster_protocol::NodeName::new("publish").assert_value(),
-        serde_json::from_value(json!({"kind":"issue_delivery"})).assert_value(),
-    );
-    let error = authority.submit(request).await.unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("cannot retain issue delivery records")
-    );
+    for (binding, expected) in [
+        (
+            json!({"kind":"issue_delivery"}),
+            "cannot retain issue delivery records",
+        ),
+        (
+            json!({"kind":"script","command":["true"]}),
+            openengine_cluster_protocol::SCRIPT_BINDINGS_KIND,
+        ),
+        (
+            json!({"kind":"script","command":["true"],"effect":{"namespace":"orders","keyField":"id"}}),
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY,
+        ),
+    ] {
+        let mut request = request();
+        request.submission.runtime.nodes_mut().insert(
+            openengine_cluster_protocol::NodeName::new("publish").assert_value(),
+            serde_json::from_value(binding).assert_value(),
+        );
+        let error = authority.submit(request).await.unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
     assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
     assert_eq!(factory.submissions.load(Ordering::SeqCst), 0);
 }

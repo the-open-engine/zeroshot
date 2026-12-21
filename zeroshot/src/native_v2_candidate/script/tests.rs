@@ -510,10 +510,10 @@ sys.stdout.buffer.write(b'x' * (8 * 1024 * 1024 + 1))
             json!({"data":"x".repeat(256 * 1024)}),
         )
         .await;
-        let specification = adapter.specification(&invocation).unwrap();
         let input = serde_json::to_vec(&invocation.node.input).unwrap();
         let (_cancel, control, mut durable) =
             crate::native_v2_runner::test_support::control_with_capacity(1);
+        let specification = adapter.specification(&invocation, &control).await.unwrap();
         let task =
             tokio::spawn(
                 async move { run_process(specification, &input, &invocation, &control).await },

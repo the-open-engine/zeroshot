@@ -1,14 +1,54 @@
 //! Contained placement selects only the host's enabled core registrations.
 use crate::execution::process::HostedProcessPool;
 use crate::harnesses::{HarnessBuildContext, HarnessHost};
-use crate::native_v2_candidate::NativeV2HarnessConfig;
+use crate::native_v2_candidate::{NativeV2HarnessConfig, ScriptAdapter};
+use std::collections::BTreeMap;
+use std::path::Path;
 use crate::native_v2_capsule::CapsuleFilesystem;
 use crate::native_v2_contract::AdmittedRun;
 use crate::native_v2_platform::CapsuleAllocationUnavailable;
 use crate::native_v2_hosting::environment;
 use super::ProductionCapsuleAllocator;
 
+fn workspace_environment(admitted: &AdmittedRun, root: &Path) -> BTreeMap<String, String> {
+    let tools = environment::tools_directory(root)
+        .to_string_lossy()
+        .into_owned();
+    let mut values = BTreeMap::from([("ZEROSHOT_TOOLS".to_owned(), tools)]);
+    if !admitted.context_sources.is_empty() {
+        values.extend(super::context::process_environment(root));
+    }
+    values
+}
+
 impl ProductionCapsuleAllocator {
+    // A script-only run has no harness lane from which to obtain containment.
+    pub(super) fn scripts(
+        &self,
+        admitted: &AdmittedRun,
+        filesystem: &CapsuleFilesystem,
+        pool: HostedProcessPool,
+    ) -> Result<Option<ScriptAdapter>, CapsuleAllocationUnavailable> {
+        if !admitted.runtime.has_scripts() {
+            return Ok(None);
+        }
+        let root = filesystem
+            .workspace
+            .parent()
+            .ok_or(CapsuleAllocationUnavailable::Runtime)?;
+        let mut values = workspace_environment(admitted, root);
+        values.insert(
+            "PATH".into(),
+            environment::search_path(root, &self.config.executable_search_path),
+        );
+        Ok(Some(ScriptAdapter::hosted(
+            filesystem.workspace.clone(),
+            filesystem.runtime_home.clone(),
+            pool,
+            values,
+        )))
+    }
+
     pub(super) fn lanes(
         &self,
         admitted: &AdmittedRun,
@@ -20,9 +60,7 @@ impl ProductionCapsuleAllocator {
             .parent()
             .ok_or(CapsuleAllocationUnavailable::Runtime)?;
         let search_path = environment::search_path(run_root, &self.config.executable_search_path);
-        let tools_directory = environment::tools_directory(run_root)
-            .to_string_lossy()
-            .into_owned();
+        let shared = workspace_environment(admitted, run_root);
         let registry = self.config.harnesses();
         admitted
             .runtime
@@ -35,10 +73,7 @@ impl ProductionCapsuleAllocator {
                 )
                 .ok_or(CapsuleAllocationUnavailable::Runtime)?;
                 let mut base_environment = launch.environment;
-                base_environment.insert("ZEROSHOT_TOOLS".to_owned(), tools_directory.clone());
-                if !admitted.context_sources.is_empty() {
-                    base_environment.extend(super::context::process_environment(run_root));
-                }
+                base_environment.extend(shared.clone());
                 registry
                     .configure(HarnessBuildContext {
                         lane,

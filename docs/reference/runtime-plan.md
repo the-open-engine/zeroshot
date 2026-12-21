@@ -122,8 +122,10 @@ Fields belonging to another kind are rejected.
 ### `script`
 
 A script binding executes a caller-owned program on an existing `step` or `verifier`, using the
-node's typed input and output. The node must omit `instructions`. Script bindings are local only.
-Named targets and contained placements reject script bindings.
+node's typed input and output. The node must omit `instructions`. Scripts run locally and on
+targets that advertise `openengine.script-bindings/v1`. For a named target, `--validate-only`
+checks this capability without running the program. The executable and any dependencies must
+be available in the target environment. Durable script effects require local execution.
 
 ```json
 { "kind": "script", "command": ["python3", "retrieve.py"], "connections": {} }
@@ -132,9 +134,11 @@ Named targets and contained placements reject script bindings.
 `command` is an executable followed by literal arguments. zeroshot does not invoke a shell.
 There must be 1 to 128 entries, each at most 8,192 bytes, with no NUL characters and at most
 65,536 bytes in total. The executable must be nonblank. Paths resolve from the run workspace.
-Scripts inherit a small process environment for executable lookup, the user's home directory,
-temporary files and locale. Public run variables and explicitly declared connection fields are
-added through the existing connection resolver. Other ambient credentials are not inherited.
+Local scripts inherit a small process environment for executable lookup, the user's home
+directory, temporary files and locale. Hosted scripts run as the capsule's unprivileged workspace
+writer with a clean environment and a separate home for each execution. Steps and verifiers
+share the run's writable workspace. Both placements receive public run variables and explicitly
+declared connection fields. Other ambient credentials are not inherited.
 
 The program receives one JSON value on stdin, followed by EOF, and must exit zero with exactly
 one JSON value on stdout. For a step, that value is the plain output, validated against the

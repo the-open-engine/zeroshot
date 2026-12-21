@@ -343,6 +343,10 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         true
     }
 
+    fn supports_script_bindings(&self) -> bool {
+        cfg!(target_os = "linux")
+    }
+
     fn supports_resource_delivery(&self) -> bool {
         true
     }
@@ -823,14 +827,9 @@ fn validate_contained_runtime(
             "this target does not support disabling workspace checkpoints",
         ));
     }
-    if runtime.nodes().values().any(|binding| {
-        matches!(
-            binding,
-            openengine_cluster_protocol::NodeRuntimeBinding::Script { .. }
-        )
-    }) {
+    if runtime.has_script_effects() {
         return Err(TargetAuthorityError::invalid(
-            "script bindings currently require local execution",
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY,
         ));
     }
     registry

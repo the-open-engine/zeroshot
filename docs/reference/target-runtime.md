@@ -42,6 +42,10 @@ requesting an access token or submitting a run or profile, and the target enforc
 again during admission. Older targets without this extension accept only the established core
 harnesses through client preflight.
 
+A target that can run [script steps and verifiers](runtime-plan.md#script) advertises
+`extensions.script_bindings` as `{"kind":"openengine.script-bindings/v1"}`. The CLI checks this
+marker for named script runs, including `--validate-only`. A script with `effect` remains local.
+
 Sizes are target-owned identifiers of 1–128 non-control Unicode characters. A target advertises
 its catalog through `extensions.run_size_catalog`:
 

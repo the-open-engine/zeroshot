@@ -458,6 +458,13 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         TargetHttpControlAuthority::profile_list(self, target, request).await
     }
 
+    async fn validate_script_bindings(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<(), TargetAuthorityError> {
+        super::require_script_bindings(&self.controller_descriptor(target).await?)
+    }
+
     async fn validate_profile_imports(
         &self,
         target: &TargetRecord,

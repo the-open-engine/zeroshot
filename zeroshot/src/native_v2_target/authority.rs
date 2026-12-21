@@ -237,6 +237,15 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<RunProfileListResult, TargetAuthorityError> {
         profile_unavailable()
     }
+    async fn validate_script_bindings(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<(), TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.script-bindings/v1",
+        ))
+    }
+
     async fn validate_profile_imports(
         &self,
         _target: &TargetRecord,

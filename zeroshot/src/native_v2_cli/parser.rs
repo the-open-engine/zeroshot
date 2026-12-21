@@ -951,9 +951,9 @@ struct RunArgs {
 
     /// Validate and materialize the run without submitting it or running preparation scripts.
     ///
-    /// Checks structure and known static target restrictions. Remote profiles still require target
-    /// access. This does not check dependency installation or connection availability, and success
-    /// does not guarantee authentication or final admission.
+    /// Checks structure and known static target restrictions. Remote profiles and script bindings
+    /// on named targets require target access. This does not check installed dependencies or
+    /// connections. Success does not guarantee authentication or final admission.
     #[arg(long)]
     validate_only: bool,
 

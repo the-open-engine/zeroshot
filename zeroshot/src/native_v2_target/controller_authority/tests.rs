@@ -232,13 +232,28 @@ fn requested_size_is_not_a_client_capability_gate() {
 }
 
 #[test]
-fn script_bindings_are_refused_before_remote_submission() {
-    let plan = runtime(json!({"kind":"script", "command":["python3", "retrieve.py"]}));
+fn script_bindings_require_the_exact_marker_and_refuse_durable_effects() {
+    let mut script = json!({"kind":"script", "command":["python3", "retrieve.py"]});
+    let plan = runtime(script.clone());
+    let mut document =
+        TargetDiscoveryDocument::direct(TargetAuthentication::None).with_script_bindings();
+    let supported = descriptor(document.clone());
+    require_runtime_capabilities(&supported, &plan).assert_value();
+    document
+        .extensions
+        .script_bindings
+        .as_mut()
+        .assert_value()
+        .kind = "openengine.script-bindings/v2".to_owned();
+    for controller in [without_marker(), descriptor(document)] {
+        assert!(require_runtime_capabilities(&controller, &plan).is_err());
+    }
+    script["effect"] = json!({"namespace":"orders", "keyField":"id"});
     assert_eq!(
-        require_runtime_capabilities(&with_marker(), &plan)
+        require_runtime_capabilities(&supported, &runtime(script))
             .assert_error()
             .to_string(),
-        "script bindings currently require local execution"
+        openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY
     );
 }
 

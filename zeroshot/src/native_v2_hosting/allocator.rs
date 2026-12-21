@@ -607,7 +607,7 @@ impl ProductionCapsuleAllocator {
         .map(|_| ())
         .map_err(|error| {
             error.record_diagnostic(request.run_id, &self.operator_diagnostics);
-            CapsuleAllocationUnavailable::SourceCheckout
+            error.checkout_failure(resolved)
         })
     }
 

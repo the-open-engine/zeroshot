@@ -465,6 +465,19 @@ fn runtime_harness_catalog_rejects_duplicate_unbounded_or_malformed_entries() {
 }
 
 #[test]
+fn script_capability_has_its_own_strict_marker() {
+    let document =
+        TargetDiscoveryDocument::direct(TargetAuthentication::None).with_script_bindings();
+    let mut wire = serde_json::to_value(document).unwrap();
+    assert_eq!(
+        wire["extensions"]["script_bindings"],
+        serde_json::json!({"kind": SCRIPT_BINDINGS_KIND})
+    );
+    wire["extensions"]["script_bindings"]["effects"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<TargetDiscoveryDocument>(wire).is_err());
+}
+
+#[test]
 fn decision_capability_has_its_own_strict_marker_and_preserves_unknown_extensions() {
     let value = serde_json::to_value(
         TargetDiscoveryDocument::direct(TargetAuthentication::None).with_decision_models(),
