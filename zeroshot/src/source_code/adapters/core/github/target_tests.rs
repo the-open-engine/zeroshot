@@ -73,7 +73,7 @@ impl TargetFixture {
         });
         self.repository.root.write_executable(
             "gh-target-ref",
-            &format!("#!/bin/sh\ncase \"$*\" in\n*mergeQueue*) /usr/bin/cat '{}' ;;\n*) /usr/bin/printf '%s\\n' '{reference}' ;;\nesac\n", self.repository.root.child("queue-policy.json").display()),
+            &format!("#!/bin/sh\ncase \"$*\" in\n*mergeQueue*) cat '{}' ;;\n*) printf '%s\\n' '{reference}' ;;\nesac\n", self.repository.root.child("queue-policy.json").display()),
         );
     }
 
@@ -123,6 +123,23 @@ impl TargetFixture {
             )
             .await
     }
+}
+
+#[tokio::test]
+async fn target_fixture_resolves_cat_from_path() {
+    let fixture = TargetFixture::new();
+    fixture.repository.root.write_executable(
+        "cat",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.calls\"\nPATH=/usr/bin:/bin\nexport PATH\nexec cat \"$@\"\n",
+    );
+    fixture.reconcile().await;
+    assert_eq!(
+        fixture.repository.root.read("cat.calls"),
+        format!(
+            "{}\n",
+            fixture.repository.root.child("queue-policy.json").display()
+        )
+    );
 }
 
 #[tokio::test]
@@ -373,8 +390,8 @@ async fn configured_signing_failure_preserves_policy_and_work_for_repair() {
         let candidate = git_output(workspace, &["rev-parse", "HEAD"]);
         let signer = fixture.repository.root.write_executable(
             "unavailable-signer",
-            "#!/bin/sh\n/usr/bin/cat >/dev/null\n\
-             /usr/bin/printf 'fixture signer unavailable\\n' >&2\nexit 1\n",
+            "#!/bin/sh\nset -eu\ncat >\"$0.request\"\n\
+             printf 'fixture signer unavailable\\n' >&2\nexit 1\n",
         );
         for (key, value) in [
             ("commit.gpgSign", "true"),
@@ -396,6 +413,11 @@ async fn configured_signing_failure_preserves_policy_and_work_for_repair() {
             "{diagnostic}"
         );
         assert!(diagnostic.contains("exitStatus: Some("), "{diagnostic}");
+        assert!(
+            !fs::read(signer.with_file_name("unavailable-signer.request"))
+                .assert_value()
+                .is_empty()
+        );
         assert!(!diagnostic.contains("test-token"));
         assert_eq!(git_output(workspace, &["rev-parse", "HEAD"]), candidate);
         assert_eq!(

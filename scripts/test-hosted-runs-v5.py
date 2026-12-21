@@ -38,6 +38,8 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::local::backend::tests::logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids",
     "native_v2_cli::oecp::tests::",
     "native_v2_cli::update::tests::",
+    "native_v2_target_authority::tests::history::",
+    "native_v2_target_authority::tests::http_fixture::",
     "native_v2_cli::tests::checkpoint_tests::",
     "native_v2_observability::history::contract::tests::canonical_projections::",
     "native_v2_observability::lineage::tests::",
@@ -178,21 +180,19 @@ def run_cluster_and_lib() -> None:
         run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
     if os.name != "nt":
         # Allocation tests are Linux-gated; portable hosting checks still run on macOS.
-        run_compiled(
-            zeroshot_lib_tests,
+        for selection in (
             "native_v2_hosting::tests::",
-            "--test-threads=2",
-        )
-        run_compiled(
-            zeroshot_lib_tests,
             "native_v2_delivery::tests::queue_conflict::",
-            "--test-threads=2",
-        )
-        run_compiled(
-            zeroshot_lib_tests,
             "native_v2_cli::local::inspection::tests::",
-            "--test-threads=2",
-        )
+            "native_v2_claude::tests::failure::",
+            "source_code_provider::adapters::core::github::target::tests::",
+            "native_v2_hosting::repository::tests::",
+            "native_v2_cli::local::local_contract_tests::",
+            "native_v2_delivery::transport::chaos_tests::cancelled_git_",
+            "native_v2_pi::tests::process::",
+            "native_v2_pi::tests::output::",
+        ):
+            run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
 
     zeroshot_bin_tests = build_test_executable(
         "-p", "zeroshot", "--features", "ui", "--bin", "zeroshot"
@@ -240,6 +240,8 @@ def run_integration_local() -> None:
         "local_workspaces_chaos",
         "--test",
         "native_v2_acp",
+        "--test",
+        "streaming_process_runner",
         "--",
         "--test-threads=2",
     )
