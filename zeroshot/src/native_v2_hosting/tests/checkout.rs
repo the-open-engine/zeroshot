@@ -1,4 +1,5 @@
 mod context;
+#[cfg(target_os = "linux")]
 mod conversations;
 mod delivery_recovery;
 mod file_workspaces;
@@ -6,19 +7,28 @@ mod pending_restore;
 mod workspace_storage;
 
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::MetadataExt as _;
+#[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt as _;
 
 use super::*;
+#[cfg(target_os = "linux")]
 use openengine_cluster_protocol::{CheckpointId, NodeName, RunCheckpointsParams, RunCheckpointsResult};
+#[cfg(target_os = "linux")]
 use crate::full_v1_reducer::ExecutionBoundary;
+#[cfg(target_os = "linux")]
 use crate::execution::process::HostedProcessPool;
+#[cfg(target_os = "linux")]
 use crate::native_v2_capsule::CapsuleFilesystem;
+#[cfg(target_os = "linux")]
 use crate::native_v2_platform::{
     AllocatedCapsule, CapsuleAllocationUnavailable, RetainedAllocationRequest,
     RetainedAllocationUnavailable,
 };
+#[cfg(target_os = "linux")]
 use crate::native_v2_delivery::git_auth::encode_basic_credential;
+#[cfg(target_os = "linux")]
 use crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection;
 use crate::native_v2_target_authority::OperatorDiagnosticStore;
 use super::super::allocator::{
@@ -26,15 +36,20 @@ use super::super::allocator::{
     write_recovery,
 };
 
+#[cfg(target_os = "linux")]
 const CHECKOUT_TOKEN: &str = "checkout-secret";
 
 struct CheckoutFixture {
     _repository: RepositoryFixture,
     root: TestDirectory,
     allocator: ProductionCapsuleAllocator,
+    #[cfg(target_os = "linux")]
     config: Arc<ProductionHostingConfig>,
+    #[cfg(target_os = "linux")]
     admitted: native_v2_contract::AdmittedRun,
+    #[cfg(target_os = "linux")]
     diagnostics: Arc<OperatorDiagnosticStore>,
+    #[cfg(target_os = "linux")]
     diagnostic_receiver:
         tokio::sync::broadcast::Receiver<openengine_cluster_protocol::TargetOperatorDiagnostic>,
     run_id: RunId,
@@ -77,12 +92,13 @@ exec /usr/bin/git "$@"
         let mut config = capsule_config(storage_root);
         config.git_program = program;
         config.workspace_storage = storage;
-        let (output, diagnostic_receiver) = OperatorDiagnosticOutput::channel();
+        let (output, _diagnostic_receiver) = OperatorDiagnosticOutput::channel();
         let diagnostics = Arc::new(OperatorDiagnosticStore::new(Some(output)));
         let config = Arc::new(config);
         let allocator = ProductionCapsuleAllocator::new(config.clone(), diagnostics.clone())
             .assert_value()
             .with_test_filesystem_and_source(repository.remote.clone(), portable_filesystem);
+        #[cfg(target_os = "linux")]
         let admitted = admit(submission(
             runtime(BTreeSet::new()),
             &repository.main_revision,
@@ -93,14 +109,19 @@ exec /usr/bin/git "$@"
             _repository: repository,
             root,
             allocator,
+            #[cfg(target_os = "linux")]
             config,
+            #[cfg(target_os = "linux")]
             admitted,
+            #[cfg(target_os = "linux")]
             diagnostics,
-            diagnostic_receiver,
+            #[cfg(target_os = "linux")]
+            diagnostic_receiver: _diagnostic_receiver,
             run_id: RunId::new("checkout-recovery"),
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn restart_allocator(&mut self) {
         self.allocator =
             ProductionCapsuleAllocator::new(self.config.clone(), self.diagnostics.clone())
@@ -111,6 +132,7 @@ exec /usr/bin/git "$@"
                 );
     }
 
+    #[cfg(target_os = "linux")]
     async fn allocate(&self) -> Result<AllocatedCapsule, CapsuleAllocationUnavailable> {
         let result = self
             .allocator
@@ -131,6 +153,7 @@ exec /usr/bin/git "$@"
         result
     }
 
+    #[cfg(target_os = "linux")]
     async fn retain_untracked_workspace(&self) -> PathBuf {
         let capsule = self.allocate().await.assert_value();
         let workspace = self.allocator.run_path(&self.run_id).join("workspace");
@@ -144,6 +167,7 @@ exec /usr/bin/git "$@"
         workspace
     }
 
+    #[cfg(target_os = "linux")]
     fn retained_request<'a>(
         &'a self,
         source_run_id: &'a RunId,
@@ -167,6 +191,7 @@ exec /usr/bin/git "$@"
         }
     }
 
+    #[cfg(target_os = "linux")]
     async fn allocate_retained(
         &self,
         successor: &RunId,
@@ -180,6 +205,7 @@ exec /usr/bin/git "$@"
             .await
     }
 
+    #[cfg(target_os = "linux")]
     async fn checkpoints(&self, run_id: &RunId) -> RunCheckpointsResult {
         self.allocator
             .checkpoints(RunCheckpointsParams {
@@ -192,6 +218,7 @@ exec /usr/bin/git "$@"
             .assert_value()
     }
 
+    #[cfg(target_os = "linux")]
     async fn assert_claimed_by(&self, successor: &RunId) {
         let source_recovery = self.allocator.workspace_recovery(&self.run_id).await;
         assert!(!source_recovery.recoverable);
@@ -199,6 +226,7 @@ exec /usr/bin/git "$@"
     }
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn transient_fetch_failure_recovers_in_the_same_allocation_at_the_exact_revision() {
     let fixture = CheckoutFixture::new(
@@ -258,6 +286,7 @@ esac"#,
         .assert_value();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn exhausted_checkout_preserves_redacted_operator_diagnostics() {
     let mut fixture = CheckoutFixture::new(&format!(
@@ -310,6 +339,7 @@ esac"#
     ));
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn wrong_checkout_revision_never_exposes_a_runner() {
     let fixture = CheckoutFixture::new(
@@ -341,6 +371,7 @@ esac"#,
     assert!(!fixture.allocator.run_path(&fixture.run_id).exists());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn failed_capsule_retains_workspace_until_discarded() {
     let fixture = CheckoutFixture::new("").await;
@@ -380,6 +411,7 @@ async fn failed_capsule_retains_workspace_until_discarded() {
     assert!(!fixture.allocator.run_path(&fixture.run_id).exists());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn runtime_loss_retains_workspace_after_confirmed_cleanup() {
     let fixture = CheckoutFixture::new("").await;
@@ -487,6 +519,7 @@ async fn reconstructed_completed_successor_deletes_the_lineage_repository() {
     assert!(!repository.exists());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn failed_retained_allocation_commits_recovery_to_successor() {
     let mut fixture = CheckoutFixture::new("").await;
@@ -524,6 +557,7 @@ async fn failed_retained_allocation_commits_recovery_to_successor() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn unconfirmed_retained_cleanup_keeps_successor_for_reconciliation() {
     let mut fixture = CheckoutFixture::new("").await;
@@ -561,6 +595,7 @@ async fn unconfirmed_retained_cleanup_keeps_successor_for_reconciliation() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn retained_capsule_moves_exclusively_to_successor_and_keeps_lineage() {
     let fixture = CheckoutFixture::new("").await;
@@ -603,6 +638,7 @@ async fn retained_capsule_moves_exclusively_to_successor_and_keeps_lineage() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn retained_workspace_without_a_checkpoint_catalog_still_restarts() {
     let fixture = CheckoutFixture::new("").await;
@@ -630,6 +666,7 @@ async fn retained_workspace_without_a_checkpoint_catalog_still_restarts() {
         .assert_value();
 }
 
+#[cfg(target_os = "linux")]
 async fn capture_checkpoint(capsule: &AllocatedCapsule) {
     let boundary = ExecutionBoundary {
         node: NodeName::new("work").assert_value(),
@@ -646,6 +683,7 @@ async fn capture_checkpoint(capsule: &AllocatedCapsule) {
     assert!(captured.is_ok(), "snapshot capture failed: {captured:?}");
 }
 
+#[cfg(target_os = "linux")]
 async fn finish_checkpoints(capsule: &AllocatedCapsule) {
     capsule
         .checkpoints
@@ -656,6 +694,7 @@ async fn finish_checkpoints(capsule: &AllocatedCapsule) {
         .assert_value();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn post_terminal_success_and_force_stop_remove_checkpoint_copies() {
     for exit in [RunRuntimeExit::Completed, RunRuntimeExit::ForceStopped] {
@@ -703,6 +742,7 @@ async fn post_terminal_success_and_force_stop_remove_checkpoint_copies() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn checkpoint_restore_survives_workspace_move_and_discard_removes_lineage_catalogs() {
     let fixture = CheckoutFixture::new("").await;
@@ -796,6 +836,7 @@ async fn checkpoint_restore_survives_workspace_move_and_discard_removes_lineage_
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn missing_checkpoint_leaves_source_workspace_available_for_resume() {
     let fixture = CheckoutFixture::new("").await;
@@ -842,6 +883,7 @@ async fn missing_checkpoint_leaves_source_workspace_available_for_resume() {
         .assert_value();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn repeated_retained_successors_keep_the_root_delivery_identity() {
     let fixture = CheckoutFixture::new("").await;
@@ -913,6 +955,7 @@ async fn repeated_retained_successors_keep_the_root_delivery_identity() {
         .assert_value();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn retained_claim_reconciliation_rolls_back_before_workspace_move() {
     let fixture = CheckoutFixture::new("").await;
@@ -942,6 +985,7 @@ async fn retained_claim_reconciliation_rolls_back_before_workspace_move() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn retained_claim_reconciliation_removes_successor_metadata_before_workspace_move() {
     let fixture = CheckoutFixture::new("").await;
@@ -974,6 +1018,7 @@ async fn retained_claim_reconciliation_removes_successor_metadata_before_workspa
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn retained_claim_reconciliation_completes_after_workspace_move() {
     let fixture = CheckoutFixture::new("").await;
@@ -1012,6 +1057,7 @@ async fn retained_claim_reconciliation_completes_after_workspace_move() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn retained_claim_reconciliation_preserves_a_failed_successor() {
     let fixture = CheckoutFixture::new("").await;
@@ -1041,6 +1087,7 @@ async fn retained_claim_reconciliation_preserves_a_failed_successor() {
     assert_eq!(recovery.resumed_from.as_ref(), Some(&fixture.run_id));
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn retained_workspace_transfers_to_a_different_concurrent_writer_identity() {
     if unsafe { libc::geteuid() } != 0 {
@@ -1138,6 +1185,7 @@ async fn retained_workspace_transfers_to_a_different_concurrent_writer_identity(
         .assert_value();
 }
 
+#[cfg(target_os = "linux")]
 fn block_retained_cleanup(
     _workspace: &Path,
     runtime_home: &Path,
@@ -1148,6 +1196,7 @@ fn block_retained_cleanup(
     Err(CapsuleAllocationUnavailable::Runtime)
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn force_stop_after_suspension_discards_retained_storage_without_allocator_restart() {
     // Exercise both a later controller request and a live engine whose cleanup already ran.
@@ -1217,6 +1266,7 @@ async fn force_stop_after_suspension_discards_retained_storage_without_allocator
     }
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn reserved_continuation_survives_restart_before_preparation_and_keeps_workspace_edits() {
     let mut fixture = CheckoutFixture::new("").await;
@@ -1298,6 +1348,7 @@ async fn reserved_continuation_survives_restart_before_preparation_and_keeps_wor
     assert!(!checkpoint_repository(fixture.root.path(), &fixture.run_id).exists());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn suspended_workspace_survives_allocator_restart_and_continuation_restores_no_files() {
     let mut fixture = CheckoutFixture::new("").await;

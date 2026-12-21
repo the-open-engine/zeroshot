@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import time
 
 ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
@@ -16,6 +15,7 @@ ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
+    "execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes",
     "active_memory::tests::export_tests::",
     "active_memory::store::export::tests::",
     "native_v2_target_authority::tests::memory_export::",
@@ -176,14 +176,13 @@ def run_cluster_and_lib() -> None:
     )
     for selection in ZEROSHOT_LIB_SELECTIONS:
         run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
-    # Hosted allocation transfers workspace ownership on Linux; receipt-only checks above are portable.
-    if sys.platform == "linux":
+    if os.name != "nt":
+        # Allocation tests are Linux-gated; portable hosting checks still run on macOS.
         run_compiled(
             zeroshot_lib_tests,
-            "native_v2_hosting::tests::checkout::workspace_storage::external_storage_restores_attested_receipt_separately_from_worker_file_value",
-            "--exact",
+            "native_v2_hosting::tests::",
+            "--test-threads=2",
         )
-    if os.name != "nt":
         run_compiled(
             zeroshot_lib_tests,
             "native_v2_delivery::tests::queue_conflict::",

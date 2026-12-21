@@ -3,6 +3,7 @@ use crate::native_v2_runner::test_support::delivery_checkpoint;
 use crate::native_v2_supervisor::checkpoints::{DeliveryCheckpointStore, RunCheckpointStore};
 use crate::native_v2_supervisor::checkpoints::CheckpointError;
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn production_recovery_retains_delivery_facts_before_workspace_transfer() {
     let fixture = CheckoutFixture::new("").await;

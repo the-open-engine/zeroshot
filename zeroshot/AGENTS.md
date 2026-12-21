@@ -58,6 +58,10 @@ your platform into `target/debug/` (or `$CARGO_TARGET_DIR/debug/`) and give it e
 Run the [native workspace checks](../CONTRIBUTING.md#validation) on Linux or macOS. Windows has
 no supported local test runner. UI service changes also need the [feature-enabled checks](../ui/README.md#verification).
 
+Gate tests and helpers that request hosted worker identities on Linux, including checkout preparation
+before any test process bypass. Keep portable validation, storage reconciliation and non-Linux refusal
+checks enabled. Follow the [native validation privilege model](../CONTRIBUTING.md#validation).
+
 ## Resource resolution
 
 Resolve `--task-from` through the [shared resource projection](src/native_v2_review/resource.rs).
