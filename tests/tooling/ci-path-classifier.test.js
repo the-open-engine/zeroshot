@@ -55,6 +55,11 @@ it('never treats mixed changes or another README as root-README-only', () => {
 it('selects native checks and their established dependent lanes', () => {
   for (const pathname of [
     'zeroshot/src/main.rs',
+    'crates/openengine-cluster-protocol/src/lib.rs',
+    'Cargo.toml',
+    'Cargo.lock',
+    'rust-toolchain.toml',
+    'clippy.toml',
     'ui/src/App.tsx',
     'ui/package-lock.json',
     '.dockerignore',

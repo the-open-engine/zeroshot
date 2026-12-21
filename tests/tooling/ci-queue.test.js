@@ -465,6 +465,88 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
   }
 });
 
+it('lints the default native workspace once in Linux cluster-and-lib conformance', () => {
+  const job = ci.jobs['hosted-runs-conformance'];
+  assert.equal(
+    job.if,
+    "github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'"
+  );
+  assert.equal(job['continue-on-error'], undefined);
+  const steps = job.steps;
+  const lintSteps = steps.filter((step) => step.run?.includes('cargo clippy'));
+  assert.equal(lintSteps.length, 1, 'native conformance must run Clippy exactly once');
+  const [lint] = lintSteps;
+  assert.equal(lint.if, "runner.os == 'Linux' && matrix.suite == 'cluster-and-lib'");
+  assert.equal(lint.run, 'cargo clippy --locked --workspace --all-targets -- -D warnings');
+  assert.equal(lint.shell, 'bash');
+  assert.equal(lint['continue-on-error'], undefined);
+  assert.equal(lint['working-directory'], undefined);
+  assert.equal(job.defaults?.run?.['working-directory'], undefined);
+  assert.equal(ci.defaults?.run?.['working-directory'], undefined);
+  const toolchain = steps.find((step) => step.uses?.startsWith('dtolnay/rust-toolchain@'));
+  assert.match(toolchain.uses, /@[0-9a-f]{40}$/);
+  assert.equal(toolchain.if, undefined);
+  const pinnedToolchain = fs
+    .readFileSync(path.join(root, 'rust-toolchain.toml'), 'utf8')
+    .match(/^channel = "([^"]+)"$/m)[1];
+  assert.equal(toolchain.with.toolchain, pinnedToolchain);
+  assert.ok(
+    toolchain.with.components
+      .split(',')
+      .map((name) => name.trim())
+      .includes('clippy')
+  );
+  assert.ok(steps.indexOf(toolchain) < steps.indexOf(lint));
+  assert.ok(ci.jobs.required.needs.includes('hosted-runs-conformance'));
+  assert.equal(
+    ci.jobs.required.steps[0].env.HOSTED_CONFORMANCE_RESULT,
+    '${{ needs.hosted-runs-conformance.result }}'
+  );
+  assert.match(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /exclude = \["world"\]/);
+});
+
+for (const status of [0, 37]) {
+  it(
+    `propagates native Clippy exit ${status} through the required gate`,
+    { skip: process.platform === 'win32' },
+    () => {
+      const step = ci.jobs['hosted-runs-conformance'].steps.find((step) =>
+        step.run?.includes('cargo clippy')
+      );
+      assert.ok(step, 'native Clippy step is required');
+      const result = spawnSync(
+        'bash',
+        [
+          '--noprofile',
+          '--norc',
+          '-e',
+          '-o',
+          'pipefail',
+          '-c',
+          `cargo() { printf '%s\\n' "$*"; return ${status}; }\n${step.run}`,
+        ],
+        { cwd: root, encoding: 'utf8' }
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, status, result.stderr);
+      assert.equal(
+        result.stdout.trim(),
+        'clippy --locked --workspace --all-targets -- -D warnings'
+      );
+      for (const event of ['merge_group', 'workflow_dispatch']) {
+        assert.equal(
+          accepted({
+            ...environment(event),
+            HOSTED_CONFORMANCE_RESULT: result.status === 0 ? 'success' : 'failure',
+          }),
+          status === 0,
+          event
+        );
+      }
+    }
+  );
+}
+
 it('runs full CI once in the merge queue and preserves manual full validation', () => {
   assert.equal(Object.hasOwn(ci.on, 'push'), false);
   assert.deepEqual(ci.on.merge_group.types, ['checks_requested']);
