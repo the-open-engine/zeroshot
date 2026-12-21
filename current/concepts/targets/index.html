@@ -3593,7 +3593,8 @@ revoking the old one:</p>
 For hosting integrations, see the <a href="../../reference/target-runtime/#workspace-export-protocol">workspace export contract</a>.</p>
 <h2 id="sizes-and-supported-agents">Sizes and supported agents<a class="headerlink" href="#sizes-and-supported-agents" title="Permanent link">&para;</a></h2>
 <p>Run <code>zeroshot target sizes NAME</code> to list available sizes; add <code>--json</code> for structured output.
-Omitting a size uses the target's default. Local execution and direct targets offer <code>host</code>, using
+Runtime size overrides environment size. If neither is set, the target uses its default.
+Local execution and direct targets offer <code>host</code>, using
 the machine's resources. The target decides which other sizes are available.</p>
 <p>Official local builds include contributed adapters; Platform and the default Docker image include
 core adapters only. Check <a href="../../project/harness-adapters/">harness support</a> before choosing a runtime.
@@ -3664,7 +3665,7 @@ or Helm target keeps the handoff records on the same persistent volume as its ru
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-19">19 December 2026</time>
+    Last updated <time datetime="2026-12-21">21 December 2026</time>
   </span>
 
     
