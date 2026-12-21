@@ -32,7 +32,10 @@ the [harness checklist](docs/project/harness-adapters.md#contribute-an-adapter) 
 Run the checks for the area you changed from the repository root.
 
 - **Native Rust** — run `npm run rust:check` on Linux or macOS for the root Cargo workspace.
-  Its formatting check also reaches World, but World compilation, Clippy, tests and documentation
+  Use a normal user account. Hosted allocation, worker containment and successful ownership transfer
+  require Linux; macOS runs portable checks and unsupported-platform refusal checks. Exercise root-only
+  Linux isolation tests separately, with one test thread.
+  Formatting also reaches World, but World compilation, Clippy, tests and documentation
   need the [separate World Rust checks](world/README.md#check-the-rust-workspace).
   CI omits the root workspace test suite. Prepare [Restic for the native tests](zeroshot/AGENTS.md#rust-changes) first.
 - **Repository tooling** — `npm run check` runs ESLint, tooling tests, distribution checks and the
