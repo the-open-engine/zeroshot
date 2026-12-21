@@ -4,7 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
+const { createServer } = require('node:http');
+const { gunzipSync } = require('node:zlib');
 const { it } = require('node:test');
 const yaml = require('js-yaml');
 const { classifyPaths } = require('../../.github/ci-path-classifier');
@@ -26,6 +28,128 @@ const fullJobs = [
   'world-check',
   'opcore-check',
 ];
+
+it('audits production dependencies after the locked tooling install without suppressing failures', () => {
+  const job = ci.jobs['tooling-check'];
+  const install = job.steps.findIndex((step) => step.run === 'npm ci --ignore-scripts');
+  const audit = job.steps[install + 1];
+  assert.equal(audit?.name, 'Audit production dependencies');
+  assert.equal(audit.run, 'npm audit --omit=dev');
+  assert.equal(audit.if, undefined);
+  for (const config of [job, audit]) {
+    assert.equal(config['continue-on-error'], undefined);
+    assert.equal(config['working-directory'], undefined);
+    assert.equal(config.defaults?.run?.['working-directory'], undefined);
+  }
+  const setup = job.steps.findIndex((step) => step.uses?.startsWith('actions/setup-node@'));
+  assert.ok(setup >= 0 && setup < install);
+  assert.equal(job.steps[setup].with['node-version'], 24);
+  assert.equal(ci.defaults?.run?.['working-directory'], undefined);
+  assert.equal(ci.jobs.required.steps[0].env.TOOLING_RESULT, '${{ needs.tooling-check.result }}');
+  for (const filename of ['package.json', 'package-lock.json', 'tests/tooling/ci-queue.test.js']) {
+    assert.equal(classifyPaths([filename]).tooling, true, filename);
+  }
+});
+
+for (const [outcome, expectedCode, diagnostic] of [
+  ['clean', 0, /found 0 vulnerabilities/],
+  ['vulnerable', 1, /Synthetic production advisory/],
+  ['unavailable', 1, /503/],
+  ['malformed', 1, /invalid json|Unexpected token/i],
+]) {
+  it(
+    `runs the production audit shell against a ${outcome} registry result`,
+    { skip: process.platform === 'win32' },
+    async (t) => {
+      const step = ci.jobs['tooling-check'].steps.find(
+        (step) => step.name === 'Audit production dependencies'
+      );
+      assert.ok(step?.run, 'missing production audit step');
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zeroshot-audit-'));
+      t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+      const originals = {};
+      for (const filename of ['package.json', 'package-lock.json']) {
+        originals[filename] = fs.readFileSync(path.join(root, filename), 'utf8');
+        fs.writeFileSync(path.join(directory, filename), originals[filename]);
+      }
+      const lock = JSON.parse(originals['package-lock.json']);
+      const production = {};
+      const metadata = {};
+      for (const [location, entry] of Object.entries(lock.packages)) {
+        if (!location) continue;
+        const name = location.split('node_modules/').at(-1);
+        metadata[name] ??= { name, 'dist-tags': { latest: entry.version }, versions: {} };
+        metadata[name].versions[entry.version] = { ...entry, name };
+        if (!entry.dev) (production[name] ??= []).push(entry.version);
+      }
+      const submissions = [];
+      const server = createServer(async (request, response) => {
+        response.setHeader('Content-Type', 'application/json');
+        if (request.method === 'GET') {
+          response.end(JSON.stringify(metadata[decodeURIComponent(request.url.slice(1))]));
+          return;
+        }
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        const body = request.headers['content-encoding'] === 'gzip' ? gunzipSync(bytes) : bytes;
+        if (request.url === '/-/npm/v1/security/advisories/bulk') {
+          submissions.push(JSON.parse(body.toString()));
+        }
+        response.statusCode = outcome === 'unavailable' ? 503 : 200;
+        const advisory = {
+          'js-yaml': [
+            {
+              id: 1000000,
+              url: 'https://example.invalid/advisory',
+              title: 'Synthetic production advisory',
+              severity: 'high',
+              vulnerable_versions: '*',
+            },
+          ],
+        };
+        response.end(
+          outcome === 'malformed'
+            ? 'not JSON'
+            : JSON.stringify(outcome === 'vulnerable' ? advisory : {})
+        );
+      });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      t.after(() => new Promise((resolve) => server.close(resolve)));
+      const result = await new Promise((resolve, reject) => {
+        execFile(
+          'bash',
+          ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', step.run],
+          {
+            cwd: directory,
+            timeout: 20000,
+            env: {
+              ...process.env,
+              npm_config_registry: `http://127.0.0.1:${server.address().port}`,
+              npm_config_cache: path.join(directory, 'cache'),
+              npm_config_fetch_retries: '0',
+              npm_config_userconfig: path.join(directory, 'npmrc'),
+              npm_config_globalconfig: path.join(directory, 'global-npmrc'),
+            },
+          },
+          (error, stdout, stderr) => {
+            if (error && !Number.isInteger(error.code)) return reject(error);
+            resolve({ code: error?.code ?? 0, stdout, stderr });
+          }
+        );
+      });
+      const output = result.stdout + result.stderr;
+      assert.equal(result.code, expectedCode, output);
+      assert.match(output, diagnostic);
+      if (expectedCode) assert.doesNotMatch(output, /found 0 vulnerabilities/);
+      assert.equal(submissions.length, 1);
+      assert.deepEqual(submissions[0], production, 'exclude development packages from audit');
+      for (const [filename, original] of Object.entries(originals)) {
+        assert.equal(fs.readFileSync(path.join(directory, filename), 'utf8'), original);
+      }
+    }
+  );
+}
 
 for (const [ecosystem, directory, manifest, lockfile] of [
   ['npm', '/', 'package.json', 'package-lock.json'],
