@@ -84,6 +84,30 @@ const exampleFiles = () =>
 const allRuns = () => exampleFiles().flatMap(documentedRuns);
 const flagName = (word) => word.split('=')[0];
 
+it('contributor validation identifies the root workspace and links the World Rust checks', () => {
+  const validation = read('CONTRIBUTING.md').match(/## Validation\n([\s\S]*?)\n## Generated files/);
+  assert.ok(validation, 'CONTRIBUTING.md must document validation');
+  assert.match(validation[1], /`npm run rust:check`[^.]*root Cargo workspace/);
+  assert.ok(validation[1].includes('(world/README.md#check-the-rust-workspace)'));
+});
+
+it('World Rust checks build player assets before checking the entire separate workspace', () => {
+  const section = read('world/README.md')
+    .split('## Check the Rust workspace\n')[1]
+    ?.split('\n## ')[0];
+  assert.ok(section, 'World must document its separate Rust workspace checks');
+  const commands = section.match(/```sh\n([\s\S]*?)\n```/);
+  assert.ok(commands, 'World Rust checks must provide a copyable shell recipe');
+  assert.deepEqual(commands[1].trim().split('\n'), [
+    'npm --prefix world/web ci --ignore-scripts',
+    'npm --prefix world/web run build',
+    'cargo fmt --manifest-path world/Cargo.toml --all -- --check',
+    'cargo clippy --locked --manifest-path world/Cargo.toml --workspace --all-targets -- -D warnings',
+    'cargo test --locked --manifest-path world/Cargo.toml --workspace',
+    'RUSTDOCFLAGS=-Dwarnings cargo doc --locked --manifest-path world/Cargo.toml --workspace --no-deps',
+  ]);
+});
+
 function localReadmeTargets(markdown) {
   const inline = [...markdown.matchAll(/\]\(\s*(?:<([^>]+)>|([^\s)]+))/g)].map(
     (match) => match[1] ?? match[2]

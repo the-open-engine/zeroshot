@@ -57,11 +57,24 @@ Replay keeps admitted graph identity, observed execution attempts, parent links 
 receipts when supplied. A terminal result and a delivery are separate facts. Missing worker
 intervals remain unknown, and catching up to an incomplete history does not make it complete.
 
+## Check the Rust workspace
+
+From the repository root, build the embedded player assets before checking the separate World
+Rust workspace:
+
+```sh
+npm --prefix world/web ci --ignore-scripts
+npm --prefix world/web run build
+cargo fmt --manifest-path world/Cargo.toml --all -- --check
+cargo clippy --locked --manifest-path world/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --locked --manifest-path world/Cargo.toml --workspace
+RUSTDOCFLAGS=-Dwarnings cargo doc --locked --manifest-path world/Cargo.toml --workspace --no-deps
+```
+
 ## Check the player
 
 ```sh
 npm --prefix world/web test
-cargo test --locked --manifest-path world/Cargo.toml
 node world/web/tests/e2e-zeroshot.mjs target/debug/zeroshot
 ```
 

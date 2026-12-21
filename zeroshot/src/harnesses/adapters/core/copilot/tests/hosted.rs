@@ -1,4 +1,6 @@
+#[cfg(target_os = "linux")]
 use super::*;
+#[cfg(target_os = "linux")]
 use crate::native_v2_capsule::{CapsuleFilesystemSpec, prepare_capsule_filesystem};
 
 #[tokio::test]
