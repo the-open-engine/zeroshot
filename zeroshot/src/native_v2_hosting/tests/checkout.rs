@@ -442,11 +442,12 @@ async fn runtime_loss_retains_workspace_after_confirmed_cleanup() {
 }
 
 #[tokio::test]
-async fn reconstructed_failed_runs_retain_workspace_without_active_capsules() {
+async fn reconstructed_retained_workspace_cleanup_respects_platform_support() {
     let fixture = CheckoutFixture::new("").await;
     for (suffix, exit) in [
         ("failed", RunRuntimeExit::Failed),
         ("runtime-lost", RunRuntimeExit::RuntimeLost),
+        ("suspended", RunRuntimeExit::Suspended),
     ] {
         let run_id = RunId::new(format!("checkout-reconstructed-{suffix}"));
         let run_root = fixture.allocator.run_path(&run_id);
@@ -461,18 +462,29 @@ async fn reconstructed_failed_runs_retain_workspace_without_active_capsules() {
         fs::create_dir_all(staging.join("incomplete")).assert_value();
         fs::write(staging.join("incomplete/workspace"), "temporary full copy").assert_value();
 
-        fixture
+        let cleanup = fixture
             .allocator
             .destroy_or_confirm_absent(&run_id, exit)
-            .await
-            .assert_value();
-
+            .await;
+        #[cfg(target_os = "linux")]
+        cleanup.assert_value();
+        #[cfg(not(target_os = "linux"))]
         assert!(
+            cleanup.is_err(),
+            "workspace ownership transfer requires Linux"
+        );
+
+        assert_eq!(
             fixture
                 .allocator
                 .workspace_recovery(&run_id)
                 .await
-                .recoverable
+                .recoverable,
+            cfg!(target_os = "linux")
+        );
+        assert_eq!(
+            recovery_path(fixture.root.path(), &run_id).exists(),
+            cfg!(target_os = "linux")
         );
         assert_eq!(
             fs::read_to_string(workspace.join("retained.txt")).assert_value(),
