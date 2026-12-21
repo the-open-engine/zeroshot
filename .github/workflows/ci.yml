@@ -161,6 +161,9 @@ jobs:
       - name: Install repository tooling
         run: npm ci --ignore-scripts
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
+
       - name: Lint repository tooling
         run: npm run lint
 
