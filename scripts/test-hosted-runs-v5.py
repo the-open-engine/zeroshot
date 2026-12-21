@@ -37,6 +37,7 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::local::backend::discard_tests::",
     "native_v2_cli::local::backend::tests::logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids",
     "native_v2_cli::oecp::tests::",
+    "native_v2_cli::update::tests::",
     "native_v2_cli::tests::checkpoint_tests::",
     "native_v2_observability::history::contract::tests::canonical_projections::",
     "native_v2_observability::lineage::tests::",

@@ -157,18 +157,21 @@ fn installed_version() -> Result<ReleaseVersion, NativeV2CliError> {
 }
 
 fn http_client() -> Result<reqwest::Client, NativeV2CliError> {
+    http_client_builder().build().map_err(|error| {
+        update_error(format!(
+            "could not initialize HTTPS: {}",
+            http_failure(error)
+        ))
+    })
+}
+
+fn http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
+        .https_only(true)
         .redirect(Policy::limited(5))
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(IDLE_TIMEOUT)
         .user_agent("zeroshot self-update")
-        .build()
-        .map_err(|error| {
-            update_error(format!(
-                "could not initialize HTTPS: {}",
-                http_failure(error)
-            ))
-        })
 }
 
 async fn latest_version(client: &reqwest::Client) -> Result<ReleaseVersion, NativeV2CliError> {
@@ -414,7 +417,17 @@ fn http_failure(error: reqwest::Error) -> String {
         Some(&error as &(dyn std::error::Error + 'static)),
         |error| error.source(),
     )
-    .map(ToString::to_string)
+    .map(|cause| {
+        let message = cause.to_string();
+        // Redirect failures can contain another reqwest error with its own signed URL.
+        match cause
+            .downcast_ref::<reqwest::Error>()
+            .and_then(reqwest::Error::url)
+        {
+            Some(url) => message.replace(url.as_str(), "[redacted]"),
+            None => message,
+        }
+    })
     .collect::<Vec<_>>()
     .join(": ");
     if !error.is_timeout() {
