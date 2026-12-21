@@ -572,6 +572,7 @@ pub(super) fn run_request() -> PreparedRunRequest {
 pub(super) fn exact_run_request() -> TargetRunRequest {
     let request = run_request();
     TargetRunRequest {
+        github_token_checkout_only: false,
         requests: None,
         run_id: request.run_id,
         submission: openengine_cluster_protocol::RunSubmission {

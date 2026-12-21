@@ -32,9 +32,15 @@ use crate::script_effects as effects;
 
 mod stderr;
 
+struct HostedScripts {
+    pool: HostedProcessPool,
+    runtime_home: PathBuf,
+    transport: BTreeMap<String, String>,
+}
+
 pub(crate) struct ScriptAdapter {
     effects_root: Option<PathBuf>,
-    hosted: Option<(HostedProcessPool, PathBuf)>,
+    hosted: Option<HostedScripts>,
     workspace: PathBuf,
     environment: BTreeMap<String, String>,
 }
@@ -87,15 +93,19 @@ impl ScriptAdapter {
     }
 
     pub(crate) fn hosted(
-        workspace: PathBuf,
-        runtime_home: PathBuf,
+        filesystem: &crate::native_v2_capsule::CapsuleFilesystem,
         pool: HostedProcessPool,
         environment: BTreeMap<String, String>,
+        transport: BTreeMap<String, String>,
     ) -> Self {
         Self {
-            workspace,
+            workspace: filesystem.workspace.clone(),
             environment,
-            hosted: Some((pool, runtime_home)),
+            hosted: Some(HostedScripts {
+                pool,
+                runtime_home: filesystem.runtime_home.clone(),
+                transport,
+            }),
             effects_root: None,
         }
     }
@@ -114,10 +124,10 @@ impl ScriptAdapter {
             return Err(NodeRunnerError::InvalidRole);
         };
         let mut environment = self.environment.clone();
-        let files = if let Some((pool, root)) = &self.hosted {
+        let files = if let Some(hosted) = &self.hosted {
             let config = ProviderFilesystemConfig {
-                runners: ProviderProcessRunners::hosted(*pool),
-                root,
+                runners: ProviderProcessRunners::hosted(hosted.pool),
+                root: &hosted.runtime_home,
                 workspace: &self.workspace,
             };
             let session = ProviderSessionCore::new();
@@ -131,6 +141,8 @@ impl ScriptAdapter {
                 files.scratch_text().map_err(|_| NodeRunnerError::Driver)?,
             );
             extend_declared_environment(&mut environment, &invocation.environment)?;
+            // A run may declare proxy variables. The host's public egress policy takes precedence.
+            environment.extend(hosted.transport.clone());
             Some(files)
         } else {
             environment.extend(

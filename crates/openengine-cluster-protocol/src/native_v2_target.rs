@@ -260,6 +260,9 @@ pub struct TargetRunRequest {
     pub connection_resolver: Option<TargetConnectionResolver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_token: Option<String>,
+    /// Limit this token to the primary source checkout. Never lend it to delivery or context repositories.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub github_token_checkout_only: bool,
     /// Author and committer of every commit this run's delivery creates. Omission keeps the
     /// target's default delivery identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -591,6 +591,7 @@ where
             .await?
         } else {
             let request = TargetRunRequest {
+                github_token_checkout_only: false,
                 requests: request.requests,
                 run_id: request.run_id,
                 submission: RunSubmission {

@@ -623,6 +623,7 @@ impl ProductionTargetControllerFactory {
         }
         self.prepare_submission_files(&mut request)?;
         let TargetRunRequest {
+            github_token_checkout_only,
             requests: _,
             run_id,
             mut submission,
@@ -713,7 +714,7 @@ impl ProductionTargetControllerFactory {
             }
             .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
         })();
-        let environment = match environment {
+        let mut environment = match environment {
             Ok(environment) => environment,
             Err(error) => {
                 if let Some(files) = workspace_files {
@@ -732,7 +733,7 @@ impl ProductionTargetControllerFactory {
             submission,
         };
         let credentials = crate::native_v2_platform::RunSourceCredentials {
-            github_token,
+            github_token: environment.scope_github_token(github_token, github_token_checkout_only),
             git_credentials,
             commit_identity,
             commit_co_author,

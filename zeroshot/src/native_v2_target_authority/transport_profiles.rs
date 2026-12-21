@@ -272,6 +272,7 @@ impl super::NativeV2TargetAuthority {
                 .submit_profile(
                     &controller,
                     TargetRunRequest {
+                        github_token_checkout_only: false,
                         requests: None,
                         run_id: request.run_id,
                         submission,
