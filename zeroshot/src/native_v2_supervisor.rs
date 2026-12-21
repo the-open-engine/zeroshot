@@ -865,7 +865,7 @@ impl NativeV2Supervisor {
     async fn cleanup_runtime(&self, exit: RunRuntimeExit) -> Result<(), NativeV2SupervisorError> {
         // Failure to acknowledge retired waits must never strand a disposable runtime.
         let retirement = if self.request_inbox.is_some() && exit != RunRuntimeExit::Suspended {
-            self.retire_inbox_frontier().await
+            Box::pin(self.retire_inbox_frontier()).await
         } else {
             Ok(())
         };

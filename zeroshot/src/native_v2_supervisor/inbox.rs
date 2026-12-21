@@ -149,6 +149,16 @@ impl NativeV2Supervisor {
             ledger_cut: cut,
             active_holds,
         };
+        // Ordinary workers need no space in their supervisor future for the host
+        // round trip and the second ledger snapshot.
+        Box::pin(self.apply_inbox_frontier(frontier)).await
+    }
+
+    async fn apply_inbox_frontier(
+        &self,
+        frontier: InboxWaitSync,
+    ) -> Result<bool, NativeV2SupervisorError> {
+        let cut = frontier.ledger_cut;
         let reply = self.sync_inbox_waits(&frontier).await;
         // A concurrent stop can retire the whole frontier during host I/O. Never apply its reply
         // to another occurrence, even when the host committed a match before the retirement.

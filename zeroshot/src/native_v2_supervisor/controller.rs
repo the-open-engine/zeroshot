@@ -137,7 +137,9 @@ impl NativeV2Supervisor {
         }
         // Retire parked waits before cancellation cleanup can block. A receipt can
         // change the frontier again, so acknowledge every resulting cut first.
-        while self.publish_inbox_frontier().await? {}
+        if snapshot.inbox_frontier_cut.is_some() {
+            while self.publish_inbox_frontier().await? {}
+        }
         let targets = voids
             .into_iter()
             .map(|(execution, reason)| {
