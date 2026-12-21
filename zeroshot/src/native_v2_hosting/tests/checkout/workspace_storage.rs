@@ -1,14 +1,21 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "linux")]
 use crate::native_v2_candidate::test_support::NodeRequestFixture;
+#[cfg(target_os = "linux")]
 use crate::native_v2_cli::{BuiltinGraphTemplate, TemplateDelivery};
+#[cfg(target_os = "linux")]
 use crate::native_v2_comment_delivery::{
     COMMENT_DELIVERY_WORKER_REF, CommentPublicationStore, LocalCommentPublicationStore,
     PublicationStatus,
 };
+#[cfg(target_os = "linux")]
 use crate::native_v2_supervisor::checkpoints::{
     CheckpointError, ResticCheckpointStore, ResticCheckpointStoreTestConfig,
 };
 
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 struct ExternalStorage {
     vectors: Vec<openengine_cluster_protocol::RunVector>,
@@ -16,11 +23,13 @@ struct ExternalStorage {
     request: Option<crate::native_v2_hosting::HostedRequestContinuation>,
     history: Vec<crate::full_v1_reducer::DurableExecution>,
     reject: bool,
+    prepared: AtomicBool,
     comment_publications: Option<Arc<dyn CommentPublicationStore>>,
     checkpoint_policy: Option<bool>,
     file_inputs: Option<(RunId, Vec<PathBuf>)>,
 }
 
+#[cfg(target_os = "linux")]
 #[async_trait::async_trait]
 impl HostedWorkspaceStorage for ExternalStorage {
     async fn retain_delivery_state(
@@ -47,6 +56,7 @@ impl HostedWorkspaceStorage for ExternalStorage {
             request.workspace.join(".git/HEAD").is_file(),
             "source must already be installed"
         );
+        self.prepared.store(true, Ordering::SeqCst);
         if self.reject {
             return Err(std::io::Error::other("restore failed").into());
         }
@@ -65,6 +75,7 @@ impl HostedWorkspaceStorage for ExternalStorage {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl ExternalStorage {
     fn checkpoint_authority(
         &self,
@@ -302,6 +313,7 @@ async fn a_point_without_a_history_boundary_is_refused_with_the_restart_it_leave
         .assert_value();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn external_workspace_restore_precedes_dispatch_and_preserves_delivery_lineage() {
     let fixture = CheckoutFixture::with_workspace_storage(
@@ -334,25 +346,25 @@ async fn external_workspace_restore_precedes_dispatch_and_preserves_delivery_lin
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn external_restore_failure_never_releases_an_allocated_capsule() {
-    let fixture = CheckoutFixture::with_workspace_storage(
-        "",
-        Some(Arc::new(ExternalStorage {
-            reject: true,
-            comment_publications: None,
-            ..Default::default()
-        })),
-    )
-    .await;
+    let storage = Arc::new(ExternalStorage {
+        reject: true,
+        ..Default::default()
+    });
+    let fixture = CheckoutFixture::with_workspace_storage("", Some(storage.clone())).await;
     assert!(matches!(
         fixture.allocate().await,
         Err(CapsuleAllocationUnavailable::Runtime)
     ));
+    assert!(storage.prepared.load(Ordering::SeqCst));
     assert!(!fixture.allocator.run_path(&fixture.run_id).exists());
 }
 
+#[cfg(target_os = "linux")]
 const COMMENT_URL: &str = "https://github.com/acme/project/pull/17";
+#[cfg(target_os = "linux")]
 const COMMENT_GH: &str = r#"#!/usr/bin/env python3
 import json, os, pathlib, sys
 assert os.environ['GH_TOKEN'] == 'checkout-secret'
@@ -382,6 +394,7 @@ else:
 print(json.dumps(result))
 "#;
 
+#[cfg(target_os = "linux")]
 async fn comment_fixture(
     host_supplied_store: bool,
 ) -> (CheckoutFixture, LocalCommentPublicationStore) {
@@ -469,6 +482,7 @@ async fn comment_fixture(
     (fixture, store)
 }
 
+#[cfg(target_os = "linux")]
 async fn dispatch_comment(
     fixture: &CheckoutFixture,
     capsule: &AllocatedCapsule,
@@ -497,8 +511,10 @@ async fn dispatch_comment(
     Ok(output)
 }
 
+#[cfg(target_os = "linux")]
 struct QuietCommentPreparation;
 
+#[cfg(target_os = "linux")]
 #[async_trait::async_trait]
 impl crate::native_v2_platform::PreparationProgress for QuietCommentPreparation {
     async fn log(&self, _line: &str) -> Result<(), CapsuleAllocationUnavailable> {
@@ -506,6 +522,7 @@ impl crate::native_v2_platform::PreparationProgress for QuietCommentPreparation 
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn allocate_comment(fixture: &CheckoutFixture) -> AllocatedCapsule {
     let environment = RunEnvironment::from_available(
         &fixture.admitted.runtime,
@@ -537,6 +554,7 @@ async fn allocate_comment(fixture: &CheckoutFixture) -> AllocatedCapsule {
     result.assert_value()
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn hosted_comment_candidate_uses_authorized_store_scope_and_restored_delivery_lineage() {
     for host_supplied_store in [false, true] {
@@ -599,6 +617,7 @@ async fn hosted_comment_candidate_uses_authorized_store_scope_and_restored_deliv
     }
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn owned_storage_is_opt_in_and_returns_the_successors_exact_vector_record() {
     use crate::native_v2_target_authority::TargetControllerFactory;
@@ -685,6 +704,7 @@ fn request_continuation(expired: bool) -> crate::native_v2_hosting::HostedReques
     )
     .assert_value()
 }
+#[cfg(target_os = "linux")]
 fn pending_request() -> crate::full_v1_reducer::DurableExecution {
     use crate::full_v1_reducer::*;
     DurableExecution {
@@ -703,9 +723,11 @@ fn pending_request() -> crate::full_v1_reducer::DurableExecution {
         state: DurableExecutionState::Active,
     }
 }
+#[cfg(target_os = "linux")]
 async fn request_workspace_fixture(enabled: bool, expired: bool) -> CheckoutFixture {
     request_workspace_with_continuation(enabled, request_continuation(expired)).await
 }
+#[cfg(target_os = "linux")]
 async fn request_workspace_with_continuation(
     enabled: bool,
     continuation: crate::native_v2_hosting::HostedRequestContinuation,
@@ -771,6 +793,7 @@ async fn request_workspace_with_continuation(
     fixture.admitted = admit(request).await;
     fixture
 }
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn external_request_history_settles_before_any_worker_and_requires_independent_opt_in() {
     use crate::full_v1_reducer::DurableExecutionState;
@@ -910,6 +933,7 @@ fn host_can_validate_shape_and_deadline_before_starting_anything() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn accepted_host_resolution_survives_restoration_after_deadline_or_on_a_behind_clock() {
     use crate::full_v1_reducer::DurableExecutionState;

@@ -4,31 +4,44 @@ use openengine_cluster_testkit::fixture::run_size;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
+#[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt as _;
+#[cfg(target_os = "linux")]
 use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use openengine_cluster_protocol::{
-    ConnectionKey, DiagnosticSeverity, GraphDiagnostic, GraphDiagnosticCode, NodeName, RunId,
-    RuntimePlan, StaticConnectionValues, WorkerRef,
+    ConnectionKey, DiagnosticSeverity, GraphDiagnostic, GraphDiagnosticCode, RunId, RuntimePlan,
+    StaticConnectionValues,
 };
+#[cfg(target_os = "linux")]
+use openengine_cluster_protocol::{NodeName, WorkerRef};
 use openengine_cluster_server::admission::VerificationError;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::native_v2_candidate::test_support::{TestDirectory, admit, environment_name};
+use crate::native_v2_candidate::test_support::{TestDirectory, environment_name};
+#[cfg(target_os = "linux")]
+use crate::native_v2_candidate::test_support::admit;
 use crate::native_v2_platform::CapsuleAllocator;
+#[cfg(target_os = "linux")]
 use crate::native_v2_contract::{self, ExecutionRef, NodeInvocation};
+#[cfg(target_os = "linux")]
 use crate::native_v2_runner::{NodeRunRequest, ResolvedEnvironment};
 use crate::native_v2_portable_controller::WorkspaceIdentity;
 use crate::native_v2_supervisor::{RunEnvironment, RunEnvironmentError, RunRuntimeExit};
 use crate::native_v2_target_authority::TargetAuthorityErrorKind;
 
-use super::allocator::{ProductionCapsuleAllocator, monitor_workspace_identity, production_filesystem};
+use super::allocator::{ProductionCapsuleAllocator, monitor_workspace_identity};
+#[cfg(target_os = "linux")]
+use super::allocator::production_filesystem;
+#[cfg(target_os = "linux")]
 use super::repository::{RepositoryInstall, install_repository, path_source};
 
 mod checkout;
+#[cfg(target_os = "linux")]
 mod delivery_validation;
 pub(super) mod fixtures;
 mod harnesses;
@@ -682,6 +695,7 @@ async fn invalid_run_environment_fails_before_allocation() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn repository_resolution_and_installation_preserve_the_exact_revision() {
     let repository = RepositoryFixture::new();
@@ -719,6 +733,7 @@ async fn repository_resolution_and_installation_preserve_the_exact_revision() {
     assert_eq!(installed.base_revision, repository.feature_revision);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn allocator_uses_one_workspace_then_cleans_without_replacement() {
     let repository = RepositoryFixture::new();
@@ -826,6 +841,7 @@ async fn hosted_workspace_replacement_signals_runtime_loss() {
     .assert_value_with("workspace loss timeout");
 }
 
+#[cfg(target_os = "linux")]
 const CLAUDE_HOME_SCRIPT: &str = r#"set -eu
 if [ "$0" = --version ]; then printf '%s\n' '2.1.318 (Claude Code)'; exit 0; fi
 cat >/dev/null
@@ -838,6 +854,7 @@ while [ ! -e release-provider ]; do sleep 0.01; done
 exit 17
 "#;
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn default_claude_environment_owns_private_session_home_until_completion() {
     let repository = RepositoryFixture::new();
@@ -920,12 +937,13 @@ async fn default_claude_environment_owns_private_session_home_until_completion()
 
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 
+#[cfg(target_os = "linux")]
 async fn assert_running_claude_home_if_root(
     output: &mut crate::native_v2_runner::DurableOutput,
     run_path: &Path,
 ) {
     // Hosted process containment requires Linux and a root supervisor.
-    if !cfg!(target_os = "linux") || unsafe { libc::geteuid() } != 0 {
+    if unsafe { libc::geteuid() } != 0 {
         return;
     }
     let ready = tokio::time::timeout(Duration::from_secs(3), output.recv_output())
@@ -1034,9 +1052,10 @@ fn root_standalone_profiles_share_ui_storage_scopes_defaults_and_native_submissi
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn root_steer_direct_composition_delivers_without_active_memory() {
-    if !cfg!(target_os = "linux") || unsafe { libc::geteuid() } != 0 {
+    if unsafe { libc::geteuid() } != 0 {
         return;
     }
     use crate::v2_run_ledger::{CreateRun, RunLedger};
