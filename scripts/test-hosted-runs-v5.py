@@ -185,6 +185,11 @@ def run_cluster_and_lib() -> None:
     if os.name != "nt":
         run_compiled(
             zeroshot_lib_tests,
+            "native_v2_delivery::tests::queue_conflict::",
+            "--test-threads=2",
+        )
+        run_compiled(
+            zeroshot_lib_tests,
             "native_v2_cli::local::inspection::tests::",
             "--test-threads=2",
         )
