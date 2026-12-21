@@ -965,17 +965,6 @@ h2 {
 .run-size-select {
   text-overflow: ellipsis;
 }
-.run-size-select + small .gpu-specs {
-  display: block;
-}
-.run-size-select + small .cpu-specs {
-  display: none;
-}
-@media (max-width: 480px) {
-  .run-size-select + small .cpu-specs {
-    display: block;
-  }
-}
 .field-row {
   display: flex;
   gap: 12px;

@@ -65,7 +65,8 @@ export function RunSizePicker(p: {
       )}
       {selected && (
         <small>
-          <span className={selected.gpu ? 'gpu-specs' : 'cpu-specs'}>{hardware(selected)}</span>
+          {hardware(selected)}
+          <br />
           Starting this size with Boost uses {selected.laneUnits}{' '}
           {selected.laneUnits === 1 ? 'Boost' : 'Boosts'} for the run.
         </small>

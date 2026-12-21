@@ -46,7 +46,7 @@ function render(value?: string, machines?: readonly MachineOption[], runSizes?: 
 test('host machine choices annotate arbitrary target size IDs with lane and Boost cost', () => {
   const html = render('large', [large, gpu], catalog);
   assert.match(html, /Large · 2 lanes/);
-  assert.match(html, /4 vCPU · 16 GiB RAM · 128 GiB disk/);
+  assert.match(html, /<small>4 vCPU · 16 GiB RAM · 128 GiB disk<br/);
   assert.match(html, /Starting this size with Boost uses 2 Boosts for the run/);
   const gpuHtml = render('future-gpu/2027', [large, gpu], catalog);
   assert.match(gpuHtml, /Future GPU · 6 lanes/);
