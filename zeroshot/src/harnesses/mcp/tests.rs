@@ -107,6 +107,31 @@ fn hosted_mcp_rejects_stale_extra_missing_and_unsupported_bindings() {
 }
 
 #[test]
+fn hosted_mcp_preflight_checks_native_names_after_wildcard_expansion() {
+    let mut plan = runtime();
+    let mut bindings = Host("ok")
+        .resolve(&RunId::new("authorized"), &plan.mcp_requirements())
+        .unwrap();
+    validate_inventory(&plan, &bindings).unwrap();
+    for (harness, names) in [
+        (
+            "codex",
+            vec!["read-card".to_string(), "read_card".to_string()],
+        ),
+        ("antigravity", vec!["read.card".to_string()]),
+        ("copilot", vec!["a".repeat(59)]),
+    ] {
+        plan.harness = RuntimeLane::new(harness, "openai").unwrap().harness;
+        bindings.insert(
+            ConnectionKey::new("other").unwrap(),
+            McpEndpoint::new("https://proxy.invalid/other".into(), None, names).unwrap(),
+        );
+        let error = validate_inventory(&plan, &bindings).unwrap_err();
+        assert!(error.contains("worker") && error.contains(harness) && error.contains("other"));
+    }
+}
+
+#[test]
 fn hosted_mcp_projects_each_node_separately_and_renews_without_serializing() {
     let plan = runtime();
     assert_eq!(plan.mcp_requirements().len(), 2);

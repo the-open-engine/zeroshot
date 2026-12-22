@@ -185,6 +185,16 @@ pub fn validate_capability(
     Ok(())
 }
 
+/// Check a hosted task's discovered tools before provisioning, including wildcard
+/// expansion and the selected harnesses' native naming constraints. The host must
+/// authorize these endpoints and check target support with [`validate_capability`].
+pub fn validate_inventory(
+    runtime: &RuntimePlan,
+    bindings: &BTreeMap<ConnectionKey, McpEndpoint>,
+) -> Result<(), String> {
+    Inventory::from_bindings(runtime, runtime.mcp_requirements(), bindings).map(|_| ())
+}
+
 impl Inventory {
     pub(crate) fn resolve(
         run: &RunId,
@@ -208,6 +218,14 @@ impl Inventory {
                     .join(", ");
                 format!("MCP bindings unavailable for {affected}. Check the connection and reconnect before launching.")
             })?;
+        Self::from_bindings(runtime, required, &bindings)
+    }
+
+    fn from_bindings(
+        runtime: &RuntimePlan,
+        required: McpRequirements,
+        bindings: &BTreeMap<ConnectionKey, McpEndpoint>,
+    ) -> Result<Self, String> {
         let mut used = BTreeSet::new();
         let mut nodes = BTreeMap::new();
         for (node, selection) in required {
