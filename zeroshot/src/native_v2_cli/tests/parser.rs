@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "parser/hosted_list_pagination.rs"]
+mod hosted_list_pagination;
+
 #[test]
 fn inbox_private_requests_option_is_only_an_ordinary_named_target_launch_option() {
     for selection in [

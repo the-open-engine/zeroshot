@@ -4,8 +4,8 @@ use std::pin::Pin;
 
 use openengine_cluster_protocol::{
     Cursor, RunAttachParams, RunCheckpointsParams, RunDiscardWorkspaceParams, RunForceParams,
-    RunId, RunListParams, RunLogEventNotification, RunLogsParams, RunResumeParams, RunStatus,
-    RunStatusParams, RunWatchParams, SubscriptionCloseReason, TerminalResult,
+    RunId, HostedRunListPageParams, RunLogEventNotification, RunLogsParams, RunResumeParams,
+    RunStatus, RunStatusParams, RunWatchParams, SubscriptionCloseReason, TerminalResult,
 };
 use serde::Serialize;
 
@@ -801,10 +801,8 @@ where
     W: Write,
 {
     match command {
-        NativeV2CliCommand::List { target } => {
-            let result = backend
-                .run_list(target.as_deref(), RunListParams::default())
-                .await?;
+        NativeV2CliCommand::List { target, params } => {
+            let result = backend.run_list(target.as_deref(), params).await?;
             write_json(output, &result)?;
             Ok(CliOutcome::Completed)
         }

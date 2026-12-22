@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use openengine_cluster_protocol::{
-    HostedRunStreamFrame, RunForceParams, RunListParams, RunLogEventNotification, RunLogsParams,
-    RunStatusParams, RunWatchParams,
+    HostedRunStreamFrame, RunForceParams, HostedRunListPageParams, RunLogEventNotification,
+    RunLogsParams, RunStatusParams, RunWatchParams,
 };
 use reqwest::header::{ACCEPT, CACHE_CONTROL};
 use reqwest::{RequestBuilder, Response, Url};
@@ -26,13 +26,14 @@ const MAX_STREAM_FRAME_BYTES: usize = 64 * 1024;
 
 #[path = "hosted_runs/export_http.rs"]
 mod export_http;
-#[path = "hosted_runs/list_http.rs"]
-mod list_http;
 #[path = "hosted_runs/recovery_http.rs"]
 mod recovery_http;
 #[path = "hosted_runs/stacks_http.rs"]
 mod stacks_http;
 
+#[cfg(test)]
+#[path = "hosted_runs/list_tests.rs"]
+mod list_tests;
 #[cfg(test)]
 #[path = "hosted_runs/stream_tests.rs"]
 mod stream_tests;
@@ -195,16 +196,15 @@ impl TargetHttpControlAuthority {
             .await
     }
 
-    #[cfg(feature = "world")]
     pub(super) async fn hosted_get_json<T: DeserializeOwned>(
         &self,
-        request: (Url, &AccessToken),
+        request: (RequestBuilder, &AccessToken),
         operation: &'static str,
         maximum_bytes: usize,
     ) -> Result<T, TargetAuthorityError> {
-        let (url, access) = request;
+        let (request, access) = request;
         let request = self
-            .authorized(self.client.get(url.clone()), access)?
+            .authorized(request, access)?
             .header(ACCEPT, "application/json")
             .header(CACHE_CONTROL, "no-store");
         self.hosted_json((request, access), operation, Some(maximum_bytes))
@@ -266,25 +266,25 @@ impl TargetHttpControlAuthority {
     pub(super) async fn hosted_run_list(
         &self,
         target: &TargetRecord,
-        _params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, TargetAuthorityError> {
+        params.validate().map_err(authority_error)?;
         let (routes, access) = self.require_hosted_run_access(target).await?;
-        let url = routes.list_url()?;
-        let response = self
-            .authorized(self.client.get(url.clone()), &access)?
-            .header(INCLUDE_PROVIDER_RETRIES, "true")
-            .header(ACCEPT, "application/json")
-            .header(CACHE_CONTROL, "no-store")
-            .send()
-            .await
-            .map_err(|error| TargetAuthorityError::request_failed("hosted run list", &error))?;
-        require_response_route(&response, &url)?;
-        self.invalidate_rejected_access(&response, Some(&access))
-            .await;
-        if !response.status().is_success() {
-            return Err(http_error(response, "hosted run list").await);
-        }
-        list_http::read_run_list(response).await
+        let url = routes.list_page_url(&params)?;
+        let page: CliRunListResult = self
+            .hosted_get_json(
+                (
+                    self.client
+                        .get(url)
+                        .header(INCLUDE_PROVIDER_RETRIES, "true"),
+                    &access,
+                ),
+                "hosted run list",
+                openengine_cluster_protocol::HOSTED_RUN_LIST_MAX_RESPONSE_BYTES,
+            )
+            .await?;
+        page.validate(&params).map_err(authority_error)?;
+        Ok(page)
     }
 
     pub(super) async fn hosted_run_status(

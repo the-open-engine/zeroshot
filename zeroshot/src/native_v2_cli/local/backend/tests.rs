@@ -28,6 +28,29 @@ fn local_backend(root: &Path) -> LocalCliBackend {
     )
 }
 
+#[tokio::test]
+async fn pagination_flags_are_rejected_before_opening_local_inventory() {
+    let root = TestDirectory::new("pagination-local-refusal");
+    let invalid_store = root.path().join("not-a-directory");
+    std::fs::write(&invalid_store, "blocked").unwrap();
+    let backend = local_backend(&invalid_store);
+    for params in [
+        HostedRunListPageParams {
+            limit: Some(20),
+            cursor: None,
+        },
+        HostedRunListPageParams {
+            limit: None,
+            cursor: Some("older".into()),
+        },
+    ] {
+        let error = backend.run_list(None, params).await.unwrap_err();
+        assert!(
+            matches!(error, NativeV2CliError::Usage(message) if message.contains("hosted target"))
+        );
+    }
+}
+
 fn prepared_request(run_id: RunId) -> PreparedRunRequest {
     let intent = serde_json::from_value(json!({
         "title":"Local backend routing",
@@ -134,7 +157,7 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
     assert_named_target_rejected(backend.run_submit(Some("prod"), request).await);
     assert_named_target_rejected(
         backend
-            .run_list(Some("prod"), RunListParams::default())
+            .run_list(Some("prod"), HostedRunListPageParams::default())
             .await,
     );
     assert_named_target_rejected(
@@ -392,7 +415,7 @@ async fn local_backend_contract_delegates_storage_and_rejects_remote_routes() {
     );
     assert!(
         backend
-            .run_list(None, RunListParams::default())
+            .run_list(None, HostedRunListPageParams::default())
             .await
             .assert_value()
             .runs

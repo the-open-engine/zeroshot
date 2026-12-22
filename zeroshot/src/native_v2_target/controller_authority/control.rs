@@ -5,7 +5,7 @@ use openengine_cluster_protocol::{
 };
 use openengine_cluster_protocol::{
     RunCheckpointsParams, RunCheckpointsResult, RunDiscardWorkspaceParams,
-    RunDiscardWorkspaceResult, RunForceParams, RunListParams, RunLogEventNotification,
+    RunDiscardWorkspaceResult, RunForceParams, HostedRunListPageParams, RunLogEventNotification,
     RunLogsParams, RunResumeParams, RunResumeResult, RunStatusParams, RunSubmitResult,
     RunWatchParams,
 };
@@ -638,7 +638,7 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
     async fn hosted_run_list(
         &self,
         target: &TargetRecord,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, TargetAuthorityError> {
         TargetHttpControlAuthority::hosted_run_list(self, target, params).await
     }

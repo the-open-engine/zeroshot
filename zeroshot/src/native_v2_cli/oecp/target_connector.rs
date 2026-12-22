@@ -5,8 +5,8 @@ use openengine_cluster_client::SubscriptionTransport;
 use openengine_cluster_protocol::{
     ConnectionDeleteRequest, ConnectionDeleteResult, ConnectionListRequest, ConnectionListResult,
     ConnectionMutationResult, ConnectionSetRequest, Stack, StackId, RunForceParams,
-    RunConnectionRequirements, RunListParams, RunLogEventNotification, RunLogsParams, RunProfile,
-    RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
+    RunConnectionRequirements, HostedRunListPageParams, RunLogEventNotification, RunLogsParams,
+    RunProfile, RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
     RunProfileListRequest, RunProfileListResult, RunProfileMutationResult, RunProfileSelector,
     RunProfileSetRequest, RunResumeParams, RunStatusParams, RunSubmitResult, RunWatchParams,
 };
@@ -426,7 +426,7 @@ pub trait TargetConnector: Send + Sync {
     async fn hosted_run_list(
         &self,
         name: &str,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<Option<CliRunListResult>, NativeV2CliError>;
     async fn hosted_run_status(
         &self,

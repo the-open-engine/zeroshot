@@ -16,8 +16,8 @@ use openengine_cluster_protocol::{
     ConnectionScope, ConnectionSetRequest, Cursor, EnvironmentVariableName, ExecutionRef,
     IdempotencyKey, Stack, StackDelivery, StackId, StackRunRequest, StackSource,
     RunAttachEventNotification, RunAttachParams, RunConnectionRequirements, RunConnectionValues,
-    RunForceParams, RunId, RunListParams, RunLogEventNotification, RunLogsParams, RunProfile,
-    RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
+    RunForceParams, RunId, HostedRunListPageParams, RunLogEventNotification, RunLogsParams,
+    RunProfile, RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
     RunProfileListRequest, RunProfileListResult, RunProfileMutationResult, RunProfileName,
     RunProfileSelector, RunProfileSetRequest, RunStatusParams, RunTitle, RunWatchParams,
     ResolvedSource, SourceBranchId, SourceForgeBaseUrl, SourceForgeProviderId, SourceRepositoryId,
@@ -538,6 +538,7 @@ pub enum NativeV2CliCommand {
     Run(Box<RunCommand>),
     List {
         target: Option<String>,
+        params: HostedRunListPageParams,
     },
     Status(RunSelector),
     History(RunHistoryCommand),
@@ -1026,7 +1027,7 @@ pub trait NativeV2CliBackend: Send + Sync {
     async fn run_list(
         &self,
         target: Option<&str>,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError>;
     async fn run_status(
         &self,

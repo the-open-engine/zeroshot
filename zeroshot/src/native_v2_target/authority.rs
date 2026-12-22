@@ -9,8 +9,8 @@ use openengine_cluster_protocol::{
 };
 use openengine_cluster_protocol::{Stack, StackId, StackSubmitRequest};
 use openengine_cluster_protocol::{
-    RunForceParams, RunListParams, RunLogEventNotification, RunLogsParams, RunStatusParams,
-    RunSubmitResult, RunWatchParams, TargetOecpSessionRequest, TargetRunRequest,
+    RunForceParams, HostedRunListPageParams, RunLogEventNotification, RunLogsParams,
+    RunStatusParams, RunSubmitResult, RunWatchParams, TargetOecpSessionRequest, TargetRunRequest,
 };
 use openengine_cluster_protocol::{
     RunProfile, RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
@@ -434,7 +434,7 @@ pub trait TargetControlAuthority: Send + Sync {
     async fn hosted_run_list(
         &self,
         target: &TargetRecord,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, TargetAuthorityError>;
     async fn hosted_run_status(
         &self,

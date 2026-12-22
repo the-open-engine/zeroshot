@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use openengine_cluster_protocol::{
-    ConnectionListRequest, ConnectionScope, RunId, RunListParams, RunStatusParams,
+    ConnectionListRequest, ConnectionScope, RunId, HostedRunListPageParams, RunStatusParams,
     RunProfileListRequest, RunProfileScope, TargetOecpSessionRequest,
 };
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
@@ -49,7 +49,7 @@ async fn mixed_hosted_operations_reuse_one_validated_persisted_token() {
         .await
         .assert_value();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     authority
@@ -282,7 +282,7 @@ async fn authority_clone_misses_coalesce_before_reading_refresh_credentials() {
     let target = hosted_target("local", origin);
     let clone = authority.clone();
     let (first, second) = tokio::join!(
-        authority.hosted_run_list(&target, RunListParams {}),
+        authority.hosted_run_list(&target, HostedRunListPageParams::default()),
         clone.oecp_session(&target, &TargetOecpSessionRequest { run_id: None }),
     );
     first.assert_value();
@@ -309,7 +309,7 @@ async fn cancelled_access_waiter_cannot_cancel_refresh_rotation() {
     let cancelled_target = target.clone();
     let cancelled = tokio::spawn(async move {
         cancelled_authority
-            .hosted_run_list(&cancelled_target, RunListParams {})
+            .hosted_run_list(&cancelled_target, HostedRunListPageParams::default())
             .await
     });
     credentials.wait_until_persisting().await;
@@ -319,13 +319,16 @@ async fn cancelled_access_waiter_cannot_cancel_refresh_rotation() {
     credentials.wait_until_persisted().await;
 
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     assert_eq!(credentials.value(), "refresh-1");
     let requests = server.await.assert_value();
     assert_eq!(request_count(&requests, "/oauth/token"), 1);
-    assert_eq!(request_count(&requests, "/native-v2/runs"), 1);
+    assert_eq!(
+        request_count(&requests, "/native-v2/run-list-page?limit=20"),
+        1
+    );
 }
 
 #[tokio::test]
@@ -351,7 +354,7 @@ async fn short_lived_access_tokens_are_never_reused() {
             .assert_value();
         for _ in 0..2 {
             authority
-                .hosted_run_list(&target, RunListParams {})
+                .hosted_run_list(&target, HostedRunListPageParams::default())
                 .await
                 .assert_value();
         }
@@ -395,7 +398,7 @@ async fn assert_rejection_cache_effect(
         .await
         .assert_value();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     authority
@@ -403,7 +406,7 @@ async fn assert_rejection_cache_effect(
         .await
         .assert_error();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     let requests = server.await.assert_value();
@@ -475,7 +478,7 @@ async fn access_cache_isolates_target_login_and_origin_and_keeps_only_one_contex
         credentials.set(&other.id, "refresh-0").await.assert_value();
         for context in [&target, &other, &target] {
             authority
-                .hosted_run_list(context, RunListParams {})
+                .hosted_run_list(context, HostedRunListPageParams::default())
                 .await
                 .assert_value();
         }
@@ -519,10 +522,12 @@ async fn access_cache_isolates_discovered_client_and_rejects_incompatible_audien
             .await
             .assert_value();
         authority
-            .hosted_run_list(&target, RunListParams {})
+            .hosted_run_list(&target, HostedRunListPageParams::default())
             .await
             .assert_value();
-        let second = authority.hosted_run_list(&target, RunListParams {}).await;
+        let second = authority
+            .hosted_run_list(&target, HostedRunListPageParams::default())
+            .await;
         if field == "/audience" {
             assert_eq!(
                 second.assert_error().to_string(),
@@ -565,12 +570,12 @@ async fn reuse_stops_when_a_token_enters_the_expiry_safety_margin() {
         .await
         .assert_value();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     let requests = server.await.assert_value();
@@ -595,7 +600,7 @@ async fn cancelled_login_clears_previous_access_across_clones_before_preflight()
     );
     let target = hosted_target("local", origin);
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     let login_authority = authority.clone();
@@ -605,7 +610,7 @@ async fn cancelled_login_clears_previous_access_across_clones_before_preflight()
     login.abort();
     assert!(login.await.assert_error().is_cancelled());
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     assert_eq!(credentials.reads(), 2);
@@ -629,18 +634,18 @@ async fn synthetic_relogin_does_not_leave_the_previous_cached_login_active() {
         .await
         .assert_value();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     authority.clone().login(&target).await.assert_value();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     let requests = server.await.assert_value();
     let authorizations = requests
         .iter()
-        .filter(|request| request.path == "/native-v2/runs")
+        .filter(|request| request.path == "/native-v2/run-list-page?limit=20")
         .filter_map(|request| request.authorization.as_deref())
         .collect::<Vec<_>>();
     assert_eq!(authorizations, ["Bearer access-1", "Bearer access-3"]);
@@ -674,12 +679,12 @@ async fn failed_session_validation_neither_persists_nor_caches_the_token() {
     );
     let target = hosted_target("local", origin);
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_error();
     assert_eq!(credentials.value(), "refresh-0");
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     assert_eq!(credentials.reads(), 2);
@@ -703,7 +708,7 @@ async fn failed_refresh_persistence_never_publishes_an_access_token() {
     for _ in 0..2 {
         assert_eq!(
             authority
-                .hosted_run_list(&target, RunListParams {})
+                .hosted_run_list(&target, HostedRunListPageParams::default())
                 .await
                 .assert_error()
                 .to_string(),
@@ -715,7 +720,7 @@ async fn failed_refresh_persistence_never_publishes_an_access_token() {
     assert!(
         requests
             .iter()
-            .all(|request| request.path != "/native-v2/runs")
+            .all(|request| request.path != "/native-v2/run-list-page?limit=20")
     );
 }
 

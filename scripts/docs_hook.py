@@ -26,6 +26,9 @@ _PROTOCOL_FILES = (
     ("schema.json", "schema.json"),
     ("worker.schema.json", "worker.schema.json"),
 )
+_OPTIONAL_PROTOCOL_FILES = (
+    ("hosted-run-list-page.schema.json", "hosted-run-list-page.schema.json"),
+)
 _WORLD_FILES = (
     ("agent-feed-v1.schema.json", "agent-feed-v1.schema.json"),
     ("factory-feed-v1.schema.json", "factory-feed-v1.schema.json"),
@@ -193,6 +196,12 @@ def on_post_build(*, config: Any, **_: Any) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for source_name, public_name in _PROTOCOL_FILES:
         shutil.copyfile(_PROTOCOL_SOURCE / source_name, destination / public_name)
+
+    # The current publisher hook also rebuilds releases predating these schemas.
+    for source_name, public_name in _OPTIONAL_PROTOCOL_FILES:
+        source_path = _PROTOCOL_SOURCE / source_name
+        if source_path.is_file():
+            shutil.copyfile(source_path, destination / public_name)
 
     # World schemas may be absent when rebuilding older minor releases with main's hook.
     world_destination = site_dir / "world"

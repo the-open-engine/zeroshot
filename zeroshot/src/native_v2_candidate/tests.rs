@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use openengine_cluster_protocol::{
     IdempotencyKey, NodeName, RunAttachEventNotification, RunAttachParams, RunForceParams, RunId,
-    RunListParams, RunLogEventNotification, RunLogsParams, RunStatus, RunStatusParams,
+    HostedRunListPageParams, RunLogEventNotification, RunLogsParams, RunStatus, RunStatusParams,
     RunSubmitParams, RunSubmitResult, RunWatchParams, TerminalResult, WorkerOutcome,
 };
 use openengine_cluster_server::{ClusterBackend, ConnectionContext};

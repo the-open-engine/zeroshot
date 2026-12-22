@@ -585,7 +585,7 @@ async fn list_skips_a_run_directory_without_a_ledger() {
         .unwrap();
     let listed = fixture
         .backend
-        .run_list(None, RunListParams::default())
+        .run_list(None, HostedRunListPageParams::default())
         .await
         .unwrap();
     assert_eq!(listed.runs.len(), 1);

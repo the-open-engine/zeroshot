@@ -1,0 +1,44 @@
+{
+  "cursor_limit_bytes": 512,
+  "default_limit": 20,
+  "discovery": {
+    "kind": "zeroshot.hosted-run-list-page/v1",
+    "route": "/native-v2/run-list-page"
+  },
+  "final_response": {
+    "runs": [
+      {
+        "atCursor": "hosted:opaque",
+        "runId": "01900000-0000-7000-8000-000000000001",
+        "size": "medium",
+        "status": {
+          "phase": "queued"
+        },
+        "title": "Inspect checkout",
+        "workspace": {
+          "placement": "managed"
+        }
+      }
+    ]
+  },
+  "maximum_limit": 50,
+  "query_limit_bytes": 1024,
+  "response": {
+    "nextCursor": "opaque_cursor-1",
+    "runs": [
+      {
+        "atCursor": "hosted:opaque",
+        "runId": "01900000-0000-7000-8000-000000000001",
+        "size": "medium",
+        "status": {
+          "phase": "queued"
+        },
+        "title": "Inspect checkout",
+        "workspace": {
+          "placement": "managed"
+        }
+      }
+    ]
+  },
+  "response_limit_bytes": 262144
+}

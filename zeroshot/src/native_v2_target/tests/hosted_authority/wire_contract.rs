@@ -5,7 +5,7 @@ use super::super::fixtures::{
     MemoryRegistry,
 };
 use openengine_cluster_protocol::{
-    RunId, RunListParams, RunStatusParams, RunWatchParams, TargetAuthentication,
+    RunId, HostedRunListPageParams, RunStatusParams, RunWatchParams, TargetAuthentication,
     TargetDiscoveryDocument,
 };
 use zeroshot_engine::native_v2_cli::{CliSubscription, CliSubscriptionItem, NativeV2CliBackend};
@@ -57,7 +57,7 @@ async fn wire_contract_mismatch_stops_submission_and_observation_at_http_discove
             .assert_value();
         assert_incompatibility(&error.to_string());
         let error = backend
-            .run_list(Some(&target.name), RunListParams::default())
+            .run_list(Some(&target.name), HostedRunListPageParams::default())
             .await
             .err()
             .assert_value();
@@ -313,7 +313,9 @@ async fn matching_hosted_observation(workspace: bool) {
     let server = RecordingTarget::spawn(move |request, origin, index| {
         assert_eq!(
             request.provider_retries,
-            request.path.starts_with("/native-v2/runs") && !request.path.contains("/logs"),
+            (request.path.starts_with("/native-v2/runs")
+                || request.path.starts_with("/native-v2/run-list-page?"))
+                && !request.path.contains("/logs"),
             "unexpected retry negotiation for {}",
             request.path
         );
@@ -326,7 +328,7 @@ async fn matching_hosted_observation(workspace: bool) {
                     .to_string()
             }
             "/native-v2/runs/active" => status.to_string(),
-            "/native-v2/runs" => list.to_string(),
+            "/native-v2/run-list-page?limit=20" => list.to_string(),
             "/native-v2/runs/active/watch?from_cursor=cloud%3A7" => {
                 return ("200 OK", stream.clone());
             }
@@ -360,7 +362,7 @@ async fn matching_hosted_observation(workspace: bool) {
         .assert_value();
     assert_eq!(serde_json::to_value(status).assert_value(), expected_status);
     let list = backend
-        .run_list(Some("prod"), RunListParams::default())
+        .run_list(Some("prod"), HostedRunListPageParams::default())
         .await
         .assert_value();
     assert_eq!(serde_json::to_value(list).assert_value(), expected_list);

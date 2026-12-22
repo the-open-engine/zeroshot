@@ -13,7 +13,7 @@ use openengine_cluster_client::{ClientError, ClusterClient, JsonRpcTransport};
 use openengine_cluster_protocol::{
     ConnectionDeleteRequest, ConnectionDeleteResult, ConnectionListRequest, ConnectionListResult,
     ConnectionMutationResult, ConnectionSetRequest, IdempotencyKey, RunAttachEventNotification,
-    RunAttachParams, RunForceParams, RunForceResult, RunId, RunListParams, RunListResult,
+    RunAttachParams, RunForceParams, RunForceResult, RunId, HostedRunListPageParams, RunListResult,
     RunLogEventNotification, RunLogsParams, RunProfile, RunProfileDefaultRequest,
     RunProfileDefaultResult, RunProfileDeleteResult, RunProfileListRequest, RunProfileListResult,
     RunProfileMutationResult, RunProfileSelector, RunProfileSetRequest, RunStatusParams,

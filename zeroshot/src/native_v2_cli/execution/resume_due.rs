@@ -26,7 +26,7 @@ pub(super) async fn execute<B: NativeV2CliBackend, W: Write>(
     let scan_time = crate::native_v2_runner::current_timestamp();
     let inventory = context
         .backend
-        .run_list(target.as_deref(), RunListParams::default())
+        .run_list(target.as_deref(), HostedRunListPageParams::default())
         .await?;
     let mut resumed = 0;
     let mut failed = 0;

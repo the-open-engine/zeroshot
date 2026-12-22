@@ -30,7 +30,7 @@ Commands:
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
-  list               List runs as JSON. Local reads never change run state
+  list               List runs as JSON. Hosted targets return one newest-first page (20 runs by default)
   status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
   history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
@@ -1917,15 +1917,21 @@ Options:
 ### `zeroshot list`
 
 ```text
-List runs as JSON. Local reads never change run state.
+List runs as JSON. Hosted targets return one newest-first page (20 runs by default).
 
-An unfinished local run whose controller does not answer includes optional controller metadata: state (lost or unknown) and observedAt (Unix epoch milliseconds). Exit status is 0.
+An unfinished local run whose controller does not answer includes optional controller metadata: state (lost or unknown) and observedAt (Unix epoch milliseconds). Exit status is 0. Hosted pages include nextCursor when older runs remain; pass it with --cursor to continue.
 
 Usage: zeroshot list [OPTIONS]
 
 Options:
       --target <NAME>
           Use this named target. If omitted, use the local controller
+
+      --limit <COUNT>
+          Maximum hosted runs in this page (1–50; default 20). Hosted targets only
+
+      --cursor <CURSOR>
+          Continue a hosted listing using its opaque nextCursor. Hosted targets only
 
   -h, --help
           Print help (see a summary with '-h')
@@ -2489,7 +2495,7 @@ Commands:
   stack              Validate, submit, and observe hosted stacks of dependent runs
   run                Submit a graph run locally or to a named target
   update             Update this executable and managed agent skills to the newest canonical release
-  list               List runs as JSON. Local reads never change run state
+  list               List runs as JSON. Hosted targets return one newest-first page (20 runs by default)
   status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
   history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
   watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization

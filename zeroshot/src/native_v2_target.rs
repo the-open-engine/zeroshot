@@ -22,7 +22,7 @@ use openengine_cluster_protocol::{
     ConnectionMutationResult, ConnectionSetRequest, Stack, StackId, StackSubmitRequest,
 };
 use openengine_cluster_protocol::{
-    IdempotencyKey, RunConnectionRequirements, RunForceParams, RunListParams,
+    IdempotencyKey, RunConnectionRequirements, RunForceParams, HostedRunListPageParams,
     RunLogEventNotification, RunLogsParams, RunResumeParams, RunStatusParams, RunSubmission,
     RunSubmitResult, RunWatchParams,
 };
@@ -1085,7 +1085,7 @@ where
     async fn hosted_run_list(
         &self,
         name: &str,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<Option<CliRunListResult>, NativeV2CliError> {
         let target = self.target(name)?;
         if matches!(target.access, TargetAccess::Direct) {

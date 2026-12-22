@@ -1,4 +1,4 @@
-use openengine_cluster_protocol::{StackId, StackSubmitRequest, RunListParams};
+use openengine_cluster_protocol::{StackId, StackSubmitRequest, HostedRunListPageParams};
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use serde_json::{Value, json};
 
@@ -148,7 +148,7 @@ async fn stacks_and_run_operations_share_the_same_access_cache() {
         .assert_value();
 
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     authority
@@ -156,7 +156,7 @@ async fn stacks_and_run_operations_share_the_same_access_cache() {
         .await
         .assert_value();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
 
@@ -472,7 +472,7 @@ async fn spawn_stack_authority(
                         ("200 OK", hosted_discovery(&server_origin))
                     }
                     ("GET", "/oauth/metadata") => ("200 OK", oauth_metadata(&server_origin)),
-                    ("GET", "/native-v2/runs") => (
+                    ("GET", "/native-v2/run-list-page?limit=20") => (
                         "200 OK",
                         super::hosted_run_response(&request).assert_value(),
                     ),

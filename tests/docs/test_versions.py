@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -260,6 +261,53 @@ class CanonicalTests(unittest.TestCase):
 
 
 class PublicationTests(unittest.TestCase):
+    def test_current_hook_publishes_protocol_artifacts_from_older_sources(self):
+        pagination_schema = "hosted-run-list-page.schema.json"
+        env = {
+            "ZEROSHOT_DOCS_VERSION": "v18.2",
+            "ZEROSHOT_PRODUCT_DOCS_VERSION": "18.2.0",
+            "ZEROSHOT_DOCS_COMMIT": COMMIT,
+            "ZEROSHOT_DOCS_PUBLISHER_COMMIT": "b" * 40,
+        }
+        for missing in (pagination_schema, None, "schema.json"):
+            with (
+                self.subTest(missing=missing),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                protocol, site = root / "protocol", root / "site"
+                shutil.copytree(hook._PROTOCOL_SOURCE, protocol)
+                if missing is not None:
+                    (protocol / missing).unlink()
+                with (
+                    patch.object(hook, "_PROTOCOL_SOURCE", protocol),
+                    patch.object(hook, "_WORLD_SOURCE", root / "world"),
+                    patch.dict(os.environ, env, clear=True),
+                ):
+                    config = SimpleNamespace(site_dir=site)
+                    if missing == "schema.json":
+                        with self.assertRaises(FileNotFoundError):
+                            hook.on_post_build(config=config)
+                        continue
+                    hook.on_post_build(config=config)
+
+                for source_name, public_name in hook._PROTOCOL_FILES:
+                    self.assertEqual(
+                        (site / "reference/cluster" / public_name).read_bytes(),
+                        (protocol / source_name).read_bytes(),
+                    )
+                published_schema = site / "reference/cluster" / pagination_schema
+                self.assertEqual(published_schema.is_file(), missing is None)
+                if published_schema.is_file():
+                    self.assertEqual(
+                        published_schema.read_bytes(),
+                        (protocol / pagination_schema).read_bytes(),
+                    )
+                manifest = json.loads((site / "manifest.json").read_text())
+                self.assertEqual(manifest["sourceCommit"], COMMIT)
+                self.assertEqual(manifest["publisherCommit"], "b" * 40)
+                self.assertEqual(manifest["productVersion"], "18.2.0")
+
     def test_minor_updates_allow_forward_progress_and_identical_retries(self):
         manifest = {
             "docsVersion": "v10.2",

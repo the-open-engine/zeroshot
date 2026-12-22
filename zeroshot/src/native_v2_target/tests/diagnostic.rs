@@ -35,7 +35,7 @@ async fn unknown_target_is_rejected_before_contacting_authority() {
     let error = connector
         .hosted_run_list(
             "unknown",
-            openengine_cluster_protocol::RunListParams::default(),
+            openengine_cluster_protocol::HostedRunListPageParams::default(),
         )
         .await
         .assert_error();

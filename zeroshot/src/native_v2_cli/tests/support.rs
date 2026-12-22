@@ -6,12 +6,12 @@ use openengine_cluster_protocol::{
     ConnectionMutationResult, ConnectionSetRequest, ConnectionSummary, Stack, StackState, NodeName,
     PositiveInteger, RunAttachEventNotification, RunAttachParams, RunCheckpoint,
     RunCheckpointsParams, RunCheckpointsResult, RunConnectionRequirements, RunConnectionValues,
-    RunDiscardWorkspaceParams, RunDiscardWorkspaceResult, RunForceParams, RunId, RunListParams,
-    RunLogEventNotification, RunLogsParams, RunProfile, RunProfileDefaultRequest,
-    RunProfileDefaultResult, RunProfileDeleteResult, RunProfileListRequest, RunProfileListResult,
-    RunProfileMutationResult, RunProfileName, RunProfileScope, RunProfileSelector,
-    RunProfileSetRequest, RunProfileSummary, RunResumeParams, RunStatusParams, RunSubmitResult,
-    RunTitle, RunWatchParams, RuntimePlan, UnixTimestampMillis,
+    RunDiscardWorkspaceParams, RunDiscardWorkspaceResult, RunForceParams, RunId,
+    HostedRunListPageParams, RunLogEventNotification, RunLogsParams, RunProfile,
+    RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
+    RunProfileListRequest, RunProfileListResult, RunProfileMutationResult, RunProfileName,
+    RunProfileScope, RunProfileSelector, RunProfileSetRequest, RunProfileSummary, RunResumeParams,
+    RunStatusParams, RunSubmitResult, RunTitle, RunWatchParams, RuntimePlan, UnixTimestampMillis,
 };
 use openengine_cluster_testkit::assertions::AssertValue;
 use serde_json::{json, Value};
@@ -891,20 +891,26 @@ impl NativeV2CliBackend for FakeBackend {
     async fn run_list(
         &self,
         target: Option<&str>,
-        _params: RunListParams,
+        _params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError> {
         self.calls.lock().assert_value().push(Call::List {
             target: target.map(str::to_owned),
         });
         if let Some(runs) = &self.due_inventory {
-            return Ok(CliRunListResult { runs: runs.clone() });
+            return Ok(CliRunListResult {
+                runs: runs.clone(),
+                next_cursor: None,
+            });
         }
         let runs = self
             .queued_lifecycle
             .then(|| status("run-public", "queued"))
             .into_iter()
             .collect();
-        Ok(CliRunListResult { runs })
+        Ok(CliRunListResult {
+            runs,
+            next_cursor: None,
+        })
     }
 
     async fn run_status(

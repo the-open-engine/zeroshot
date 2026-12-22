@@ -71,6 +71,13 @@ code `submission.too_large`. A node-input overflow fails the admitted run with a
 
 ## Manage named targets
 
+`Client.list_runs()` returns a tuple of retained run summaries. For hosted targets it follows
+inventory cursors on the same target, up to 10,000 entries and 1,024 requests. An invalid or refused
+page raises an error without returning a partial inventory. Local and direct listings use one call.
+The CLI's hosted `list` prints one newest-first page; use `--limit` (1–50, default 20) and pass
+`nextCursor` back with `--cursor` to read older runs. Hosted listing requires a host advertising
+pagination support.
+
 `Client.list_targets()` returns a tuple of typed `NamedTarget` records with `name`, `origin` and
 `kind` (`hosted` or `direct`), including the built-in `platform` target. It shares the local
 registry used by `zeroshot target list` and returns no login data. These operations use the user's
