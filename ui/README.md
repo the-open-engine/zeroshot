@@ -70,6 +70,10 @@ permit its same-origin frame, bundled assets and ELK worker in CSP. `index.html`
 standalone toolbar. A Rust host can enable Cargo's `workspace` feature to use the authoring and
 validation APIs without embedding the UI assets. [Native API](../zeroshot/src/workspace.rs)
 
+In run history, a private answer links to its supervising run. Hosts may supply a same-origin
+`runsPath` such as `/orgs/org-id/runs` in the init message. The viewer appends the encoded
+logical run ID. It displays an unfamiliar answerer kind as plain text.
+
 ### Bridge version 1
 
 Send `postMessage` only to the expected window and exact origin. The iframe starts with

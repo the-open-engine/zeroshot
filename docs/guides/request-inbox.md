@@ -30,6 +30,8 @@ recipient run with current authority can list, read, download attachments or ans
 is no fallback if it fails, disappears or loses access. Child deadlines still apply. Authorized
 source-run history keeps question and answer text. Receipt of a question grants no additional
 control over the child, and grandchildren do not inherit the route.
+An accepted private answer identifies the immediate supervisor as `answeredBy.kind = "run"`.
+Its `answeredBy.id` stays the same across attempts and continuations.
 
 ## Wait for a question
 

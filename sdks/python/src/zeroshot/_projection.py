@@ -725,10 +725,15 @@ def _answered_by(value: object) -> AnsweredBy | None:
     if value is None:
         return None
     actor = _mapping(value, "answerer")
+    kind = _string(actor, "kind", "answerer")
+    identity = _nullable_string(actor, "id", "answerer") if "id" in actor else None
+    if (
+        not kind.strip()
+        or (identity is not None and not identity.strip())
+        or (kind == "run" and identity is None)
+        or (kind == "unknown" and identity is not None)
+    ):
+        raise ProtocolError("Zeroshot returned invalid answerer identity")
     return AnsweredBy(
-        kind=cast(
-            Literal["person", "service", "unknown"],
-            _enum_string(actor, "kind", {"person", "service", "unknown"}, "answerer"),
-        ),
-        display_name=_string(actor, "displayName", "answerer"),
+        kind=kind, id=identity, display_name=_string(actor, "displayName", "answerer")
     )
