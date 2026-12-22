@@ -2573,6 +2573,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hosted-run-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hosted run inventory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#generic-subscription-framing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4240,6 +4251,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hosted-run-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hosted run inventory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#generic-subscription-framing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5441,8 +5463,14 @@
   <li><a href="../compiled-ir.schema.json" download>Compiled graph IR schema</a></li>
   <li><a href="../worker.schema.json" download>Worker schema</a></li>
   <li><a href="../run-observation.schema.json" download>Run observation schema</a></li>
+  <li><a href="../hosted-run-list-page.schema.json" download>Hosted run list page schema</a></li>
 </ul>
 
+<h2 id="hosted-run-inventory">Hosted run inventory<a class="headerlink" href="#hosted-run-inventory" title="Permanent link">&para;</a></h2>
+<p>Hosted <code>list</code> requires the optional discovery sibling <code>extensions.hosted_run_list_page</code> with exact kind <code>zeroshot.hosted-run-list-page/v1</code> and route <code>/native-v2/run-list-page</code>. Missing or incompatible discovery refuses listing before any inventory GET. Other hosted operations keep their existing capabilities.</p>
+<p>Each GET returns one newest-first page: <code>{runs: [...], nextCursor?: string}</code>. <code>limit</code> is an ASCII decimal integer from 1 to 50 (default 20); <code>cursor</code> is an opaque continuation of 1–512 ASCII base64url characters without padding. Raw queries are limited to 1,024 bytes; empty, duplicate, unknown or malformed parameters are rejected. A continuation may change the limit. <code>nextCursor</code> is omitted at exhaustion, and never accompanies an empty page. Cursors preserve the boundary when newer runs arrive, including tied creation times.</p>
+<p>Successful UTF-8 JSON responses are capped at 262144 bytes, including the envelope and cursor. Oversized pages return 413; try a smaller limit. At limit 1, the entry cannot fit. Invalid or stale cursors return 400. The CLI prints one page and never falls back to the legacy list. Local and direct listings retain their inventory format and reject explicit paging flags.</p>
+<p>Discovery <code>zeroshot.native-v2-target/v7</code>, <code>hosted_runs</code> <code>zeroshot.hosted-runs/v6</code>, its legacy list URL and OECP <code>run/list</code> remain unchanged by pagination. Legacy hosted listing returns a complete inventory only within its count, work and byte budgets; it refuses overflow with upgrade guidance instead of returning a partial list.</p>
 <h2 id="generic-subscription-framing">Generic subscription framing<a class="headerlink" href="#generic-subscription-framing" title="Permanent link">&para;</a></h2>
 <p><code>watch</code>, <code>logs</code>, and <code>agent/attach</code> each establish a subscription through one JSON-RPC result. <code>run/watch</code>, <code>run/logs</code>, and <code>run/attach</code> use the same framing. The connection layer establishes all six subscriptions; <code>Dispatcher::dispatch</code> alone cannot answer them. After establishment, every subscription uses the generic notification methods below. No method-specific event, cancel, or closed names exist on the wire: <code>watch/event</code>, <code>watch/cancel</code>, <code>watch/closed</code>, <code>logs/event</code>, <code>logs/cancel</code>, <code>logs/closed</code>, <code>agent/attach/event</code>, <code>agent/attach/cancel</code>, and <code>agent/attach/closed</code> are not methods. <code>$/cancelRequest</code> asks the transport to cancel an in-flight unary request by its RequestId. An unknown or already-completed ID is ignored, and cancellation makes no rollback claim after backend state commits.</p>
 <table>
@@ -7167,7 +7195,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-21">21 December 2026</time>
+    Last updated <time datetime="2026-12-22">22 December 2026</time>
   </span>
 
     

@@ -5341,7 +5341,7 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>  stack              Validate, submit, and observe hosted stacks of dependent runs
 <a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>  run                Submit a graph run locally or to a named target
 <a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>  update             Update this executable and managed agent skills to the newest canonical release
-<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>  list               List runs as JSON. Local reads never change run state
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>  list               List runs as JSON. Hosted targets return one newest-first page (20 runs by default)
 <a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>  status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
 <a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
 <a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>  watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
@@ -7015,9 +7015,9 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-70-9" name="__codelineno-70-9" href="#__codelineno-70-9"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-list"><code>zeroshot list</code><a class="headerlink" href="#zeroshot-list" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>List runs as JSON. Local reads never change run state.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>List runs as JSON. Hosted targets return one newest-first page (20 runs by default).
 <a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a>
-<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>An unfinished local run whose controller does not answer includes optional controller metadata: state (lost or unknown) and observedAt (Unix epoch milliseconds). Exit status is 0.
+<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>An unfinished local run whose controller does not answer includes optional controller metadata: state (lost or unknown) and observedAt (Unix epoch milliseconds). Exit status is 0. Hosted pages include nextCursor when older runs remain; pass it with --cursor to continue.
 <a id="__codelineno-71-4" name="__codelineno-71-4" href="#__codelineno-71-4"></a>
 <a id="__codelineno-71-5" name="__codelineno-71-5" href="#__codelineno-71-5"></a>Usage: zeroshot list [OPTIONS]
 <a id="__codelineno-71-6" name="__codelineno-71-6" href="#__codelineno-71-6"></a>
@@ -7025,8 +7025,14 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-71-8" name="__codelineno-71-8" href="#__codelineno-71-8"></a>      --target &lt;NAME&gt;
 <a id="__codelineno-71-9" name="__codelineno-71-9" href="#__codelineno-71-9"></a>          Use this named target. If omitted, use the local controller
 <a id="__codelineno-71-10" name="__codelineno-71-10" href="#__codelineno-71-10"></a>
-<a id="__codelineno-71-11" name="__codelineno-71-11" href="#__codelineno-71-11"></a>  -h, --help
-<a id="__codelineno-71-12" name="__codelineno-71-12" href="#__codelineno-71-12"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-71-11" name="__codelineno-71-11" href="#__codelineno-71-11"></a>      --limit &lt;COUNT&gt;
+<a id="__codelineno-71-12" name="__codelineno-71-12" href="#__codelineno-71-12"></a>          Maximum hosted runs in this page (1–50; default 20). Hosted targets only
+<a id="__codelineno-71-13" name="__codelineno-71-13" href="#__codelineno-71-13"></a>
+<a id="__codelineno-71-14" name="__codelineno-71-14" href="#__codelineno-71-14"></a>      --cursor &lt;CURSOR&gt;
+<a id="__codelineno-71-15" name="__codelineno-71-15" href="#__codelineno-71-15"></a>          Continue a hosted listing using its opaque nextCursor. Hosted targets only
+<a id="__codelineno-71-16" name="__codelineno-71-16" href="#__codelineno-71-16"></a>
+<a id="__codelineno-71-17" name="__codelineno-71-17" href="#__codelineno-71-17"></a>  -h, --help
+<a id="__codelineno-71-18" name="__codelineno-71-18" href="#__codelineno-71-18"></a>          Print help (see a summary with '-h')
 </code></pre></div>
 <h3 id="zeroshot-status"><code>zeroshot status</code><a class="headerlink" href="#zeroshot-status" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a>Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence.
@@ -7521,7 +7527,7 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-93-19" name="__codelineno-93-19" href="#__codelineno-93-19"></a>  stack              Validate, submit, and observe hosted stacks of dependent runs
 <a id="__codelineno-93-20" name="__codelineno-93-20" href="#__codelineno-93-20"></a>  run                Submit a graph run locally or to a named target
 <a id="__codelineno-93-21" name="__codelineno-93-21" href="#__codelineno-93-21"></a>  update             Update this executable and managed agent skills to the newest canonical release
-<a id="__codelineno-93-22" name="__codelineno-93-22" href="#__codelineno-93-22"></a>  list               List runs as JSON. Local reads never change run state
+<a id="__codelineno-93-22" name="__codelineno-93-22" href="#__codelineno-93-22"></a>  list               List runs as JSON. Hosted targets return one newest-first page (20 runs by default)
 <a id="__codelineno-93-23" name="__codelineno-93-23" href="#__codelineno-93-23"></a>  status             Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence
 <a id="__codelineno-93-24" name="__codelineno-93-24" href="#__codelineno-93-24"></a>  history            Read one bounded page of retained run history as JSON, without starting or recovering a controller
 <a id="__codelineno-93-25" name="__codelineno-93-25" href="#__codelineno-93-25"></a>  watch              Follow durable status as NDJSON. graphResult appears when the graph ends; following continues until the run finishes, including its postmortem and finalization
@@ -7560,7 +7566,7 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-21">21 December 2026</time>
+    Last updated <time datetime="2026-12-22">22 December 2026</time>
   </span>
 
     
