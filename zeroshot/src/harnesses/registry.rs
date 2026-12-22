@@ -178,7 +178,14 @@ impl HarnessRegistry {
         for lane in runtime.lanes() {
             self.entry(&lane)?;
         }
-        for (name, binding) in runtime.nodes() {
+        let graph = runtime
+            .nodes()
+            .iter()
+            .map(|(name, binding)| (name.as_str(), binding));
+        let postmortem = runtime
+            .postmortem_runtime()
+            .map(|binding| ("globalAgents.postmortem", binding));
+        for (name, binding) in graph.chain(postmortem) {
             if !binding.mcp().is_empty() {
                 let lane = runtime
                     .effective_lane(binding)

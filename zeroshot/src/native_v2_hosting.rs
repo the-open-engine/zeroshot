@@ -367,6 +367,10 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         cfg!(target_os = "linux")
     }
 
+    fn supports_postmortem_runtime(&self) -> bool {
+        self.config.memory_storage.is_some() || self.config.memory_backend.is_some()
+    }
+
     fn supports_resource_delivery(&self) -> bool {
         true
     }
@@ -869,10 +873,7 @@ pub(crate) fn prepare_contained_resume_runtime(
     let plan = match runtime {
         openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime.clone(),
         openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
-            let binding = runtime.agent_binding();
-            let name =
-                openengine_cluster_protocol::NodeName::new("agent").expect("fixed node name");
-            runtime.clone().into_runtime_plan([(name, binding)].into())
+            crate::native_v2_runtime_config::uniform_access_plan(runtime)
         }
     };
     validate_contained_runtime(&plan, workspace_checkpoint_opt_out, registry)?;

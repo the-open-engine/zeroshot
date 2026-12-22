@@ -23,6 +23,12 @@ export function missingRuntimeSetting(doc: Document): MissingRuntimeSetting | un
       const binding = bindingFor(doc.runtime, node.name);
       return (binding?.kind === 'agent' || binding?.kind === 'decision') && !binding.model;
     });
+  const postmortem = doc.runtime.globalAgents?.postmortem?.runtime;
+  if (!unset && postmortem && !postmortem.model)
+    return {
+      field: 'runtime.globalAgents.postmortem.runtime.model',
+      message: 'Choose a postmortem model.',
+    };
   return unset
     ? {
         field: `runtime.nodes.${unset.name}.model`,

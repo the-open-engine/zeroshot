@@ -268,6 +268,16 @@ impl NativeV2Admission {
         {
             return Err(NativeV2AdmissionError::StackDeliveryRequired { delivery });
         }
+        if runtime.postmortem_runtime().is_some_and(|binding| {
+            binding
+                .declared_connections()
+                .environment_names()
+                .any(|name| name.as_str() == GITHUB_TOKEN_ENV)
+        }) {
+            return Err(NativeV2AdmissionError::InvalidRuntime(
+                "stack postmortem cannot declare GH_TOKEN".into(),
+            ));
+        }
         if let Some(node) = runtime.nodes().iter().find_map(|(node, binding)| {
             let NodeRuntimeBinding::Agent { connections, .. } = binding else {
                 return None;
@@ -577,7 +587,7 @@ pub(crate) fn validate_run_environment(
             .variables
             .keys()
             .any(|key| crate::native_v2_codex::auth_conflict(key.as_str()))
-            && runtime.nodes().values().any(|node| {
+            && runtime.execution_bindings().any(|node| {
                 node.harness_config()
                     .is_some_and(crate::native_v2_codex::is_chatgpt)
             })
@@ -589,8 +599,7 @@ pub(crate) fn validate_run_environment(
         environment
             .validate_context_git_environment(
                 runtime
-                    .nodes()
-                    .values()
+                    .execution_bindings()
                     .flat_map(|binding| binding.declared_connections().environment_names()),
             )
             .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;

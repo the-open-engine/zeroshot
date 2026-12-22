@@ -726,6 +726,18 @@ fn require_runtime_capabilities(
     if runtime.has_scripts() {
         require_script_bindings(controller)?;
     }
+    if runtime.global_agents().postmortem.runtime.is_some() && !controller.postmortem_runtime {
+        return Err(authority_error(
+            "target does not advertise openengine.postmortem-runtime/v1",
+        ));
+    }
+    require_profile_capabilities(controller, runtime)
+}
+
+fn require_profile_capabilities(
+    controller: &ControllerDescriptor,
+    runtime: &RuntimePlan,
+) -> Result<(), TargetAuthorityError> {
     if runtime.nodes().values().any(|binding| {
         matches!(
             binding,

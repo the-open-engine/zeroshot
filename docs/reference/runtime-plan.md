@@ -57,7 +57,10 @@ The field is accepted in exact and uniform runtime plans and is preserved in sav
 Optional `activeMemory` controls repository and graph recall/collection independently, and
 `globalAgents.postmortem` configures the built-in after-run specialists. Both default to enabled
 on local CLI runs and direct targets. The same sections are accepted by uniform runtime files.
-See [Active Memory](../guides/active-memory.md) for budgets, provider inheritance and opt-out examples.
+Use `globalAgents.postmortem.runtime` for a standalone agent binding or `sourceNode` to reuse
+a graph agent. Specifying both is invalid. Postmortem specialists cannot declare MCP servers
+or inherit a graph agent's MCP selection. See [Active Memory](../guides/active-memory.md) for
+model selection, budgets and opt-out examples.
 
 `harness` and `provider` form the default lane. Every agent node runs on it unless its binding
 carries its own [`lane`](#per-node-lanes). `size` applies to the whole run. Model, effort, context
@@ -391,8 +394,8 @@ the chosen label when its probability is at least `minProbability`; a tie or low
 emits `uncertainLabel`. Output preserves the original choice and distribution in both cases.
 This threshold uses the winning probability, rather than the provider's separate confidence
 statistic. Use normal graph guards on the signal to select an already authored branch.
-A decision binding cannot supply the postmortem's agent model. Graphs with no agent bindings
-skip Active Memory setup; mixed graphs inherit a postmortem model from an agent binding.
+A decision binding cannot supply the postmortem's agent model. Graphs without an agent
+skip Active Memory setup unless you supply an independent postmortem runtime.
 
 Declare exactly `DECISION_ENDPOINT` and `DECISION_API_KEY` through named connections. Local runs
 resolve these fields from saved connections or the invoking environment. Named targets use their

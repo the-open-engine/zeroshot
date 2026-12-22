@@ -42,14 +42,14 @@ async fn script_target(
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let mut document = TargetDiscoveryDocument::direct(TargetAuthentication::None);
     if supported {
-        document = document.with_script_bindings();
+        document = document.with_script_bindings().with_postmortem_runtime();
     }
     let body = serde_json::to_string(&document).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
-        // Registration and four validations (step/verifier, inline/saved). Agents stay offline.
-        for _ in 0..5 {
+        // Registration and eight validations (script/explicit, step/verifier, inline/saved).
+        for _ in 0..9 {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut headers = BufReader::new(&mut stream).lines();
             let request = headers.next_line().await.unwrap().unwrap();
@@ -89,7 +89,11 @@ async fn validation_checks_target_script_discovery_without_execution() {
             graph["root"]["children"][0]["signals"] = json!({});
             graph["root"]["children"][0]["diagnostic"] = json!({"kind":"null"});
         }
-        for script in [false, true] {
+        for (script, marker) in [
+            (false, None),
+            (true, Some("openengine.script-bindings/v1")),
+            (false, Some("openengine.postmortem-runtime/v1")),
+        ] {
             let mut graph = graph.clone();
             let mut runtime = original_runtime.clone();
             if script {
@@ -103,6 +107,9 @@ async fn validation_checks_target_script_discovery_without_execution() {
                         json!(script_marker)
                     )
                 ]});
+            } else if marker.is_some() {
+                runtime["globalAgents"] =
+                    json!({"postmortem":{"runtime":{"kind":"agent","model":"separate"}}});
             }
             fixture.write("graph.json", &graph);
             fixture.write("runtime.json", &runtime);
@@ -152,11 +159,10 @@ async fn validation_checks_target_script_discovery_without_execution() {
                     let output = command.env_remove("OPENAI_API_KEY").output().unwrap();
                     let context =
                         format!("{kind}, script={script}, saved={saved}, target={target:?}");
-                    if script && target == Some("unsupported") {
+                    if let (Some(expected), Some("unsupported")) = (marker, target) {
                         let mismatch = output.status.code() != Some(1)
                             || !output.stdout.is_empty()
-                            || !String::from_utf8_lossy(&output.stderr)
-                                .contains("openengine.script-bindings/v1");
+                            || !String::from_utf8_lossy(&output.stderr).contains(expected);
                         mismatches.extend(mismatch.then(|| format!("{context}: {output:?}")));
                     } else {
                         success(&output);

@@ -427,10 +427,14 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
-    async fn validate_script_bindings(&self, name: &str) -> Result<(), NativeV2CliError> {
+    async fn validate_runtime_capabilities(
+        &self,
+        name: &str,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<(), NativeV2CliError> {
         let target = self.target(name)?;
         self.authority
-            .validate_script_bindings(&target)
+            .validate_runtime_capabilities(&target, runtime)
             .await
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }

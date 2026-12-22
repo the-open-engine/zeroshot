@@ -237,12 +237,17 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<RunProfileListResult, TargetAuthorityError> {
         profile_unavailable()
     }
-    async fn validate_script_bindings(
+    async fn validate_runtime_capabilities(
         &self,
         _target: &TargetRecord,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
     ) -> Result<(), TargetAuthorityError> {
         Err(TargetAuthorityError::new(
-            "target does not advertise openengine.script-bindings/v1",
+            if runtime.global_agents().postmortem.runtime.is_some() {
+                "target does not advertise openengine.postmortem-runtime/v1"
+            } else {
+                "target does not advertise openengine.script-bindings/v1"
+            },
         ))
     }
 

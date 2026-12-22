@@ -304,6 +304,17 @@ async fn postmortem_skips_rejected_source_credentials_or_model_but_runs_after_cr
                 .auxiliary_pending
         );
         if let Some(reason) = skip_reason {
+            let mut explicit = stored.admitted.clone();
+            explicit.runtime.global_agents_mut().postmortem.runtime = Some(Box::new(
+                serde_json::from_value(json!({"kind":"agent","model":"independent"}))
+                    .assert_value(),
+            ));
+            assert!(
+                harness
+                    .supervisor
+                    .enabled_postmortem(&explicit, &stored.snapshot)
+                    .is_some()
+            );
             assert!(matches!(
                 observed_status(&harness).await,
                 openengine_cluster_protocol::RunStatus::Finished { terminal_result, .. }

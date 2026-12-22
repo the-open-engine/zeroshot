@@ -648,6 +648,14 @@ pub struct TargetScriptBindingsDiscovery {
     pub kind: String,
 }
 
+pub const POSTMORTEM_RUNTIME_KIND: &str = "openengine.postmortem-runtime/v1";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetPostmortemRuntimeDiscovery {
+    pub kind: String,
+}
+
 pub const DECISION_MODELS_KIND: &str = "openengine.decision-models/v1";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -890,6 +898,8 @@ pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub script_bindings: Option<TargetScriptBindingsDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub postmortem_runtime: Option<TargetPostmortemRuntimeDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub decision_models: Option<TargetDecisionModelsDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue_references: Option<TargetIssueReferencesDiscovery>,
@@ -966,13 +976,7 @@ impl TargetDiscoveryExtensions {
             && self.workspace_checkpoint_opt_out.is_none()
             && self.hosted_workspace_recovery.is_none()
             && self.workspace_export.is_none()
-            && self.node_runtime_lanes.is_none()
-            && self.saved_profile_imports.is_none()
-            && self.runtime_harnesses.is_none()
-            && self.managed_mcp.is_none()
-            && self.run_size_catalog.is_none()
-            && self.script_bindings.is_none()
-            && self.decision_models.is_none()
+            && self.runtime_extensions_empty()
             && self.issue_references.is_none()
             && self.run_workspaces.is_none()
             && self.git_transport.is_none()
@@ -981,6 +985,17 @@ impl TargetDiscoveryExtensions {
             && self.comment_delivery.is_none()
             && self.task_resolution.is_none()
             && self.resource_resolution.is_none()
+    }
+
+    const fn runtime_extensions_empty(&self) -> bool {
+        self.node_runtime_lanes.is_none()
+            && self.saved_profile_imports.is_none()
+            && self.runtime_harnesses.is_none()
+            && self.managed_mcp.is_none()
+            && self.run_size_catalog.is_none()
+            && self.script_bindings.is_none()
+            && self.postmortem_runtime.is_none()
+            && self.decision_models.is_none()
     }
 }
 
@@ -1028,6 +1043,15 @@ impl TargetDiscoveryDocument {
     pub fn with_script_bindings(mut self) -> Self {
         self.extensions.script_bindings = Some(TargetScriptBindingsDiscovery {
             kind: SCRIPT_BINDINGS_KIND.to_owned(),
+        });
+        self
+    }
+
+    /// Advertises independent Active Memory postmortem agents.
+    #[must_use]
+    pub fn with_postmortem_runtime(mut self) -> Self {
+        self.extensions.postmortem_runtime = Some(TargetPostmortemRuntimeDiscovery {
+            kind: POSTMORTEM_RUNTIME_KIND.to_owned(),
         });
         self
     }

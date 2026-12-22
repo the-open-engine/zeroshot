@@ -5370,11 +5370,46 @@
     },
     "PostmortemConfig": {
       "additionalProperties": false,
-      "description": "The postmortem inherits one real agent node's model, lane and declared connections.\nOmission selects the first worker in graph order, then the first agent verifier.",
+      "description": "Use an independent agent or inherit from a named node. With neither specified,\nselect the first agent worker in graph order, then the first agent verifier.",
+      "not": {
+        "properties": {
+          "runtime": {
+            "type": "object"
+          },
+          "sourceNode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "runtime",
+          "sourceNode"
+        ]
+      },
       "properties": {
         "enabled": {
           "default": true,
           "type": "boolean"
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeRuntimeBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "properties": {
+            "kind": {
+              "const": "agent"
+            },
+            "mcp": {
+              "maxProperties": 0
+            },
+            "sessionScope": {
+              "const": "execution"
+            }
+          }
         },
         "sourceNode": {
           "maxLength": 128,

@@ -11,6 +11,7 @@ async fn all_postmortem_roles_preserve_public_environment_and_private_ownership(
         FixtureOptions {
             max_concurrency: 64,
             public_root: Some(root.clone()),
+            script_worker: false,
         },
     )
     .await;

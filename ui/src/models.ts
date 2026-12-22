@@ -7,10 +7,17 @@ export type ModelGroup = { label: string; models: string[] };
 
 const RECENT_LIMIT = 10;
 
+export function modelBindings(runtime: Runtime) {
+  const bindings = Object.values(runtime.nodes ?? {});
+  const postmortem = runtime.globalAgents?.postmortem?.runtime;
+  if (postmortem) bindings.push(postmortem);
+  return bindings;
+}
+
 /** Distinct non-empty model IDs bound in `runtime`, in binding order. */
 export function documentModels(runtime: Runtime, lane?: RuntimeLane): string[] {
   const models = new Set<string>();
-  for (const binding of Object.values(runtime.nodes ?? {})) {
+  for (const binding of modelBindings(runtime)) {
     if (binding?.kind === 'decision') continue;
     const effective = effectiveLane(runtime, binding);
     if (lane && (effective.harness !== lane.harness || effective.provider !== lane.provider))

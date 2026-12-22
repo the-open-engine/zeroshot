@@ -77,6 +77,7 @@ pub(super) struct ControllerDescriptor {
     pub(super) request_ask: bool,
     pub(super) request_ids: bool,
     pub(super) script_bindings: bool,
+    pub(super) postmortem_runtime: bool,
     pub(super) decision_models: bool,
     pub(super) issue_references: bool,
     pub(super) git_transport: bool,
@@ -229,6 +230,13 @@ pub(super) fn build_controller_descriptor(
             .script_bindings
             .as_ref()
             .is_some_and(|marker| marker.kind == openengine_cluster_protocol::SCRIPT_BINDINGS_KIND),
+        postmortem_runtime: wire
+            .extensions
+            .postmortem_runtime
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::POSTMORTEM_RUNTIME_KIND
+            }),
         decision_models,
         issue_references,
         git_transport,

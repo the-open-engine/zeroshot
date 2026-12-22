@@ -17,7 +17,7 @@ import { effectiveLane, missingRuntimeSetting } from './runtime-readiness';
 import type { WorkspaceServices } from './workspace-services';
 import { createHostedProfile, useHostWorkspace } from './use-host-workspace';
 import { workspaceStorageKeys } from './workspace-storage';
-import { documentModels, recentModels, rememberModels } from './models';
+import { documentModels, modelBindings, recentModels, rememberModels } from './models';
 import { acknowledgeProfileSave, snapshotProfileSave } from './profile-save';
 import { createNumericDrafts } from './numeric-drafts';
 import {
@@ -890,7 +890,7 @@ function useProfileActions(
     // Local and hosted saves both land here, so both feed model suggestions.
     const { runtime } = acknowledged.base;
     const lanes = new Map(
-      Object.values(runtime.nodes).map((binding) => {
+      modelBindings(runtime).map((binding) => {
         const lane = effectiveLane(runtime, binding);
         return [JSON.stringify([lane.harness, lane.provider]), lane];
       })

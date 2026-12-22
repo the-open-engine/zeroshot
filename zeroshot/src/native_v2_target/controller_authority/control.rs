@@ -462,11 +462,12 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         TargetHttpControlAuthority::profile_list(self, target, request).await
     }
 
-    async fn validate_script_bindings(
+    async fn validate_runtime_capabilities(
         &self,
         target: &TargetRecord,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
     ) -> Result<(), TargetAuthorityError> {
-        super::require_script_bindings(&self.controller_descriptor(target).await?)
+        super::require_runtime_capabilities(&self.controller_descriptor(target).await?, runtime)
     }
 
     async fn validate_profile_imports(

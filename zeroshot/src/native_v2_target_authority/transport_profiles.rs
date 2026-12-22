@@ -251,9 +251,10 @@ impl super::NativeV2TargetAuthority {
         } else {
             let selector = request.profile.clone();
             let profile = blocking(move || store.show(selector)).await?;
-            super::super::require_script_support(
+            super::super::require_binding_support(
                 &profile.runtime,
                 self.factory.supports_script_bindings(),
+                self.factory.supports_postmortem_runtime(),
             )?;
             let submission = RunSubmission {
                 profile_name: request.profile_name,
