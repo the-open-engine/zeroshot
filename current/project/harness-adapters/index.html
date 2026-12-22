@@ -2964,6 +2964,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#managed-mcp-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Managed MCP tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#execution-environment" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3088,6 +3099,17 @@
       On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#managed-mcp-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Managed MCP tests
+      
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#execution-environment" class="md-nav__link">
@@ -3401,6 +3423,60 @@ the same process, and that turn's result is the node's answer. A native subagent
 its tool calls nor its token usage, so the totals of a turn that used one are
 incomplete. Every launch turns off Antigravity's self-update, so no turn replaces the release its
 run checked.</p>
+<h2 id="managed-mcp-tests">Managed MCP tests<a class="headerlink" href="#managed-mcp-tests" title="Permanent link">&para;</a></h2>
+<p>Run <code>npm run test:mcp -- IMAGE</code> with the local target image containing the tested versions above.
+The test renders settings through the Rust adapters, starts all five real CLIs in a network-disabled
+container and uses a loopback proxy, two Streamable HTTP servers and scripted model responses.
+It checks the effective tool catalog, an allowed call on each server, a forced call to an excluded
+tool, and a narrower selection on resume after the server adds a tool. Each CLI runs with
+host-provided bindings and again with a synthetic <a href="../../reference/runtime-plan/#local-mcp-logins">local profile</a>.
+The local cases also check that omitted user servers receive no discovery requests and the
+original server definitions survive resume.</p>
+<table>
+<thead>
+<tr>
+<th>Harness</th>
+<th>Hosted configuration</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Codex</td>
+<td>A private <code>config.toml</code> sets <code>required</code>, <code>enabled_tools</code> and a bearer environment reference. Approval is configured per managed server.</td>
+</tr>
+<tr>
+<td>Claude Code</td>
+<td>A strict MCP file and a main agent with an explicit tool list preserve structured output and ToolSearch. Permission flags alone do not filter discovery.</td>
+</tr>
+<tr>
+<td>Copilot</td>
+<td>RPC v4 sends <code>mcpServers</code> on create and resume. Approve once only when the prompt and dispatch identities agree, the node selected the pair and host policy permits it.</td>
+</tr>
+<tr>
+<td>Pi</td>
+<td>Enable <code>builtin:mcp</code> explicitly. Combine hidden exposure and direct tool overrides with the qualified names in <code>--tools</code>.</td>
+</tr>
+<tr>
+<td>Antigravity</td>
+<td>A private <code>mcp_config.json</code> sets <code>enabledTools</code> for eager and deferred calls. The tested version omits dotted names, so those selections are rejected.</td>
+</tr>
+</tbody>
+</table>
+<p>For local selections, Codex uses process overrides. Claude Code receives a strict file containing
+only the selected definitions. Copilot merges user configuration into RPC sessions, so omitted
+entries get disabled placeholders without credentials. Pi disables automatic MCP loading and
+registers the selected definitions through its native extension. The fixture checks refresh of a
+synthetic expired grant and preserves the user's built-in tool permissions. Antigravity reads a
+private configuration with migration disabled and links the original account directory. Local
+selection keeps native server names so the CLI can locate an existing login.</p>
+<p>The fixture also returns HTTP 401 and 503 during initialization. Codex stops before sending
+a model request. The other four clients can continue without the unavailable tools. Hosts need
+authenticated discovery at admission and a way to report proxy failures after admission.
+A successful harness exit does not prove the server connected.</p>
+<p>Before enabling support in a deployment, retest discovery, calls and resume with live models,
+the production proxy and its CA. Test an expired grant and a failed server startup. Retain
+sanitized evidence for each pinned version. The offline fixture cannot establish those results.
+Prior turns can mention a removed tool after resume even when dispatch rejects new calls.</p>
 <h2 id="execution-environment">Execution environment<a class="headerlink" href="#execution-environment" title="Permanent link">&para;</a></h2>
 <p>Every per-node harness child process receives these public, nonsecret execution labels, including
 agent verifiers and host-owned auxiliary agents. Local and contained launches use the same contract.</p>
@@ -3586,7 +3662,7 @@ frame bound to each adapter; adapters retain installation and acknowledgement ow
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-19">19 December 2026</time>
+    Last updated <time datetime="2026-12-22">22 December 2026</time>
   </span>
 
     

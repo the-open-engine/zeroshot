@@ -2176,6 +2176,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#managed-mcp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Managed MCP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#file-workspaces" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3291,6 +3302,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#managed-mcp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Managed MCP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#file-workspaces" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3578,6 +3600,30 @@ independently of their harness/provider lanes; zeroshot defines no AWS shapes or
 <p>Official local builds include contributed adapters; Platform and the default target image enable
 only core adapters. See <a href="../../project/harness-adapters/">Harness adapters</a> for availability and
 provider support.</p>
+<h2 id="managed-mcp">Managed MCP<a class="headerlink" href="#managed-mcp" title="Permanent link">&para;</a></h2>
+<p>A target that supports remote Streamable HTTP servers advertises <code>extensions.managed_mcp</code>.
+For example, a target qualified for filtered tool lists on Codex can advertise the following
+extension.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"zeroshot.managed-mcp/v1"</span><span class="p">,</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"harnesses"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">    </span><span class="nt">"codex"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"toolFiltering"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">}</span>
+</code></pre></div>
+<p>A missing marker or harness rejects <a href="../runtime-plan/#mcp-servers-and-tools">managed selections</a>.
+A harness with <code>toolFiltering</code> set to false accepts only the explicit <code>"*"</code> selection. The same
+checks apply to replacement runtimes. Checking the marker does not authorize an account.</p>
+<p>Embedded hosts opt in through <code>ProductionHostingConfig.mcp_resolver</code>. Resolve the expanded
+<code>RuntimePlan::mcp_requirements()</code> against preauthorized task data, including each node's tool
+selection. Supply one <code>McpEndpoint</code> per requested key with the HTTPS proxy URL, an optional
+run-scoped bearer handle and the tool names from authenticated discovery. Reject stale or
+unavailable grants. Lookups must be idempotent and fast because admission and allocation can
+both request a snapshot. A restored task needs its own current bindings.</p>
+<p>The host owns consent, token refresh, revocation and upstream authentication. Keep upstream
+credentials out of profiles, bindings and command lines. The standalone target has no managed
+resolver by default. See the <a href="../../project/harness-adapters/#managed-mcp-tests">adapter checks</a>
+before enabling a new harness version.</p>
 <h2 id="file-workspaces">File workspaces<a class="headerlink" href="#file-workspaces" title="Permanent link">&para;</a></h2>
 <p>Targets supporting source-free execution advertise
 <code>extensions.run_workspaces: {"kind":"openengine.run-workspaces/v1"}</code>. Clients require that exact
@@ -3598,11 +3644,11 @@ identity independently of the optional Git source. Workspace runs use graph memo
 <h2 id="saved-profile-imports">Saved-profile imports<a class="headerlink" href="#saved-profile-imports" title="Permanent link">&para;</a></h2>
 <p>A host that expands saved-profile dependencies during its existing profile-run operation may
 advertise this independent optional discovery extension:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"saved_profile_imports"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.saved-profile-imports/v1"</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"saved_profile_imports"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.saved-profile-imports/v1"</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>The marker contains only <code>kind</code>. Its absence or a different kind keeps imported saved profiles
 unsupported by the CLI. It adds no routes and changes no compatibility versions, profile
@@ -3616,12 +3662,12 @@ admission; it does not report an unresolved dependency graph as valid.</p>
 ProfileExpansionError}</code>. The typed function takes the authored parent <code>GraphSpec</code>, <code>RuntimePlan</code>,
 its optional root <code>RunProfileName</code> (supply it for a saved parent), and a synchronous read-only
 catalog lookup. For example, with a host-owned <code>BTreeMap&lt;RunProfileName, (GraphSpec, RuntimePlan)&gt;</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">let</span><span class="w"> </span><span class="p">(</span><span class="n">graph</span><span class="p">,</span><span class="w"> </span><span class="n">runtime</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">expand_profile_imports</span><span class="p">(</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">    </span><span class="n">parent_graph</span><span class="p">,</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span><span class="n">parent_runtime</span><span class="p">,</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">    </span><span class="nb">Some</span><span class="p">(</span><span class="o">&amp;</span><span class="n">parent_name</span><span class="p">),</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">    </span><span class="o">|</span><span class="n">name</span><span class="o">|</span><span class="w"> </span><span class="nb">Ok</span><span class="p">(</span><span class="n">catalog</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">name</span><span class="p">).</span><span class="n">cloned</span><span class="p">()),</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kd">let</span><span class="w"> </span><span class="p">(</span><span class="n">graph</span><span class="p">,</span><span class="w"> </span><span class="n">runtime</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">expand_profile_imports</span><span class="p">(</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">    </span><span class="n">parent_graph</span><span class="p">,</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="n">parent_runtime</span><span class="p">,</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span><span class="nb">Some</span><span class="p">(</span><span class="o">&amp;</span><span class="n">parent_name</span><span class="p">),</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span><span class="o">|</span><span class="n">name</span><span class="o">|</span><span class="w"> </span><span class="nb">Ok</span><span class="p">(</span><span class="n">catalog</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">name</span><span class="p">).</span><span class="n">cloned</span><span class="p">()),</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="p">)</span><span class="o">?</span><span class="p">;</span>
 </code></pre></div>
 <p>Resolve and authorize the parent selector and every dependency from <strong>one immutable snapshot</strong> in
 the parent's scope. Unqualified same-scope names are sufficient; storage and authorization remain
@@ -3641,11 +3687,11 @@ hosted services adopt the helper and capability with their native dependency upd
 <h2 id="hosted-workspace-checkpoint-opt-out">Hosted workspace checkpoint opt-out<a class="headerlink" href="#hosted-workspace-checkpoint-opt-out" title="Permanent link">&para;</a></h2>
 <p><code>RuntimePlan.workspaceCheckpoints</code> defaults to <code>true</code>. A compatible named target may explicitly
 allow <code>false</code> per run with this independent discovery extension:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"workspace_checkpoint_opt_out"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.workspace-checkpoint-opt-out/v1"</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">"workspace_checkpoint_opt_out"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.workspace-checkpoint-opt-out/v1"</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>The strict marker contains only <code>kind</code>. It does not change <code>openengine.workspace-checkpoints/v1</code>,
 recovery routes, wire versions or authentication. Missing or different versions retain refusal.
@@ -3832,7 +3878,7 @@ selection while provider <code>modelId</code> capability and wire-model mappings
 command translated to the singular RPC contract uses its authored <code>modelId</code> as that session's model.
 Contained targets use a private Copilot home and require the canonical <code>COPILOT_GITHUB_TOKEN</code>
 connection instead.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"copilot"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"github"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"auto"</span><span class="w"> </span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"copilot"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"github"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"auto"</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
 <p>Model IDs pass unchanged to the Copilot process. When a registry entry with <code>apiKeyCommand</code> must use
 Copilot's singular provider contract, its authored <code>modelId</code> becomes the RPC session model and its
@@ -3847,12 +3893,12 @@ without expiry metadata are supplied once when each provider process starts.</p>
 <h2 id="workspace-export-protocol">Workspace export protocol<a class="headerlink" href="#workspace-export-protocol" title="Permanent link">&para;</a></h2>
 <p>Hosted targets can advertise workspace downloads independently of resume/checkpoints. Add this
 outer discovery extension alongside the existing <code>hosted_runs</code> extension:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"workspace_export"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.workspace-export/v1"</span><span class="p">,</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span><span class="nt">"route_template"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/native-v2/runs/{run_id}/export-workspace"</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"workspace_export"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.workspace-export/v1"</span><span class="p">,</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="nt">"route_template"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/native-v2/runs/{run_id}/export-workspace"</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">}</span>
 </code></pre></div>
 <p><code>TargetWorkspaceExportDiscovery</code> is the authoritative Rust type. The extension object is strict;
 unknown outer extension keys remain compatible with older clients. Do not add export fields to
@@ -3864,7 +3910,7 @@ variables, query, fragment, traversal, or origin. The client escapes the run ide
 and never follows redirects.</p>
 <p>The client sends an authenticated POST with <code>Accept: application/x-tar</code>, <code>Cache-Control: no-store</code>,
 and a strict JSON <code>RunExportWorkspaceParams</code> body:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"RUN_ID"</span><span class="p">,</span><span class="w"> </span><span class="nt">"fromCheckpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CHECKPOINT_ID"</span><span class="w"> </span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"RUN_ID"</span><span class="p">,</span><span class="w"> </span><span class="nt">"fromCheckpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CHECKPOINT_ID"</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
 <p>Omit <code>fromCheckpoint</code> for the latest retained workspace. Path and body run identity must agree.
 Checkpoint IDs select entry snapshots and remain opaque. The server owns authorization, retention,
@@ -3899,11 +3945,11 @@ never reused. Rewinding to C1 removes C2/C3 from that history; later progress ca
 later intentional rewind can select C1 again. Removed or stale selections fail without substitution.
 Operational logs, usage and delivery receipts may retain evidence outside surviving graph state.</p>
 <p>Generic v2 recovery sends, for example:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"R"</span><span class="p">,</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">"operationKey"</span><span class="p">:</span><span class="w"> </span><span class="s2">"caller-retained-key"</span><span class="p">,</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="nt">"from"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"checkpoint"</span><span class="p">,</span><span class="w"> </span><span class="nt">"checkpointId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"C1"</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"R"</span><span class="p">,</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="nt">"operationKey"</span><span class="p">:</span><span class="w"> </span><span class="s2">"caller-retained-key"</span><span class="p">,</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">  </span><span class="nt">"from"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"checkpoint"</span><span class="p">,</span><span class="w"> </span><span class="nt">"checkpointId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"C1"</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>Omit <code>from</code> for server selection: latest eligible failure point or the held state of an eligible
 pause/due wait. <code>from.kind=restart</code> selects the original graph entry. The authority selects the current execution; clients keep using the original run ID. Receipt lookup for the identical operation key

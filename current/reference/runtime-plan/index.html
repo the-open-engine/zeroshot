@@ -2801,6 +2801,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#mcp-servers-and-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCP servers and tools
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="MCP servers and tools">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#local-mcp-logins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local MCP logins
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#uniform-runtime-configuration" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3491,6 +3519,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#mcp-servers-and-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCP servers and tools
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="MCP servers and tools">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#local-mcp-logins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local MCP logins
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#uniform-runtime-configuration" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3657,8 +3713,9 @@ The field is accepted in exact and uniform runtime plans and is preserved in sav
 <code>globalAgents.postmortem</code> configures the built-in after-run specialists. Both default to enabled
 on local CLI runs and direct targets. The same sections are accepted by uniform runtime files.
 Use <code>globalAgents.postmortem.runtime</code> for a standalone agent binding or <code>sourceNode</code> to reuse
-a graph agent. Specifying both is invalid. See <a href="../../guides/active-memory/">Active Memory</a>
-for model selection, budgets and opt-out examples.</p>
+a graph agent. Specifying both is invalid. Postmortem specialists cannot declare MCP servers
+or inherit a graph agent's MCP selection. See <a href="../../guides/active-memory/">Active Memory</a> for
+model selection, budgets and opt-out examples.</p>
 <p><code>harness</code> and <code>provider</code> form the default lane. Every agent node runs on it unless its binding
 carries its own <a href="#per-node-lanes"><code>lane</code></a>. <code>size</code> applies to the whole run. Model, effort, context
 window, output limit, session scope, and connections are chosen per node.</p>
@@ -3908,6 +3965,11 @@ execution across runs. Import only keys the source still refuses to execute.</p>
 <td><code>connections</code></td>
 <td>No</td>
 <td><a href="#connections">Connection declarations</a>; empty when omitted</td>
+</tr>
+<tr>
+<td><code>mcp</code></td>
+<td>No</td>
+<td><a href="#mcp-servers-and-tools">MCP servers and tools</a> for this agent</td>
 </tr>
 </tbody>
 </table>
@@ -4265,6 +4327,91 @@ declaration; contained targets and non-native providers receive the canonical re
 <a href="../../concepts/runtimes-and-connections/#runtime-configuration-contains-names-not-secret-values">Runtimes and connections</a>.
 A run's connection requirements are the union over its nodes, so a plan that mixes lanes can require
 the fields of several providers.</p>
+<h2 id="mcp-servers-and-tools">MCP servers and tools<a class="headerlink" href="#mcp-servers-and-tools" title="Permanent link">&para;</a></h2>
+<p>Use <code>mcp</code> on an agent to select named servers and the tools the agent sees. For example, the
+worker can update an issue while the reviewer can only see the lookup tool in its MCP catalog.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="p">{</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="w">  </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"codex"</span><span class="p">,</span>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span>
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">  </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">    </span><span class="nt">"worker"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="w">      </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="w">      </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"MODEL_ID"</span><span class="p">,</span>
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="w">      </span><span class="nt">"mcp"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"get_issue"</span><span class="p">,</span><span class="w"> </span><span class="s2">"update_issue"</span><span class="p">],</span><span class="w"> </span><span class="nt">"docs"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*"</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="w">    </span><span class="p">},</span>
+<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="w">    </span><span class="nt">"reviewer"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="w">      </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span>
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="w">      </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"MODEL_ID"</span><span class="p">,</span>
+<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="w">      </span><span class="nt">"lane"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anthropic"</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="w">      </span><span class="nt">"mcp"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"get_issue"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a><span class="p">}</span>
+</code></pre></div>
+<p>Use the original, case-sensitive tool names reported by the server. Each key follows the
+<a href="#connections">connection key rules</a>. An agent can select up to 64 servers. For each server, use
+a nonempty list of up to 1,024 distinct names containing 1 to 128 ASCII letters, digits,
+underscores, periods or hyphens. The string <code>"*"</code> selects <strong>all current and future tools</strong>.
+Patterns in lists, duplicate names and empty lists are invalid. Omit the field or use <code>{}</code>
+to request no managed servers. Scripts and delivery workers cannot declare MCP servers.</p>
+<p>Save only keys and tool names. Provider scopes govern permitted operations. Native filtering
+controls what the model sees. A shell or shared workspace can provide other ways to reach a service.</p>
+<p>On a <a href="../target-runtime/#managed-mcp">target that advertises MCP support</a>, the host resolves the
+keys for the launch and checks the authenticated tool catalog. A missing grant, missing tool or
+unsupported selection blocks the launch. Check the connection and reconnect if necessary.</p>
+<h3 id="local-mcp-logins">Local MCP logins<a class="headerlink" href="#local-mcp-logins" title="Permanent link">&para;</a></h3>
+<p>If a server already works in the same harness under your account, you can usually reuse that
+login. Use its exact user-level server name as the key in <code>mcp</code>. For example, a worker running
+Codex and a reviewer running Claude Code both need an <code>issues</code> entry in their own configurations.
+Each harness manages its own credentials and refresh. If a grant expires and cannot refresh,
+sign in to that server in the harness before retrying.</p>
+<table>
+<thead>
+<tr>
+<th>Harness</th>
+<th>User configuration</th>
+<th>Local selection requirements</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Codex</td>
+<td><code>~/.codex/config.toml</code> or <code>$CODEX_HOME/config.toml</code></td>
+<td>Use an enabled entry in <code>mcp_servers</code>.</td>
+</tr>
+<tr>
+<td>Claude Code</td>
+<td><code>~/.claude.json</code> or <code>$CLAUDE_CONFIG_DIR/.claude.json</code></td>
+<td>Use a user-level entry enabled for the working directory.</td>
+</tr>
+<tr>
+<td>Copilot</td>
+<td><code>~/.copilot/mcp-config.json</code> or <code>$COPILOT_HOME/mcp-config.json</code></td>
+<td>Use a CLI with RPC v4 and an enabled server.</td>
+</tr>
+<tr>
+<td>Pi</td>
+<td><code>~/.pi/agent/mcp.json</code> or <code>$PI_CODING_AGENT_DIR/mcp.json</code></td>
+<td>Use Pi 1.10.0 or later. Avoid project overrides for selected names.</td>
+</tr>
+<tr>
+<td>Antigravity</td>
+<td><code>~/.gemini/config/mcp_config.json</code> or the legacy <code>~/.gemini/antigravity-cli/mcp_config.json</code></td>
+<td>Use Antigravity 1.6.1 or later and allow symbolic links to native state.</td>
+</tr>
+</tbody>
+</table>
+<p>An explicit selection uses user-level definitions. Zeroshot rejects missing entries, conflicting
+native overrides and selections that would broaden a configured tool allowlist. The local CLI
+discovers available tools when it connects. Some CLIs can continue without a tool if the server
+is down or the grant fails.</p>
+<p>Local stdio servers still manage their own service logins. If a server needs environment
+variables, make them available to the node through <a href="#connections">connections</a>. A Pi node with
+a separate model credential or endpoint uses a private profile. It can link an existing
+<code>mcp-auth.json</code> where symbolic links are available, but cannot use a server that needs the
+user's model account through <code>auth</code>.</p>
+<p>Omit <code>mcp</code> to keep the harness's usual local behavior, including its own server discovery.
+An omitted or empty selection does not switch off native servers.</p>
 <h2 id="uniform-runtime-configuration">Uniform runtime configuration<a class="headerlink" href="#uniform-runtime-configuration" title="Permanent link">&para;</a></h2>
 <p><code>--uniform-runtime-config</code> accepts a single agent configuration and expands it into a full plan:</p>
 <table>
@@ -4326,6 +4473,11 @@ the fields of several providers.</p>
 <td>No</td>
 <td>Applied to every agent node</td>
 </tr>
+<tr>
+<td><code>mcp</code></td>
+<td>No</td>
+<td><a href="#mcp-servers-and-tools">Servers and tools</a> for each authored agent, including reviewers</td>
+</tr>
 </tbody>
 </table>
 <p><code>contextWindow</code> and <code>maxTokens</code> are available in both an exact <code>agent</code> binding and a uniform
@@ -4372,18 +4524,18 @@ target support and the shared execution and Active Memory contracts.</p>
 It is one JSON object, bounded to 64 KiB of encoded JSON, containing only <code>args</code> (an array of
 argument strings) and/or <code>options</code> (a JSON object). Each adapter supports the carriers below.
 Omitting it preserves existing behavior. Nodes sharing a lane can have different configuration:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="p">{</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="w">  </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span>
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anthropic"</span><span class="p">,</span>
-<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">  </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">    </span><span class="nt">"writer"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"your-model"</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="w">    </span><span class="nt">"reviewer"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="w">      </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span>
-<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="w">      </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"your-model"</span><span class="p">,</span>
-<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="w">      </span><span class="nt">"harnessConfig"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"args"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"--tools"</span><span class="p">,</span><span class="w"> </span><span class="s2">"Read,Grep,Glob"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="p">{</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="w">  </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span>
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anthropic"</span><span class="p">,</span>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="w">  </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="w">    </span><span class="nt">"writer"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"your-model"</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="w">    </span><span class="nt">"reviewer"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="w">      </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent"</span><span class="p">,</span>
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="w">      </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"your-model"</span><span class="p">,</span>
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="w">      </span><span class="nt">"harnessConfig"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"args"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"--tools"</span><span class="p">,</span><span class="w"> </span><span class="s2">"Read,Grep,Glob"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a><span class="p">}</span>
 </code></pre></div>
 <table>
 <thead>
