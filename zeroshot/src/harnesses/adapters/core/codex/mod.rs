@@ -544,19 +544,7 @@ impl NativeV2CodexAdapter {
             .get("ZEROSHOT_STEERING_CAPABILITY")
             .cloned();
         let mut native_redactions = self
-            .apply_permission_default(
-                turn.invocation.auxiliary,
-                crate::harnesses::native_config::PermissionInput {
-                    files: files.clone(),
-                    config: turn.invocation.node.binding.harness_config(),
-                    redactions: &provider_redactions(
-                        &turn.invocation.environment,
-                        &self.local_environment,
-                    ),
-                },
-                &mut command,
-                turn.control,
-            )
+            .apply_permission_default(turn, files.clone(), &mut command)
             .await?;
         crate::native_v2_capsule::provider_process::apply_execution_environment(
             &mut command.environment,
