@@ -318,6 +318,16 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         self.config.supports_request_ask()
     }
 
+    fn supports_request_inbox(&self) -> bool {
+        self.config.suspension.is_some()
+            && self.config.supports_request_ask()
+            && self
+                .config
+                .workspace_storage
+                .as_ref()
+                .is_some_and(|storage| storage.supports_request_inbox())
+    }
+
     fn supports_run_suspension(&self) -> bool {
         self.config.workspace_storage.is_none() || self.config.suspension.is_some()
     }
@@ -499,6 +509,13 @@ impl ProductionTargetControllerFactory {
         &self,
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
+        if crate::native_v2_request::inbox::required_by(&request.submission.graph.root)
+            && (!self.supports_request_inbox() || !request.submission.runtime.workspace_checkpoints)
+        {
+            return Err(TargetAuthorityError::invalid(
+                "inbox waits require host request-inbox support and workspaceCheckpoints: true",
+            ));
+        }
         crate::native_v2_target_authority::require_issue_records(
             request,
             self.supports_issue_delivery(),
@@ -592,8 +609,14 @@ impl ProductionTargetControllerFactory {
         ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         let (mut request, profile_digest, public_run_id) = request;
+        if request.requests.is_some() {
+            return Err(TargetAuthorityError::invalid(
+                "private request routing must be bound by the authenticated hosted launch authority",
+            ));
+        }
         self.prepare_submission_files(&mut request)?;
         let TargetRunRequest {
+            requests: _,
             run_id,
             mut submission,
             connections,

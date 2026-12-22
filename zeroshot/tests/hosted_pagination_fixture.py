@@ -19,10 +19,11 @@ FROZEN = Path(__file__).parents[1] / "src/native_v2_target/tests/hosted_authorit
 REPOSITORY = Path(__file__).parents[2]
 REQUEST_VALUES = json.loads((REPOSITORY / "tests/fixtures/request-values.json").read_text(encoding="utf-8"))
 DELIVERY_STATUS = json.loads((REPOSITORY / "protocol/openengine-cluster/v1/fixtures/native_v2_observation/delivery-status.json").read_text())["response"]["result"]["deliveryStatus"]
+INBOX_STATUS = json.loads((REPOSITORY / "protocol/openengine-cluster/v1/fixtures/native_v2_observation/suspended-inbox.json").read_text())["status"]
 
 
 def entry(index):
-    return {
+    value = {
         "runId": f"01900000-0000-7000-8000-{index:012d}",
         "title": "Retained approval",
         "size": "medium",
@@ -39,6 +40,9 @@ def entry(index):
             "metadata": {},
         },
     }
+    if index in (1, 63):
+        value["status"] = INBOX_STATUS
+    return value
 
 
 class Fixture:
@@ -184,7 +188,11 @@ try:
         async with Client(target=HostedTarget("fixture"), environment=fixture.env) as client:
             runs = await client.list_runs()
             assert [run.run_id for run in runs] == [run["runId"] for run in fixture.runs]
-            assert all(run.request is not None and run.request.values == REQUEST_VALUES for run in runs)
+            for run, expected in zip(runs, fixture.runs, strict=True):
+                if expected["status"]["reason"] == "inbox":
+                    assert run.request is None and run.inbox_wait == INBOX_STATUS["inbox"]
+                else:
+                    assert run.request is not None and run.request.values == REQUEST_VALUES
             assert all(run.delivery_status is not None and run.delivery_status.head_revision == DELIVERY_STATUS["headRevision"] for run in runs)
 
     asyncio.run(sdk())

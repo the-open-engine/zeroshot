@@ -48,6 +48,7 @@ pub(super) fn validate_executable_bindings(
             [
                 crate::native_v2_request::ASK_WORKER_REF,
                 crate::native_v2_wait::WAIT_WORKER_REF,
+                crate::native_v2_request::inbox::INBOX_WORKER_REF,
             ]
             .contains(&node.worker.as_str())
         }) {
@@ -68,6 +69,19 @@ pub(super) fn validate_executable_bindings(
             node: node.name.clone(),
             detail: "request nodes require workspaceCheckpoints: true".to_owned(),
         });
+    }
+    if let Some(node) = declarations
+        .iter()
+        .find(|node| node.worker.as_str() == crate::native_v2_request::inbox::INBOX_WORKER_REF)
+    {
+        if !context.request_inbox || !runtime.workspace_checkpoints {
+            return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
+                node: node.name.clone(),
+                detail:
+                    "inbox waits require host request-inbox support and workspaceCheckpoints: true"
+                        .to_owned(),
+            });
+        }
     }
     validate_concurrency(runtime)?;
     context

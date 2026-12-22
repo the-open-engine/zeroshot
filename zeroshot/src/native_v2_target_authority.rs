@@ -174,6 +174,10 @@ pub trait TargetControllerFactory: Send + Sync {
     }
 
     /// Reports whether controllers from this factory can recover retained workspaces.
+    fn supports_request_inbox(&self) -> bool {
+        false
+    }
+
     fn supports_request_ask(&self) -> bool {
         false
     }
@@ -300,6 +304,10 @@ impl NativeV2TargetAuthority {
             state: Mutex::new(AuthorityState { controller: None }),
             submission_turn: Mutex::new(()),
         }
+    }
+
+    fn supports_request_inbox(&self) -> bool {
+        self.factory.supports_request_inbox()
     }
 
     fn supports_request_ask(&self) -> bool {

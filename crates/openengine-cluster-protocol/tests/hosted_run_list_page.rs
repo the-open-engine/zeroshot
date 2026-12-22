@@ -164,3 +164,27 @@ fn page_preserves_current_request_values_and_delivery_observations() {
         .unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
 }
+
+#[test]
+fn page_preserves_inbox_suspensions_and_sibling_discovery() {
+    let inbox: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../protocol/openengine-cluster/v1/fixtures/native_v2_observation/suspended-inbox.json"
+    ))
+    .unwrap();
+    let wire = json!({"runs":[inbox], "nextCursor":"older_page"});
+    let decoded: HostedRunListPageResult =
+        bounded_json_from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+    decoded
+        .validate(&HostedRunListPageParams::default())
+        .unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
+    let extensions: TargetDiscoveryExtensions = serde_json::from_value(json!({
+        "request_inbox":{"kind":REQUEST_INBOX_KIND},
+        "hosted_run_list_page":{
+            "kind":HOSTED_RUN_LIST_PAGE_KIND,"route":HOSTED_RUN_LIST_PAGE_ROUTE
+        }
+    }))
+    .unwrap();
+    assert!(extensions.request_inbox.is_some());
+    assert!(extensions.hosted_run_list_page.is_some());
+}

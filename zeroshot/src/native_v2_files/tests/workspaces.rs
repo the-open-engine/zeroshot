@@ -487,6 +487,7 @@ async fn queued_factory_run_keeps_pinned_inputs_after_conflicting_run_id_submiss
     })).assert_value();
     let run = RunId::new("queued-run");
     let request = |submission| TargetRunRequest {
+        requests: None,
         run_id: run.clone(),
         submission,
         connections: Default::default(),
@@ -517,6 +518,7 @@ async fn queued_factory_run_keeps_pinned_inputs_after_conflicting_run_id_submiss
         .submit(
             &controller,
             TargetRunRequest {
+                requests: None,
                 run_id: rejected_run.clone(),
                 ..request(rejected)
             },

@@ -33,6 +33,7 @@ fn profile_operations() -> (
         set_default: true,
     };
     let run = RunProfileRunRequest {
+        requests: None,
         profile_name: None,
         environment_name: None,
         workspace: None,
@@ -157,6 +158,30 @@ fn hosted_connector(
         .insert(hosted_target("platform", "https://target.example"))
         .assert_value();
     NativeV2TargetConnector::new(registry, authority, FakeDialer::default())
+}
+
+#[tokio::test]
+async fn inbox_in_resolved_profile_requires_support_before_submission() {
+    let authority = FakeAuthority::new("ws://127.0.0.1:1/native-v2/oecp");
+    let connector = hosted_connector(authority.clone());
+    let mut request = run_request();
+    request.profile = Some(RunProfileSelector {
+        scope: RunProfileScope::User,
+        name: RunProfileName::new("campaign").assert_value(),
+    });
+    request.intent.graph = serde_json::from_str(include_str!(
+        "../../../../docs/assets/request-inbox/campaign.graph.json"
+    ))
+    .assert_value();
+    assert!(
+        connector
+            .submit("platform", request)
+            .await
+            .assert_error()
+            .to_string()
+            .contains("openengine.request-inbox/v1")
+    );
+    assert!(authority.calls().is_empty());
 }
 
 #[test]

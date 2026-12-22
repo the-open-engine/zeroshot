@@ -65,6 +65,22 @@ describe('v8 hard cutover contract', () => {
   });
 });
 
+describe('Publishing toolchain action contract', () => {
+  for (const [filename, job] of [
+    ['docs.yml', 'publish'],
+    ['release.yml', 'binaries'],
+  ]) {
+    it(`pins the Rust toolchain action to a full commit SHA in ${filename}`, () => {
+      const workflow = yaml.load(read(`.github/workflows/${filename}`));
+      const toolchains = workflow.jobs[job].steps.filter((step) =>
+        step.uses?.startsWith('dtolnay/rust-toolchain@')
+      );
+      assert.equal(toolchains.length, 1);
+      assert.match(toolchains[0].uses, /^dtolnay\/rust-toolchain@[0-9a-f]{40}$/);
+    });
+  }
+});
+
 describe('Release-note publication contract', () => {
   it('generates one immutable notes artifact and republishes it exactly', () => {
     const workflow = yaml.load(read('.github/workflows/release.yml'));

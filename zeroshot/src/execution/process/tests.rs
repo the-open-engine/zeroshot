@@ -3,18 +3,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use openengine_cluster_testkit::assertions::AssertValue;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use openengine_cluster_testkit::assertions::AssertError;
 
 #[cfg(unix)]
 use super::session_io::PROCESS_OUTPUT_CHUNK_BYTES;
 use super::write_new_file;
 #[cfg(target_os = "linux")]
-use super::{HostedProcessPool, HostedProcessScope};
+use super::{HostedProcessPool, HostedProcessScope, ProcessRunnerError, prepare_local_private_home};
 #[cfg(unix)]
 use super::{
     LocalProcessRunner, PROCESS_STDOUT_CAPACITY, ProcessCleanupEvidence, ProcessSession,
-    ProcessRunnerError, ProcessSessionCommand, ProcessSessionOutput, prepare_local_private_home,
+    ProcessSessionCommand, ProcessSessionOutput,
 };
 #[cfg(unix)]
 use crate::execution::WorkspaceAccessMode;
@@ -539,6 +539,40 @@ fn coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_pr
     assert_scope_contracts();
     assert_pool_rejection_contracts();
     assert_runner_contracts();
+}
+
+#[test]
+#[cfg(not(target_os = "linux"))]
+fn coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes() {
+    use super::{HostedProcessPool, HostedProcessScope, LocalProcessRunner, ProcessRunnerError};
+
+    let assert_refused = |error: ProcessRunnerError| {
+        assert_eq!(
+            error.launch_evidence(),
+            super::ProcessLaunchEvidence::DefinitelyNotStarted
+        );
+        assert!(matches!(error, ProcessRunnerError::Launch(message)
+            if message == "hosted worker containment requires Linux"));
+    };
+    assert_refused(LocalProcessRunner::hosted_worker().unwrap_err());
+    for (uid, gid) in [(10_002, 10_002), (0, 10_002), (10_002, 0)] {
+        assert_refused(LocalProcessRunner::hosted_worker_identity(uid, gid).unwrap_err());
+        for group in [None, Some(20_000)] {
+            assert_refused(LocalProcessRunner::hosted_identity(uid, gid, group).unwrap_err());
+        }
+    }
+    let pool = HostedProcessPool::new(10_002, 10_002, 20_000).assert_value();
+    for scope in [
+        HostedProcessScope::Writer,
+        HostedProcessScope::Environment,
+        HostedProcessScope::Delivery,
+        HostedProcessScope::WriterNodeInstance(1),
+        HostedProcessScope::WriterExecution(1),
+        HostedProcessScope::VerifierNodeInstance(1),
+        HostedProcessScope::VerifierExecution(1),
+    ] {
+        assert_refused(pool.identity(scope).unwrap_err());
+    }
 }
 
 #[cfg(target_os = "linux")]

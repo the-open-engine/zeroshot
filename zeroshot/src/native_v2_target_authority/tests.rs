@@ -332,6 +332,7 @@ async fn direct_test_server(
 
 fn request() -> TargetRunRequest {
     TargetRunRequest {
+        requests: None,
         run_id: run_id(),
         submission: RunSubmission {
             profile_name: None,

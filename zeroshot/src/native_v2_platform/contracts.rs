@@ -302,6 +302,13 @@ pub trait CapsuleAllocator: Send + Sync {
         None
     }
 
+    /// Authenticated, unsupported-by-default inbox matching port for this allocation.
+    fn request_inbox_storage(
+        &self,
+    ) -> Option<Arc<dyn crate::native_v2_hosting::HostedWorkspaceStorage>> {
+        None
+    }
+
     /// How long a newly issued human request can keep an otherwise idle capsule running.
     fn request_grace(&self) -> std::time::Duration {
         std::time::Duration::ZERO

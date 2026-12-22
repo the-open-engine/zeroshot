@@ -874,7 +874,7 @@
       }
     },
     {
-      "description": "Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged.",
+      "description": "Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. The optional request_inbox (openengine.request-inbox/v1) extension supports private child requests visible only to their authenticated recipient run with current authority. Reads leave execution state unchanged.",
       "name": "inbox/list",
       "paramStructure": "by-name",
       "params": [
@@ -916,7 +916,7 @@
       }
     },
     {
-      "description": "Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. Reads leave execution state unchanged.",
+      "description": "Read-only request inbox. Target discovery advertises request_ask (openengine.request-ask/v1). Targets with request_ids (openengine.request-ids/v1) support per-request selection and an enriched list. The optional request_inbox (openengine.request-inbox/v1) extension supports private child requests visible only to their authenticated recipient run with current authority. Reads leave execution state unchanged.",
       "name": "inbox/show",
       "paramStructure": "by-name",
       "params": [

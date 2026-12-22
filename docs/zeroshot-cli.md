@@ -1666,6 +1666,11 @@ A foreground run follows NDJSON events until completion or suspension. Suspensio
 Usage: zeroshot run [OPTIONS] --title <TITLE>
 
 Options:
+      --requests <REQUESTS>
+          Deliver this ordinary hosted run's requests exclusively to the authenticated calling run
+
+          [possible values: invoker]
+
       --controller <MODE>
           Local controller launch policy (default: detached). On Windows, contained keeps caller Job policy; host closure promises neither termination nor survival. Use force-stop for explicit cleanup. Linux/macOS retain their usual launch behavior. Independent of --detach observation
 

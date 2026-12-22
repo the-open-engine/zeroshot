@@ -24,6 +24,8 @@ import {
 } from './domain';
 import { isDeliveryKind, scriptCommandLabel, workerOption, type WorkerOption } from './workers';
 
+const INBOX_WORKER = 'builtin.request.inbox@1';
+
 export const nodeIcons: Record<string, typeof Bot> = {
   step: Bot,
   verifier: ShieldCheck,
@@ -68,7 +70,9 @@ export function nodePresentation(document: Document, node: GraphNode, workers: W
       ? deliveryDetail(worker, comment)
       : node.worker === REQUEST_WORKER
         ? 'Ask a person'
-        : activityDetail(binding),
+        : node.worker === INBOX_WORKER
+          ? 'Wait for inbox'
+          : activityDetail(binding),
   };
 }
 
@@ -86,6 +90,11 @@ function activityDetail(binding: Binding | undefined): string | undefined {
 
 export function activityLabel(nodeKind: string, bindingKind?: string, worker?: string): string {
   if (bindingKind === 'script') return 'Script';
-  if (bindingKind === 'request') return worker === REQUEST_WORKER ? 'Ask a person' : 'Wait';
+  if (bindingKind === 'request')
+    return worker === REQUEST_WORKER
+      ? 'Ask a person'
+      : worker === INBOX_WORKER
+        ? 'Wait for inbox'
+        : 'Wait';
   return bindingKind === 'decision' ? 'Decision' : labels[nodeKind];
 }

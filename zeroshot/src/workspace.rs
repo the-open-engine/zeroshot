@@ -140,15 +140,14 @@ pub async fn check_profile_with_harnesses(
     runtime: &RuntimePlan,
     harnesses: &crate::harnesses::HarnessRegistry,
 ) -> Result<(), ProfileRejection> {
+    let mut context = crate::native_v2_admission::NativeV2AdmissionContext::new(
+        harnesses,
+        DeliveryPolicy::Optional,
+    );
+    // Profiles are reusable definitions; execution admission checks the actual host capability.
+    context.request_inbox = true;
     NativeV2Admission
-        .validate_profile_with_context(
-            graph,
-            runtime,
-            crate::native_v2_admission::NativeV2AdmissionContext::new(
-                harnesses,
-                DeliveryPolicy::Optional,
-            ),
-        )
+        .validate_profile_with_context(graph, runtime, context)
         .await
         .map_err(|error| ProfileRejection {
             error: WorkspaceError::invalid(error.to_string()),

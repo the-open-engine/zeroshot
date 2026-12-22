@@ -434,6 +434,20 @@ impl NativeV2PlatformController {
         .await
     }
 
+    fn admission_context(&self) -> crate::native_v2_admission::NativeV2AdmissionContext<'_> {
+        let mut admission = crate::native_v2_admission::NativeV2AdmissionContext::new(
+            &self.harnesses,
+            self.delivery_policy,
+        );
+        admission.checkpointless_requests = self.checkpointless_requests;
+        admission.request_inbox = self.allocator.request_inbox_storage().is_some();
+        admission.hosted_workspace_checkpoint_opt_out = self.hosted_workspace_checkpoint_opt_out;
+        if let Some(catalog) = self.run_sizes.as_deref() {
+            admission = admission.with_run_sizes(catalog);
+        }
+        admission
+    }
+
     async fn submit_inner(
         &self,
         request: (
@@ -453,7 +467,6 @@ impl NativeV2PlatformController {
         if !self.allocator.supports_environment_teardown() {
             crate::native_v2_admission::validate_teardown_support(submission.environment.as_ref())?;
         }
-        let harnesses = self.harnesses.as_ref();
         let digest = match identity {
             Some(digest) => digest,
             None => submission_digest(&submission)?,
@@ -475,15 +488,6 @@ impl NativeV2PlatformController {
             }
         }
         self.validate_harnesses(&submission.runtime)?;
-        let mut admission = crate::native_v2_admission::NativeV2AdmissionContext::new(
-            harnesses,
-            self.delivery_policy,
-        );
-        admission.checkpointless_requests = self.checkpointless_requests;
-        admission.hosted_workspace_checkpoint_opt_out = self.hosted_workspace_checkpoint_opt_out;
-        if let Some(catalog) = self.run_sizes.as_deref() {
-            admission = admission.with_run_sizes(catalog);
-        }
         // File-store adapters resolve selectors before crossing the durable admission boundary.
         submission
             .graph
@@ -491,7 +495,7 @@ impl NativeV2PlatformController {
             .validate_value(&submission.initial_input)
             .map_err(NativeV2AdmissionError::InitialInput)?;
         let mut admitted = NativeV2Admission
-            .admit_with_context(submission, admission)
+            .admit_with_context(submission, self.admission_context())
             .await?;
         // Portable bootstrap already proved the original admission independently of this
         // private worker. Revalidation must preserve that identity and author-facing input.
@@ -559,7 +563,7 @@ impl NativeV2PlatformController {
     }
 
     /// Profile retries precede catalog reads, so only the admitted schema may reclaim uploads.
-    #[cfg(any(feature = "ui", all(test, unix)))]
+    #[cfg(any(feature = "ui", all(test, target_os = "linux")))]
     pub(crate) async fn resolve_profile_submission(
         &self,
         submission_key: &openengine_cluster_protocol::IdempotencyKey,
@@ -685,6 +689,7 @@ impl NativeV2PlatformController {
         let engine = PortableRunEngine::start(PortableRunEngineBootstrap {
             wait_policy: self.allocator.suspension_policy().unwrap_or_default(),
             request_grace: self.allocator.request_grace(),
+            request_inbox: self.allocator.request_inbox_storage(),
             run_id: run_id.clone(),
             ledger: self.ledger.clone(),
             environment: environment.as_ref().clone(),

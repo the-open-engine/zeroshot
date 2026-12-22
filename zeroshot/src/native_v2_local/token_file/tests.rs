@@ -131,28 +131,36 @@ fn caller_control_validation_rejects_non_utf8_settings_before_snapshot_filtering
 fn delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable() {
     use openengine_cluster_testkit::fixture::write_executable;
     let (root, workspace, _) = fixture();
-    let mut paths = Vec::new();
-    for name in ["first-validator", "replacement-validator"] {
-        let executable = root.path().join(name);
-        write_executable(&executable, "#!/bin/sh\nexit 0\n", 0o700).unwrap();
-        let mut environment = BTreeMap::from([(
-            DELIVERY_CHECK_COMMAND_ENV.to_owned(),
-            executable.to_str().unwrap().to_owned(),
-        )]);
-        let capability = take_delivery_validator(&mut environment, &workspace)
-            .unwrap()
-            .unwrap();
-        assert_eq!(capability.path(), executable);
-        assert!(environment.is_empty());
-        assert!(!format!("{capability:?}").contains(executable.to_str().unwrap()));
-        paths.push(capability.path().to_owned());
-    }
-    assert_ne!(paths[0], paths[1], "resume uses the current caller setting");
-    for invalid in ["relative-validator", "", "/missing-validator --argument"] {
-        let mut environment =
-            BTreeMap::from([(DELIVERY_CHECK_COMMAND_ENV.to_owned(), invalid.to_owned())]);
-        assert!(take_delivery_validator(&mut environment, &workspace).is_err());
-        assert!(environment.is_empty());
+    let canonical_root = root.path().canonicalize().unwrap();
+    let alias = canonical_root.join("alias");
+    std::os::unix::fs::symlink(&canonical_root, &alias).unwrap();
+    for directory in [canonical_root, alias] {
+        let mut paths = Vec::new();
+        for name in ["first-validator", "replacement-validator"] {
+            let executable = directory.join(name);
+            write_executable(&executable, "#!/bin/sh\nexit 0\n", 0o700).unwrap();
+            let expected = executable.canonicalize().unwrap();
+            let mut environment = BTreeMap::from([(
+                DELIVERY_CHECK_COMMAND_ENV.to_owned(),
+                executable.to_str().unwrap().to_owned(),
+            )]);
+            let capability = take_delivery_validator(&mut environment, &workspace)
+                .unwrap()
+                .unwrap();
+            assert_eq!(capability.path(), expected);
+            assert!(environment.is_empty());
+            for path in [&executable, &expected] {
+                assert!(!format!("{capability:?}").contains(path.to_str().unwrap()));
+            }
+            paths.push(capability.path().to_owned());
+        }
+        assert_ne!(paths[0], paths[1], "resume uses the current caller setting");
+        for invalid in ["relative-validator", "", "/missing-validator --argument"] {
+            let mut environment =
+                BTreeMap::from([(DELIVERY_CHECK_COMMAND_ENV.to_owned(), invalid.to_owned())]);
+            assert!(take_delivery_validator(&mut environment, &workspace).is_err());
+            assert!(environment.is_empty());
+        }
     }
 }
 

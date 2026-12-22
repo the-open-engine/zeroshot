@@ -157,6 +157,15 @@ pub trait TargetControlAuthority: Send + Sync {
         ))
     }
 
+    async fn validate_request_inbox(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<(), TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.request-inbox/v1",
+        ))
+    }
+
     async fn steering_session(
         &self,
         _target: &TargetRecord,

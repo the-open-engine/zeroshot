@@ -75,6 +75,7 @@ impl TargetHttpControlAuthority {
                     task_resolution: true,
                     request_ask: false,
                     request_wait: false,
+                    request_inbox: false,
                     ..Default::default()
                 },
             )

@@ -101,6 +101,7 @@ class _Submission:
     workspace_placement: Literal["in-place", "managed"] | None
     workspace_seeds: tuple[str, ...]
     copy_workspace: bool
+    requests: Literal["invoker"] | None
 
 
 class _SubmitOptions(TypedDict, total=False):
@@ -119,6 +120,7 @@ class _SubmitOptions(TypedDict, total=False):
     workspace_placement: Literal["in-place", "managed"] | None
     workspace_seeds: tuple[str, ...]
     copy_workspace: bool
+    requests: Literal["invoker"] | None
 
 
 class _RunOptions(_SubmitOptions, total=False):
@@ -229,7 +231,7 @@ class Client:
             task: Task text for a built-in preset, or a complete RunRequest.
             options: Typed keyword options. title, preset, runtime, cwd, worktree, worktree_base,
                 repository, source_connection, branch, revision, submission_key, workspace,
-                workspace_placement, workspace_seeds, and copy_workspace apply to
+                workspace_placement, workspace_seeds, copy_workspace, and requests apply to
                 string submissions. worktree defaults to False; worktree_base accepts local or
                 remote. See RunRequest for local-only worktree and cleanup semantics.
                 wait_timeout is a non-negative observation deadline in seconds; omit it to wait
@@ -273,8 +275,10 @@ class Client:
             options: Typed keyword options for string submissions: title, preset, runtime,
                 cwd, worktree, worktree_base, repository, source_connection, branch, revision,
                 submission_key, workspace, workspace_placement, workspace_seeds, and
-                copy_workspace. worktree defaults to False; worktree_base accepts local or
-                remote. See RunRequest for local-only worktree and cleanup semantics.
+                copy_workspace, and requests. requests="invoker" requires HostedTarget and routes
+                questions exclusively to the authenticated calling run. worktree defaults to False;
+                worktree_base accepts local or remote. See RunRequest for local-only worktree and
+                cleanup semantics.
 
         Returns:
             A durable run handle bound to this client's target.
@@ -668,6 +672,7 @@ class Client:
             workspace_placement=overrides.get("workspace_placement"),
             workspace_seeds=overrides.get("workspace_seeds", ()),
             copy_workspace=overrides.get("copy_workspace", False),
+            requests=overrides.get("requests"),
         )
 
     def _submission_arguments(self, submission: _Submission, root: Path) -> list[str]:
@@ -675,6 +680,11 @@ class Client:
         arguments = ["run", "--title", submission.title, "--input", str(input_path)]
         self._append_graph(arguments, submission.graph, root)
         self._append_runtime(arguments, submission.runtime, root)
+        if submission.requests is not None:
+            if submission.requests != "invoker":
+                raise InvalidRequestError("requests must be invoker", code="requests.invalid")
+            self._require_hosted_target()
+            arguments.append(f"--requests={submission.requests}")
         if submission.cwd is not None:
             arguments.extend(["--cwd", str(submission.cwd)])
         if submission.workspace:
@@ -697,7 +707,7 @@ class Client:
             arguments.extend(["--branch", submission.branch])
         if submission.revision is not None:
             arguments.extend(["--revision", submission.revision])
-        arguments.extend(["--submission-key", submission.submission_key])
+        arguments.append(f"--submission-key={submission.submission_key}")
         return [
             *arguments,
             *self._route_arguments(),
@@ -881,7 +891,7 @@ class Client:
         await self._ready()
         arguments = ["inbox", "list", "--limit", str(limit)]
         if after is not None:
-            arguments.extend(["--after", after])
+            arguments.append(f"--after={after}")
         return _inbox(await self._native().json([*arguments, *self._route_arguments()]))
 
     async def _status(self, run_id: str) -> RunStatus:
@@ -1444,6 +1454,7 @@ def _exact_submission(request: RunRequest, overrides: _SubmitOptions) -> _Submis
             overrides.get("workspace_placement"),
             overrides.get("workspace_seeds"),
             overrides.get("copy_workspace"),
+            overrides.get("requests"),
         )
     ):
         raise TypeError("RunRequest cannot be combined with string-submission overrides")
@@ -1463,6 +1474,7 @@ def _exact_submission(request: RunRequest, overrides: _SubmitOptions) -> _Submis
         workspace_placement=request.workspace_placement,
         workspace_seeds=request.workspace_seeds,
         copy_workspace=request.copy_workspace,
+        requests=request.requests,
         submission_key=(
             request.submission_key if request.submission_key is not None else _submission_key()
         ),

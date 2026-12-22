@@ -69,6 +69,7 @@ fn is_wait_node(root: &openengine_cluster_protocol::GraphNode, name: &NodeName) 
         return [
             crate::native_v2_wait::WAIT_WORKER_REF,
             crate::native_v2_request::ASK_WORKER_REF,
+            crate::native_v2_request::inbox::INBOX_WORKER_REF,
         ]
         .contains(&node.worker.as_str());
     }

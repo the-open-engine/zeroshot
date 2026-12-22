@@ -38,6 +38,19 @@ pub(crate) fn artifacts() -> Vec<Artifact> {
                 "answeredBy":{"kind":"service","displayName":"Review service"},"answeredAt":1762905600001u64}),
         ),
         json_artifact(
+            format!("{root}/private-request-discovery.json"),
+            serde_json::to_value(
+                openengine_cluster_protocol::TargetDiscoveryDocument::direct(
+                    openengine_cluster_protocol::TargetAuthentication::None,
+                )
+                .with_run_suspension()
+                .with_request_ask()
+                .with_request_ids()
+                .with_request_inbox(),
+            )
+            .expect("inbox discovery serialization"),
+        ),
+        json_artifact(
             format!("{root}/request-discovery.json"),
             serde_json::to_value(
                 openengine_cluster_protocol::TargetDiscoveryDocument::direct(

@@ -963,6 +963,40 @@
       ],
       "type": "object"
     },
+    "RunInboxWait": {
+      "additionalProperties": false,
+      "description": "A host-owned inbox occurrence. Restore preserves its identity and original absolute dates.",
+      "properties": {
+        "dueAt": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "fromRunId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurrenceId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "warmUntil": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "occurrenceId",
+        "warmUntil",
+        "dueAt"
+      ],
+      "type": "object"
+    },
     "RunMetadata": {
       "additionalProperties": false,
       "description": "Runtime-owned metadata accompanying terminal status and retained run history.",
@@ -1139,6 +1173,35 @@
         {
           "description": "Durable end of an attempt whose graph can continue in a successor.",
           "oneOf": [
+            {
+              "properties": {
+                "createdAt": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "inbox": {
+                  "$ref": "#/$defs/RunInboxWait"
+                },
+                "node": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+                  "type": "string"
+                },
+                "reason": {
+                  "const": "inbox",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason",
+                "node",
+                "createdAt",
+                "inbox"
+              ],
+              "type": "object"
+            },
             {
               "properties": {
                 "createdAt": {

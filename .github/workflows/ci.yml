@@ -161,6 +161,9 @@ jobs:
       - name: Install repository tooling
         run: npm ci --ignore-scripts
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
+
       - name: Lint repository tooling
         run: npm run lint
 
@@ -385,6 +388,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.97.0
+          components: clippy
       - name: Restore Cargo registry and compiled dependencies from main
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -398,6 +402,10 @@ jobs:
           key: hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'world/Cargo.lock') }}
           restore-keys: |
             hosted-v5-cargo-${{ runner.os }}-${{ runner.arch }}-1.97.0-
+      - name: Lint the native Rust workspace
+        if: runner.os == 'Linux' && matrix.suite == 'cluster-and-lib'
+        shell: bash
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Build shared standalone and embedded viewer
         run: |
           npm --prefix ui ci --ignore-scripts

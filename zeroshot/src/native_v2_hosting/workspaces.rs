@@ -68,6 +68,25 @@ pub struct HostedWorkspace {
 /// history and final output storage must remain independent of workspace snapshot storage.
 #[async_trait]
 pub trait HostedWorkspaceStorage: Send + Sync {
+    /// Enable only after authenticated routing, matching, fencing and continuation are available.
+    fn supports_request_inbox(&self) -> bool {
+        false
+    }
+
+    /// Publish a complete frontier and read immutable selections under current run authority.
+    /// Implementations must fence obsolete writers, retain consumed pairs, and never disclose
+    /// IDs after definitive revocation. Unavailability is distinct from revocation.
+    async fn sync_inbox_waits(
+        &self,
+        _run_id: &RunId,
+        _frontier: &crate::native_v2_request::inbox::InboxWaitSync,
+    ) -> Result<
+        crate::native_v2_request::inbox::InboxWaitSyncResult,
+        crate::native_v2_request::inbox::InboxWaitSyncError,
+    > {
+        Err(crate::native_v2_request::inbox::InboxWaitSyncError::Unsupported)
+    }
+
     /// Close intake only when `expected_count` matches the restored part's accepted answers.
     /// Serialize with admission and return the full ordered batch if more answers were admitted.
     /// After sealing, replay must still return the batch to a caller with an older count.

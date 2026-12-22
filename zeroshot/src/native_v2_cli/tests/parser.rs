@@ -1,6 +1,86 @@
 use super::*;
 
 #[test]
+fn inbox_private_requests_option_is_only_an_ordinary_named_target_launch_option() {
+    for selection in [
+        vec!["--profile", "org:child"],
+        vec!["--graph", "graph.json", "--runtime-config", "runtime.json"],
+    ] {
+        let mut args = vec![
+            "run",
+            "--title",
+            "child",
+            "--input",
+            "input.json",
+            "--target",
+            "platform",
+            "--requests",
+            "invoker",
+        ];
+        args.extend(selection);
+        let NativeV2CliCommand::Run(run) =
+            parse_native_v2_args(args.into_iter().map(OsString::from)).assert_value()
+        else {
+            panic!("expected run");
+        };
+        assert_eq!(
+            run.requests,
+            Some(openengine_cluster_protocol::RunRequests::Invoker)
+        );
+    }
+    for args in [
+        vec![
+            "run",
+            "--title",
+            "child",
+            "--input",
+            "input.json",
+            "--requests",
+            "invoker",
+        ],
+        vec![
+            "run",
+            "--title",
+            "child",
+            "--input",
+            "input.json",
+            "--target",
+            "platform",
+            "--requests",
+            "human",
+        ],
+        vec![
+            "stack",
+            "submit",
+            "stack.json",
+            "--target",
+            "platform",
+            "--requests",
+            "invoker",
+        ],
+    ] {
+        assert!(parse_native_v2_args(args.into_iter().map(OsString::from)).is_err());
+    }
+}
+
+#[test]
+fn parser_exposes_static_help_version_and_update_commands() {
+    assert_eq!(
+        parse_native_v2_args(args(&["--version"])).assert_value(),
+        NativeV2CliCommand::Version
+    );
+    assert_eq!(
+        parse_native_v2_args(args(&["version"])).assert_value(),
+        NativeV2CliCommand::Version
+    );
+    assert_eq!(
+        parse_native_v2_args(args(&["update"])).assert_value(),
+        NativeV2CliCommand::Update
+    );
+    assert!(parse_native_v2_args(args(&["--version", "extra"])).is_err());
+}
+
+#[test]
 fn hosted_list_pagination_preserves_optional_flags_and_target_selection() {
     for target in [None, Some("prod")] {
         let mut arguments = vec!["list"];
@@ -35,23 +115,6 @@ fn hosted_list_pagination_preserves_optional_flags_and_target_selection() {
     for value in ["", "a=", "a+b", "a/b", "é", &"x".repeat(513)] {
         assert!(parse_native_v2_args(args(&["list", "--cursor", value])).is_err());
     }
-}
-
-#[test]
-fn parser_exposes_static_help_version_and_update_commands() {
-    assert_eq!(
-        parse_native_v2_args(args(&["--version"])).assert_value(),
-        NativeV2CliCommand::Version
-    );
-    assert_eq!(
-        parse_native_v2_args(args(&["version"])).assert_value(),
-        NativeV2CliCommand::Version
-    );
-    assert_eq!(
-        parse_native_v2_args(args(&["update"])).assert_value(),
-        NativeV2CliCommand::Update
-    );
-    assert!(parse_native_v2_args(args(&["--version", "extra"])).is_err());
 }
 
 #[test]
@@ -1427,4 +1490,37 @@ fn controller_policy_is_local_and_applies_to_every_launch_path() {
         argv.extend(["--target", "remote"]);
         assert!(parse_native_v2_args(args(&argv)).is_err());
     }
+}
+
+#[test]
+fn inbox_opaque_request_ids_round_trip_through_show_and_answer() {
+    for request_id in ["question", "-opaque-request"] {
+        let show = parse_native_v2_args(args(&[
+            "inbox",
+            "show",
+            "run-1",
+            "--request-id",
+            request_id,
+        ]))
+        .assert_value();
+        assert!(
+            matches!(show, NativeV2CliCommand::InboxShow(_, Some(id)) if id.as_str() == request_id)
+        );
+        let answer = parse_native_v2_args(args(&[
+            "answer",
+            "run-1",
+            "--request-id",
+            request_id,
+            "--input",
+            "answer.json",
+        ]))
+        .assert_value();
+        assert!(
+            matches!(answer, NativeV2CliCommand::Answer { request_id: Some(id), .. } if id.as_str() == request_id)
+        );
+    }
+    assert!(matches!(
+        parse_native_v2_args(args(&["inbox", "show", "run-1"])).assert_value(),
+        NativeV2CliCommand::InboxShow(_, None)
+    ));
 }

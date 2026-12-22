@@ -265,6 +265,7 @@ where
     }
     let (connections, github_token) = submission_credentials(run, &intent, &available)?;
     Ok(PreparedRunRequest {
+        requests: run.requests,
         run_id: openengine_cluster_protocol::RunId::new(uuid::Uuid::now_v7().to_string()),
         intent,
         connections,
@@ -333,8 +334,15 @@ where
         ));
     }
     if !host_expands {
+        let harnesses = crate::harnesses::HarnessRegistry::local();
+        let mut context = crate::native_v2_admission::NativeV2AdmissionContext::new(
+            &harnesses,
+            DeliveryPolicy::Optional,
+        );
+        // Pure preflight checks shape; discovery and authoritative admission prove host support.
+        context.request_inbox = run.target.is_some();
         NativeV2Admission
-            .validate_intent(&params.intent, DeliveryPolicy::Optional)
+            .validate_intent_with_context(&params.intent, context)
             .await
             .map_err(NativeV2CliError::InvalidRun)?;
     }

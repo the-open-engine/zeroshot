@@ -685,6 +685,14 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         self.config.supports_request_ask()
     }
 
+    fn request_inbox_storage(&self) -> Option<Arc<dyn super::HostedWorkspaceStorage>> {
+        self.config.workspace_storage.clone().filter(|storage| {
+            self.config.suspension.is_some()
+                && self.config.supports_request_ask()
+                && storage.supports_request_inbox()
+        })
+    }
+
     fn request_grace(&self) -> Duration {
         self.config.request_grace()
     }
@@ -1318,11 +1326,8 @@ fn retained_claim_failure(
 }
 
 pub(super) fn recovery_path(root: &Path, run_id: &RunId) -> PathBuf {
-    let mut digest = Sha256::new();
-    digest.update(b"zeroshot/native-v2/workspace-recovery/v1\0");
-    digest.update(run_id.as_str().as_bytes());
-    root.join(RECOVERY_DIRECTORY)
-        .join(format!("{:x}.json", digest.finalize()))
+    let key = storage_key("workspace-recovery", run_id);
+    root.join(RECOVERY_DIRECTORY).join(format!("{key}.json"))
 }
 
 fn read_recovery(path: &Path) -> Option<HostedRecoveryDocument> {
@@ -1446,34 +1451,28 @@ pub(crate) fn test_workspace_paths(root: &Path, run_id: &RunId) -> (PathBuf, Pat
     )
 }
 
+fn storage_key(domain: &str, run_id: &RunId) -> String {
+    let data = format!("zeroshot/native-v2/{domain}/v1\0{}", run_id.as_str());
+    format!("{:x}", Sha256::digest(data))
+}
+
 fn run_directory(root: &Path, run_id: &RunId) -> PathBuf {
-    let mut digest = Sha256::new();
-    digest.update(b"zeroshot/native-v2/workspace/v1\0");
-    digest.update(run_id.as_str().as_bytes());
-    root.join("runs").join(format!("{:x}", digest.finalize()))
+    root.join("runs").join(storage_key("workspace", run_id))
 }
 
 pub(super) fn checkpoint_directory(root: &Path, run_id: &RunId) -> PathBuf {
-    let mut digest = Sha256::new();
-    digest.update(b"zeroshot/native-v2/workspace-checkpoints/v1\0");
-    digest.update(run_id.as_str().as_bytes());
     root.join("checkpoints")
-        .join(format!("{:x}", digest.finalize()))
+        .join(storage_key("workspace-checkpoints", run_id))
 }
 
 pub(super) fn checkpoint_repository(root: &Path, delivery_run_id: &RunId) -> PathBuf {
-    let mut digest = Sha256::new();
-    digest.update(b"zeroshot/native-v2/workspace-checkpoint-repository/v1\0");
-    digest.update(delivery_run_id.as_str().as_bytes());
-    root.join("checkpoint-repositories")
-        .join(format!("{:x}", digest.finalize()))
+    let key = storage_key("workspace-checkpoint-repository", delivery_run_id);
+    root.join("checkpoint-repositories").join(key)
 }
 
 fn controller_lock_path(root: &Path, run_id: &RunId) -> PathBuf {
-    let mut digest = Sha256::new();
-    digest.update(b"zeroshot/native-v2/controller-lease/v1\0");
-    digest.update(run_id.as_str().as_bytes());
-    root.join(format!("controller-{:x}.lock", digest.finalize()))
+    let key = storage_key("controller-lease", run_id);
+    root.join(format!("controller-{key}.lock"))
 }
 
 fn remove_run_directory(path: &Path) -> Result<(), CapsuleCleanupUnavailable> {

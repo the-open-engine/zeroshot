@@ -178,9 +178,38 @@ pub(crate) fn apply_event(
         return Err(RunLedgerError::InvalidEvent("run is suspended"));
     }
     validate_event(event)?;
+    let before = crate::native_v2_request::inbox::active_holds(snapshot);
     apply_event_kind(snapshot, event, sequence)?;
+    if before != crate::native_v2_request::inbox::active_holds(snapshot)
+        || matches!(event, RunEvent::InboxFrontierRefresh)
+    {
+        snapshot.inbox_frontier_cut = Some(sequence);
+    }
     snapshot.cursor = cursor_for(sequence);
     Ok(())
+}
+
+fn apply_inbox_frontier(
+    snapshot: &mut RunSnapshot,
+    event: &RunEvent,
+) -> Result<(), RunLedgerError> {
+    match event {
+        RunEvent::InboxFrontierRetired => {
+            snapshot.inbox_retired = true;
+            Ok(())
+        }
+        RunEvent::InboxFrontierAcknowledged { ledger_cut } => {
+            if Some(*ledger_cut) != snapshot.inbox_frontier_cut {
+                return Err(RunLedgerError::InvalidEvent(
+                    "inbox acknowledgment has a stale cut",
+                ));
+            }
+            snapshot.inbox_acknowledged_cut = Some(*ledger_cut);
+            Ok(())
+        }
+        RunEvent::InboxFrontierRefresh => Ok(()),
+        _ => Err(RunLedgerError::InvalidEvent("expected inbox event")),
+    }
 }
 
 fn apply_event_kind(
@@ -189,6 +218,9 @@ fn apply_event_kind(
     sequence: u64,
 ) -> Result<(), RunLedgerError> {
     match event {
+        RunEvent::InboxFrontierRetired
+        | RunEvent::InboxFrontierAcknowledged { .. }
+        | RunEvent::InboxFrontierRefresh => apply_inbox_frontier(snapshot, event),
         RunEvent::RequestPrepared { .. } | RunEvent::FinalArtifactsPublished { .. } => {
             apply_publication_event(snapshot, event)
         }
@@ -264,16 +296,7 @@ fn apply_event_kind(
         } => {
             apply_primary_graph_completed(snapshot, result, *auxiliary_pending, delivery_execution)
         }
-        RunEvent::SuspendRequested => {
-            require_running(snapshot)?;
-            if snapshot.suspend_requested {
-                return Err(RunLedgerError::InvalidEvent(
-                    "suspension was already requested",
-                ));
-            }
-            snapshot.suspend_requested = true;
-            Ok(())
-        }
+        RunEvent::SuspendRequested => apply_suspend_requested(snapshot),
         RunEvent::Suspended { suspension } => apply_suspension(snapshot, suspension),
         RunEvent::Vector { vector } => apply_vector_event(snapshot, vector),
         RunEvent::AnswerActorRecorded {
@@ -294,6 +317,17 @@ fn apply_event_kind(
         RunEvent::ForceStopRequested => apply_force_stop(snapshot),
         RunEvent::Terminal { result } => apply_terminal(snapshot, result),
     }
+}
+
+fn apply_suspend_requested(snapshot: &mut RunSnapshot) -> Result<(), RunLedgerError> {
+    require_running(snapshot)?;
+    if snapshot.suspend_requested {
+        return Err(RunLedgerError::InvalidEvent(
+            "suspension was already requested",
+        ));
+    }
+    snapshot.suspend_requested = true;
+    Ok(())
 }
 
 fn apply_vector_event(
@@ -463,6 +497,9 @@ fn apply_run_started(snapshot: &mut RunSnapshot, sequence: u64) -> Result<(), Ru
             openengine_cluster_protocol::RunSuspension::Request { .. } => {
                 NodeState::SuspendedRequest { at: at.clone() }
             }
+            openengine_cluster_protocol::RunSuspension::Inbox { .. } => {
+                NodeState::SuspendedInbox { at: at.clone() }
+            }
             openengine_cluster_protocol::RunSuspension::Wait { .. } => {
                 NodeState::SuspendedWait { at: at.clone() }
             }
@@ -625,6 +662,11 @@ fn apply_branch_parked(
         return Err(RunLedgerError::InvalidEvent("invalid branch suspension"));
     }
     match (hold, &node.state) {
+        (openengine_cluster_protocol::RunSuspension::Inbox { .. }, NodeState::Active) => {
+            node.state = NodeState::SuspendedInbox {
+                at: cursor_for(sequence),
+            };
+        }
         (openengine_cluster_protocol::RunSuspension::Wait { .. }, NodeState::Active) => {
             node.state = NodeState::SuspendedWait {
                 at: cursor_for(sequence),

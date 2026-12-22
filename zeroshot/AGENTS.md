@@ -13,6 +13,8 @@ Node.js commands, state migrations and compatibility aliases out of the product.
   the expanded graph for execution and recovery. Keep references in the saved profile. Put changes
   to wire types and static proofs in the [protocol crates](../crates/AGENTS.md). For worker
   selection and required fields, use the [node binding reference](../docs/reference/runtime-plan.md#node-bindings).
+- Allow reusable host-only profiles in both CLI validation and [workspace authoring](src/workspace.rs).
+  Enforce the selected host's capabilities separately at execution admission.
 - The [reducer](src/full_v1_reducer/) decides from observed history. Preserve unknown outcomes
   until a guard can decide. A loop starts each round with fresh control facts. Map `maxItems`
   limits concurrent bodies. Promote a collection only when every item wrote the field. Check
@@ -57,6 +59,11 @@ the [Zeroshot release archive](https://github.com/the-open-engine/zeroshot/relea
 your platform into `target/debug/` (or `$CARGO_TARGET_DIR/debug/`) and give it execute permission.
 Run the [native workspace checks](../CONTRIBUTING.md#validation) on Linux or macOS. Windows has
 no supported local test runner. UI service changes also need the [feature-enabled checks](../ui/README.md#verification).
+
+Gate tests and helpers that require successful hosted worker identities or workspace ownership transfer
+on Linux, including checkout preparation before any test process bypass. Keep portable validation,
+storage reconciliation and non-Linux refusal checks enabled. Follow the
+[native validation privilege model](../CONTRIBUTING.md#validation).
 
 ## Resource resolution
 

@@ -38,3 +38,49 @@ updates:
     commit-message:
       prefix: 'chore'
       include: 'scope'
+
+  - package-ecosystem: 'cargo'
+    directory: '/'
+    versioning-strategy: 'increase'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '09:00'
+      timezone: 'Europe/Oslo'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+
+  - package-ecosystem: 'cargo'
+    directory: '/world'
+    versioning-strategy: 'increase'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '09:00'
+      timezone: 'Europe/Oslo'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+
+  - package-ecosystem: 'npm'
+    directory: '/ui'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '09:00'
+      timezone: 'Europe/Oslo'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'
+
+  - package-ecosystem: 'npm'
+    directory: '/world/web'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+      time: '09:00'
+      timezone: 'Europe/Oslo'
+    commit-message:
+      prefix: 'chore'
+      include: 'scope'

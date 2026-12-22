@@ -4,7 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
+const { createServer } = require('node:http');
+const { gunzipSync } = require('node:zlib');
 const { it } = require('node:test');
 const yaml = require('js-yaml');
 const { classifyPaths } = require('../../.github/ci-path-classifier');
@@ -26,6 +28,169 @@ const fullJobs = [
   'world-check',
   'opcore-check',
 ];
+
+it('audits production dependencies after the locked tooling install without suppressing failures', () => {
+  const job = ci.jobs['tooling-check'];
+  const install = job.steps.findIndex((step) => step.run === 'npm ci --ignore-scripts');
+  const audit = job.steps[install + 1];
+  assert.equal(audit?.name, 'Audit production dependencies');
+  assert.equal(audit.run, 'npm audit --omit=dev');
+  assert.equal(audit.if, undefined);
+  for (const config of [job, audit]) {
+    assert.equal(config['continue-on-error'], undefined);
+    assert.equal(config['working-directory'], undefined);
+    assert.equal(config.defaults?.run?.['working-directory'], undefined);
+  }
+  const setup = job.steps.findIndex((step) => step.uses?.startsWith('actions/setup-node@'));
+  assert.ok(setup >= 0 && setup < install);
+  assert.equal(job.steps[setup].with['node-version'], 24);
+  assert.equal(ci.defaults?.run?.['working-directory'], undefined);
+  assert.equal(ci.jobs.required.steps[0].env.TOOLING_RESULT, '${{ needs.tooling-check.result }}');
+  for (const filename of ['package.json', 'package-lock.json', 'tests/tooling/ci-queue.test.js']) {
+    assert.equal(classifyPaths([filename]).tooling, true, filename);
+  }
+});
+
+for (const [outcome, expectedCode, diagnostic] of [
+  ['clean', 0, /found 0 vulnerabilities/],
+  ['vulnerable', 1, /Synthetic production advisory/],
+  ['unavailable', 1, /503/],
+  ['malformed', 1, /invalid json|Unexpected token/i],
+]) {
+  it(
+    `runs the production audit shell against a ${outcome} registry result`,
+    { skip: process.platform === 'win32' },
+    async (t) => {
+      const step = ci.jobs['tooling-check'].steps.find(
+        (step) => step.name === 'Audit production dependencies'
+      );
+      assert.ok(step?.run, 'missing production audit step');
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zeroshot-audit-'));
+      t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+      const originals = {};
+      for (const filename of ['package.json', 'package-lock.json']) {
+        originals[filename] = fs.readFileSync(path.join(root, filename), 'utf8');
+        fs.writeFileSync(path.join(directory, filename), originals[filename]);
+      }
+      const lock = JSON.parse(originals['package-lock.json']);
+      const production = {};
+      const metadata = {};
+      for (const [location, entry] of Object.entries(lock.packages)) {
+        if (!location) continue;
+        const name = location.split('node_modules/').at(-1);
+        metadata[name] ??= { name, 'dist-tags': { latest: entry.version }, versions: {} };
+        metadata[name].versions[entry.version] = { ...entry, name };
+        if (!entry.dev) (production[name] ??= []).push(entry.version);
+      }
+      const submissions = [];
+      const server = createServer(async (request, response) => {
+        response.setHeader('Content-Type', 'application/json');
+        if (request.method === 'GET') {
+          response.end(JSON.stringify(metadata[decodeURIComponent(request.url.slice(1))]));
+          return;
+        }
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        const body = request.headers['content-encoding'] === 'gzip' ? gunzipSync(bytes) : bytes;
+        if (request.url === '/-/npm/v1/security/advisories/bulk') {
+          submissions.push(JSON.parse(body.toString()));
+        }
+        response.statusCode = outcome === 'unavailable' ? 503 : 200;
+        const advisory = {
+          'js-yaml': [
+            {
+              id: 1000000,
+              url: 'https://example.invalid/advisory',
+              title: 'Synthetic production advisory',
+              severity: 'high',
+              vulnerable_versions: '*',
+            },
+          ],
+        };
+        response.end(
+          outcome === 'malformed'
+            ? 'not JSON'
+            : JSON.stringify(outcome === 'vulnerable' ? advisory : {})
+        );
+      });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      t.after(() => new Promise((resolve) => server.close(resolve)));
+      const result = await new Promise((resolve, reject) => {
+        execFile(
+          'bash',
+          ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', step.run],
+          {
+            cwd: directory,
+            timeout: 20000,
+            env: {
+              ...process.env,
+              npm_config_registry: `http://127.0.0.1:${server.address().port}`,
+              npm_config_cache: path.join(directory, 'cache'),
+              npm_config_fetch_retries: '0',
+              npm_config_userconfig: path.join(directory, 'npmrc'),
+              npm_config_globalconfig: path.join(directory, 'global-npmrc'),
+            },
+          },
+          (error, stdout, stderr) => {
+            if (error && !Number.isInteger(error.code)) return reject(error);
+            resolve({ code: error?.code ?? 0, stdout, stderr });
+          }
+        );
+      });
+      const output = result.stdout + result.stderr;
+      assert.equal(result.code, expectedCode, output);
+      assert.match(output, diagnostic);
+      if (expectedCode) assert.doesNotMatch(output, /found 0 vulnerabilities/);
+      assert.equal(submissions.length, 1);
+      assert.deepEqual(submissions[0], production, 'exclude development packages from audit');
+      for (const [filename, original] of Object.entries(originals)) {
+        assert.equal(fs.readFileSync(path.join(directory, filename), 'utf8'), original);
+      }
+    }
+  );
+}
+
+for (const [ecosystem, directory, manifest, lockfile] of [
+  ['npm', '/', 'package.json', 'package-lock.json'],
+  ['cargo', '/', 'Cargo.toml', 'Cargo.lock'],
+  ['cargo', '/world', 'Cargo.toml', 'Cargo.lock'],
+  ['npm', '/ui', 'package.json', 'package-lock.json'],
+  ['npm', '/world/web', 'package.json', 'package-lock.json'],
+]) {
+  it(`keeps Dependabot enabled for ${ecosystem}:${directory}`, () => {
+    const dependabot = yaml.load(
+      fs.readFileSync(path.join(root, '.github/dependabot.yml'), 'utf8')
+    );
+    assert.equal(dependabot.version, 2);
+    const entries = dependabot.updates.filter(
+      (entry) => entry['package-ecosystem'] === ecosystem && entry.directory === directory
+    );
+    assert.equal(entries.length, 1, `expected one updater for ${ecosystem}:${directory}`);
+    const [entry] = entries;
+    assert.deepEqual(entry.schedule, {
+      interval: 'weekly',
+      day: 'monday',
+      time: '09:00',
+      timezone: 'Europe/Oslo',
+    });
+    assert.ok((entry['open-pull-requests-limit'] ?? 5) > 0, 'version updates must be enabled');
+    for (const filename of [manifest, lockfile]) {
+      assert.ok(fs.statSync(path.join(root, directory.slice(1), filename)).isFile(), filename);
+    }
+    if (ecosystem === 'cargo') {
+      assert.ok(
+        [undefined, 'auto', 'increase', 'increase-if-necessary'].includes(
+          entry['versioning-strategy']
+        ),
+        'Cargo updates must permit manifest requirement changes'
+      );
+      for (const group of Object.values(entry.groups ?? {})) {
+        assert.equal(group['dependency-type'], undefined, 'unsupported Cargo group filter');
+      }
+    }
+  });
+}
 
 it('keeps squash validation in semantic and reruns it on PR body edits', () => {
   assert.equal(prPolicy.jobs.semantic.name, 'semantic');
@@ -108,6 +273,108 @@ it('still lints the proposed squash title', { skip: process.platform === 'win32'
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /type-empty/);
+});
+
+for (const [name, source, rule] of [
+  ['valid tooling', 'module.exports = 1;', null],
+  ['unused variables', 'const unused = 1;', 'no-unused-vars'],
+  ['loose equality', 'module.exports = (left, right) => left == right;', 'eqeqeq'],
+]) {
+  it(`preserves ESLint enforcement for ${name}`, () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(root, 'node_modules/eslint/bin/eslint.js'),
+        '--stdin',
+        '--stdin-filename',
+        'scripts/lint-probe.js',
+        '--format',
+        'json',
+      ],
+      { cwd: root, encoding: 'utf8', input: source }
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, rule ? 1 : 0, result.stderr);
+    const messages = JSON.parse(result.stdout).flatMap((file) => file.messages);
+    assert.deepEqual(
+      messages.map((message) => message.ruleId),
+      rule ? [rule] : []
+    );
+  });
+}
+
+it('executes hosted platform coverage on each applicable OS and rejects empty selections', () => {
+  const venvPython = path.join(
+    root,
+    '.venv',
+    process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+  );
+  const python = fs.existsSync(venvPython)
+    ? venvPython
+    : process.platform === 'win32'
+      ? 'python'
+      : 'python3';
+  const result = spawnSync(
+    python,
+    [
+      '-c',
+      `import importlib.util, subprocess, types
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location('hosted_checks', 'scripts/test-hosted-runs-v5.py')
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+run_compiled = runner.run_compiled
+hosting = 'native_v2_hosting::tests::'
+identity = 'execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes'
+unix_fixtures = [
+    'native_v2_local::token_file::tests::delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable',
+    'native_v2_claude::tests::failure::',
+    'source_code_provider::adapters::core::github::target::tests::',
+    'native_v2_hosting::repository::tests::',
+    'native_v2_cli::local::local_contract_tests::',
+    'native_v2_delivery::transport::chaos_tests::cancelled_git_',
+    'native_v2_pi::tests::process::',
+    'native_v2_pi::tests::output::',
+]
+for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]:
+    selected = []
+    runner.os = types.SimpleNamespace(name=name)
+    runner.run = lambda *args: None
+    runner.build_test_executable = lambda *args: 'prepared-tests'
+    runner.run_compiled = lambda executable, selection, *args: selected.append(selection)
+    with patch.object(runner.subprocess, 'run'):
+        runner.run_cluster_and_lib()
+    assert [s for s in selected if s.startswith(hosting)] == ([hosting] if name != 'nt' else []), (platform, selected)
+    assert selected.count(identity) == 1, (platform, selected)
+    for selection in unix_fixtures:
+        assert selected.count(selection) == (0 if name == 'nt' else 1), (platform, selection, selected)
+    for selection in ['native_v2_cli::update::tests::', 'native_v2_target_authority::tests::history::', 'native_v2_target_authority::tests::http_fixture::', 'native_v2_portable_controller::tests::token_file_bootstrap_keeps_credentials_out_of_submission_and_consumes_private_path']:
+        assert selected.count(selection) == 1, (platform, selection, selected)
+    commands = []
+    runner.run = lambda *args: commands.append(args)
+    try:
+        runner.run_integration_local()
+    except RuntimeError:
+        assert name == 'nt', platform
+    else:
+        assert name != 'nt', platform
+        assert any(('--test', 'streaming_process_runner') == command[i:i+2]
+                   for command in commands for i in range(len(command)-1)), commands
+for count in [0, 1]:
+    output = f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'
+    with patch.object(runner.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output)):
+        try:
+            run_compiled('prepared-tests', hosting)
+        except RuntimeError as error:
+            assert count == 0 and 'No regressions selected' in str(error), error
+        else:
+            assert count == 1, 'zero-test selections must fail'
+`,
+    ],
+    { cwd: root, encoding: 'utf8' }
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
 it('runs bounded v5 conformance on all native OSes and preserves owned prefixes', () => {
@@ -199,6 +466,88 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
     assert.equal(classifyPaths([prefix + 'regression']).native, true, prefix);
   }
 });
+
+it('lints the default native workspace once in Linux cluster-and-lib conformance', () => {
+  const job = ci.jobs['hosted-runs-conformance'];
+  assert.equal(
+    job.if,
+    "github.event_name != 'pull_request' && needs.classify.outputs.native == 'true'"
+  );
+  assert.equal(job['continue-on-error'], undefined);
+  const steps = job.steps;
+  const lintSteps = steps.filter((step) => step.run?.includes('cargo clippy'));
+  assert.equal(lintSteps.length, 1, 'native conformance must run Clippy exactly once');
+  const [lint] = lintSteps;
+  assert.equal(lint.if, "runner.os == 'Linux' && matrix.suite == 'cluster-and-lib'");
+  assert.equal(lint.run, 'cargo clippy --locked --workspace --all-targets -- -D warnings');
+  assert.equal(lint.shell, 'bash');
+  assert.equal(lint['continue-on-error'], undefined);
+  assert.equal(lint['working-directory'], undefined);
+  assert.equal(job.defaults?.run?.['working-directory'], undefined);
+  assert.equal(ci.defaults?.run?.['working-directory'], undefined);
+  const toolchain = steps.find((step) => step.uses?.startsWith('dtolnay/rust-toolchain@'));
+  assert.match(toolchain.uses, /@[0-9a-f]{40}$/);
+  assert.equal(toolchain.if, undefined);
+  const pinnedToolchain = fs
+    .readFileSync(path.join(root, 'rust-toolchain.toml'), 'utf8')
+    .match(/^channel = "([^"]+)"$/m)[1];
+  assert.equal(toolchain.with.toolchain, pinnedToolchain);
+  assert.ok(
+    toolchain.with.components
+      .split(',')
+      .map((name) => name.trim())
+      .includes('clippy')
+  );
+  assert.ok(steps.indexOf(toolchain) < steps.indexOf(lint));
+  assert.ok(ci.jobs.required.needs.includes('hosted-runs-conformance'));
+  assert.equal(
+    ci.jobs.required.steps[0].env.HOSTED_CONFORMANCE_RESULT,
+    '${{ needs.hosted-runs-conformance.result }}'
+  );
+  assert.match(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /exclude = \["world"\]/);
+});
+
+for (const status of [0, 37]) {
+  it(
+    `propagates native Clippy exit ${status} through the required gate`,
+    { skip: process.platform === 'win32' },
+    () => {
+      const step = ci.jobs['hosted-runs-conformance'].steps.find((step) =>
+        step.run?.includes('cargo clippy')
+      );
+      assert.ok(step, 'native Clippy step is required');
+      const result = spawnSync(
+        'bash',
+        [
+          '--noprofile',
+          '--norc',
+          '-e',
+          '-o',
+          'pipefail',
+          '-c',
+          `cargo() { printf '%s\\n' "$*"; return ${status}; }\n${step.run}`,
+        ],
+        { cwd: root, encoding: 'utf8' }
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, status, result.stderr);
+      assert.equal(
+        result.stdout.trim(),
+        'clippy --locked --workspace --all-targets -- -D warnings'
+      );
+      for (const event of ['merge_group', 'workflow_dispatch']) {
+        assert.equal(
+          accepted({
+            ...environment(event),
+            HOSTED_CONFORMANCE_RESULT: result.status === 0 ? 'success' : 'failure',
+          }),
+          status === 0,
+          event
+        );
+      }
+    }
+  );
+}
 
 it('runs full CI once in the merge queue and preserves manual full validation', () => {
   assert.equal(Object.hasOwn(ci.on, 'push'), false);
