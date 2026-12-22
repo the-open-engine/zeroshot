@@ -45,7 +45,7 @@ def runtime() -> UniformRuntime:
 
 
 def test_uniform_runtime_preserves_memory_controls_without_aliasing() -> None:
-    settings = {"postmortem": {"enabled": False}}
+    settings = {"postmortem": {"runtime": {"kind": "agent", "model": "reviewer"}}}
     selected = UniformRuntime(
         harness="pi",
         provider="bedrock",
@@ -68,8 +68,10 @@ def test_uniform_runtime_preserves_memory_controls_without_aliasing() -> None:
     }
     assert encoded["workspaceCheckpoints"] is False
     assert encoded["globalAgents"] == settings
-    settings["postmortem"]["enabled"] = True
-    assert encoded["globalAgents"] == {"postmortem": {"enabled": False}}
+    settings["postmortem"]["runtime"]["model"] = "other"
+    assert encoded["globalAgents"] == {
+        "postmortem": {"runtime": {"kind": "agent", "model": "reviewer"}}
+    }
     assert "workspaceCheckpoints" not in runtime().to_dict()
     assert "activeMemory" not in runtime().to_dict()
     assert "globalAgents" not in runtime().to_dict()

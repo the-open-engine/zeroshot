@@ -21,7 +21,14 @@ export type Binding = {
   connections?: Record<string, string[]>;
   [key: string]: any;
 };
+type Postmortem = {
+  enabled?: boolean;
+  sourceNode?: string;
+  runtime?: Binding;
+  timeoutMs?: number;
+};
 export type Runtime = {
+  globalAgents?: { postmortem?: Postmortem };
   harness: string;
   provider: string;
   size?: string | null;
@@ -193,6 +200,8 @@ export function replaceNode(document: Document, name: string, replacement: Graph
       next.runtime.nodes = { ...next.runtime.nodes, [replacement.name]: next.runtime.nodes[name] };
       delete next.runtime.nodes[name];
     }
+    const postmortem = next.runtime.globalAgents?.postmortem;
+    if (postmortem?.sourceNode === name) postmortem.sourceNode = replacement.name;
     rewriteReferences(next.graph, name, replacement.name);
   }
   const names = new Set(
@@ -514,7 +523,18 @@ function assertRuntime(value: any): void {
     if (typeof value.runtime[key] !== 'string') throw new Error(`Runtime ${key} must be text.`);
   if (value.runtime.size != null && typeof value.runtime.size !== 'string')
     throw new Error('Runtime size must be text.');
-  for (const [name, binding] of Object.entries(value.runtime.nodes) as [string, any][]) {
+  const postmortem = value.runtime.globalAgents?.postmortem;
+  for (const config of [value.runtime.globalAgents, postmortem])
+    if (config != null && (typeof config !== 'object' || Array.isArray(config)))
+      throw new Error('Global agent settings must be objects.');
+  if (postmortem?.sourceNode != null && typeof postmortem.sourceNode !== 'string')
+    throw new Error('Postmortem sourceNode must be text.');
+  const lane = postmortem?.runtime?.lane;
+  if (lane != null && (typeof lane.harness !== 'string' || typeof lane.provider !== 'string'))
+    throw new Error('Postmortem harness and provider must be text.');
+  const bindings = Object.entries(value.runtime.nodes) as [string, any][];
+  if (postmortem?.runtime != null) bindings.push(['postmortem', postmortem.runtime]);
+  for (const [name, binding] of bindings) {
     if (
       !binding ||
       typeof binding !== 'object' ||

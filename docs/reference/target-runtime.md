@@ -46,6 +46,12 @@ A target that can run [script steps and verifiers](runtime-plan.md#script) adver
 `extensions.script_bindings` as `{"kind":"openengine.script-bindings/v1"}`. The CLI checks this
 marker for named script runs, including `--validate-only`. A script with `effect` remains local.
 
+Targets that can run an [independent postmortem](../guides/active-memory.md#use-an-independent-model)
+advertise `extensions.postmortem_runtime` as `{"kind":"openengine.postmortem-runtime/v1"}`.
+The CLI requires this exact marker when a runtime supplies `globalAgents.postmortem.runtime`,
+including profile runs, validation and runtime replacement on resume. Automatic selection and
+`sourceNode` still work with earlier targets.
+
 Sizes are target-owned identifiers of 1–128 non-control Unicode characters. A target advertises
 its catalog through `extensions.run_size_catalog`:
 

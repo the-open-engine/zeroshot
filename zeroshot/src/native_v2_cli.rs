@@ -939,10 +939,12 @@ pub trait NativeV2CliBackend: Send + Sync {
         self.profile_list(target, request).await.map(Into::into)
     }
 
-    async fn validate_script_bindings(&self, _target: &str) -> Result<(), NativeV2CliError> {
-        Err(NativeV2CliError::Target(
-            "target does not advertise openengine.script-bindings/v1".into(),
-        ))
+    async fn validate_runtime_capabilities(
+        &self,
+        _target: &str,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<(), NativeV2CliError> {
+        Err(unsupported_runtime(runtime))
     }
 
     async fn validate_profile_imports(&self, _target: &str) -> Result<(), NativeV2CliError> {
@@ -1265,6 +1267,15 @@ pub trait NativeV2CliBackend: Send + Sync {
             "target does not support workspace recovery".to_owned(),
         ))
     }
+}
+
+fn unsupported_runtime(runtime: &openengine_cluster_protocol::RuntimePlan) -> NativeV2CliError {
+    let kind = if runtime.global_agents().postmortem.runtime.is_some() {
+        openengine_cluster_protocol::POSTMORTEM_RUNTIME_KIND
+    } else {
+        openengine_cluster_protocol::SCRIPT_BINDINGS_KIND
+    };
+    NativeV2CliError::Target(format!("target does not advertise {kind}"))
 }
 
 impl NativeV2CliError {

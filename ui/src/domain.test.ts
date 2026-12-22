@@ -68,8 +68,11 @@ function fixture(): Document {
   };
 }
 test('rename carries runtime and structured references, but never rewrites prompt text', () => {
-  const d = fixture(),
-    renamed = replaceNode(d, 'worker', { ...node('implement') });
+  const d = fixture();
+  d.runtime.globalAgents = { postmortem: { sourceNode: 'worker' } };
+  const renamed = replaceNode(d, 'worker', { ...node('implement') });
+  assert.equal(renamed.runtime.globalAgents?.postmortem?.sourceNode, 'implement');
+  assert.equal(d.runtime.globalAgents.postmortem?.sourceNode, 'worker');
   assert.equal(renamed.runtime.nodes.implement.model, 'opaque/model');
   assert.equal(renamed.runtime.nodes.worker, undefined);
   assert.equal(renamed.graph.root.children[1].writeBindings[0].value.node, 'implement');
@@ -131,6 +134,19 @@ test('advanced graph and runtime fields survive graph operations', () => {
   assertDocument(changed);
 });
 
+test('raw postmortem settings must be safe to render and edit', () => {
+  const d = fixture();
+  for (const postmortem of [
+    'bad',
+    { sourceNode: {} },
+    { runtime: { kind: 'agent', model: {} } },
+    { runtime: { kind: 'agent', lane: { harness: {}, provider: 'openai' } } },
+  ]) {
+    assert.throws(() =>
+      assertDocument({ ...d, runtime: { ...d.runtime, globalAgents: { postmortem } } })
+    );
+  }
+});
 test('malformed render-facing fields stay out of the canvas', () => {
   for (const bad of [null, { x: 1 }, ['model']]) {
     const d = fixture();

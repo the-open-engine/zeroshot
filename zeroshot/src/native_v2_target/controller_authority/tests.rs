@@ -258,6 +258,36 @@ fn script_bindings_require_the_exact_marker_and_refuse_durable_effects() {
 }
 
 #[test]
+fn explicit_postmortem_requires_the_exact_marker_even_if_disabled() {
+    let binding = json!({"kind":"agent","model":"independent"});
+    let mut plan = runtime(binding.clone());
+    require_runtime_capabilities(&without_marker(), &plan).assert_value();
+    let mut document =
+        TargetDiscoveryDocument::direct(TargetAuthentication::None).with_postmortem_runtime();
+    let supported = descriptor(document.clone());
+    document
+        .extensions
+        .postmortem_runtime
+        .as_mut()
+        .assert_value()
+        .kind = "openengine.postmortem-runtime/v2".to_owned();
+    for enabled in [true, false] {
+        plan.global_agents_mut().postmortem =
+            serde_json::from_value(json!({"runtime":binding,"enabled":enabled})).assert_value();
+        require_runtime_capabilities(&supported, &plan).assert_value();
+        for controller in [without_marker(), descriptor(document.clone())] {
+            let error = require_runtime_capabilities(&controller, &plan).assert_error();
+            assert!(
+                error
+                    .to_string()
+                    .contains(openengine_cluster_protocol::POSTMORTEM_RUNTIME_KIND),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn issue_urls_require_their_exact_discovery_marker() {
     let required = RequestCapabilities {
         issue_references: true,

@@ -144,10 +144,19 @@ test('profile suggestions isolate both harness and provider without changing opa
       lane: { harness: 'claude', provider: 'openrouter' },
     },
   });
+  doc.globalAgents = {
+    postmortem: {
+      runtime: {
+        kind: 'agent',
+        model: 'memory-only',
+        lane: { harness: 'claude', provider: 'openrouter' },
+      },
+    },
+  };
   for (const [lane, expected] of [
     [{ harness: 'codex', provider: 'openai' }, ['native-only']],
     [{ harness: 'codex', provider: 'openrouter' }, ['vendor/model:opaque']],
-    [{ harness: 'claude', provider: 'openrouter' }, ['claude-only']],
+    [{ harness: 'claude', provider: 'openrouter' }, ['claude-only', 'memory-only']],
   ] as const) {
     assert.deepEqual(documentModels(doc, lane), expected);
     assert.deepEqual(modelGroups(doc, [], '', lane), [

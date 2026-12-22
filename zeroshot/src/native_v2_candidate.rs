@@ -328,8 +328,7 @@ fn build_candidate(
     let active_memory = active_memory.or_else(|| {
         admitted
             .runtime
-            .nodes()
-            .values()
+            .execution_bindings()
             .any(|binding| matches!(binding, NodeRuntimeBinding::Agent { .. }))
             .then(|| ActiveMemoryHooks::empty().ok().map(Arc::new))
             .flatten()
@@ -664,5 +663,3 @@ impl NodeDriver for CandidateNodeLane {
         }
     }
 }
-
-pub(crate) use provider_access::materialize_provider_binding;

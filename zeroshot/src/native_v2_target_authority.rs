@@ -144,6 +144,10 @@ pub trait TargetControllerFactory: Send + Sync {
         false
     }
 
+    fn supports_postmortem_runtime(&self) -> bool {
+        false
+    }
+
     fn supports_resource_delivery(&self) -> bool {
         false
     }
@@ -377,9 +381,10 @@ impl NativeV2TargetAuthority {
                 "this target does not support disabling workspace checkpoints",
             ));
         }
-        require_script_support(
+        require_binding_support(
             &request.submission.runtime,
             self.factory.supports_script_bindings(),
+            self.factory.supports_postmortem_runtime(),
         )?;
         if !self.factory.supports_resource_delivery()
             && request
@@ -418,18 +423,31 @@ impl NativeV2TargetAuthority {
     }
 }
 
-fn require_script_support(
+fn require_binding_support(
     runtime: &openengine_cluster_protocol::RuntimePlan,
-    supported: bool,
+    scripts: bool,
+    postmortem: bool,
 ) -> Result<(), TargetAuthorityError> {
     if runtime.has_script_effects() {
         return Err(TargetAuthorityError::invalid(
             openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY,
         ));
     }
-    if !supported && runtime.has_scripts() {
+    if !scripts && runtime.has_scripts() {
         return Err(TargetAuthorityError::invalid(
             "target does not advertise openengine.script-bindings/v1",
+        ));
+    }
+    require_postmortem_support(runtime.global_agents(), postmortem)
+}
+
+fn require_postmortem_support(
+    agents: &openengine_cluster_protocol::GlobalAgentsConfig,
+    supported: bool,
+) -> Result<(), TargetAuthorityError> {
+    if !supported && agents.postmortem.runtime.is_some() {
+        return Err(TargetAuthorityError::invalid(
+            "target does not advertise openengine.postmortem-runtime/v1",
         ));
     }
     Ok(())

@@ -133,6 +133,11 @@ impl NativeV2TargetServer {
             }
             "/set" => {
                 let input: RunProfileSetRequest = decode(&request.body)?;
+                super::super::require_binding_support(
+                    &input.runtime,
+                    self.target.factory.supports_script_bindings(),
+                    self.target.factory.supports_postmortem_runtime(),
+                )?;
                 crate::workspace::validate_profile_with_harnesses(
                     &input.graph,
                     &input.runtime,
@@ -251,9 +256,10 @@ impl super::NativeV2TargetAuthority {
         } else {
             let selector = request.profile.clone();
             let profile = blocking(move || store.show(selector)).await?;
-            super::super::require_script_support(
+            super::super::require_binding_support(
                 &profile.runtime,
                 self.factory.supports_script_bindings(),
+                self.factory.supports_postmortem_runtime(),
             )?;
             let submission = RunSubmission {
                 profile_name: request.profile_name,

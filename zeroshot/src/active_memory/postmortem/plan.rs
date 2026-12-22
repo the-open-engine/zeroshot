@@ -62,7 +62,7 @@ impl Role {
                 "Adapt/retire ALSO require current completion-position, node:<node_id> or tool-receipt references supplied verbatim in current evidence evidence; those references never replace the repository: file citation. Defer when verification is unavailable. One invalid decision rejects the entire repository role, including other completed batches.",
             ),
             Self::Graph => concat!(
-                "Find procedures for authored agent nodes. Do not restate existing instructions or the response/output contract, or turn task requirements into permanent rules. ",
+                "Find procedures for authored nodes with observed evidence. Do not restate existing instructions or the response/output contract, or turn task requirements into permanent rules. ",
                 "Preserve graph topology, output contracts, permissions and models. Leave repository associations empty; set repository_specific only when the procedure depends on this repository.",
             ),
             Self::Repository => {
@@ -100,7 +100,7 @@ const SHARED_INSTRUCTION: &str = concat!(
 
 const DISCOVERY_INSTRUCTION: &str = concat!(
     "Find high-impact, non-obvious lessons likely to save recurring effort. Assess significance and causal attribution; no minimum failure/tool count or duration applies. Exclude generic advice, task summaries, facts obvious from source, style preferences and routine output corrections alone. ",
-    "Use an executed agent's node_id and explain the learning and expected reuse. Each lesson must cite that node's own observed main-run completion using the exact completion position or native tool receipt reference supplied in impact_episodes. ",
+    "Use an executed node's node_id and explain the learning and expected reuse. Each lesson must cite that node's own observed main-run completion using the exact completion position or native tool receipt reference supplied in impact_episodes. ",
     "A retained records entry qualifies only when its event is that node's node_completed event; cite its reference cursor, not its execution ID. Ordinary log/transcript cursors and node:<node_id> references are supporting context only. ",
     "Another node's completion or receipt and related reviewer evidence may supplement but never replace the proposed node's own evidence. impact_episodes is only an index: qualifying completion records and tool_observations remain usable if that displayed index is trimmed. Distinguish map occurrences and retries. ",
     "Return {lessons:[...]} with every qualifying finding; zero is valid.",
@@ -111,13 +111,19 @@ pub(super) fn specialist_instruction(role: Role) -> String {
 }
 
 pub(super) async fn build(main: &AdmittedRun) -> Result<AdmittedRun, PostmortemError> {
-    let binding = inherited_binding(main)?;
+    let binding = main
+        .runtime
+        .postmortem_runtime()
+        .or_else(|| main.runtime.nodes().get(source_node(main)?))
+        .filter(|binding| matches!(binding, NodeRuntimeBinding::Agent { .. }))
+        .ok_or(PostmortemError::Preparation)?;
     let mut runtime = main.runtime.clone();
     runtime.nodes_mut().clear();
     runtime.active_memory_mut().repository = false;
     runtime.active_memory_mut().graph = false;
     runtime.global_agents_mut().postmortem.enabled = false;
     runtime.global_agents_mut().postmortem.source_node = None;
+    runtime.global_agents_mut().postmortem.runtime = None;
     let mut children = Vec::new();
     for role in Role::ALL {
         let name = NodeName::new(role.name()).map_err(|_| PostmortemError::Preparation)?;
@@ -164,16 +170,11 @@ pub(super) async fn admit(
         .map_err(|_| PostmortemError::Preparation)
 }
 
-fn inherited_binding(main: &AdmittedRun) -> Result<NodeRuntimeBinding, PostmortemError> {
-    let name = source_node(main).ok_or(PostmortemError::Preparation)?;
-    match main.runtime.nodes().get(name) {
-        Some(binding @ NodeRuntimeBinding::Agent { .. }) => Ok(binding.clone()),
-        _ => Err(PostmortemError::Preparation),
-    }
-}
-
-/// Shares the exact binding selection with the supervisor's provider rejection gate.
+/// A graph provider rejection only applies when its binding is inherited.
 pub(crate) fn source_node(main: &AdmittedRun) -> Option<&NodeName> {
+    if main.runtime.postmortem_runtime().is_some() {
+        return None;
+    }
     main.runtime
         .global_agents()
         .postmortem
