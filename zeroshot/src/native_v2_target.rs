@@ -37,6 +37,8 @@ mod authority;
 mod authority_error;
 mod contract;
 mod controller_authority;
+mod endpoint;
+pub use endpoint::TargetEndpoint;
 pub mod files;
 mod oecp;
 mod registry;
@@ -540,6 +542,25 @@ where
             .stack_force(&target, &stack_id)
             .await
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
+    async fn submit_once(
+        &self,
+        name: &str,
+        request: &TargetRunRequest,
+    ) -> Result<RunSubmitResult, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .submit(&target, request)
+            .await
+            .map_err(|error| {
+                let error = self.authority.redact_error(error);
+                if error.is_unconfirmed_submission() {
+                    error.into_unconfirmed_submission(&target, &request.submission.submission_key)
+                } else {
+                    error.into_cli(&target)
+                }
+            })
     }
 
     async fn submit(

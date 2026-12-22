@@ -254,6 +254,24 @@ async fn actual_cli_round_trips_local_binary_tree_empty_members_and_scopes() {
     assert!(!refused.status.success());
 }
 
+// Use the public library as a downstream crate against the shipped target, without registering it.
+#[tokio::test]
+async fn explicit_client_lists_a_direct_target_without_cli_registration() {
+    let (_fixture, mut child, address) = regressions::unregistered_target().await;
+    let endpoint =
+        zeroshot_engine::target_client::TargetEndpoint::direct(&format!("http://{address}"))
+            .unwrap();
+    let page = tokio::time::timeout(
+        Duration::from_secs(15),
+        endpoint.client().list(Default::default()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(page.runs.is_empty());
+    child.kill().await.unwrap();
+}
+
 #[tokio::test]
 async fn actual_cli_direct_target_preserves_volume_after_process_restart_and_rejects_truncated_upload()
  {

@@ -7,7 +7,7 @@ use super::super::{TargetHttpControlAuthority, authority_error};
 use crate::native_v2_target::{TargetAccess, TargetAuthorityError, TargetRecord};
 
 impl TargetHttpControlAuthority {
-    pub(in crate::native_v2_target::controller_authority) async fn review_snapshot_namespace(
+    pub(in super::super) async fn review_snapshot_namespace(
         &self,
         target: &TargetRecord,
         github_token: Option<&str>,
@@ -32,13 +32,14 @@ impl TargetHttpControlAuthority {
 
     /// Called under the existing refresh-family lock. Token refresh preserves this identity;
     /// every login attempt rotates it before another account can replace the credential.
-    pub(in crate::native_v2_target::controller_authority) fn review_login_generation(
+    pub(in super::super) fn review_login_generation(
         &self,
         target_id: &str,
         rotate: bool,
     ) -> Result<String, TargetAuthorityError> {
         super::super::credential_service(target_id)?;
         let path = self
+            .local()?
             .refresh_lock_directory
             .join(format!("target-{target_id}-review-login"));
         let mut file = crate::native_v2_target::registry::open_lock(&path)

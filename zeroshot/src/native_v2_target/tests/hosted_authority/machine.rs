@@ -362,3 +362,36 @@ fn delegation_read_response(
         delegation
     }
 }
+
+#[tokio::test]
+async fn explicit_endpoint_reads_queued_status_with_only_the_supplied_key() {
+    let (origin, server) = spawn_target_authority(2).await;
+    let endpoint = crate::target_client::TargetEndpoint::hosted(
+        &origin,
+        API_KEY.to_owned(),
+        Some(ORGANIZATION.parse().assert_value()),
+    )
+    .assert_value();
+    let run_id = RunId::new("run-hosted");
+    let status = endpoint
+        .client()
+        .status(RunStatusParams::new(run_id.clone()))
+        .await
+        .assert_value();
+    assert_eq!(status.run_id, run_id);
+    assert!(matches!(
+        status.status,
+        crate::native_v2_cli::CliRunStatus::Queued(_)
+    ));
+    let requests = server.await.assert_value();
+    assert_eq!(requests[0].path, "/.well-known/zeroshot-native-v2");
+    assert!(requests[0].authorization.is_none());
+    assert!(requests[0].organization.is_none());
+    assert_eq!(requests[1].path, "/native-v2/runs/run-hosted");
+    assert_eq!(
+        requests[1].authorization.as_deref(),
+        Some(format!("Bearer {API_KEY}").as_str())
+    );
+    assert_eq!(requests[1].organization.as_deref(), Some(ORGANIZATION));
+    assert!(requests[1].provider_retries);
+}

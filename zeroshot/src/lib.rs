@@ -1,3 +1,6 @@
+// The CLI's named-target modules also use the library paths used by external clients.
+extern crate self as zeroshot_engine;
+
 mod active_memory;
 pub mod execution;
 pub mod full_v1_reducer;
@@ -56,3 +59,6 @@ mod native_v2_runtime_config;
 pub mod native_v2_files;
 
 mod script_effects;
+
+pub use native_v2_cli::oecp::target_client;
+pub(crate) use native_v2_cli::native_v2_target;

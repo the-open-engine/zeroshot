@@ -189,7 +189,7 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         }
         let mut cached = self.hosted_access.lock().await;
         let _refresh_guard = self.lock_refresh_family(&target.id).await?;
-        self.credentials.remove(&target.id).await?;
+        self.local()?.credentials.remove(&target.id).await?;
         *cached = None;
         Ok(())
     }
