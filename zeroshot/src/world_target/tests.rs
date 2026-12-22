@@ -993,17 +993,16 @@ fn world_native_recorded_reads_do_not_launch_a_nested_cli() {
     if std::env::var_os(marker).is_none() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let spy = root.join(if cfg!(windows) { "spy.cmd" } else { "spy" });
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "world_target::tests::world_native_recorded_reads_do_not_launch_a_nested_cli",
+                &format!("{module}::world_native_recorded_reads_do_not_launch_a_nested_cli"),
                 "--nocapture",
             ])
             .env(marker, &root)
-            .env(
-                "ZEROSHOT_BIN",
-                root.join(if cfg!(windows) { "spy.cmd" } else { "spy" }),
-            )
+            .env("ZEROSHOT_BIN", &spy)
             .env_remove("ZEROSHOT_EXECUTION_REF")
             .env_remove("ZEROSHOT_STEERING_CAPABILITY")
             .output()
@@ -1014,6 +1013,7 @@ fn world_native_recorded_reads_do_not_launch_a_nested_cli() {
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
+        assert!(spy.is_file(), "the child test did not run");
         assert!(
             !root.join("processes").exists(),
             "integrated reads launched the process spy"

@@ -16,6 +16,7 @@ fn current_and_released_wire_contracts() {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target"))
         .join("wire-contract");
+    // The library harness covers both the runtime and the CLI's named-target connector.
     let commands: &[(&str, &[&str])] = &[
         (
             "current",
@@ -28,18 +29,6 @@ fn current_and_released_wire_contracts() {
                 "checkpoint_opt_out",
                 "hosted_checkpointless",
                 "local_checkpointless_wait",
-            ],
-        ),
-        (
-            "current",
-            &[
-                "--package",
-                "zeroshot",
-                "--bin",
-                "zeroshot",
-                "--",
-                "wire_contract::",
-                "checkpoint_opt_out",
             ],
         ),
         (

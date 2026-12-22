@@ -196,6 +196,17 @@ pub trait TargetConnector: Send + Sync {
             "target does not advertise stacks".to_owned(),
         ))
     }
+    /// One native run request. The CLI's prepared submission path owns keyed replays.
+    async fn submit_once(
+        &self,
+        _name: &str,
+        _request: &openengine_cluster_protocol::TargetRunRequest,
+    ) -> Result<RunSubmitResult, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "native submission is unavailable".to_owned(),
+        ))
+    }
+
     async fn submit(
         &self,
         name: &str,

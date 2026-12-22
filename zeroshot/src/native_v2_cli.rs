@@ -36,6 +36,12 @@ use crate::native_v2_supervisor::RunEnvironmentError;
 mod templates;
 pub use templates::{BuiltinGraphTemplate, TemplateDelivery};
 
+#[path = "process.rs"]
+mod process;
+pub(crate) use process::native_v2_target;
+#[doc(hidden)]
+pub use process::run_process;
+
 #[path = "native_v2_cli/oecp.rs"]
 pub mod oecp;
 

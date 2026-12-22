@@ -4,12 +4,17 @@ use openengine_cluster_protocol::{
 };
 use sha2::{Digest, Sha256};
 
-async fn direct_fixture() -> (Fixture, Child, std::net::SocketAddr) {
+pub(super) async fn unregistered_target() -> (Fixture, Child, std::net::SocketAddr) {
     let fixture = Fixture::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     drop(listener);
     let child = fixture.serve(address).await;
+    (fixture, child, address)
+}
+
+async fn direct_fixture() -> (Fixture, Child, std::net::SocketAddr) {
+    let (fixture, child, address) = unregistered_target().await;
     register(&fixture, address).await;
     (fixture, child, address)
 }

@@ -70,15 +70,21 @@ struct IssuedAccessToken {
     reusable_until: Instant,
 }
 
+/// Only the CLI composition has a login, refresh store or filesystem authority.
+#[derive(Clone)]
+struct LocalCredentials {
+    credentials: Arc<dyn TargetCredentialStore>,
+    notifier: Arc<dyn DeviceCodeNotifier>,
+    refresh_lock_directory: PathBuf,
+}
+
 /// One named-target HTTP authority. Hosted access retains the existing OAuth refresh-family flow;
 /// explicit direct access never touches hosted discovery, the credential store, or Authorization.
 #[derive(Clone)]
 pub struct TargetHttpControlAuthority {
     client: Client,
     stream_client: Client,
-    credentials: Arc<dyn TargetCredentialStore>,
-    notifier: Arc<dyn DeviceCodeNotifier>,
-    refresh_lock_directory: PathBuf,
+    local: Option<LocalCredentials>,
     hosted_access: Arc<tokio::sync::Mutex<Option<CachedHostedAccess>>>,
     machine: Option<machine::MachineCredential>,
 }
@@ -106,6 +112,21 @@ impl TargetHttpControlAuthority {
             .to_owned();
         let credentials =
             production_target_credential_store(refresh_lock_directory.join("credentials"))?;
+        let (client, stream_client) = Self::http_clients()?;
+        Ok(Self {
+            client,
+            stream_client,
+            local: Some(LocalCredentials {
+                credentials,
+                notifier: Arc::new(StderrDeviceCodeNotifier),
+                refresh_lock_directory,
+            }),
+            hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
+            machine: machine::MachineCredential::from_environment()?,
+        })
+    }
+
+    fn http_clients() -> Result<(Client, Client), TargetAuthorityError> {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
@@ -119,15 +140,29 @@ impl TargetHttpControlAuthority {
             .user_agent(concat!("zeroshot/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| authority_error("target HTTP client could not be initialized"))?;
+        Ok((client, stream_client))
+    }
+
+    pub(super) fn explicit(
+        key: Option<(String, Option<uuid::Uuid>)>,
+    ) -> Result<Self, TargetAuthorityError> {
+        let machine = key
+            .map(|(key, org)| machine::MachineCredential::new(key, org))
+            .transpose()?;
+        let (client, stream_client) = Self::http_clients()?;
         Ok(Self {
             client,
             stream_client,
-            credentials,
-            notifier: Arc::new(StderrDeviceCodeNotifier),
-            refresh_lock_directory,
+            local: None,
             hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
-            machine: machine::MachineCredential::from_environment()?,
+            machine,
         })
+    }
+
+    fn local(&self) -> Result<&LocalCredentials, TargetAuthorityError> {
+        self.local
+            .as_ref()
+            .ok_or_else(|| authority_error("target has no local credential store"))
     }
 
     #[cfg(test)]
@@ -145,9 +180,11 @@ impl TargetHttpControlAuthority {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap_or_default(),
-            credentials,
-            notifier,
-            refresh_lock_directory,
+            local: Some(LocalCredentials {
+                credentials,
+                notifier,
+                refresh_lock_directory,
+            }),
             hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
             machine: None,
         }
@@ -169,7 +206,7 @@ impl TargetHttpControlAuthority {
         target_id: &str,
     ) -> Result<TargetRefreshGuard, TargetAuthorityError> {
         credential_service(target_id)?;
-        let directory = self.refresh_lock_directory.clone();
+        let directory = self.local()?.refresh_lock_directory.clone();
         let path = directory.join(format!("target-{target_id}-refresh.lock"));
         tokio::task::spawn_blocking(move || open_refresh_lock(&directory, &path))
             .await
@@ -250,6 +287,7 @@ impl TargetHttpControlAuthority {
 
     async fn login_inner(&self, request: HostedLogin<'_>) -> Result<(), TargetAuthorityError> {
         match self
+            .local()?
             .credentials
             .prepare_for_login(request.target_id)
             .await?
@@ -273,7 +311,7 @@ impl TargetHttpControlAuthority {
             )
             .await?;
         validate_device_code(&code)?;
-        self.notifier.show(
+        self.local()?.notifier.show(
             code.verification_uri_complete
                 .as_deref()
                 .unwrap_or(&code.verification_uri),
@@ -289,7 +327,8 @@ impl TargetHttpControlAuthority {
             .await?;
         self.verify_access(request.auth, request.audience, &token.access_token)
             .await?;
-        self.credentials
+        self.local()?
+            .credentials
             .set(request.target_id, &token.refresh_token)
             .await
     }
@@ -365,6 +404,7 @@ impl TargetHttpControlAuthority {
     ) -> Result<IssuedAccessToken, TargetAuthorityError> {
         let _refresh_guard = self.lock_refresh_family(&target.id).await?;
         let refresh_token = self
+            .local()?
             .credentials
             .get(&target.id)
             .await?
@@ -386,7 +426,8 @@ impl TargetHttpControlAuthority {
         validate_token(&token)?;
         self.verify_access(auth, audience, &token.access_token)
             .await?;
-        self.credentials
+        self.local()?
+            .credentials
             .set(&target.id, &token.refresh_token)
             .await?;
         let reusable_for =

@@ -73,7 +73,9 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_target_authority::tests::obsolete_http_write_refuses_a_stalled_body_before_controller_or_submission",
 )
 
-ZEROSHOT_BIN_SELECTIONS = (
+NAMED_TARGET_SELECTIONS = (
+    "native_v2_target::tests::hosted_authority::machine::explicit_endpoint_",
+    "native_v2_target::tests::hosted_authority::lost_submission_reply::explicit_submission_",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::inbox_",
     "native_v2_target::tests::contracts::inbox_",
     "native_v2_target::tests::hosted_authority::memory_export::",
@@ -209,11 +211,8 @@ def run_cluster_and_lib() -> None:
         ):
             run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
 
-    zeroshot_bin_tests = build_test_executable(
-        "-p", "zeroshot", "--features", "ui", "--bin", "zeroshot"
-    )
-    for selection in ZEROSHOT_BIN_SELECTIONS:
-        run_compiled(zeroshot_bin_tests, selection)
+    for selection in NAMED_TARGET_SELECTIONS:
+        run_compiled(zeroshot_lib_tests, selection)
 
 
 def run_integration_portable() -> None:
