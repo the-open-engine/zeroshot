@@ -24,7 +24,12 @@ pub(super) fn apply(
         harnesses,
     )
     .map_err(invalid)?;
-    Ok(json!({"requirements":runtime.connection_requirements(), "runtime":runtime}))
+    let mut result = json!({"requirements":runtime.connection_requirements(), "runtime":runtime});
+    let mcp = runtime.mcp_requirements();
+    if !mcp.is_empty() {
+        result["mcpRequirements"] = json!(mcp);
+    }
+    Ok(result)
 }
 
 pub(super) fn lanes(

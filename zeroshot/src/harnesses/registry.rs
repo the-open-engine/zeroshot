@@ -186,6 +186,21 @@ impl HarnessRegistry {
             .postmortem_runtime()
             .map(|binding| ("globalAgents.postmortem", binding));
         for (name, binding) in graph.chain(postmortem) {
+            if !binding.mcp().is_empty() {
+                let lane = runtime
+                    .effective_lane(binding)
+                    .ok_or_else(|| HarnessError::Configuration("missing MCP lane".into()))?;
+                let entry = self.entry(&lane)?;
+                if !matches!(entry.descriptor.source, HarnessSource::Core) {
+                    return Err(HarnessError::Configuration(format!(
+                        "node {name}: {} does not support managed MCP",
+                        lane.harness_name()
+                    )));
+                }
+                super::mcp::validate_selection(binding, lane.harness_name()).map_err(|detail| {
+                    HarnessError::Configuration(format!("node {name}: {detail}"))
+                })?;
+            }
             if let Some(config) = binding.harness_config() {
                 let lane = runtime.effective_lane(binding).ok_or_else(|| {
                     HarnessError::Configuration("agent lane is missing".to_owned())

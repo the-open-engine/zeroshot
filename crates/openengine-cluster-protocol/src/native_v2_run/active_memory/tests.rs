@@ -105,6 +105,7 @@ fn postmortem_runtime_is_an_isolated_agent_or_a_source_reference() {
     for config in [
         json!({"runtime":agent,"sourceNode":"worker"}),
         json!({"runtime":{"kind":"request"}}),
+        json!({"runtime":{"kind":"agent","model":"critic","mcp":{"issues":["read"]}}}),
         json!({"runtime":{"kind":"agent","model":"critic","sessionScope":"node_instance"}}),
     ] {
         assert!(!validator.is_valid(&config));

@@ -116,6 +116,7 @@ fn runtime_validation_checks_default_and_each_node_override_without_effects() {
         model: openengine_cluster_protocol::ModelId::new("opaque-model").unwrap(),
         effort: None,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: openengine_cluster_protocol::SessionScope::Execution,

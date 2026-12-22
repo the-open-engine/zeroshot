@@ -317,6 +317,8 @@ pub enum NodeRuntimeBinding {
         session_scope: SessionScope,
         #[serde(default, skip_serializing_if = "DeclaredConnections::is_empty")]
         connections: DeclaredConnections,
+        #[serde(default, skip_serializing_if = "super::DeclaredMcp::is_empty")]
+        mcp: super::DeclaredMcp,
     },
     Script {
         command: ScriptCommand,

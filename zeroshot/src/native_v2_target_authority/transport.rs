@@ -566,6 +566,7 @@ impl NativeV2TargetServer {
         if let Some(catalog) = self.target.run_sizes() {
             document = document.with_run_sizes(catalog);
         }
+        document.extensions.managed_mcp = self.target.factory.managed_mcp();
         if let Some(catalog) = self.target.runtime_harnesses() {
             document = document.with_runtime_harnesses(catalog);
         }

@@ -73,6 +73,7 @@ fn postmortem_environment_keeps_original_run_after_answer_handoff() {
     );
     for row in rows {
         assert_eq!(row["runId"], run, "{row}");
+        assert_eq!(row["personalMcpDisabled"], row["node"] != "worker", "{row}");
         assert!(row["execution"].as_str().unwrap().starts_with("nv2-"));
     }
 }

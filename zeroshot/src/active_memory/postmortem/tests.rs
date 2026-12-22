@@ -954,6 +954,19 @@ async fn collection_respects_independent_scope_opt_outs_and_total_opt_out() {
 }
 
 #[tokio::test]
+async fn mcp_is_never_inherited_by_postmortem_specialists() {
+    let mut fixture = self::fixture(Default::default(), None, true).await;
+    for binding in fixture.admitted.runtime.nodes_mut().values_mut() {
+        if let openengine_cluster_protocol::NodeRuntimeBinding::Agent { mcp, .. } = binding {
+            *mcp = serde_json::from_value(json!({"private":["read"]})).assert_value();
+        }
+    }
+    assert_eq!(fixture.admitted.runtime.mcp_requirements().len(), 1);
+    let plan = plan::build(&fixture.admitted).await.assert_value();
+    assert!(plan.runtime.mcp_requirements().is_empty());
+}
+
+#[tokio::test]
 async fn auxiliary_factory_rejects_forks_after_close() {
     let fixture = self::fixture(Default::default(), None, true).await;
     fixture.factory.close_run(&fixture.run_id).await;

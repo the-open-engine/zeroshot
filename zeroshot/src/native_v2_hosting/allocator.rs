@@ -42,6 +42,7 @@ use crate::native_v2_platform::{
     RetainedAllocationUnavailable,
 };
 use crate::native_v2_contract::AdmittedRun;
+use crate::harnesses::mcp::Inventory;
 use crate::native_v2_portable_controller::WorkspaceIdentity;
 use crate::native_v2_supervisor::RunRuntimeExit;
 use crate::native_v2_supervisor::checkpoints::{
@@ -93,23 +94,6 @@ struct CapsuleBuildRequest<'a> {
     preparation: CapsulePreparation,
     restore_workspace: bool,
     retained_restore: Option<(&'a RunId, CheckpointRestoreSelection)>,
-}
-
-impl CapsuleBuildRequest<'_> {
-    fn checkpoint_redactions(&self) -> Vec<String> {
-        let connections = self.preparation.environment.bootstrap_values();
-        let git_secret = self.git_credentials.map(|credentials| match credentials {
-            GitTransportCredentials::Https { password, .. } => password.as_str(),
-            GitTransportCredentials::Ssh { private_key, .. } => private_key.as_str(),
-        });
-        crate::native_v2_capsule::provider_process::redaction_values(
-            connections
-                .values()
-                .flat_map(|values| values.as_map().values().map(String::as_str))
-                .chain(self.checkout_token())
-                .chain(git_secret),
-        )
-    }
 }
 
 struct RetainedAllocationPaths {
@@ -203,22 +187,26 @@ impl ProductionCapsuleAllocator {
             commit_co_author,
             preparation,
         } = request;
+        let mcp = self.mcp_inventory(run_id, admitted)?;
         let allocation = self
-            .build_capsule(CapsuleBuildRequest {
-                run_id,
-                delivery_run_id: run_id,
-                adopt_existing_delivery: false,
-                admitted,
-                github_token,
-                git_credentials,
-                commit_identity,
-                commit_co_author,
-                install_source: true,
-                transfer_retained_workspace: false,
-                preparation,
-                restore_workspace: false,
-                retained_restore: None,
-            })
+            .build_capsule(
+                mcp,
+                CapsuleBuildRequest {
+                    run_id,
+                    delivery_run_id: run_id,
+                    adopt_existing_delivery: false,
+                    admitted,
+                    github_token,
+                    git_credentials,
+                    commit_identity,
+                    commit_co_author,
+                    install_source: true,
+                    transfer_retained_workspace: false,
+                    preparation,
+                    restore_workspace: false,
+                    retained_restore: None,
+                },
+            )
             .await;
         if allocation.is_err() {
             // Failed cleanup deliberately retains the active state and lease. The controller
@@ -234,6 +222,7 @@ impl ProductionCapsuleAllocator {
 
     async fn build_capsule(
         &self,
+        mcp: Inventory,
         request: CapsuleBuildRequest<'_>,
     ) -> Result<AllocatedCapsule, CapsuleAllocationUnavailable> {
         let process_pool = self
@@ -279,6 +268,7 @@ impl ProductionCapsuleAllocator {
         drop(active);
         self.build_capsule_state(
             PendingCapsule {
+                mcp,
                 run_id: request.run_id,
                 state,
                 process_pool: active_process_pool,
@@ -315,17 +305,12 @@ impl ProductionCapsuleAllocator {
             let _ = pending.state.conversation_restore.set(conversations);
         }
         let filesystem = self.prepare_capsule_workspace(&pending, request, &paths)?;
-        let PendingCapsule {
-            run_id,
-            state,
-            process_pool: active_process_pool,
-            git_identity,
-        } = pending;
+        let active_process_pool = pending.process_pool;
         self.run_environment_hook(
             request,
             &filesystem,
             HookContext {
-                state: &state,
+                state: &pending.state,
                 process_pool: active_process_pool,
                 phase: HookPhase::Setup,
             },
@@ -375,12 +360,12 @@ impl ProductionCapsuleAllocator {
             .await?;
         let (hosted_workspace, request_continuation) = self
             .prepare_hosted_workspace(WorkspacePreparation {
-                run_id,
+                run_id: pending.run_id,
                 checkpoint_source: request.retained_restore.as_ref().map(|(source, _)| *source),
                 delivery_run_id: request.delivery_run_id,
                 workspace: &filesystem.workspace,
                 admitted: request.admitted,
-                state: &state,
+                state: &pending.state,
                 process_pool: active_process_pool,
                 redactions: &redactions,
             })
@@ -388,7 +373,7 @@ impl ProductionCapsuleAllocator {
         let restored = hosted_workspace.workspace_prepared || request.retained_restore.is_some();
         self.prepare_file_inputs(
             request,
-            &state,
+            &pending.state,
             workspace::FileInputPreparation {
                 process_pool: active_process_pool,
                 restored,
@@ -402,7 +387,7 @@ impl ProductionCapsuleAllocator {
             request,
             &filesystem,
             HookContext {
-                state: &state,
+                state: &pending.state,
                 process_pool: active_process_pool,
                 phase: HookPhase::Startup,
             },
@@ -424,12 +409,7 @@ impl ProductionCapsuleAllocator {
             ..hosted_workspace
         };
         self.finish_capsule(
-            PendingCapsule {
-                run_id,
-                state,
-                process_pool: active_process_pool,
-                git_identity,
-            },
+            pending,
             request,
             PreparedCapsule {
                 request_continuation,
@@ -451,6 +431,7 @@ impl ProductionCapsuleAllocator {
             self.prepare_delivery(request, &pending, &prepared).await?;
         let comment_delivery = self.candidate_comment_delivery(request, &pending, &prepared)?;
         let PendingCapsule {
+            mcp,
             run_id,
             state,
             process_pool: active_process_pool,
@@ -497,6 +478,7 @@ impl ProductionCapsuleAllocator {
             .map(|files| files.file_input_authority_roots(&state.file_input_owner))
             .transpose()
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let candidate = candidate.with_mcp(mcp);
         let candidate = candidate.with_subscription_wait(self.config.subscription_wait);
         let candidate = candidate.with_file_inputs(roots.unwrap_or_default());
         let candidate = candidate.with_agent_context(context::agent_context(
@@ -838,6 +820,16 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         checkpoints::checkpoint_history_through(&restore)
     }
 
+    fn preflight_resume_mcp(
+        &self,
+        successor: &RunId,
+        admitted: &AdmittedRun,
+    ) -> Result<(), String> {
+        self.config
+            .mcp_inventory(successor, &admitted.runtime)
+            .map(drop)
+    }
+
     async fn reserve_retained_workspace(
         &self,
         request: crate::native_v2_platform::RetainedWorkspaceReservation<'_>,
@@ -873,26 +865,30 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         } = request;
         self.validate_retained_selection(source_run_id, (&selection, restore_workspace))?;
         self.validate_pending_restore(run_id, (&selection, restore_workspace))?;
+        let mcp = self.mcp_inventory(run_id, admitted)?;
         let paths = RetainedAllocationPaths::new(&self.config.storage_root, source_run_id, run_id);
         let (delivery_run_id, _turn) = self
             .begin_retained_allocation(source_run_id, run_id, &paths)
             .await?;
         let allocation = self
-            .build_capsule(CapsuleBuildRequest {
-                run_id,
-                delivery_run_id: &delivery_run_id,
-                adopt_existing_delivery: true,
-                admitted,
-                github_token,
-                git_credentials,
-                commit_identity,
-                commit_co_author,
-                install_source: false,
-                transfer_retained_workspace: true,
-                preparation,
-                restore_workspace,
-                retained_restore: Some((source_run_id, selection)),
-            })
+            .build_capsule(
+                mcp,
+                CapsuleBuildRequest {
+                    run_id,
+                    delivery_run_id: &delivery_run_id,
+                    adopt_existing_delivery: true,
+                    admitted,
+                    github_token,
+                    git_credentials,
+                    commit_identity,
+                    commit_co_author,
+                    install_source: false,
+                    transfer_retained_workspace: true,
+                    preparation,
+                    restore_workspace,
+                    retained_restore: Some((source_run_id, selection)),
+                },
+            )
             .await;
         match allocation {
             Ok(capsule) => {
@@ -1012,6 +1008,7 @@ struct ProductionControllerClaim {
 impl ExclusiveControllerClaim for ProductionControllerClaim {}
 
 struct PendingCapsule<'a> {
+    mcp: Inventory,
     run_id: &'a RunId,
     state: Arc<ProductionCapsuleState>,
     process_pool: HostedProcessPool,

@@ -11,7 +11,6 @@ use openengine_cluster_protocol::{
 use openengine_cluster_testkit::assertions::AssertValue;
 
 use super::*;
-use crate::native_v2_contract::NodeRuntimeBinding;
 use crate::native_v2_supervisor::{
     ConnectionResolutionError, DynamicConnectionPlan, RunConnectionResolver, RunEnvironment,
 };
@@ -45,20 +44,16 @@ impl RunConnectionResolver for RotatingResolver {
 async fn source_checkout_resolves_again_instead_of_reusing_an_earlier_token() {
     let key = ConnectionKey::new("github").assert_value();
     let field = EnvironmentVariableName::new(GITHUB_TOKEN_ENV).assert_value();
-    let node = NodeRuntimeBinding::Agent {
-        lane: None,
-        model: ModelId::new("gpt-5.6").assert_value(),
-        effort: None,
-        harness_config: None,
-        context_window: None,
-        max_tokens: None,
-        session_scope: SessionScope::Execution,
-        connections: DeclaredConnections::single(
+    let node = crate::native_v2_candidate::test_support::test_agent(
+        ModelId::new("gpt-5.6").assert_value(),
+        None,
+        SessionScope::Execution,
+        DeclaredConnections::single(
             key.as_str(),
             DeclaredEnvironment::new([field]).assert_value(),
         )
         .assert_value(),
-    };
+    );
     let runtime = crate::native_v2_candidate::test_support::codex_runtime(
         run_size("small"),
         BTreeMap::from([(NodeName::new("deliver").assert_value(), node)]),

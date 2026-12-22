@@ -45,6 +45,8 @@ pub struct UniformRuntimePlan {
     pub session_scope: Option<SessionScope>,
     #[serde(default)]
     pub connections: Option<DeclaredConnections>,
+    #[serde(default, skip_serializing_if = "super::DeclaredMcp::is_empty")]
+    pub mcp: super::DeclaredMcp,
     #[serde(default)]
     pub active_memory: ActiveMemoryConfig,
     #[serde(default)]
@@ -80,6 +82,25 @@ where
 }
 
 impl UniformRuntimePlan {
+    /// The same agent projection is used for graph expansion and target capability checks.
+    #[must_use]
+    pub fn agent_binding(&self) -> crate::NodeRuntimeBinding {
+        crate::NodeRuntimeBinding::Agent {
+            lane: None,
+            model: self.model.clone(),
+            effort: self.effort,
+            harness_config: self.harness_config.clone(),
+            mcp: self.mcp.clone(),
+            context_window: self.context_window,
+            max_tokens: self.max_tokens,
+            session_scope: self.session_scope.unwrap_or(SessionScope::Execution),
+            connections: self
+                .connections
+                .clone()
+                .unwrap_or_else(DeclaredConnections::empty),
+        }
+    }
+
     #[must_use]
     pub fn into_runtime_plan(
         self,

@@ -43,16 +43,12 @@ impl DurableOutput {
 }
 
 pub(crate) fn binding(scope: SessionScope) -> NodeRuntimeBinding {
-    NodeRuntimeBinding::Agent {
-        lane: None,
-        model: crate::worker_catalog::ModelId::new("gpt-5.6").assert_value(),
-        effort: Some(ReasoningEffort::Max),
-        harness_config: None,
-        context_window: None,
-        max_tokens: None,
-        session_scope: scope,
-        connections: DeclaredConnections::empty(),
-    }
+    crate::native_v2_candidate::test_support::test_agent(
+        crate::worker_catalog::ModelId::new("gpt-5.6").assert_value(),
+        Some(ReasoningEffort::Max),
+        scope,
+        DeclaredConnections::empty(),
+    )
 }
 
 fn executable(name: &str, verifier: bool) -> Value {

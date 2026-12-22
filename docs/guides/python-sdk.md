@@ -69,6 +69,24 @@ as the CLI: 2 MiB for the stored submission and 1 MiB for each node's serialized
 including its input and bookkeeping. A local early size refusal raises `InvalidRequestError` with
 code `submission.too_large`. A node-input overflow fails the admitted run with a size diagnostic.
 
+## Select MCP tools
+
+On a [compatible target](../reference/target-runtime.md#managed-mcp), pass server keys and
+tuples of exact tool names. A uniform runtime gives the selection to every authored agent.
+Use a [per-node runtime plan](../reference/runtime-plan.md#mcp-servers-and-tools) to give
+reviewers a smaller selection. The string `"*"` includes tools added later.
+
+```python
+from zeroshot import UniformRuntime
+
+runtime = UniformRuntime(
+    harness="codex",
+    provider="openai",
+    model="PROVIDER_MODEL_ID",
+    mcp={"issues": ("get_issue", "list_issues"), "docs": "*"},
+)
+```
+
 ## Manage named targets
 
 `Client.list_runs()` returns a tuple of retained run summaries. For hosted targets it follows

@@ -35,20 +35,13 @@ impl RunConnectionResolver for RotatingResolver {
 }
 
 fn binding(key: &str, name: &EnvironmentVariableName) -> NodeRuntimeBinding {
-    NodeRuntimeBinding::Agent {
-        lane: None,
-        model: ModelId::new("gpt-5.6").assert_value(),
-        effort: None,
-        harness_config: None,
-        context_window: None,
-        max_tokens: None,
-        session_scope: SessionScope::Execution,
-        connections: DeclaredConnections::single(
-            key,
-            DeclaredEnvironment::new([name.clone()]).assert_value(),
-        )
-        .assert_value(),
-    }
+    crate::native_v2_candidate::test_support::test_agent(
+        ModelId::new("gpt-5.6").assert_value(),
+        None,
+        SessionScope::Execution,
+        DeclaredConnections::single(key, DeclaredEnvironment::new([name.clone()]).assert_value())
+            .assert_value(),
+    )
 }
 
 #[tokio::test]

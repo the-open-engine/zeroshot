@@ -645,6 +645,14 @@ jobs:
             --user 10001:10001 --env HOME=/work \
             --entrypoint agy zeroshot-target:ci --version
 
+      - name: Verify MCP tools with the five bundled harnesses
+        env:
+          CARGO_BUILD_JOBS: 2
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_TEST_DEBUG: 0
+        run: npm run test:mcp -- zeroshot-target:ci
+
       - name: Smoke GitHub delivery pagination
         run: |
           docker run --rm --network none --read-only \

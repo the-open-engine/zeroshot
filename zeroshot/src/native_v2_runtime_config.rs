@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use openengine_cluster_protocol::{
     DeclaredConnections, GraphSpec, NodeName, NodeRuntimeBinding, PullRequestFeedback,
-    RunResumeRuntime, RuntimePlan, SessionScope, UniformRuntimePlan,
+    RunResumeRuntime, RuntimePlan, UniformRuntimePlan,
 };
 
 pub(crate) fn resolve(config: RunResumeRuntime, graph: &GraphSpec) -> RuntimePlan {
@@ -11,22 +11,6 @@ pub(crate) fn resolve(config: RunResumeRuntime, graph: &GraphSpec) -> RuntimePla
         RunResumeRuntime::Uniform { runtime } => {
             expand_uniform(runtime, graph, PullRequestFeedback::Consider)
         }
-    }
-}
-
-pub(crate) fn agent(uniform: &UniformRuntimePlan) -> NodeRuntimeBinding {
-    NodeRuntimeBinding::Agent {
-        lane: None,
-        model: uniform.model.clone(),
-        effort: uniform.effort,
-        harness_config: uniform.harness_config.clone(),
-        context_window: uniform.context_window,
-        max_tokens: uniform.max_tokens,
-        session_scope: uniform.session_scope.unwrap_or(SessionScope::Execution),
-        connections: uniform
-            .connections
-            .clone()
-            .unwrap_or_else(DeclaredConnections::empty),
     }
 }
 
@@ -55,7 +39,7 @@ pub(crate) fn expand_uniform(
                 pull_request_feedback: feedback,
             }
         } else {
-            agent(&uniform)
+            uniform.agent_binding()
         };
         nodes.insert(name, binding);
     }
@@ -97,7 +81,7 @@ pub(crate) fn uniform_access_plan(runtime: &UniformRuntimePlan) -> RuntimePlan {
     let name = NodeName::new("agent").expect("fixed node name");
     runtime
         .clone()
-        .into_runtime_plan([(name, agent(runtime))].into())
+        .into_runtime_plan([(name, runtime.agent_binding())].into())
 }
 
 /// Materialize ordinary provider defaults before selecting fresh caller credentials.

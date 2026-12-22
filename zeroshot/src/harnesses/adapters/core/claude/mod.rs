@@ -8,6 +8,7 @@
 #[path = "command.rs"]
 mod command;
 mod conversation;
+pub(crate) mod mcp;
 pub(crate) mod memory;
 mod native_config;
 #[path = "permissions.rs"]
@@ -150,6 +151,7 @@ impl ClaudeAdapter {
         &self,
         turn: &ClaudeTurn<'_>,
         input: ClaudeCommandInput<'_>,
+        redactions: &mut Vec<String>,
     ) -> Result<(ProcessSessionCommand, Option<PathBuf>), NodeRunnerError> {
         let invocation = turn.invocation;
         let NodeRuntimeBinding::Agent { model, effort, .. } = &invocation.node.binding else {
@@ -172,6 +174,21 @@ impl ClaudeAdapter {
             })?;
         }
         native_arguments.extend(native);
+        if invocation.auxiliary || !invocation.node.binding.mcp().is_empty() {
+            native_arguments.extend(mcp::arguments(
+                invocation,
+                input.files.home(),
+                self.local_user_home.as_deref().map(|home| {
+                    let user = self
+                        .local_environment
+                        .get("CLAUDE_CONFIG_DIR")
+                        .filter(|s| !s.is_empty())
+                        .map_or(home, std::path::Path::new);
+                    (user, input.files.workspace.as_path())
+                }),
+                redactions,
+            )?);
+        }
         let argv = claude_arguments(
             native_arguments,
             ClaudeTurnArguments {
@@ -351,6 +368,8 @@ impl ClaudeAdapter {
             None => prompt,
         };
         let (steers, steer_messages) = tokio::sync::mpsc::unbounded_channel();
+        let mut redactions =
+            provider_redactions(&turn.invocation.environment, &self.local_environment);
         let (command, hook_executable) = self.command(
             turn,
             ClaudeCommandInput {
@@ -358,22 +377,20 @@ impl ClaudeAdapter {
                 files: &files,
                 steers: Some(steers),
             },
+            &mut redactions,
         )?;
         let mut process = match self.open_turn_process(turn, files, command).await? {
             ClaudeProcessStart::Ready(process) => process,
             ClaudeProcessStart::Failed(attempt) => return Ok(attempt),
         };
         let (signals, turn_signals) = tokio::sync::mpsc::unbounded_channel();
-        let mut transcript = ClaudeTranscript::new(provider_redactions(
-            &turn.invocation.environment,
-            &self.local_environment,
-        ))
-        .reporting_input(signals)
-        .with_recovery(
-            turn.control,
-            self.provider == ClaudeProvider::Anthropic
-                && command::allows_subscription(&environment),
-        );
+        let mut transcript = ClaudeTranscript::new(redactions)
+            .reporting_input(signals)
+            .with_recovery(
+                turn.control,
+                self.provider == ClaudeProvider::Anthropic
+                    && command::allows_subscription(&environment),
+            );
         transcript.set_memory(self.active_memory.clone(), turn.invocation, hook_executable);
         let prompt = command::user_message(&prompt);
         let input = turn_process::TurnInput {

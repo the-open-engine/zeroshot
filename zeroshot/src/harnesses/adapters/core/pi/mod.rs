@@ -12,6 +12,7 @@
 #[path = "command.rs"]
 mod command;
 mod conversation;
+pub(crate) mod mcp;
 pub(crate) mod memory;
 mod native_config;
 #[path = "provider_document.rs"]
@@ -197,7 +198,7 @@ impl PiAdapter {
         invocation: &DriverInvocation,
         files: &ProviderExecutionFiles,
         session_id: &str,
-    ) -> Result<ProcessSessionCommand, NodeRunnerError> {
+    ) -> Result<(ProcessSessionCommand, Vec<String>), NodeRunnerError> {
         let (agent_dir, sessions) = self.homes(files);
         let provider_override = self.configure_provider(invocation, &agent_dir)?;
         // A caller-owned endpoint ends native reuse: the credential and the endpoint then both
@@ -219,6 +220,25 @@ impl PiAdapter {
             session_dir: &sessions,
             session_id,
         })?;
+        let mut redactions = self.redactions(&invocation.environment);
+        if !self.runners.is_hosted() && !invocation.node.binding.mcp().is_empty() {
+            mcp::check_project(invocation, &files.workspace)?;
+            let error = || crate::harnesses::mcp::unavailable(&invocation.node.binding, "Pi");
+            let user = self
+                .local_environment
+                .get(command::AGENT_DIR)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| self.local_user_home.as_ref().map(|p| p.join(".pi/agent")))
+                .ok_or_else(error)?;
+            redactions.extend(mcp::local_profile(
+                invocation,
+                &user,
+                &agent_dir,
+                native_local,
+            )?);
+            command.argv.extend(mcp::arguments(&agent_dir)?);
+        }
         if self.provider == PiProvider::Github {
             install_github_auth(invocation, &agent_dir, &mut command)?;
         }
@@ -258,7 +278,7 @@ impl PiAdapter {
                 memory::install,
             );
         }
-        Ok(command)
+        Ok((command, redactions))
     }
 
     /// Writes Pi's provider document and reports whether an endpoint override is present.
@@ -357,6 +377,7 @@ impl PiAdapter {
         session_id: &str,
     ) -> Result<ProcessSessionCommand, NodeRunnerError> {
         self.command(invocation, files, session_id)
+            .map(|(command, _)| command)
     }
 
     fn redactions(&self, resolved: &ResolvedEnvironment) -> Vec<String> {
@@ -489,15 +510,14 @@ impl PiAdapter {
             state.session_id = metadata.id.clone();
             *turn.session.id.lock().await = Some(metadata.id);
         }
-        let prompt = match &self.active_memory {
-            Some(hooks) => {
-                hooks
-                    .steer_prompt(turn.invocation, turn.control, prompt)
-                    .await
-            }
-            None => prompt,
+        let prompt = if let Some(hooks) = &self.active_memory {
+            hooks
+                .steer_prompt(turn.invocation, turn.control, prompt)
+                .await
+        } else {
+            prompt
         };
-        let mut command = self.command(turn.invocation, &files, &state.session_id)?;
+        let (mut command, redactions) = self.command(turn.invocation, &files, &state.session_id)?;
         // The minimal base environment supplies the executable search path and any run tool
         // directory. It is never read from the ambient process, and a declared connection cannot
         // shadow these names, so the base value always fills an unset name.
@@ -508,7 +528,7 @@ impl PiAdapter {
                 .or_insert_with(|| value.clone());
         }
         let (shown, mut user_messages) = tokio::sync::mpsc::unbounded_channel();
-        let transcript = PiTranscript::new(self.redactions(&turn.invocation.environment))
+        let transcript = PiTranscript::new(redactions)
             .with_control(turn.control)
             .reporting_user_messages(shown);
         let mut process = match turn_process::open(files, command, turn.control).await? {

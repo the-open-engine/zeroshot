@@ -775,6 +775,27 @@
       "type": "array",
       "uniqueItems": true
     },
+    "DeclaredMcp": {
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "const": "*"
+          },
+          {
+            "items": {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        ]
+      },
+      "maxProperties": 64,
+      "type": "object"
+    },
     "DeleteParams": {
       "additionalProperties": false,
       "properties": {
@@ -4858,6 +4879,9 @@
                 "null"
               ]
             },
+            "mcp": {
+              "$ref": "#/$defs/DeclaredMcp"
+            },
             "model": {
               "maxLength": 2048,
               "minLength": 1,
@@ -5378,6 +5402,9 @@
           "properties": {
             "kind": {
               "const": "agent"
+            },
+            "mcp": {
+              "maxProperties": 0
             },
             "sessionScope": {
               "const": "execution"
@@ -8881,6 +8908,9 @@
             "integer",
             "null"
           ]
+        },
+        "mcp": {
+          "$ref": "#/$defs/DeclaredMcp"
         },
         "model": {
           "maxLength": 2048,

@@ -109,6 +109,11 @@ impl PostmortemConfig {
                 ));
             }
             binding.validate_model_limits()?;
+            if !binding.mcp().is_empty() {
+                return Err(NativeV2RunValueError(
+                    "postmortem runtime cannot declare MCP servers",
+                ));
+            }
             if !matches!(
                 binding,
                 NodeRuntimeBinding::Agent {
@@ -142,7 +147,8 @@ fn postmortem_schema(schema: &mut schemars::Schema) {
     );
     if let Some(properties) = schema.get_mut("properties") {
         properties["runtime"]["properties"] = serde_json::json!({
-            "kind": {"const":"agent"}, "sessionScope": {"const":"execution"}
+            "kind": {"const":"agent"}, "sessionScope": {"const":"execution"},
+            "mcp": {"maxProperties":0}
         });
     }
 }

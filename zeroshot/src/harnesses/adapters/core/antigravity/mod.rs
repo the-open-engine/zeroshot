@@ -13,6 +13,7 @@
 
 mod command;
 mod conversation;
+pub(crate) mod mcp;
 mod native_config;
 mod permissions;
 mod registration;
@@ -96,6 +97,11 @@ impl AntigravityAdapter {
         files: &ProviderExecutionFiles,
         conversation: Option<&str>,
     ) -> Result<(ProcessSessionCommand, Arc<NextCall>), NodeRunnerError> {
+        let selected = (invocation.auxiliary && self.local_user_home.is_some())
+            || !invocation.node.binding.mcp().is_empty();
+        if selected && self.local_user_home.is_none() {
+            mcp::install(invocation, files.home())?;
+        }
         let next_call = Arc::new(NextCall::default());
         if let Some(conversation) = conversation {
             next_call.open(conversation);
@@ -104,11 +110,19 @@ impl AntigravityAdapter {
             executable: &self.executable,
             invocation,
             files,
-            home: self.home(files),
+            home: if selected {
+                files.home()
+            } else {
+                self.home(files)
+            },
             base_environment: &self.base_environment,
             local_environment: &self.local_environment,
             conversation,
         })?;
+        // A shared server has already read the user's unfiltered MCP configuration.
+        if selected {
+            command.argv.push("--no-server".into());
+        }
         let Some(memory) = &self.active_memory else {
             return Ok((command, next_call));
         };
@@ -191,11 +205,21 @@ impl AntigravityAdapter {
             Ok(files) => files,
             Err(error) => return turn_process::failed_before_start(error, turn.control),
         };
+        let mut redactions = turn.redactions.to_vec();
+        let mut conversation_home = self.home(&files);
+        if let Some(user) = &self.local_user_home
+            && (turn.invocation.auxiliary || !turn.invocation.node.binding.mcp().is_empty())
+        {
+            redactions.extend(mcp::local_profile(turn.invocation, files.home(), user)?);
+            if !user.join(".gemini/antigravity-cli").is_dir() {
+                conversation_home = files.home();
+            }
+        }
         if let Some(metadata) = turn
             .session
             .core
             .prepare_conversation(
-                Some(conversation::layout(self.home(&files))),
+                Some(conversation::layout(conversation_home)),
                 turn.invocation,
                 turn.control,
             )
@@ -234,7 +258,7 @@ impl AntigravityAdapter {
         let (events, reported) = unbounded_channel();
         let (signals, turn_signals) = unbounded_channel();
         let (messages, sent) = unbounded_channel();
-        let transcript = AntigravityTranscript::new(turn.redactions.to_vec())
+        let transcript = AntigravityTranscript::new(redactions)
             .with_control(turn.control)
             .reporting(events);
         let prompt = command::user_message(&prompt);

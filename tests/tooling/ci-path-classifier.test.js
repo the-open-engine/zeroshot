@@ -64,6 +64,7 @@ it('selects native checks and their established dependent lanes', () => {
     'ui/package-lock.json',
     '.dockerignore',
     'tests/tooling/smoke-ui.js',
+    'tests/mcp/probe.sh',
     'scripts/test-hosted-runs-v5.py',
   ]) {
     assert.equal(classifyPath(pathname), 'native');

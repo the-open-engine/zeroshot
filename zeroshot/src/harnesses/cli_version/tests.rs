@@ -339,3 +339,32 @@ fn truncated_version_diagnostics_omit_partial_credentials_across_byte_and_chunk_
         }
     }
 }
+
+#[tokio::test]
+async fn local_mcp_requires_qualified_versions_only_on_selected_harnesses() {
+    for (name, executable, provider, old, qualified) in [
+        ("pi", "pi", "openai", "1.9.0", "1.10.0"),
+        ("antigravity", "agy", "google", "1.5.20", "1.6.1"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().canonicalize().unwrap();
+        let env = environment(&dir);
+        let plain = plan(name, &[provider]);
+        let mut value = serde_json::to_value(&plain).unwrap();
+        value["nodes"]["node0"]["mcp"] = json!({"demo":["read_card"]});
+        let selected: RuntimePlan = serde_json::from_value(value).unwrap();
+        install(&dir, executable, &reported(name, old), 0);
+        check_lane_versions(&plain, &env, &dir, None)
+            .await
+            .assert_value();
+        assert!(
+            check_lane_versions(&selected, &env, &dir, None)
+                .await
+                .is_err()
+        );
+        install(&dir, executable, &reported(name, qualified), 0);
+        check_lane_versions(&selected, &env, &dir, None)
+            .await
+            .assert_value();
+    }
+}

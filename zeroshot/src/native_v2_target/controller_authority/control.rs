@@ -320,7 +320,11 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         let runtime = match runtime {
             openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime.clone(),
             openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
-                runtime.clone().into_runtime_plan(Default::default())
+                let node =
+                    openengine_cluster_protocol::NodeName::new("agent").expect("fixed agent name");
+                runtime
+                    .clone()
+                    .into_runtime_plan([(node, runtime.agent_binding())].into())
             }
         };
         super::require_runtime_capabilities(&descriptor, &runtime)

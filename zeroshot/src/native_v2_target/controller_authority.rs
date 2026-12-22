@@ -752,6 +752,8 @@ fn require_profile_capabilities(
     }
     require_node_runtime_lanes(controller, runtime)?;
     require_runtime_harnesses(controller, runtime)?;
+    zeroshot_engine::harnesses::mcp::validate_capability(runtime, controller.managed_mcp.as_ref())
+        .map_err(authority_error)?;
     if !runtime.workspace_checkpoints && !controller.workspace_checkpoint_opt_out {
         return Err(authority_error(
             "this target does not support disabling workspace checkpoints",

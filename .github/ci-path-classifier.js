@@ -10,7 +10,14 @@ const SHARED_PATHS = new Set([
   '.github/workflows/release.yml',
 ]);
 
-const NATIVE_PREFIXES = ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/'];
+const NATIVE_PREFIXES = [
+  'crates/',
+  'docker/zeroshot-target/',
+  'protocol/',
+  'tests/mcp/',
+  'ui/',
+  'zeroshot/',
+];
 const NATIVE_PATHS = new Set([
   '.dockerignore',
   'Cargo.lock',

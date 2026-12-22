@@ -19,6 +19,7 @@ export type Binding = {
   lane?: { harness: string; provider: string };
   sessionScope?: string;
   connections?: Record<string, string[]>;
+  mcp?: Record<string, string[] | '*'>;
   [key: string]: any;
 };
 type Postmortem = {

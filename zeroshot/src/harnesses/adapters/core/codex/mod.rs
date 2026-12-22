@@ -11,6 +11,7 @@ pub(crate) use chatgpt::auth_conflict;
 mod command;
 pub(crate) mod conversation;
 mod failure;
+pub(crate) mod mcp;
 pub(crate) mod memory;
 mod native_config;
 pub(crate) use native_config::is_chatgpt;
@@ -176,6 +177,13 @@ impl NativeV2CodexAdapter {
             })?;
         }
         argv.extend(command::app_server_args(native));
+        if !invocation.node.binding.mcp().is_empty() {
+            if let Some(user) = &self.config.local_user {
+                argv.extend(mcp::local(&invocation.node.binding, &user.codex_home)?);
+            } else {
+                mcp::install(invocation, files.home(), &mut environment)?;
+            }
+        }
 
         environment.entry("TMPDIR".to_owned()).or_insert(
             files
@@ -536,18 +544,7 @@ impl NativeV2CodexAdapter {
             .get("ZEROSHOT_STEERING_CAPABILITY")
             .cloned();
         let mut native_redactions = self
-            .apply_permission_default(
-                crate::harnesses::native_config::PermissionInput {
-                    files: files.clone(),
-                    config: turn.invocation.node.binding.harness_config(),
-                    redactions: &provider_redactions(
-                        &turn.invocation.environment,
-                        &self.local_environment,
-                    ),
-                },
-                &mut command,
-                turn.control,
-            )
+            .apply_permission_default(turn, files.clone(), &mut command)
             .await?;
         crate::native_v2_capsule::provider_process::apply_execution_environment(
             &mut command.environment,

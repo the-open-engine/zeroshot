@@ -354,6 +354,7 @@ async fn admitted_routing_graph(
         model: crate::worker_catalog::ModelId::new("gpt-5.6").assert_value(),
         effort: Some(crate::worker_catalog::ReasoningEffort::Max),
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: crate::execution::SessionScope::Execution,

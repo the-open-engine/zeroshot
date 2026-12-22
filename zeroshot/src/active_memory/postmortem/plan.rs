@@ -111,12 +111,17 @@ pub(super) fn specialist_instruction(role: Role) -> String {
 }
 
 pub(super) async fn build(main: &AdmittedRun) -> Result<AdmittedRun, PostmortemError> {
-    let binding = main
+    let mut binding = main
         .runtime
         .postmortem_runtime()
         .or_else(|| main.runtime.nodes().get(source_node(main)?))
-        .filter(|binding| matches!(binding, NodeRuntimeBinding::Agent { .. }))
+        .cloned()
         .ok_or(PostmortemError::Preparation)?;
+    let NodeRuntimeBinding::Agent { mcp, .. } = &mut binding else {
+        return Err(PostmortemError::Preparation);
+    };
+    // Reusing a graph agent's model must never transfer its MCP grants.
+    *mcp = Default::default();
     let mut runtime = main.runtime.clone();
     runtime.nodes_mut().clear();
     runtime.active_memory_mut().repository = false;

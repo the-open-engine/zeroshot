@@ -82,6 +82,7 @@ async fn write_body(process: &ProviderProcess, body: &[u8]) -> Result<(), Proces
 pub(super) struct CopilotRpc<'a> {
     stdout: ProcessStdout,
     frames: Frames,
+    pub(super) mcp_servers: Value,
     pub(super) invocation: &'a DriverInvocation,
     pub(super) control: &'a DriverControl,
     sender: Option<mpsc::Sender<Value>>,
@@ -109,6 +110,7 @@ pub(super) struct CopilotRpcTurn<'a> {
 }
 
 pub(super) struct CopilotRpcNative<'a> {
+    pub mcp_servers: Value,
     pub authentication: auth::CopilotAuthentication<'a>,
     pub provider: Option<&'a provider::LocalProvider>,
     pub redactions: Vec<String>,
@@ -126,12 +128,14 @@ impl<'a> CopilotRpc<'a> {
                 .environment
                 .iter()
                 .map(|(_, value)| value)
+                .chain(invocation.environment.mcp_redactions())
                 .chain(native.redactions.iter().map(String::as_str))
                 .chain(native.authentication.token()),
         );
         Self {
             stdout,
             frames: Frames::default(),
+            mcp_servers: native.mcp_servers,
             invocation,
             control,
             sender: None,
@@ -188,6 +192,7 @@ impl<'a> CopilotRpc<'a> {
             turn.files,
             &self.session_id,
             command::SessionProvider {
+                mcp_servers: &self.mcp_servers,
                 authentication: &self.authentication,
                 local: self.provider,
                 protocol,

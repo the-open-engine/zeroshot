@@ -140,6 +140,7 @@ pub(crate) fn provider_redactions(
         environment
             .iter()
             .map(|(_, value)| value)
+            .chain(environment.mcp_redactions())
             .chain(private_local_values(local)),
     )
 }

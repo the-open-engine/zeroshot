@@ -281,6 +281,7 @@ fn runtime(harness: &str, scope: &str, connections: Value) -> RuntimePlan {
         model: ModelId::new("provider-model").assert_value(),
         effort: None,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: match scope {

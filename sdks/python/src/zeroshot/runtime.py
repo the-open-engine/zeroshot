@@ -130,6 +130,7 @@ class UniformRuntime:
         connections: Connection keys mapped to the exact environment field names their agent nodes
             need. None selects the executable-owned provider defaults; an empty mapping declares no
             connections.
+        mcp: Server keys mapped to exact tool names or "*" for all current and future tools.
         harness_config: Optional secret-free native args/options for each agent binding.
         active_memory: Optional native repository/graph recall and collection controls.
         global_agents: Optional native built-in global-agent settings, including postmortem.
@@ -145,6 +146,7 @@ class UniformRuntime:
     workspace_checkpoints: bool = True
     session_scope: str = "execution"
     connections: Mapping[str, tuple[str, ...]] | None = None
+    mcp: Mapping[str, tuple[str, ...] | Literal["*"]] | None = None
     active_memory: Mapping[str, JsonValue] | None = None
     global_agents: Mapping[str, JsonValue] | None = None
     harness_config: Mapping[str, JsonValue] | None = None
@@ -173,6 +175,11 @@ class UniformRuntime:
         if self.connections is not None:
             value["connections"] = {
                 key: list(environment) for key, environment in self.connections.items()
+            }
+        if self.mcp is not None:
+            value["mcp"] = {
+                key: tools if isinstance(tools, str) else list[JsonValue](tools)
+                for key, tools in self.mcp.items()
             }
         if self.harness_config is not None:
             value["harnessConfig"] = deepcopy(dict(self.harness_config))

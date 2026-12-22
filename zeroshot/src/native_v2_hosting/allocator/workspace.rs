@@ -12,6 +12,23 @@ pub(in crate::native_v2_hosting) struct HostedPendingRestore {
     pub(in crate::native_v2_hosting) snapshot: checkpoints::filesystem::SnapshotId,
 }
 
+impl CapsuleBuildRequest<'_> {
+    pub(super) fn checkpoint_redactions(&self) -> Vec<String> {
+        let connections = self.preparation.environment.bootstrap_values();
+        let git_secret = self.git_credentials.map(|credentials| match credentials {
+            GitTransportCredentials::Https { password, .. } => password.as_str(),
+            GitTransportCredentials::Ssh { private_key, .. } => private_key.as_str(),
+        });
+        crate::native_v2_capsule::provider_process::redaction_values(
+            connections
+                .values()
+                .flat_map(|values| values.as_map().values().map(String::as_str))
+                .chain(self.checkout_token())
+                .chain(git_secret),
+        )
+    }
+}
+
 pub(super) struct CapsuleBuildPaths {
     pub(super) workspace: PathBuf,
     pub(super) runtime_home: PathBuf,
