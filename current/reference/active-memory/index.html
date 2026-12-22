@@ -3225,13 +3225,14 @@
 <p><a href="../../guides/active-memory/">Active Memory</a> covers configuration, storage and backups.</p>
 <h2 id="lesson-discovery-and-maintenance">Lesson discovery and maintenance<a class="headerlink" href="#lesson-discovery-and-maintenance" title="Permanent link">&para;</a></h2>
 <p>Workers do not write lessons. After the main graph settles, the built-in postmortem runs inside
-the same run, using an existing node's model, provider and connections. It has four specialists:</p>
+the same run with either a dedicated runtime or an existing agent's settings. It has four specialists:</p>
 <ul>
 <li>Graph maintenance reconciles every supplied graph lesson against its authored node instructions,
   output contract and procedural operation, including graph lessons qualified by a repository.</li>
 <li>Repository maintenance reconciles every supplied repository lesson against current authoritative
   files. Neither maintenance specialist receives or can modify lessons from the other scope.</li>
-<li>Graph discovery proposes procedural guidance for agent nodes that executed.</li>
+<li>Graph discovery proposes procedural guidance for executed agents and, with an explicit
+  postmortem runtime, scripts with observed completion evidence.</li>
 <li>Repository discovery proposes lessons about recurring work in the repository.</li>
 </ul>
 <p>Each maintenance specialist keeps, adapts, retires or defers every lesson in its scope. Large
@@ -3269,8 +3270,8 @@ identities visible; shared node names alone do not establish causal attribution.
 The specialist assesses significance, novelty, attribution and expected reuse. A quick discovery
 or single meaningful failure may justify a lesson; generic advice, waiting time and routine
 response-format corrections alone do not.
-Every proposal must cite an observed main-run completion or tool receipt for its actual agent
-node. Related reviewer evidence may support a worker lesson. Repository discoveries also need a
+Every proposal must cite an observed main-run completion or native agent tool receipt for
+its own node. Related reviewer evidence may support a worker lesson. Repository discoveries also need a
 current file citation and a matching file, folder or verified identifier association. Imported
 history and auxiliary agents never supply fabricated current-run evidence. Maintenance can update
 supplied lessons independently of discovery. Once a discovery response passes whole-response shape
@@ -3284,9 +3285,12 @@ worker evidence. Reads stop between bounded pages on cancellation. Final context
 the largest evidence array first and retains an excerpt per execution where the byte budget
 allows. Truncation remains explicit.</p>
 <h2 id="configuration-limits">Configuration limits<a class="headerlink" href="#configuration-limits" title="Permanent link">&para;</a></h2>
-<p><code>sourceNode</code> must identify an agent binding in the authored graph. Omit it to inherit the first
-worker in graph order, then the first agent verifier. All four specialists inherit that node's exact
-model, effective harness/provider lane, effort and declared connections. They use separate sessions. Each scope's opt-out disables both its maintenance and discovery.
+<p>Choose either an <a href="../../guides/active-memory/#use-an-independent-model">explicit agent runtime</a>
+or <code>sourceNode</code> naming a graph agent. With neither field, the first agent worker in graph order
+supplies the runtime, followed by the first agent verifier if needed. With no eligible agent,
+the postmortem is skipped. All four specialists share the selected model, harness/provider lane,
+effort and declared connections. They use separate sessions. Each scope's opt-out disables both
+its maintenance and discovery.
 A maintenance specialist cannot change the other scope even if its model returns a foreign ID.
 Only built-in global agents are accepted initially.</p>
 <p><code>nodeInjectionTokens</code> limits graph guidance per node invocation (default 16000), and
@@ -3548,7 +3552,7 @@ decoded IDs, revisions and scopes against their stored columns in the same trans
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-17">17 December 2026</time>
+    Last updated <time datetime="2026-12-22">22 December 2026</time>
   </span>
 
     
