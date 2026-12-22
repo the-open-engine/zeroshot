@@ -236,17 +236,7 @@ impl UtilityCommand {
     fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
         match self {
             Self::Update => Ok(NativeV2CliCommand::Update),
-            Self::List(args) => {
-                let params = openengine_cluster_protocol::HostedRunListPageParams {
-                    limit: args.limit,
-                    cursor: args.cursor,
-                };
-                params.validate().map_err(usage)?;
-                Ok(NativeV2CliCommand::List {
-                    target: validated_target(args.route.target)?,
-                    params,
-                })
-            }
+            Self::List(args) => args.into_command(),
             Self::Status(args) => args.into_selector().map(NativeV2CliCommand::Status),
             Self::History(args) => args.into_command(),
             Self::Watch(args) => args.into_command(),
@@ -328,6 +318,20 @@ impl UtilityCommand {
                 .map(NativeV2CliCommand::DiscardWorkspace),
             _ => unreachable!("recovery command was checked by the caller"),
         }
+    }
+}
+
+impl super::RunListArgs {
+    fn into_command(self) -> Result<NativeV2CliCommand, NativeV2CliError> {
+        let params = openengine_cluster_protocol::HostedRunListPageParams {
+            limit: self.limit,
+            cursor: self.cursor,
+        };
+        params.validate().map_err(usage)?;
+        Ok(NativeV2CliCommand::List {
+            target: validated_target(self.route.target)?,
+            params,
+        })
     }
 }
 
