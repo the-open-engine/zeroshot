@@ -86,16 +86,17 @@ test('v5 answer history requires the receipt while explicit legacy attribution r
 });
 
 test('run answers link to the logical supervisor and other kinds stay text', () => {
-  const render = (kind: string) =>
-    renderToStaticMarkup(
-      createElement(
-        RunsPath.Provider,
-        { value: '/orgs/org/runs' },
-        createElement(Answerer, { actor: { kind, id: 'parent', displayName: 'Review' } })
-      )
-    );
-  assert.equal(render('run'), '<a href="/orgs/org/runs/parent" target="_top">Review</a>');
-  assert.equal(render('future'), 'Review');
+  const actor = (kind: string) =>
+    createElement(Answerer, { actor: { kind, id: 'parent', displayName: 'Review' } });
+  const embedded = (value?: string) =>
+    renderToStaticMarkup(createElement(RunsPath.Provider, { value }, actor('run')));
+  assert.equal(
+    embedded('/orgs/org/runs'),
+    '<a href="/orgs/org/runs/parent" target="_top">Review</a>'
+  );
+  assert.equal(embedded(), 'Review');
+  assert.equal(renderToStaticMarkup(actor('run')), '<a href="#runs/local/parent">Review</a>');
+  assert.equal(renderToStaticMarkup(actor('future')), 'Review');
 });
 
 test('legacy file history explicitly omits the unavailable original value', () => {

@@ -72,7 +72,8 @@ validation APIs without embedding the UI assets. [Native API](../zeroshot/src/wo
 
 In run history, a private answer links to its supervising run. Hosts may supply a same-origin
 `runsPath` such as `/orgs/org-id/runs` in the init message. The viewer appends the encoded
-logical run ID. It displays an unfamiliar answerer kind as plain text.
+logical run ID. Embedded hosts that omit the path show the run label as plain text.
+Unfamiliar answerer kinds also display as plain text.
 
 ### Bridge version 1
 

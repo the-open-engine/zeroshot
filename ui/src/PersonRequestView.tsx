@@ -98,14 +98,14 @@ export function answerExample(request: PersonRequest): string {
   return JSON.stringify({ signals, output: output === undefined ? {} : output });
 }
 
-export const RunsPath = createContext<string | undefined>(undefined);
+export const RunsPath = createContext<string | undefined>('#runs/local');
 
 export function Answerer({ actor }: { actor?: AnsweredBy }) {
   const path = useContext(RunsPath);
-  if (actor?.kind !== 'run' || !actor.id) return actor?.displayName ?? 'Answerer unknown';
+  if (!path || actor?.kind !== 'run' || !actor.id) return actor?.displayName ?? 'Answerer unknown';
   const id = encodeURIComponent(actor.id);
   return (
-    <a href={path ? `${path}/${id}` : `#runs/local/${id}`} target={path ? '_top' : undefined}>
+    <a href={`${path}/${id}`} target={path.startsWith('/') ? '_top' : undefined}>
       {actor.displayName}
     </a>
   );
