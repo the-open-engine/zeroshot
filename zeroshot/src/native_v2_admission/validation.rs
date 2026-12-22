@@ -457,8 +457,7 @@ pub(super) fn validate_declared_environment(
     environment: Option<&openengine_cluster_protocol::RuntimeEnvironment>,
 ) -> Result<(), NativeV2AdmissionError> {
     let mut declared = runtime
-        .nodes()
-        .values()
+        .execution_bindings()
         .flat_map(|binding| binding.declared_connections().environment_names())
         .collect::<BTreeSet<_>>();
     if let Some(environment) = environment {

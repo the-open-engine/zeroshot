@@ -296,6 +296,7 @@ impl NativeV2TargetServer {
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
                 script_bindings: self.target.factory.supports_script_bindings(),
+                postmortem_runtime: self.target.factory.supports_postmortem_runtime(),
                 workspace_checkpoint_opt_out: self.target.supports_workspace_checkpoint_opt_out(),
                 run_suspension: self.target.supports_run_suspension(),
                 request_ask: self.target.supports_request_ask(),
@@ -577,6 +578,9 @@ impl NativeV2TargetServer {
         if self.target.factory.supports_script_bindings() {
             document = document.with_script_bindings();
         }
+        if self.target.factory.supports_postmortem_runtime() {
+            document = document.with_postmortem_runtime();
+        }
         if self.target.factory.supports_resource_delivery() {
             document = document.with_resource_delivery();
         }
@@ -716,6 +720,7 @@ struct TargetOecpBackend {
     workspace_recovery: bool,
     workspace_checkpoints: bool,
     script_bindings: bool,
+    postmortem_runtime: bool,
     workspace_checkpoint_opt_out: bool,
     run_suspension: bool,
     request_ask: bool,
@@ -1065,9 +1070,19 @@ impl TargetOecpBackend {
         let refusal = |error: TargetAuthorityError| {
             BackendError::invalid_params(SCHEMA_VIOLATION, error.to_string(), None)
         };
-        if let openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } = runtime {
-            super::require_script_support(runtime, self.script_bindings).map_err(refusal)?;
+        match runtime {
+            openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => {
+                super::require_binding_support(
+                    runtime,
+                    self.script_bindings,
+                    self.postmortem_runtime,
+                )
+            }
+            openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
+                super::require_postmortem_support(&runtime.global_agents, self.postmortem_runtime)
+            }
         }
+        .map_err(refusal)?;
         crate::native_v2_hosting::prepare_contained_resume_runtime(
             runtime,
             self.workspace_checkpoint_opt_out,

@@ -281,8 +281,14 @@ where
             .await
     }
 
-    async fn validate_script_bindings(&self, target: &str) -> Result<(), NativeV2CliError> {
-        self.connector.validate_script_bindings(target).await
+    async fn validate_runtime_capabilities(
+        &self,
+        target: &str,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<(), NativeV2CliError> {
+        self.connector
+            .validate_runtime_capabilities(target, runtime)
+            .await
     }
 
     async fn validate_profile_imports(&self, target: &str) -> Result<(), NativeV2CliError> {

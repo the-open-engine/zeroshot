@@ -128,8 +128,8 @@ where
         return Ok(None);
     };
     let (graph, runtime) = materialize_profile(graph, runtime, run.target.as_deref()).await?;
-    // Named scripts need read-only capability discovery through the configured backend.
-    if run.target.is_some() && runtime.has_scripts() {
+    // New runtime bindings require read-only discovery on named targets.
+    if run.target.is_some() && needs_runtime_discovery(&runtime) {
         return Ok(None);
     }
     prepare_validated_submission_with_environment(
@@ -241,7 +241,7 @@ where
         ProviderAccessPlacement::Local
     };
     if run.target.as_deref() == Some("platform")
-        && resolved.runtime.nodes().values().any(|node| {
+        && resolved.runtime.execution_bindings().any(|node| {
             node.harness_config()
                 .is_some_and(crate::native_v2_codex::is_chatgpt)
         })
@@ -570,10 +570,10 @@ where
             .await?;
             // Inline submissions check their runtime in transport. A saved-profile request
             // sends only its selector, and validation never submits a request.
-            if (run.validate_only || params.profile.is_some()) && params.intent.runtime.has_scripts()
+            if (run.validate_only || params.profile.is_some()) && needs_runtime_discovery(&params.intent.runtime)
                 && let Some(target) = run.target.as_deref()
             {
-                context.backend.validate_script_bindings(target).await?;
+                context.backend.validate_runtime_capabilities(target, &params.intent.runtime).await?;
             }
             if let Some((retry, frozen)) = retry.zip(frozen) {
                 retry.save(&frozen)?;
@@ -1007,6 +1007,10 @@ where
             source,
         }
     })
+}
+
+fn needs_runtime_discovery(runtime: &openengine_cluster_protocol::RuntimePlan) -> bool {
+    runtime.has_scripts() || runtime.global_agents().postmortem.runtime.is_some()
 }
 
 fn fresh_submission_key() -> Result<IdempotencyKey, NativeV2CliError> {

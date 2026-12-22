@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::NodeName;
-use super::NativeV2RunValueError;
+use super::{NativeV2RunValueError, NodeRuntimeBinding, SessionScope};
 
 /// Hard safety bound for either approximate-token injection limit.
 pub const MAX_ACTIVE_MEMORY_INJECTION_TOKENS: u32 = 64_000;
@@ -73,14 +73,17 @@ impl GlobalAgentsConfig {
     }
 }
 
-/// The postmortem inherits one real agent node's model, lane and declared connections.
-/// Omission selects the first worker in graph order, then the first agent verifier.
+/// Use an independent agent or inherit from a named node. With neither specified,
+/// select the first agent worker in graph order, then the first agent verifier.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+#[schemars(transform = postmortem_schema)]
 pub struct PostmortemConfig {
     pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_node: Option<NodeName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<Box<NodeRuntimeBinding>>,
     #[serde(deserialize_with = "deserialize_timeout")]
     #[schemars(range(min = 1, max = 600000))]
     pub timeout_ms: u32,
@@ -91,6 +94,7 @@ impl Default for PostmortemConfig {
         Self {
             enabled: true,
             source_node: None,
+            runtime: None,
             timeout_ms: 600_000,
         }
     }
@@ -98,12 +102,48 @@ impl Default for PostmortemConfig {
 
 impl PostmortemConfig {
     pub fn validate(&self) -> Result<(), NativeV2RunValueError> {
+        if let Some(binding) = self.runtime.as_deref() {
+            if self.source_node.is_some() {
+                return Err(NativeV2RunValueError(
+                    "postmortem runtime and sourceNode are mutually exclusive",
+                ));
+            }
+            binding.validate_model_limits()?;
+            if !matches!(
+                binding,
+                NodeRuntimeBinding::Agent {
+                    session_scope: SessionScope::Execution,
+                    ..
+                }
+            ) {
+                return Err(NativeV2RunValueError(
+                    "postmortem runtime requires an agent with execution session scope",
+                ));
+            }
+        }
         if !(1..=600_000).contains(&self.timeout_ms) {
             return Err(NativeV2RunValueError(
                 "postmortem timeoutMs must be in 1..=600000",
             ));
         }
         Ok(())
+    }
+}
+
+// Reuse the agent wire schema, including future harness options, without
+// advertising other node kinds or persistent sessions to profile authors.
+fn postmortem_schema(schema: &mut schemars::Schema) {
+    schema.insert(
+        "not".into(),
+        serde_json::json!({
+            "required": ["runtime", "sourceNode"],
+            "properties": {"runtime": {"type":"object"}, "sourceNode": {"type":"string"}}
+        }),
+    );
+    if let Some(properties) = schema.get_mut("properties") {
+        properties["runtime"]["properties"] = serde_json::json!({
+            "kind": {"const":"agent"}, "sessionScope": {"const":"execution"}
+        });
     }
 }
 

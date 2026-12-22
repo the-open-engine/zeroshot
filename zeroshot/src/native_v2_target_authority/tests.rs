@@ -393,6 +393,21 @@ async fn target_refuses_unsupported_bindings_before_allocating_a_controller() {
         let error = authority.submit(request).await.unwrap_err();
         assert!(error.to_string().contains(expected), "{error}");
     }
+    let mut request = request();
+    request
+        .submission
+        .runtime
+        .global_agents_mut()
+        .postmortem
+        .runtime =
+        Some(serde_json::from_value(json!({"kind":"agent","model":"independent"})).assert_value());
+    let error = authority.submit(request).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(openengine_cluster_protocol::POSTMORTEM_RUNTIME_KIND),
+        "{error}"
+    );
     assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
     assert_eq!(factory.submissions.load(Ordering::SeqCst), 0);
 }

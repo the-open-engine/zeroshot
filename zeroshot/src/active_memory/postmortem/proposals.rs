@@ -103,12 +103,7 @@ impl<'a> ProposalContext<'a> {
             .snapshot
             .executions
             .values()
-            .filter(|node| {
-                matches!(
-                    request.admitted.runtime.nodes().get(&node.reference.node),
-                    Some(crate::native_v2_contract::NodeRuntimeBinding::Agent { .. })
-                )
-            })
+            .filter(|node| super::impact::main_execution(&request, node.reference.execution))
             .map(|node| node.reference.node.as_str().to_owned())
             .collect();
         Self {
@@ -251,7 +246,7 @@ impl<'a> ProposalContext<'a> {
         if role == Role::RepositoryMaintenance && self.retained_evidence.is_some() {
             // Repository batches receive only matching receipts. Full retained evidence is shared
             // once on disk, outside the checkout, with read-only provider access.
-            evidence = json!({"run_id":self.request.run_id,"primary_terminal":self.request.primary_terminal,
+            evidence = json!({"run_id":evidence["run_id"],"primary_terminal":evidence["primary_terminal"],
                 "retained_evidence_file":self.retained_evidence,"lesson_deliveries":[]});
         }
         let mut input = super::context_budget::base(json!({
@@ -903,10 +898,9 @@ impl<'a> ProposalContext<'a> {
         }
         if let Some(node) = reference.strip_prefix("graph:") {
             let node = openengine_cluster_protocol::NodeName::new(node).map_err(|_| ())?;
-            return match self.request.admitted.runtime.nodes().get(&node) {
-                Some(crate::native_v2_contract::NodeRuntimeBinding::Agent { .. }) => Ok(()),
-                _ => Err(()),
-            };
+            return super::impact::evidence_node(self.request.admitted, &node)
+                .then_some(())
+                .ok_or(());
         }
         self.repository_reference(reference)
     }

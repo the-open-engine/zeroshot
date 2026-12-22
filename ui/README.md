@@ -45,6 +45,11 @@ per-node runtimes and unavailable saved selections.
 For hosts without a `harnesses` catalog, use the legacy runtime schema. An explicit empty catalog
 offers no adapters.
 
+In Run settings, **Auto** uses the first agent worker or verifier for the Active Memory
+postmortem and skips it when the graph has no agents. **From agent** follows a named node
+through renames. **Explicit** runs a separate agent, even on a script-only graph. **Off**
+disables the postmortem. Model edits preserve advanced runtime settings and the timeout.
+
 `runSizes` (`openengine.run-sizes/v2`) lists the host's size IDs and default. Optional `machines` entries provide display labels,
 resources and Boost lane counts. With only machine metadata, the picker offers those sizes. With
 neither catalog, the user can enter a size. Choosing _Use environment or target default_ removes the runtime override.

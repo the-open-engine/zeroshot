@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use openengine_cluster_protocol::TerminalResult;
 use serde_json::{Value, json};
 
 use super::{MainRunFacts, PostmortemError};
-use super::impact::{ImpactEvidence, main_execution};
+use super::impact::{ImpactEvidence, main_agent_execution, main_execution};
 use crate::active_memory::ToolObservation;
+use crate::native_v2_contract::NodeRuntimeBinding;
 use crate::native_v2_runner::bounded_log_text;
 use crate::v2_run_ledger::{RunEvent, StoredRunEvent, cursor_for, cursor_sequence};
 
@@ -302,8 +304,8 @@ fn main_event(
             ..
         } => main_execution(request, *execution).then_some(*execution),
         RunEvent::NodeCompleted { completion } => {
-            main_execution(request, completion.reference.execution)
-                .then_some(completion.reference.execution)
+            main_agent_execution(request, completion.reference.execution)
+                .map(|node| node.reference.execution)
         }
         _ => None,
     }
@@ -338,21 +340,52 @@ fn render(
         .take(128)
         .map(|node| {
             references.insert(format!("node:{}", node.reference.node.as_str()));
-            json!({"node":node.reference.node,"execution":node.reference.public_execution().ok(),
-            "occurrence":node.occurrence,"attempt":node.attempt,"started_at":node.started_at,
-            "state":bounded_json(&node.state,1024),"input":bounded_json(&node.input,512)})
+            let mut entry = json!({"node":node.reference.node,"execution":node.reference.public_execution().ok(),
+                "occurrence":node.occurrence,"attempt":node.attempt,"started_at":node.started_at});
+            if main_agent_execution(request, node.reference.execution).is_some() {
+                entry["state"] = json!(bounded_json(&node.state, 1024));
+                entry["input"] = json!(bounded_json(&node.input, 512));
+            }
+            entry
         })
         .collect::<Vec<_>>();
     tail.truncated |= request.snapshot.executions.len() > 128;
-    let document = json!({
+    let mut document = json!({
         "run_id":public_run(request), "title":request.admitted.title,
-        "primary_terminal":request.primary_terminal, "initial_input":bounded_json(request.admitted.original_input.as_ref().unwrap_or(&request.admitted.initial_input),4096),
         "authored_graph":request.admitted.graph, "authored_runtime":request.admitted.runtime,
         "impact_episodes":impact.episodes,"tool_observations":impact.tools.iter().map(|tool| {let mut value=json!(tool); value["reference"]=json!(public_reference(request,&format!("hook:{}",tool.seq))); value}).collect::<Vec<_>>(),
         "impact_policy":{"assessment":"specialist","provenance":"observed_main_run"},
         "executions":executions, "records":records.into_iter().map(|(reference,text)|json!({"execution":execution_by_reference.get(&reference).and_then(|execution|request.snapshot.executions.get(execution)).and_then(|node|node.reference.public_execution().ok()),"reference":public_reference(request,&reference),"event":text})).collect::<Vec<_>>(),
         "evidence_truncated":tail.truncated,
     });
+    // A graph may forward private input or a script result directly to its terminal output.
+    let runtime = &request.admitted.runtime;
+    let nodes = runtime.nodes();
+    let restrict_payloads = runtime.postmortem_runtime().is_some()
+        && (!nodes
+            .values()
+            .any(|node| matches!(node, NodeRuntimeBinding::Agent { .. }))
+            || nodes.values().any(|node| {
+                matches!(
+                    node,
+                    NodeRuntimeBinding::Script { .. } | NodeRuntimeBinding::Request {}
+                )
+            }));
+    if restrict_payloads {
+        let status = match request.primary_terminal {
+            TerminalResult::Succeeded { .. } => "succeeded",
+            TerminalResult::Failed { .. } => "failed",
+        };
+        document["primary_terminal"] = json!({"status":status});
+    } else {
+        let input = request
+            .admitted
+            .original_input
+            .as_ref()
+            .unwrap_or(&request.admitted.initial_input);
+        document["initial_input"] = json!(bounded_json(input, 4096));
+        document["primary_terminal"] = json!(request.primary_terminal);
+    }
     FrozenEvidence {
         document,
         references,
