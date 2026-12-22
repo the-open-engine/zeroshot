@@ -24,8 +24,10 @@ positions are opaque and run-scoped; pass them back unchanged. A removed replay 
 reset, while a retained position continues strictly after its event.
 
 Named answered requests return the exact accepted `{signals, output}`, `answeredBy` and
-`answeredAt`. The answer-time display label comes from the trusted ingress, independently of the
-submitter or current viewer. Local callers without person identity display “Unidentified local
+`answeredAt`. The host supplies `answeredBy` with a nonempty `kind`, a `displayName` and an
+optional opaque `id` scoped to that kind. A `run` requires its logical run ID. A `person` or
+`service` can omit the ID, and `unknown` has none. Readers preserve unfamiliar kinds and
+display their label. Identity references grant no access. Local callers without person identity display “Unidentified local
 caller”; legacy unknown attribution displays “Answerer unknown.” Identical authorized retries by
 the same question ID return the original success; conflicting answers fail without new work.
 Caller-supplied attribution and retired physical selectors are invalid.

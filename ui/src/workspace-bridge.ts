@@ -18,6 +18,7 @@ export type WorkspaceInit = {
   workspaceId: string;
   authority: WorkspaceAuthority;
   apiBase: string;
+  runsPath?: string;
   theme: 'light' | 'dark';
   view?: 'profiles' | 'environments';
   environmentApi?: string;
@@ -171,6 +172,11 @@ function readInit(
     base.search ||
     base.hash ||
     !base.pathname.endsWith('/')
+  )
+    return;
+  if (
+    value.runsPath !== undefined &&
+    (typeof value.runsPath !== 'string' || !/^\/[\w%-]+(?:\/[\w%-]+)*$/.test(value.runsPath))
   )
     return;
   if (!validEnvironmentApi(value, base)) return;

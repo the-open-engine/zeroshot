@@ -300,7 +300,7 @@ type PriorExecution = {
   input?: unknown;
   state: 'Active' | { Settled: { outcome: Outcome } } | { Voided: { reason: string } };
 };
-export type AnsweredBy = { kind: 'person' | 'service' | 'unknown'; displayName: string };
+export type AnsweredBy = { kind: string; id?: string; displayName: string };
 const unknownAnswerer: AnsweredBy = { kind: 'unknown', displayName: 'Answerer unknown' };
 
 type VectorRecord = {

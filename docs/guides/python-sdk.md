@@ -303,7 +303,9 @@ across handoffs. `Run.wait()` raises `RunSuspendedError` with the original handl
 Read a question with `question = await run.request(request_id=q)` and answer with
 `await run.answer(answer, request_id=question.request.id)`. After acceptance, read the same Q:
 `detail.answer` preserves the accepted JSON and `detail.answered_by.display_name` gives the
-answer-time person or service label. An identical retry returns the original success; a conflicting
+answer-time label. Use `answered_by.kind` and `answered_by.id` together to identify a responder.
+For a private child request, `kind == "run"` identifies the direct supervisor by its logical run ID.
+Other kinds may omit the ID. Display `answered_by.display_name` for unfamiliar kinds. An identical retry returns the original success; a conflicting
 answer fails without changing the winner. Existing answers with no identity evidence show
 “Answerer unknown”. Local callers without a verified identity show “Unidentified local caller”.
 

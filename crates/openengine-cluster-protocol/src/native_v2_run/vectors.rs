@@ -174,6 +174,7 @@ impl RunVectorContent {
             let Some(actor) = answered_by else {
                 return Err("answer event omitted the accepted answer receipt");
             };
+            actor.validate()?;
             if (answer.is_none() != *answer_unavailable)
                 || (*answer_unavailable && actor.kind != crate::AnswererKind::Unknown)
             {

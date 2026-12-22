@@ -161,7 +161,11 @@ function validateAnswer(vector: Record<string, any>) {
         !isRecordedObject(answer.signals) ||
         Object.values(answer.signals).some((label) => typeof label !== 'string')) ||
     !actor ||
-    !['person', 'service', 'unknown'].includes(actor.kind) ||
+    typeof actor.kind !== 'string' ||
+    !actor.kind.trim() ||
+    (actor.id != null && (typeof actor.id !== 'string' || !actor.id.trim())) ||
+    (actor.kind === 'run' && actor.id == null) ||
+    (actor.kind === 'unknown' && actor.id != null) ||
     typeof actor.displayName !== 'string' ||
     !actor.displayName.trim() ||
     new TextEncoder().encode(actor.displayName).length > 128 ||

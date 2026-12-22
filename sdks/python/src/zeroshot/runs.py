@@ -411,10 +411,14 @@ class InboxPage:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AnsweredBy:
-    """Readable identity captured by the authority when the answer won."""
+    """Host-attested identity. Display unfamiliar kinds by name.
 
-    kind: Literal["person", "service", "unknown"]
+    The optional ID is scoped to the kind. A run always identifies its logical run.
+    """
+
+    kind: str
     display_name: str
+    id: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
