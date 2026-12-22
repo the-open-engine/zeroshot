@@ -3518,7 +3518,9 @@ across handoffs. <code>Run.wait()</code> raises <code>RunSuspendedError</code> w
 <p>Read a question with <code>question = await run.request(request_id=q)</code> and answer with
 <code>await run.answer(answer, request_id=question.request.id)</code>. After acceptance, read the same Q:
 <code>detail.answer</code> preserves the accepted JSON and <code>detail.answered_by.display_name</code> gives the
-answer-time person or service label. An identical retry returns the original success; a conflicting
+answer-time label. Use <code>answered_by.kind</code> and <code>answered_by.id</code> together to identify a responder.
+For a private child request, <code>kind == "run"</code> identifies the direct supervisor by its logical run ID.
+Other kinds may omit the ID. Display <code>answered_by.display_name</code> for unfamiliar kinds. An identical retry returns the original success; a conflicting
 answer fails without changing the winner. Existing answers with no identity evidence show
 “Answerer unknown”. Local callers without a verified identity show “Unidentified local caller”.</p>
 <p><code>await run.resume(operation_key="my-recovery")</code> delegates recovery selection to the target.

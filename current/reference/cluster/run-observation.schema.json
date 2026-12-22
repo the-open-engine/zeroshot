@@ -110,8 +110,16 @@
           "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
           "type": "string"
         },
+        "id": {
+          "description": "Stable identity within this kind. A run uses its original logical run ID.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
-          "$ref": "#/$defs/AnswererKind"
+          "description": "Open identifier. Readers display unfamiliar kinds using the supplied label.",
+          "type": "string"
         }
       },
       "required": [
@@ -119,14 +127,6 @@
         "displayName"
       ],
       "type": "object"
-    },
-    "AnswererKind": {
-      "enum": [
-        "person",
-        "service",
-        "unknown"
-      ],
-      "type": "string"
     },
     "CheckpointId": {
       "description": "Opaque run-scoped checkpoint identity. Clients must not interpret its spelling.",

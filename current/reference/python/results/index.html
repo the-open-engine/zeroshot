@@ -3944,7 +3944,7 @@ unknown. This is not a precise provider start measurement.</p>
 
 
 <h2 id="zeroshot.AnsweredBy" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">AnsweredBy</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s1">'person'</span><span class="p">,</span> <span class="s1">'service'</span><span class="p">,</span> <span class="s1">'unknown'</span><span class="p">],</span> <span class="n">display_name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span></code>
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>              <code class="highlight language-python"><span class="n">AnsweredBy</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">display_name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="nb">id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span></code>
 
   <span class="doc doc-labels">
       <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
@@ -3957,7 +3957,8 @@ unknown. This is not a precise provider start measurement.</p>
 
 
 
-        <p>Readable identity captured by the authority when the answer won.</p>
+        <p>Host-attested identity. Display unfamiliar kinds by name.</p>
+<p>The optional ID is scoped to the kind. A run always identifies its logical run.</p>
 
 
 

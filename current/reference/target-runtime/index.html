@@ -3525,8 +3525,10 @@ checkpoints use <code>checkpointId</code>, and logs or attach may select an actu
 positions are opaque and run-scoped; pass them back unchanged. A removed replay suffix requires
 reset, while a retained position continues strictly after its event.</p>
 <p>Named answered requests return the exact accepted <code>{signals, output}</code>, <code>answeredBy</code> and
-<code>answeredAt</code>. The answer-time display label comes from the trusted ingress, independently of the
-submitter or current viewer. Local callers without person identity display “Unidentified local
+<code>answeredAt</code>. The host supplies <code>answeredBy</code> with a nonempty <code>kind</code>, a <code>displayName</code> and an
+optional opaque <code>id</code> scoped to that kind. A <code>run</code> requires its logical run ID. A <code>person</code> or
+<code>service</code> can omit the ID, and <code>unknown</code> has none. Readers preserve unfamiliar kinds and
+display their label. Identity references grant no access. Local callers without person identity display “Unidentified local
 caller”; legacy unknown attribution displays “Answerer unknown.” Identical authorized retries by
 the same question ID return the original success; conflicting answers fail without new work.
 Caller-supplied attribution and retired physical selectors are invalid.</p>

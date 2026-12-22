@@ -3135,7 +3135,9 @@ launch ordinary children with it; the Factory's own questions keep their normal 
 recipient run with current authority can list, read, download attachments or answer them. There
 is no fallback if it fails, disappears or loses access. Child deadlines still apply. Authorized
 source-run history keeps question and answer text. Receipt of a question grants no additional
-control over the child, and grandchildren do not inherit the route.</p>
+control over the child, and grandchildren do not inherit the route.
+An accepted private answer identifies the immediate supervisor as <code>answeredBy.kind = "run"</code>.
+Its <code>answeredBy.id</code> stays the same across attempts and continuations.</p>
 <h2 id="wait-for-a-question">Wait for a question<a class="headerlink" href="#wait-for-a-question" title="Permanent link">&para;</a></h2>
 <p>Use <code>builtin.request.inbox@1</code> as a verifier with <code>{"kind":"request"}</code> in the runtime plan. Its
 input record permits only optional string <code>fromRunId</code>, the child's original logical run ID.
@@ -3222,7 +3224,7 @@ by its explicit IDs even if no wait is active. A settled question cannot wake an
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-21">21 December 2026</time>
+    Last updated <time datetime="2026-12-22">22 December 2026</time>
   </span>
 
     
