@@ -22,6 +22,16 @@ fn workspace_environment(admitted: &AdmittedRun, root: &Path) -> BTreeMap<String
 }
 
 impl ProductionCapsuleAllocator {
+    pub(super) fn mcp_inventory(
+        &self,
+        run: &openengine_cluster_protocol::RunId,
+        admitted: &AdmittedRun,
+    ) -> Result<crate::harnesses::mcp::Inventory, CapsuleAllocationUnavailable> {
+        self.config
+            .mcp_inventory(run, &admitted.runtime)
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)
+    }
+
     // A script-only run has no harness lane from which to obtain containment.
     pub(super) fn scripts(
         &self,

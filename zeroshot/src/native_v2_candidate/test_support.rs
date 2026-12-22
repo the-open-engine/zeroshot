@@ -22,6 +22,26 @@ use crate::native_v2_runner::{NodeRunRequest, ResolvedEnvironment};
 
 static NEXT_TEMPORARY_DIRECTORY: AtomicU64 = AtomicU64::new(1);
 
+/// Minimal native agent fixture. Tests opt into extra grants and native settings explicitly.
+pub(crate) fn test_agent(
+    model: openengine_cluster_protocol::ModelId,
+    effort: Option<openengine_cluster_protocol::ReasoningEffort>,
+    session_scope: openengine_cluster_protocol::SessionScope,
+    connections: openengine_cluster_protocol::DeclaredConnections,
+) -> NodeRuntimeBinding {
+    NodeRuntimeBinding::Agent {
+        lane: None,
+        model,
+        effort,
+        harness_config: None,
+        context_window: None,
+        max_tokens: None,
+        session_scope,
+        connections,
+        mcp: Default::default(),
+    }
+}
+
 pub(crate) struct TestDirectory(PathBuf);
 
 impl TestDirectory {

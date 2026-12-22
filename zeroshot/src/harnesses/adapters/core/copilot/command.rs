@@ -362,6 +362,7 @@ fn extend_declared_environment(
 }
 
 pub(super) struct SessionProvider<'a> {
+    pub mcp_servers: &'a Value,
     pub authentication: &'a auth::CopilotAuthentication<'a>,
     pub local: Option<&'a provider::LocalProvider>,
     pub protocol: Protocol,
@@ -398,6 +399,15 @@ pub(super) fn session_parameters(
             "copilot",
             super::native_config::validate,
         )?);
+    if !invocation.node.binding.mcp().is_empty() {
+        if !matches!(provider.protocol, Protocol::V4) || !provider.mcp_servers.is_object() {
+            return Err(crate::harnesses::mcp::unavailable(
+                &invocation.node.binding,
+                "Copilot RPC v4",
+            ));
+        }
+        params["mcpServers"] = provider.mcp_servers.clone();
+    }
     if let Some(effort) = effort {
         params["reasoningEffort"] = json!(effort_token(*effort));
     }

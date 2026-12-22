@@ -15,23 +15,17 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::execution::{SessionScope, process::HostedProcessPool};
-use crate::native_v2_contract::{
-    self, DeclaredConnections, NodeInvocation, NodeRuntimeBinding, TokenUsageDelta,
-};
+use crate::native_v2_contract::{self, DeclaredConnections, NodeInvocation, TokenUsageDelta};
 use crate::native_v2_runner::{ResolvedEnvironment, remote_node_handle};
 use crate::worker_catalog::{self, ReasoningEffort};
 
 pub(super) fn request(run: &str, execution: u64) -> NodeRunRequest {
-    let binding = NodeRuntimeBinding::Agent {
-        lane: None,
-        model: worker_catalog::ModelId::new("gpt-5.6").assert_value(),
-        effort: Some(ReasoningEffort::Max),
-        harness_config: None,
-        context_window: None,
-        max_tokens: None,
-        session_scope: SessionScope::Execution,
-        connections: DeclaredConnections::empty(),
-    };
+    let binding = crate::native_v2_candidate::test_support::test_agent(
+        worker_catalog::ModelId::new("gpt-5.6").assert_value(),
+        Some(ReasoningEffort::Max),
+        SessionScope::Execution,
+        DeclaredConnections::empty(),
+    );
     let environment = ResolvedEnvironment::exact(&binding, BTreeMap::new()).assert_value();
     NodeRunRequest {
         delivery_state: None,

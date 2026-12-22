@@ -167,7 +167,14 @@ pub(super) async fn admit(
 fn inherited_binding(main: &AdmittedRun) -> Result<NodeRuntimeBinding, PostmortemError> {
     let name = source_node(main).ok_or(PostmortemError::Preparation)?;
     match main.runtime.nodes().get(name) {
-        Some(binding @ NodeRuntimeBinding::Agent { .. }) => Ok(binding.clone()),
+        Some(binding @ NodeRuntimeBinding::Agent { .. }) => {
+            let mut helper = binding.clone();
+            if let NodeRuntimeBinding::Agent { mcp, .. } = &mut helper {
+                // Internal analysis reuses the model, never the source node's MCP grants.
+                *mcp = Default::default();
+            }
+            Ok(helper)
+        }
         _ => Err(PostmortemError::Preparation),
     }
 }

@@ -19,7 +19,7 @@ use crate::native_v2_capsule::CapsuleFilesystem;
 use crate::native_v2_claude::ClaudeProcessEnvironment;
 use crate::native_v2_pi::PiProcessEnvironment;
 use crate::native_v2_platform::CapsuleAllocationUnavailable;
-use crate::native_v2_contract::{EnvironmentVariableName, NodeRuntimeBinding, RunSubmission};
+use crate::native_v2_contract::{EnvironmentVariableName, RunSubmission};
 #[cfg(target_os = "linux")]
 use crate::native_v2_contract::ClaudeProvider;
 use crate::worker_catalog;
@@ -99,6 +99,7 @@ impl RepositoryFixture {
 
 pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
     ProductionHostingConfig {
+        mcp_resolver: None,
         subscription_wait: false,
         direct_chatgpt: None,
         workspace_files: None,
@@ -202,16 +203,12 @@ pub(super) fn runtime(environment: BTreeSet<EnvironmentVariableName>) -> Runtime
         run_size("small"),
         BTreeMap::from([(
             NodeName::new("work").assert_value_with("node"),
-            NodeRuntimeBinding::Agent {
-                lane: None,
-                model: worker_catalog::ModelId::new("gpt-5.6").assert_value_with("model"),
-                effort: None,
-                harness_config: None,
-                context_window: None,
-                max_tokens: None,
-                session_scope: SessionScope::Execution,
+            crate::native_v2_candidate::test_support::test_agent(
+                worker_catalog::ModelId::new("gpt-5.6").assert_value_with("model"),
+                None,
+                SessionScope::Execution,
                 connections,
-            },
+            ),
         )]),
     )
 }
@@ -224,16 +221,12 @@ pub(super) fn claude_runtime() -> RuntimePlan {
         run_size("small"),
         BTreeMap::from([(
             NodeName::new("work").assert_value_with("node"),
-            NodeRuntimeBinding::Agent {
-                lane: None,
-                model: worker_catalog::ModelId::new("claude-sonnet-5").assert_value_with("model"),
-                effort: Some(ReasoningEffort::Max),
-                harness_config: None,
-                context_window: None,
-                max_tokens: None,
-                session_scope: SessionScope::Execution,
-                connections: DeclaredConnections::empty(),
-            },
+            crate::native_v2_candidate::test_support::test_agent(
+                worker_catalog::ModelId::new("claude-sonnet-5").assert_value_with("model"),
+                Some(ReasoningEffort::Max),
+                SessionScope::Execution,
+                DeclaredConnections::empty(),
+            ),
         )]),
     )
 }

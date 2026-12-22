@@ -11,6 +11,7 @@ pub(crate) use chatgpt::auth_conflict;
 mod command;
 pub(crate) mod conversation;
 mod failure;
+pub(crate) mod mcp;
 pub(crate) mod memory;
 mod native_config;
 pub(crate) use native_config::is_chatgpt;
@@ -176,6 +177,13 @@ impl NativeV2CodexAdapter {
             })?;
         }
         argv.extend(command::app_server_args(native));
+        if !invocation.node.binding.mcp().is_empty() {
+            if let Some(user) = &self.config.local_user {
+                argv.extend(mcp::local(&invocation.node.binding, &user.codex_home)?);
+            } else {
+                mcp::install(invocation, files.home(), &mut environment)?;
+            }
+        }
 
         environment.entry("TMPDIR".to_owned()).or_insert(
             files

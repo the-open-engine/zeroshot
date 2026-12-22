@@ -40,6 +40,7 @@ pub(super) fn agent_binding(lane: Option<RuntimeLane>, model: &str) -> NodeRunti
         model: worker_catalog::ModelId::new(model).assert_value_with("model"),
         effort: Some(ReasoningEffort::Max),
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: SessionScope::Execution,

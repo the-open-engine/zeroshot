@@ -125,6 +125,10 @@ pub trait TargetControllerFactory: Send + Sync {
         None
     }
 
+    fn managed_mcp(&self) -> Option<openengine_cluster_protocol::TargetMcpDiscovery> {
+        None
+    }
+
     /// Host-enabled lanes; absent only for older or custom factories without a catalog.
     fn runtime_harnesses(
         &self,

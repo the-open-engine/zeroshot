@@ -261,6 +261,9 @@ pub(super) fn command(
         .map_err(|detail| crate::harnesses::native_config::failure(invocation, "pi", &detail))?;
     }
     argv.extend(native);
+    if contained && !invocation.node.binding.mcp().is_empty() {
+        super::mcp::install(invocation, agent_dir, &mut argv, contained)?;
+    }
     let mut environment = EnvironmentRequest {
         provider,
         native_local,

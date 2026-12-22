@@ -263,6 +263,7 @@ async fn run_conversation_loop_with_mode(
                 model: native_v2_contract::ModelId::new("fixture").unwrap(),
                 effort: None,
                 harness_config: None,
+                mcp: Default::default(),
                 context_window: None,
                 max_tokens: None,
                 session_scope: SessionScope::Execution,

@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [features]
 default = ["contributed-harnesses"]
-contributed-harnesses = ["dep:jsonc-parser"]
+contributed-harnesses = []
 workspace = []
 world = ["dep:zeroshot-world-cli"]
 ui = ["workspace", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:include_dir"]
@@ -39,7 +39,7 @@ fs2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 httparse.workspace = true
-jsonc-parser = { version = "0.34", features = ["serde"], optional = true }
+jsonc-parser = { version = "0.34", features = ["serde"] }
 libc.workspace = true
 keyring = { workspace = true, features = [
   "apple-native",
@@ -64,6 +64,7 @@ tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["parsing"] }
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["compat"] }
 tokio-tungstenite.workspace = true

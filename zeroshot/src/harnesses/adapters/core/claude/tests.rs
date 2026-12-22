@@ -303,6 +303,7 @@ fn agent_binding(
         model: worker_catalog::ModelId::new(model).assert_value(),
         effort,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: scope,

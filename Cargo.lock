@@ -4847,6 +4847,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
+ "toml",
  "unicode-width",
  "url",
  "uuid",

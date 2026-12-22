@@ -81,6 +81,37 @@ Official local builds include contributed adapters; Platform and the default tar
 only core adapters. See [Harness adapters](../project/harness-adapters.md) for availability and
 provider support.
 
+## Managed MCP
+
+A target that supports remote Streamable HTTP servers advertises `extensions.managed_mcp`.
+For example, a target qualified for filtered tool lists on Codex can advertise the following
+extension.
+
+```json
+{
+  "kind": "zeroshot.managed-mcp/v1",
+  "harnesses": {
+    "codex": { "toolFiltering": true }
+  }
+}
+```
+
+A missing marker or harness rejects [managed selections](runtime-plan.md#mcp-servers-and-tools).
+A harness with `toolFiltering` set to false accepts only the explicit `"*"` selection. The same
+checks apply to replacement runtimes. Checking the marker does not authorize an account.
+
+Embedded hosts opt in through `ProductionHostingConfig.mcp_resolver`. Resolve the expanded
+`RuntimePlan::mcp_requirements()` against preauthorized task data, including each node's tool
+selection. Supply one `McpEndpoint` per requested key with the HTTPS proxy URL, an optional
+run-scoped bearer handle and the tool names from authenticated discovery. Reject stale or
+unavailable grants. Lookups must be idempotent and fast because admission and allocation can
+both request a snapshot. A restored task needs its own current bindings.
+
+The host owns consent, token refresh, revocation and upstream authentication. Keep upstream
+credentials out of profiles, bindings and command lines. The standalone target has no managed
+resolver by default. See the [adapter checks](../project/harness-adapters.md#managed-mcp-tests)
+before enabling a new harness version.
+
 ## File workspaces
 
 Targets supporting source-free execution advertise

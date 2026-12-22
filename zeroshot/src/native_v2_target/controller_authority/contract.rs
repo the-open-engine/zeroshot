@@ -69,6 +69,7 @@ pub(super) struct ControllerDescriptor {
     pub(super) node_runtime_lanes: bool,
     pub(super) saved_profile_imports: bool,
     pub(super) run_launch_names: bool,
+    pub(super) managed_mcp: Option<openengine_cluster_protocol::TargetMcpDiscovery>,
     pub(super) runtime_harnesses: Option<Vec<openengine_cluster_protocol::RuntimeLane>>,
     pub(super) run_sizes: Option<openengine_cluster_protocol::TargetRunSizesDiscovery>,
     pub(super) request_inbox: bool,
@@ -200,6 +201,7 @@ pub(super) fn build_controller_descriptor(
         saved_profile_imports: wire.extensions.saved_profile_imports.as_ref().is_some_and(
             |marker| marker.kind == openengine_cluster_protocol::SAVED_PROFILE_IMPORTS_KIND,
         ),
+        managed_mcp: wire.extensions.managed_mcp.clone(),
         runtime_harnesses,
         run_sizes,
         request_inbox: wire

@@ -684,6 +684,22 @@ pub struct TargetNodeRuntimeLanesDiscovery {
     pub kind: String,
 }
 
+pub const MANAGED_MCP_KIND: &str = "zeroshot.managed-mcp/v1";
+
+/// Only advertise tested harnesses. A missing filter capability rejects exact subsets.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TargetMcpDiscovery {
+    pub kind: String,
+    pub harnesses: std::collections::BTreeMap<crate::HarnessId, McpCapability>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct McpCapability {
+    pub tool_filtering: bool,
+}
+
 pub const RUNTIME_HARNESSES_KIND: &str = "openengine.runtime-harnesses/v1";
 pub const MAX_TARGET_RUNTIME_LANES: usize = 128;
 
@@ -863,6 +879,8 @@ pub struct TargetDiscoveryExtensions {
     pub saved_profile_imports: Option<TargetSavedProfileImportsDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_harnesses: Option<TargetRuntimeHarnessesDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub managed_mcp: Option<TargetMcpDiscovery>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -951,6 +969,7 @@ impl TargetDiscoveryExtensions {
             && self.node_runtime_lanes.is_none()
             && self.saved_profile_imports.is_none()
             && self.runtime_harnesses.is_none()
+            && self.managed_mcp.is_none()
             && self.run_size_catalog.is_none()
             && self.script_bindings.is_none()
             && self.decision_models.is_none()

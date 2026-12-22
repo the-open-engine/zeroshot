@@ -14,6 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { McpCatalog } from './McpEditor';
 import { RuntimeEditor } from './RuntimeEditor';
 import { AuthoringProvider } from './AuthoringProvider';
 import { WorkflowCanvas } from './WorkflowCanvas';
@@ -104,7 +105,9 @@ export function AppView({ model }: { model: AppModel }) {
           )}
           <div className="app-body">
             {!host && <ProfileSidebar model={model} />}
-            <ProfileWorkspace model={model} />
+            <McpCatalog.Provider value={bootstrap.mcpServers}>
+              <ProfileWorkspace model={model} />
+            </McpCatalog.Provider>
           </div>
           <AppDialogs model={model} />
           {confirm && (

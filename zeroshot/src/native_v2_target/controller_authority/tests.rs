@@ -45,6 +45,37 @@ fn lane_free() -> RuntimePlan {
 }
 
 #[test]
+fn mcp_discovery_rejects_older_targets_and_unqualified_subsets() {
+    let agent = |mcp| runtime(json!({"kind":"agent","model":"opaque","mcp":{"issues":mcp}}));
+    let subset = agent(json!(["read"]));
+    let all = agent(json!("*"));
+    assert!(require_runtime_capabilities(&without_marker(), &all).is_err());
+    let mut document = TargetDiscoveryDocument::direct(TargetAuthentication::None);
+    for (kind, filtering, accepted) in [
+        ("unknown", true, false),
+        (openengine_cluster_protocol::MANAGED_MCP_KIND, false, false),
+        (openengine_cluster_protocol::MANAGED_MCP_KIND, true, true),
+    ] {
+        document.extensions.managed_mcp = Some(
+            serde_json::from_value(json!({
+                "kind":kind, "harnesses":{"codex":{"toolFiltering":filtering}}
+            }))
+            .assert_value(),
+        );
+        let target = descriptor(document.clone());
+        assert_eq!(
+            require_runtime_capabilities(&target, &subset).is_ok(),
+            accepted
+        );
+        assert_eq!(
+            require_runtime_capabilities(&target, &all).is_ok(),
+            kind != "unknown"
+        );
+        require_runtime_capabilities(&target, &lane_free()).assert_value();
+    }
+}
+
+#[test]
 fn unsupported_targets_refuse_checkpoint_opt_out_before_submission() {
     let mut plan = lane_free();
     plan.workspace_checkpoints = false;

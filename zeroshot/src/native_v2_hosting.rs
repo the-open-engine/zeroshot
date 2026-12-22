@@ -113,6 +113,8 @@ pub struct ProductionHostingConfig {
     )>,
     /// User-facing size choices. Private capsules retain sizes already admitted by their host.
     pub run_sizes: Option<TargetRunSizesDiscovery>,
+    /// Authenticated lookup for task-scoped MCP bindings. Absent on standalone targets.
+    pub mcp_resolver: Option<Arc<dyn crate::harnesses::mcp::McpResolver>>,
     /// Optional host facts sampled for each agent execution, including resumed attempts.
     pub agent_context: Option<Arc<dyn crate::native_v2_runner::AgentContextProvider>>,
     /// A host-owned namespace. Platform embedders select their own tenant-scoped storage.
@@ -162,6 +164,14 @@ pub struct ProductionHostingConfig {
 }
 
 impl ProductionHostingConfig {
+    fn mcp_inventory(
+        &self,
+        run: &RunId,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<crate::harnesses::mcp::Inventory, String> {
+        crate::harnesses::mcp::Inventory::resolve(run, runtime, self.mcp_resolver.as_deref())
+    }
+
     pub(crate) fn harnesses(&self) -> crate::harnesses::HarnessRegistry {
         crate::harnesses::HarnessRegistry::direct(self.direct_chatgpt.is_some())
     }
@@ -304,6 +314,13 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
 
     fn run_sizes(&self) -> Option<TargetRunSizesDiscovery> {
         self.config.run_sizes.clone()
+    }
+
+    fn managed_mcp(&self) -> Option<openengine_cluster_protocol::TargetMcpDiscovery> {
+        self.config
+            .mcp_resolver
+            .as_deref()
+            .map(crate::harnesses::mcp::discovery)
     }
 
     fn runtime_harnesses(
@@ -660,6 +677,9 @@ impl ProductionTargetControllerFactory {
             .require_unused_run_id(&run_id)
             .await
             .map_err(project_platform_error)?;
+        self.config
+            .mcp_inventory(&run_id, &submission.runtime)
+            .map_err(TargetAuthorityError::invalid)?;
         let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
         let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = if let Some(workspace) = &submission.workspace {
@@ -849,7 +869,7 @@ pub(crate) fn prepare_contained_resume_runtime(
     let plan = match runtime {
         openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime.clone(),
         openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
-            let binding = crate::native_v2_runtime_config::agent(runtime);
+            let binding = runtime.agent_binding();
             let name =
                 openengine_cluster_protocol::NodeName::new("agent").expect("fixed node name");
             runtime.clone().into_runtime_plan([(name, binding)].into())
@@ -987,6 +1007,7 @@ impl Default for ProductionHostingConfig {
             file_store: None,
             run_sizes: None,
             agent_context: None,
+            mcp_resolver: None,
             memory_storage: None,
             memory_backend: None,
             operator_diagnostic_output: None,

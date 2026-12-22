@@ -497,6 +497,7 @@ impl ProductionCapsuleAllocator {
             .map(|files| files.file_input_authority_roots(&state.file_input_owner))
             .transpose()
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let candidate = candidate.with_mcp(self.mcp_inventory(run_id, request.admitted)?);
         let candidate = candidate.with_subscription_wait(self.config.subscription_wait);
         let candidate = candidate.with_file_inputs(roots.unwrap_or_default());
         let candidate = candidate.with_agent_context(context::agent_context(

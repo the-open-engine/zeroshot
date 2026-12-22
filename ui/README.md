@@ -141,6 +141,19 @@ and owns target credentials. For recorded `profileName` and `environmentName`,
 discover `openengine.run-launch-names/v1` before sending that value in `x-zeroshot-run-launch-names`
 on definition reads. [Reader contract](src/run-history-source.ts)
 
+### MCP server selection
+
+The host may add `mcpServers` to bootstrap. Provide one entry per resolved key. An entry such as
+`{"key":"issues","source":"org","account":"user","tools":["get_issue","list_issues"]}`
+shows the definition owner and the account used to connect. Omit `source` or `account` when the
+launch context is unknown. The other values are `personal` and `shared`, respectively.
+
+The agent inspector uses this catalog only for display. Only server keys and chosen tool names
+or `"*"` enter the runtime. Omit the catalog for manual entry. An empty catalog means that no
+servers are available. Existing selections stay visible and editable when a server or tool
+disappears. Choosing a subset requires at least one tool before saving. The native setup service
+returns per-node `mcpRequirements` separately from environment requirements when present.
+
 ## File capabilities
 
 The host maps environment `seeds` into `submission.workspace.seeds` at launch. Embedded hosts

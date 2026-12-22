@@ -319,6 +319,7 @@ execution across runs. Import only keys the source still refuses to execute.
 | `maxTokens`     | No       | Model output limit, 1 to 10,000,000; unset when omitted            |
 | `sessionScope`  | No       | `execution` (default) or `node_instance`                           |
 | `connections`   | No       | [Connection declarations](#connections); empty when omitted        |
+| `mcp`           | No       | [MCP servers and tools](#mcp-servers-and-tools) for this agent     |
 
 Supply the provider's model ID. Each adapter formats native arguments, such as OpenCode's
 `<provider>/<model>` locator. zeroshot keeps no model catalog and does not check whether a model
@@ -613,6 +614,75 @@ declaration; contained targets and non-native providers receive the canonical re
 A run's connection requirements are the union over its nodes, so a plan that mixes lanes can require
 the fields of several providers.
 
+## MCP servers and tools
+
+Use `mcp` on an agent to select named servers and the tools the agent sees. For example, the
+worker can update an issue while the reviewer can only see the lookup tool in its MCP catalog.
+
+```json
+{
+  "harness": "codex",
+  "provider": "openai",
+  "nodes": {
+    "worker": {
+      "kind": "agent",
+      "model": "MODEL_ID",
+      "mcp": { "issues": ["get_issue", "update_issue"], "docs": "*" }
+    },
+    "reviewer": {
+      "kind": "agent",
+      "model": "MODEL_ID",
+      "lane": { "harness": "claude", "provider": "anthropic" },
+      "mcp": { "issues": ["get_issue"] }
+    }
+  }
+}
+```
+
+Use the original, case-sensitive tool names reported by the server. Each key follows the
+[connection key rules](#connections). An agent can select up to 64 servers. For each server, use
+a nonempty list of up to 1,024 distinct names containing 1 to 128 ASCII letters, digits,
+underscores, periods or hyphens. The string `"*"` selects **all current and future tools**.
+Patterns in lists, duplicate names and empty lists are invalid. Omit the field or use `{}`
+to request no managed servers. Scripts and delivery workers cannot declare MCP servers.
+
+Save only keys and tool names. Provider scopes govern permitted operations. Native filtering
+controls what the model sees. A shell or shared workspace can provide other ways to reach a service.
+
+On a [target that advertises MCP support](target-runtime.md#managed-mcp), the host resolves the
+keys for the launch and checks the authenticated tool catalog. A missing grant, missing tool or
+unsupported selection blocks the launch. Check the connection and reconnect if necessary.
+
+### Local MCP logins
+
+If a server already works in the same harness under your account, you can usually reuse that
+login. Use its exact user-level server name as the key in `mcp`. For example, a worker running
+Codex and a reviewer running Claude Code both need an `issues` entry in their own configurations.
+Each harness manages its own credentials and refresh. If a grant expires and cannot refresh,
+sign in to that server in the harness before retrying.
+
+| Harness     | User configuration                                                                           | Local selection requirements                                             |
+| ----------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Codex       | `~/.codex/config.toml` or `$CODEX_HOME/config.toml`                                          | Use an enabled entry in `mcp_servers`.                                   |
+| Claude Code | `~/.claude.json` or `$CLAUDE_CONFIG_DIR/.claude.json`                                        | Use a user-level entry enabled for the working directory.                |
+| Copilot     | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json`                              | Use a CLI with RPC v4 and an enabled server.                             |
+| Pi          | `~/.pi/agent/mcp.json` or `$PI_CODING_AGENT_DIR/mcp.json`                                    | Use Pi 1.10.0 or later. Avoid project overrides for selected names.      |
+| Antigravity | `~/.gemini/config/mcp_config.json` or the legacy `~/.gemini/antigravity-cli/mcp_config.json` | Use Antigravity 1.6.1 or later and allow symbolic links to native state. |
+
+An explicit selection uses user-level definitions. Zeroshot rejects missing entries, conflicting
+native overrides and selections that would broaden a configured tool allowlist. The local CLI
+discovers available tools when it connects. Some CLIs can continue without a tool if the server
+is down or the grant fails.
+
+Local stdio servers still manage their own service logins. If a server needs environment
+variables, make them available to the node through [connections](#connections). A Pi node with
+a separate model credential or endpoint uses a private profile. It can link an existing
+`mcp-auth.json` where symbolic links are available, but cannot use a server that needs the
+user's model account through `auth`.
+
+Omit `mcp` to keep the harness's usual local behavior, including its own server discovery.
+An omitted or empty selection does not switch off native servers.
+
 ## Uniform runtime configuration
 
 `--uniform-runtime-config` accepts a single agent configuration and expands it into a full plan:
@@ -629,6 +699,7 @@ the fields of several providers.
 | `maxConcurrency` | No       | Run-wide execution limit, default 64, range 1–65,536; also supported in exact plans and saved profiles. |
 | `sessionScope`   | No       | As in an `agent` binding                                                                                |
 | `connections`    | No       | Applied to every agent node                                                                             |
+| `mcp`            | No       | [Servers and tools](#mcp-servers-and-tools) for each authored agent, including reviewers                |
 
 `contextWindow` and `maxTokens` are available in both an exact `agent` binding and a uniform
 runtime configuration. They are caller declarations and are never inferred from the model

@@ -1,3 +1,4 @@
+import { validMcpCatalog, type McpOption } from './mcp';
 import { parseLosslessJson } from './lossless-json';
 import type { WorkerOption } from './workers';
 import { validMachineCatalog, type MachineOption } from './machines';
@@ -84,6 +85,7 @@ export type Bootstrap = {
   workers?: WorkerOption[];
   runtimeSchema: any;
   harnesses?: HarnessOption[];
+  mcpServers?: McpOption[];
   machines?: MachineOption[];
   runSizes?: RunSizeCatalog;
   version: number;
@@ -119,6 +121,7 @@ export function readBootstrap(value: unknown): Bootstrap {
     !Array.isArray(result.templates) ||
     !result.runtimeSchema ||
     !validHarnessCatalog(result.harnesses) ||
+    !validMcpCatalog(result.mcpServers) ||
     !validMachineCatalog(result.machines) ||
     !validRunSizeCatalog(result.runSizes) ||
     !['local', 'target', 'platform'].includes(result.workspace?.kind ?? '') ||
