@@ -9,7 +9,7 @@ for typography and colors.
 
 ## Example graph
 
-The [landing page](https://zeroshot.sh/#one-graph) owns the issue-to-merge drawing. The current
+The [landing page](https://zeroshot.sh/engine/#one-graph) owns the issue-to-merge drawing. The current
 freeze comes from `zeroshot-landing-page` commit `10cffbe` (November 10, 2026). To refresh it,
 check out the deployed revision of the [landing page repository](https://github.com/the-open-engine/zeroshot-landing-page)
 and run these commands from the Zeroshot repository root. The GIF renderer requires FFmpeg on `PATH`.
@@ -41,7 +41,7 @@ python3 -m venv /tmp/open-engine-diagram-tools
 ```
 
 The `zeroshot-demo` GIFs come from the [shared animation source](https://github.com/the-open-engine/assets/tree/main/compositions/zeroshot-readme).
-The older `product-graph-*` exports come from the [product page](https://zeroshot.sh/#topology).
+The older `product-graph-*` exports come from the [product page](https://zeroshot.sh/engine/#topology).
 With `NODE_PATH` and FFmpeg set up as above, `node docs/brand/render-product-graphs.cjs` renders
 both feature GIFs from their frozen SVGs.
 

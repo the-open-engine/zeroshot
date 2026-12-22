@@ -16,7 +16,7 @@ retry limits.
 --8<-- "overrides/partials/example-graph-tall.svg"
 <figcaption>
 An example graph: independent reviews and an adversarial test before the PR, CI before merge, and
-every rejection back through repair. <a href="https://zeroshot.sh/#one-graph">More examples on zeroshot.sh</a>
+every rejection back through repair. <a href="https://zeroshot.sh/engine/#one-graph">More examples on zeroshot.sh</a>
 </figcaption>
 </figure>
 
