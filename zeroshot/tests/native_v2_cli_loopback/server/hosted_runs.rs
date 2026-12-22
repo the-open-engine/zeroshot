@@ -51,7 +51,9 @@ pub(super) async fn serve_hosted_run(
     let controller = authority.controller().await.assert_value();
     let (path, query) = request.path.split_once('?').unwrap_or((&request.path, ""));
 
-    if request.method == "GET" && path == "/native-v2/runs" {
+    if request.method == "GET"
+        && matches!(path, "/native-v2/runs" | super::HOSTED_RUN_LIST_PAGE_ROUTE)
+    {
         return serve_list(&mut stream, &controller, &state).await;
     }
 
