@@ -20,10 +20,17 @@ pub(crate) fn session(
     user: Option<&Path>,
 ) -> Result<Value, NodeRunnerError> {
     let binding = &invocation.node.binding;
+    let error = || unavailable(binding, "Copilot");
     if binding.mcp().is_empty() {
+        if let Some(home) = user.filter(|_| invocation.auxiliary) {
+            let path = home.join("mcp-config.json");
+            if path.try_exists().map_err(|_| error())? {
+                let config = local::read(&path, true).ok_or_else(error)?;
+                return mask_omitted(binding, &config, Default::default());
+            }
+        }
         return Ok(Value::Null);
     }
-    let error = || unavailable(binding, "Copilot");
     let Some(home) = user else {
         if invocation.environment.mcp.is_empty() {
             return Err(error());
@@ -40,7 +47,7 @@ pub(crate) fn session(
         Value::Null
     };
     let disabled = settings.get("disabledMcpServers");
-    let mut selected = local::select(binding, "copilot", &config, |name, entry, tools| {
+    let selected = local::select(binding, "copilot", &config, |name, entry, tools| {
         if !local::portable_name(name)
             || disabled.is_some_and(|list| {
                 !list.as_array().is_some_and(|items| {
@@ -64,6 +71,15 @@ pub(crate) fn session(
             .map_or_else(|| json!(["*"]), |names| json!(names));
         true
     })?;
+    mask_omitted(binding, &config, selected)
+}
+
+fn mask_omitted(
+    binding: &openengine_cluster_protocol::NodeRuntimeBinding,
+    config: &Value,
+    mut selected: serde_json::Map<String, Value>,
+) -> Result<Value, NodeRunnerError> {
+    let error = || unavailable(binding, "Copilot");
     // RPC v4 merges user-level entries even with enableConfigDiscovery=false.
     // Mask each omitted name with a valid disabled entry, without its credentials.
     for key in config["mcpServers"].as_object().ok_or_else(error)?.keys() {

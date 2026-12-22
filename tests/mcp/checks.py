@@ -375,6 +375,15 @@ for stem in native:
 report["controls"]["local_profiles"] = (
     "No requests to the omitted server, including during initialization and resume"
 )
+auxiliary = [name + "auxiliary" for name in native]
+batch(auxiliary)
+batch([name + "resume" for name in auxiliary])
+for tag in auxiliary:
+    listed, calls, requests = capture(tag)
+    require(len(requests) >= 2, tag, "missing initial or resumed model request")
+    require(not listed and not calls and all(not visible(r) for r in requests), tag)
+    require(not any("endpoint" in r or r.get("refresh") for r in upstream(tag)), tag)
+report["controls"]["auxiliary"] = "No native MCP contact on specialist start or resume"
 report["invocations"] = {
     "local": sum("native" in name for name in completed),
     "hosted": sum("native" not in name for name in completed),

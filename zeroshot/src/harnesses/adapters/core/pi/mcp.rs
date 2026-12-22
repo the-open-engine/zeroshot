@@ -38,6 +38,10 @@ pub(crate) fn install(
     argv: &mut Vec<String>,
     contained: bool,
 ) -> Result<(), NodeRunnerError> {
+    if invocation.auxiliary {
+        argv.push("--no-mcp".to_owned());
+        return Ok(());
+    }
     let servers = &invocation.environment.mcp;
     let error = || unavailable(&invocation.node.binding, "Pi");
     if !contained || servers.is_empty() {

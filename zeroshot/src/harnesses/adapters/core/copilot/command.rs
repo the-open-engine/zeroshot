@@ -399,7 +399,9 @@ pub(super) fn session_parameters(
             "copilot",
             super::native_config::validate,
         )?);
-    if !invocation.node.binding.mcp().is_empty() {
+    if !invocation.node.binding.mcp().is_empty()
+        || (invocation.auxiliary && provider.mcp_servers.is_object())
+    {
         if !matches!(provider.protocol, Protocol::V4) || !provider.mcp_servers.is_object() {
             return Err(crate::harnesses::mcp::unavailable(
                 &invocation.node.binding,

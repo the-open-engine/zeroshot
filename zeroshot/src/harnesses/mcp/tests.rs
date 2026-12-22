@@ -454,5 +454,6 @@ fn export_mcp_conformance_inputs() {
         value[shape] = render(selection.clone());
         value[shape]["local"] = native::render(&selection);
     }
+    value["auxiliary"]["local"] = native::render(&json!({}));
     std::fs::write(output, serde_json::to_vec(&value).unwrap()).unwrap();
 }

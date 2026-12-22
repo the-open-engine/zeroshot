@@ -367,6 +367,16 @@ pub trait CapsuleAllocator: Send + Sync {
         Ok(None)
     }
 
+    /// Check host-managed MCP bindings before admitting a successor or moving its workspace.
+    /// Local harnesses manage their own logins. Errors must be safe to show to the caller.
+    fn preflight_resume_mcp(
+        &self,
+        _successor: &RunId,
+        _admitted: &AdmittedRun,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Durably reserves the retained workspace for one successor before resume is acknowledged.
     /// This performs the existing ownership handoff without credentials or runtime preparation.
     async fn reserve_retained_workspace(

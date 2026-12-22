@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { McpCatalog } from './McpEditor';
+import { McpDraftProvider } from './inspector-drafts';
 import { RuntimeEditor } from './RuntimeEditor';
 import { AuthoringProvider } from './AuthoringProvider';
 import { WorkflowCanvas } from './WorkflowCanvas';
@@ -1037,67 +1038,69 @@ function ProfileWorkspace({ model }: { model: AppModel }) {
                 deselect={() => setSelected(doc.graph.root.name)}
               />
             </ReactFlowProvider>
-            {inspector && (
-              <Inspector
-                key={`${documentGeneration.current}:${inspectorReset}`}
-                document={inner ? inner.document : doc}
-                node={inner ? innerPath.at(-1) : node}
-                parent={inner ? innerPath.at(-2) : parent}
-                edit={inner ? frozen : apply}
-                updateNode={inner ? frozen : editNode}
-                locked={inner && { profile: inner.profile }}
-                call={
-                  // Nothing is said about a saved profile while it is still being read.
-                  node?.kind === 'profile' && Object.hasOwn(savedCalls, node.profile)
-                    ? {
-                        fields: callFields(doc, node, savedCalls[node.profile]),
-                        opened: openedCalls.has(node.name),
-                        toggle: () =>
-                          openedCalls.has(node.name) ? closeCall(node.name) : openCall(node.name),
-                        supply: () => supplyCall(node.name),
-                      }
-                    : undefined
-                }
-                openJson={openJson}
-                openRuntime={() => openRuntime()}
-                recentModels={savedModels}
-                move={(offset) =>
-                  attempt(() => {
-                    if (parent && node) apply(reorder(doc, parent.name, node.name, offset));
-                  })
-                }
-                remove={() =>
-                  setConfirm({
-                    title: `Remove ${node?.name}?`,
-                    body: isGroup(node!)
-                      ? 'This removes the group and all its nodes. References elsewhere may need updating.'
-                      : 'References to this node may need updating.',
-                    action: () =>
-                      attempt(() => {
-                        if (node && parent) {
-                          apply(removeNode(doc, parent.name, node.name));
-                          setSelected(parent.name);
+            <McpDraftProvider key={documentGeneration.current} document={doc} node={selected}>
+              {inspector && (
+                <Inspector
+                  key={`${documentGeneration.current}:${inspectorReset}`}
+                  document={inner ? inner.document : doc}
+                  node={inner ? innerPath.at(-1) : node}
+                  parent={inner ? innerPath.at(-2) : parent}
+                  edit={inner ? frozen : apply}
+                  updateNode={inner ? frozen : editNode}
+                  locked={inner && { profile: inner.profile }}
+                  call={
+                    // Nothing is said about a saved profile while it is still being read.
+                    node?.kind === 'profile' && Object.hasOwn(savedCalls, node.profile)
+                      ? {
+                          fields: callFields(doc, node, savedCalls[node.profile]),
+                          opened: openedCalls.has(node.name),
+                          toggle: () =>
+                            openedCalls.has(node.name) ? closeCall(node.name) : openCall(node.name),
+                          supply: () => supplyCall(node.name),
                         }
-                      }),
-                  })
-                }
-                close={() => setInspector(false)}
-                schema={bootstrap?.runtimeSchema}
-                workers={bootstrap?.workers ?? []}
-                profileNames={model.profileNames}
-                replaceBody={bodyDialog}
-                wrapBody={wrap}
-                selectNode={
-                  inner ? (name) => reveal(selected.slice(0, -inner.name.length) + name) : reveal
-                }
-                addOtherwise={(name) => {
-                  setBodyParent(name);
-                  setBodyKind('step');
-                  setModalError('');
-                  setModal('otherwise');
-                }}
-              />
-            )}
+                      : undefined
+                  }
+                  openJson={openJson}
+                  openRuntime={() => openRuntime()}
+                  recentModels={savedModels}
+                  move={(offset) =>
+                    attempt(() => {
+                      if (parent && node) apply(reorder(doc, parent.name, node.name, offset));
+                    })
+                  }
+                  remove={() =>
+                    setConfirm({
+                      title: `Remove ${node?.name}?`,
+                      body: isGroup(node!)
+                        ? 'This removes the group and all its nodes. References elsewhere may need updating.'
+                        : 'References to this node may need updating.',
+                      action: () =>
+                        attempt(() => {
+                          if (node && parent) {
+                            apply(removeNode(doc, parent.name, node.name));
+                            setSelected(parent.name);
+                          }
+                        }),
+                    })
+                  }
+                  close={() => setInspector(false)}
+                  schema={bootstrap?.runtimeSchema}
+                  workers={bootstrap?.workers ?? []}
+                  profileNames={model.profileNames}
+                  replaceBody={bodyDialog}
+                  wrapBody={wrap}
+                  selectNode={
+                    inner ? (name) => reveal(selected.slice(0, -inner.name.length) + name) : reveal
+                  }
+                  addOtherwise={(name) => {
+                    setBodyParent(name);
+                    setBodyKind('step');
+                    setModalError('');
+                    setModal('otherwise');
+                  }}
+                />
+              )}
+            </McpDraftProvider>
           </div>
           <StatusBar model={model} />
           {issues && validation.message && (

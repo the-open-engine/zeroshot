@@ -68,6 +68,7 @@ function fixture(): Document {
 async function inspector(t: TestContext) {
   const server = await createViteTestServer(t);
   const { Inspector } = await server.ssrLoadModule('/src/Inspector.tsx');
+  const { McpDraftProvider } = await server.ssrLoadModule('/src/inspector-drafts.tsx');
   const { McpCatalog } = await server.ssrLoadModule('/src/McpEditor.tsx');
   const { createNumericDrafts, NumericDraftProvider } =
     await server.ssrLoadModule('/src/numeric-drafts.ts');
@@ -78,7 +79,11 @@ async function inspector(t: TestContext) {
       createElement(
         McpCatalog.Provider,
         { value: props.mcpServers },
-        createElement(Inspector, props)
+        createElement(
+          McpDraftProvider,
+          { document: props.document, node: props.node?.name },
+          createElement(Inspector, props)
+        )
       )
     );
 }

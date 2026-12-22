@@ -25,7 +25,8 @@ fn user_servers() -> Value {
 /// Exercise the same local renderers used by the launchers. Only synthetic
 /// settings from this temporary user ever reach the conformance container.
 pub(super) fn render(selection: &Value) -> Value {
-    let task = invocation(selection);
+    let mut task = invocation(selection);
+    task.auxiliary = task.node.binding.mcp().is_empty();
     let (user, session) = profiles();
     let (home, dir) = (user.path(), session.path());
     let full = user_servers();
@@ -40,7 +41,12 @@ http_headers = {Authorization = "Bearer labtoken"}
 default_tools_approval_mode = "approve"
 "#;
     write(home, "config.toml", native);
-    let codex_args = codex::mcp::local(&task.node.binding, home).unwrap();
+    let codex_args = if task.auxiliary {
+        let config: toml::Table = toml::from_str(native).unwrap();
+        codex::mcp::disabled_args(&json!(config)).unwrap()
+    } else {
+        codex::mcp::local(&task.node.binding, home).unwrap()
+    };
     write(home, ".claude.json", &text);
     let args = claude::mcp::arguments(&task, dir, Some((home, dir)), &mut Vec::new()).unwrap();
     let claude_args = &args[3..];
@@ -53,11 +59,18 @@ default_tools_approval_mode = "approve"
         server.as_object_mut().unwrap().remove("headers");
     }
     write(home, "mcp.json", &pi_user.to_string());
-    pi::mcp::local_profile(&task, home, dir, true).unwrap();
-    let pi: Value = serde_json::from_str(&installed_file(dir, "selected-mcp.json")).unwrap();
-    let pi_extension = installed_file(dir, "selected-mcp.ts");
-    let mut pi_args = pi::mcp::arguments(dir).unwrap();
-    *pi_args.last_mut().unwrap() = "selected-mcp.ts".into();
+    let (pi, pi_extension, pi_args) = if task.auxiliary {
+        let mut args = Vec::new();
+        pi::mcp::install(&task, dir, &mut args, false).unwrap();
+        (json!({}), String::new(), args)
+    } else {
+        pi::mcp::local_profile(&task, home, dir, true).unwrap();
+        let config: Value =
+            serde_json::from_str(&installed_file(dir, "selected-mcp.json")).unwrap();
+        let mut args = pi::mcp::arguments(dir).unwrap();
+        *args.last_mut().unwrap() = "selected-mcp.ts".into();
+        (config, installed_file(dir, "selected-mcp.ts"), args)
+    };
     let mut agy_user = full.clone();
     for server in agy_user["mcpServers"].as_object_mut().unwrap().values_mut() {
         server["serverUrl"] = server["url"].take();
@@ -279,4 +292,41 @@ fn local_mcp_redacts_padded_and_flag_like_stdio_tokens() {
         assert!(redactions.iter().any(|s| s == value));
     }
     assert!(!redactions.iter().any(|s| s == "=" || s.is_empty()));
+}
+
+#[test]
+fn auxiliary_mcp_suppresses_native_discovery_across_core_harnesses() {
+    let (user, session) = profiles();
+    let (home, dir) = (user.path(), session.path());
+    let mut task = invocation(&json!({}));
+    let source = user_servers();
+    write(home, "mcp-config.json", &source.to_string());
+    // A normal agent without a declaration still uses the native defaults.
+    assert!(copilot::mcp::session(&task, Some(home)).unwrap().is_null());
+    task.auxiliary = true;
+    let masked = copilot::mcp::session(&task, Some(home)).unwrap();
+    for key in ["demo", "other"] {
+        assert_eq!(masked[key]["disabled"], true);
+        assert_eq!(masked[key]["tools"], json!([]));
+    }
+    assert!(!masked.to_string().contains("labtoken"));
+    let settings = json!({"mcp_servers":{"user":{},"project":{}}});
+    let flags = codex::mcp::disabled_args(&settings).unwrap();
+    for key in ["user", "project"] {
+        assert!(flags.contains(&format!("mcp_servers.{key}.enabled=false")));
+    }
+    assert!(codex::mcp::disabled_args(&json!({})).is_none());
+    assert!(codex::mcp::disabled_args(&json!({"mcp_servers":{"bad.key":{}}})).is_none());
+    let args = claude::mcp::arguments(&task, dir, Some((home, dir)), &mut Vec::new()).unwrap();
+    assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
+    let empty = json!({"mcpServers":{}});
+    let file = |name| serde_json::from_str::<Value>(&installed_file(dir, name)).unwrap();
+    assert_eq!(file("mcp.json"), empty);
+    let mut argv = Vec::new();
+    pi::mcp::install(&task, dir, &mut argv, false).unwrap();
+    assert_eq!(argv, ["--no-mcp"]);
+    write(home, ".gemini/config/mcp_config.json", &source.to_string());
+    antigravity::mcp::local_profile(&task, dir, home).unwrap();
+    assert_eq!(file(".gemini/config/mcp_config.json"), empty);
+    assert!(dir.join(".gemini/config/.migrated").exists());
 }

@@ -64,7 +64,9 @@ pub(crate) fn arguments(
     let binding = &invocation.node.binding;
     let servers = &invocation.environment.mcp;
     let error = || unavailable(binding, "Claude Code");
-    let (config, agent_args) = if servers.is_empty() {
+    let (config, agent_args) = if invocation.auxiliary {
+        (document(&[], Server::http), agent(std::iter::empty()))
+    } else if servers.is_empty() {
         let (user, workspace) = local_paths.ok_or_else(error)?;
         let config = local::read(&user.join(".claude.json"), false).ok_or_else(error)?;
         let project = &config["projects"][workspace.to_str().ok_or_else(error)?];

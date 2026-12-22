@@ -50,7 +50,11 @@ pub(crate) fn local_profile(
     } else {
         state.join("mcp_config.json")
     };
-    let config = local::read(&source, true).ok_or_else(error)?;
+    let config = if invocation.auxiliary {
+        serde_json::json!({"mcpServers":{}})
+    } else {
+        local::read(&source, true).ok_or_else(error)?
+    };
     let selected = local::select(binding, "antigravity", &config, |name, entry, tools| {
         if !local::portable_name(name)
             || (entry.get("url").is_some() && entry.get("serverUrl").is_some())

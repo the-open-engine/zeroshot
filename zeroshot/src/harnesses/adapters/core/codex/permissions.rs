@@ -21,11 +21,13 @@ struct CodexConfigurationInspection {
     /// `Err` carries why native inspection is unavailable.
     permission_policy: Result<PermissionPolicy, String>,
     provider_environment: Vec<String>,
+    disabled_mcp_args: Option<Vec<String>>,
 }
 
 impl NativeV2CodexAdapter {
     pub(super) async fn apply_permission_default(
         &self,
+        auxiliary: bool,
         input: crate::harnesses::native_config::PermissionInput<'_>,
         command: &mut ProcessSessionCommand,
         control: &DriverControl,
@@ -40,6 +42,15 @@ impl NativeV2CodexAdapter {
         let inspection = self
             .inspect_configuration(input.files, command.clone(), control)
             .await?;
+        if auxiliary {
+            command
+                .argv
+                .extend(inspection.disabled_mcp_args.ok_or_else(|| {
+                    NodeRunnerError::DriverDetail(
+                        "Codex cannot isolate postmortem MCP settings".into(),
+                    )
+                })?);
+        }
         let redactions =
             if self.config.local_user.is_some() && self.config.provider == CodexProvider::OpenAi {
                 let declared_auth = command.environment.contains_key("CODEX_API_KEY")
@@ -86,6 +97,7 @@ impl NativeV2CodexAdapter {
         if let Some(default) = self.test_permission_policy {
             return Ok(CodexConfigurationInspection {
                 permission_policy: Ok(default),
+                disabled_mcp_args: Some(Vec::new()),
                 provider_environment: Vec::new(),
             });
         }
@@ -120,11 +132,14 @@ impl NativeV2CodexAdapter {
             Err(cause) => {
                 return Ok(CodexConfigurationInspection {
                     permission_policy: Err(cause),
+                    disabled_mcp_args: None,
                     provider_environment: Vec::new(),
                 });
             }
         };
         Ok(CodexConfigurationInspection {
+            disabled_mcp_args: configuration_payloads(&responses)
+                .and_then(|(config, _, _)| super::mcp::disabled_args(config)),
             permission_policy: match permission_policy(&responses, &cwd) {
                 PermissionPolicy::Unavailable => Err(unavailable_configuration(&responses)),
                 policy => Ok(policy),

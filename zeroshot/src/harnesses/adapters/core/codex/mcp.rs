@@ -53,6 +53,19 @@ pub(crate) fn install(
     Ok(())
 }
 
+/// Codex merges an empty table with its defaults. Disable each server from
+/// config/read, which includes trusted project layers as well as the user file.
+pub(crate) fn disabled_args(config: &serde_json::Value) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    for name in config.get("mcp_servers")?.as_object()?.keys() {
+        if name.is_empty() || !crate::harnesses::mcp::local::portable_name(name) {
+            return None;
+        }
+        args.extend(["-c".to_owned(), format!("mcp_servers.{name}.enabled=false")]);
+    }
+    Some(args)
+}
+
 pub(crate) fn local(
     binding: &NodeRuntimeBinding,
     home: &Path,

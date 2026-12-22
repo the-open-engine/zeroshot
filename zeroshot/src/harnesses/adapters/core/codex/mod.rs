@@ -545,6 +545,7 @@ impl NativeV2CodexAdapter {
             .cloned();
         let mut native_redactions = self
             .apply_permission_default(
+                turn.invocation.auxiliary,
                 crate::harnesses::native_config::PermissionInput {
                     files: files.clone(),
                     config: turn.invocation.node.binding.harness_config(),

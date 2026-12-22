@@ -97,7 +97,8 @@ impl AntigravityAdapter {
         files: &ProviderExecutionFiles,
         conversation: Option<&str>,
     ) -> Result<(ProcessSessionCommand, Arc<NextCall>), NodeRunnerError> {
-        let selected = !invocation.node.binding.mcp().is_empty();
+        let selected = (invocation.auxiliary && self.local_user_home.is_some())
+            || !invocation.node.binding.mcp().is_empty();
         if selected && self.local_user_home.is_none() {
             mcp::install(invocation, files.home())?;
         }
@@ -207,7 +208,7 @@ impl AntigravityAdapter {
         let mut redactions = turn.redactions.to_vec();
         let mut conversation_home = self.home(&files);
         if let Some(user) = &self.local_user_home
-            && !turn.invocation.node.binding.mcp().is_empty()
+            && (turn.invocation.auxiliary || !turn.invocation.node.binding.mcp().is_empty())
         {
             redactions.extend(mcp::local_profile(turn.invocation, files.home(), user)?);
             if !user.join(".gemini/antigravity-cli").is_dir() {

@@ -174,7 +174,7 @@ impl ClaudeAdapter {
             })?;
         }
         native_arguments.extend(native);
-        if !invocation.node.binding.mcp().is_empty() {
+        if invocation.auxiliary || !invocation.node.binding.mcp().is_empty() {
             native_arguments.extend(mcp::arguments(
                 invocation,
                 input.files.home(),

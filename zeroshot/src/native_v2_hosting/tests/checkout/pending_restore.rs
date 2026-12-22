@@ -102,6 +102,100 @@ async fn interrupted_retained_restore_requires_the_same_pinned_restore_after_res
 }
 
 #[tokio::test]
+async fn missing_mcp_binding_refuses_resume_before_acceptance_or_workspace_handoff() {
+    use crate::v2_run_ledger::{CreateRun, fake::FakeRunLedger};
+    use openengine_cluster_protocol::{
+        NodeRuntimeBinding, RunResumeParams, RunResumeRuntime, WorkerErrorCode, WorkerOutcome,
+    };
+
+    let fixture = CheckoutFixture::new("").await;
+    let workspace = fixture.retain_untracked_workspace().await;
+    let source = &fixture.run_id;
+    let successor = RunId::new("missing-mcp");
+    let mut replacement = fixture.admitted.clone();
+    let NodeRuntimeBinding::Agent { mcp, .. } = replacement
+        .runtime
+        .nodes
+        .get_mut(&NodeName::new("work").assert_value())
+        .assert_value()
+    else {
+        panic!("expected work agent");
+    };
+    *mcp = serde_json::from_value(json!({"board":["read_card"]})).assert_value();
+
+    // An allocation without a prior reservation must also check before moving the source.
+    let mut request =
+        fixture.retained_request(source, &successor, CheckpointRestoreSelection::Root);
+    request.admitted = &replacement;
+    request.restore_workspace = true;
+    assert!(matches!(
+        fixture.allocator.allocate_from_retained(request).await,
+        Err(RetainedAllocationUnavailable::Settled(
+            CapsuleAllocationUnavailable::Runtime
+        ))
+    ));
+    let ledger = Arc::new(FakeRunLedger::new());
+    let submission = submission(
+        runtime(BTreeSet::new()),
+        &fixture._repository.main_revision,
+        "checkout-recovery",
+    );
+    ledger
+        .create_or_get(CreateRun {
+            run_id: source.clone(),
+            submission_digest: submission_digest(&submission).assert_value(),
+            submission_key: submission.submission_key,
+            admitted: fixture.admitted,
+        })
+        .await
+        .assert_value();
+    let failed = ledger.get(source).await.assert_value().assert_value();
+    let failure = crate::native_v2_supervisor::logging::terminal_failure_events(
+        &failed.snapshot,
+        "worker_failed",
+        WorkerOutcome::declared_failure(WorkerErrorCode::Crash),
+    )
+    .assert_value();
+    ledger.append(source, failure).await.assert_value();
+    let allocator = Arc::new(fixture.allocator);
+    let controller = NativeV2PlatformController::new_with_delivery_policy(
+        ledger.clone(),
+        allocator.clone(),
+        DeliveryPolicy::Optional,
+    )
+    .await
+    .assert_value();
+    let error = controller
+        .resume(RunResumeParams {
+            part_id: source.clone(),
+            successor_run_id: successor.clone(),
+            runtime: Some(RunResumeRuntime::Exact {
+                runtime: replacement.runtime,
+            }),
+            ..RunResumeParams::new(source.clone())
+        })
+        .await
+        .err()
+        .assert_value();
+    assert!(
+        matches!(
+            &error, NativeV2PlatformError::InvalidRequest(message)
+            if message.contains("MCP") && message.contains("work") && message.contains("board")
+        ),
+        "{error:?}"
+    );
+    assert!(ledger.get(&successor).await.assert_value().is_none());
+    let recovery = allocator.workspace_recovery(source).await;
+    assert!(recovery.recoverable);
+    assert!(recovery.successor_run_id.is_none());
+    assert!(!allocator.run_path(&successor).exists());
+    assert_eq!(
+        fs::read_to_string(workspace.join("untracked.txt")).assert_value(),
+        "resume me\n"
+    );
+}
+
+#[tokio::test]
 async fn root_file_discard_without_a_prepared_root_is_refused_before_the_workspace_is_claimed() {
     let fixture = CheckoutFixture::new("").await;
     let workspace = fixture.retain_untracked_workspace().await;

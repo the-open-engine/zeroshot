@@ -65,11 +65,12 @@ def use_profile(h, home, settings, env, args, origin, store):
                     for name, entry in settings["user"]["mcpServers"].items()
                 },
             )
-        private = home / "private"
-        store(private / "selected-mcp.json", settings["config"])
-        store(private / "selected-mcp.ts", settings["extension"])
         flags = settings["args"]
-        flags[-1] = str(private / flags[-1])
+        if flags != ["--no-mcp"]:
+            private = home / "private"
+            store(private / "selected-mcp.json", settings["config"])
+            store(private / "selected-mcp.ts", settings["extension"])
+            flags[-1] = str(private / flags[-1])
         args[1 : args.index("--provider")] = flags
     else:
         raise AssertionError(h)
@@ -85,6 +86,7 @@ def use_profile(h, home, settings, env, args, origin, store):
             assert config.read_bytes() == before and not config.is_symlink()
         if h == "pi":
             grant = json.loads(login.read_text())["mcp__demo|" + origin + "/mcp"]
-            assert grant["tokens"]["refresh_token"] == "updatedref"
+            expected = "oldref" if settings["args"] == ["--no-mcp"] else "updatedref"
+            assert grant["tokens"]["refresh_token"] == expected
 
     return check

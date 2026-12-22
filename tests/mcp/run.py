@@ -26,6 +26,8 @@ def native_settings(mode, h, u):
         if mode == "all" or mode.endswith("wide")
         else "one"
     )
+    if "auxiliary" in mode:
+        shape = "auxiliary"
     rendered = json.loads(
         (base / "rendered.json").read_text().replace("https://fixture.invalid", u)
     )[shape]
