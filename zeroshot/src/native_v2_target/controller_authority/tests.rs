@@ -249,8 +249,10 @@ fn script_bindings_require_the_exact_marker_and_refuse_durable_effects() {
         assert!(require_runtime_capabilities(&controller, &plan).is_err());
     }
     script["effect"] = json!({"namespace":"orders", "keyField":"id"});
+    let plan = runtime(script);
+    require_profile_capabilities(&without_marker(), &plan).assert_value();
     assert_eq!(
-        require_runtime_capabilities(&supported, &runtime(script))
+        require_runtime_capabilities(&supported, &plan)
             .assert_error()
             .to_string(),
         openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY
@@ -276,6 +278,7 @@ fn explicit_postmortem_requires_the_exact_marker_even_if_disabled() {
             serde_json::from_value(json!({"runtime":binding,"enabled":enabled})).assert_value();
         require_runtime_capabilities(&supported, &plan).assert_value();
         for controller in [without_marker(), descriptor(document.clone())] {
+            require_profile_capabilities(&controller, &plan).assert_value();
             let error = require_runtime_capabilities(&controller, &plan).assert_error();
             assert!(
                 error

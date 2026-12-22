@@ -144,7 +144,6 @@ impl TargetHttpControlAuthority {
             require_request_capabilities(
                 &controller,
                 RequestCapabilities {
-                    runtime: Some(runtime),
                     request_ask: graph_has_worker(
                         &graph.root,
                         zeroshot_engine::native_v2_request::ASK_WORKER_REF,
@@ -160,6 +159,7 @@ impl TargetHttpControlAuthority {
                     ..RequestCapabilities::default()
                 },
             )?;
+            super::require_profile_capabilities(&controller, runtime)?;
         }
         require_request_capabilities(
             &controller,

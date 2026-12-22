@@ -731,6 +731,13 @@ fn require_runtime_capabilities(
             "target does not advertise openengine.postmortem-runtime/v1",
         ));
     }
+    require_profile_capabilities(controller, runtime)
+}
+
+fn require_profile_capabilities(
+    controller: &ControllerDescriptor,
+    runtime: &RuntimePlan,
+) -> Result<(), TargetAuthorityError> {
     if runtime.nodes().values().any(|binding| {
         matches!(
             binding,
