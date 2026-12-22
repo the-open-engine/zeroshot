@@ -80,7 +80,7 @@ fn mask_omitted(
     mut selected: serde_json::Map<String, Value>,
 ) -> Result<Value, NodeRunnerError> {
     let error = || unavailable(binding, "Copilot");
-    // RPC v4 merges user-level entries even with enableConfigDiscovery=false.
+    // Copilot merges user-level entries even with enableConfigDiscovery=false.
     // Mask each omitted name with a valid disabled entry, without its credentials.
     for key in config["mcpServers"].as_object().ok_or_else(error)?.keys() {
         if !selected.contains_key(key) {

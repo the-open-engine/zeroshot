@@ -361,6 +361,33 @@ fn extend_declared_environment(
     Ok(())
 }
 
+// Both protocols merge the user's MCP file even when config discovery is off.
+// Disabled entries suppress that merge for specialists on either protocol.
+// Only actual MCP access requires v4's tool filtering and permission events.
+fn apply_mcp(
+    params: &mut Value,
+    binding: &NodeRuntimeBinding,
+    protocol: &Protocol,
+    servers: &Value,
+) -> Result<(), NodeRunnerError> {
+    let unavailable = || crate::harnesses::mcp::unavailable(binding, "Copilot RPC v4");
+    if binding.mcp().is_empty() {
+        if servers.is_null() {
+            return Ok(());
+        }
+        if !servers
+            .as_object()
+            .is_some_and(|entries| entries.values().all(|server| server["disabled"] == true))
+        {
+            return Err(unavailable());
+        }
+    } else if *protocol != Protocol::V4 || !servers.is_object() {
+        return Err(unavailable());
+    }
+    params["mcpServers"] = servers.clone();
+    Ok(())
+}
+
 pub(super) struct SessionProvider<'a> {
     pub mcp_servers: &'a Value,
     pub authentication: &'a auth::CopilotAuthentication<'a>,
@@ -399,17 +426,12 @@ pub(super) fn session_parameters(
             "copilot",
             super::native_config::validate,
         )?);
-    if !invocation.node.binding.mcp().is_empty()
-        || (invocation.auxiliary && provider.mcp_servers.is_object())
-    {
-        if !matches!(provider.protocol, Protocol::V4) || !provider.mcp_servers.is_object() {
-            return Err(crate::harnesses::mcp::unavailable(
-                &invocation.node.binding,
-                "Copilot RPC v4",
-            ));
-        }
-        params["mcpServers"] = provider.mcp_servers.clone();
-    }
+    apply_mcp(
+        &mut params,
+        &invocation.node.binding,
+        &provider.protocol,
+        provider.mcp_servers,
+    )?;
     if let Some(effort) = effort {
         params["reasoningEffort"] = json!(effort_token(*effort));
     }
