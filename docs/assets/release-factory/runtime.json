@@ -51,7 +51,7 @@
     },
     "dry_run_migration": {
       "kind": "script",
-      "command": ["python3", "scripts/dry_run_migration.py"]
+      "command": ["python3", "docs/assets/release-factory/dry_run_migration.py"]
     },
     "ask_release_owner": {
       "kind": "request"
@@ -61,7 +61,7 @@
     },
     "approval_check": {
       "kind": "script",
-      "command": ["python3", "scripts/check_approval.py"]
+      "command": ["python3", "docs/assets/release-factory/check_approval.py"]
     }
   }
 }

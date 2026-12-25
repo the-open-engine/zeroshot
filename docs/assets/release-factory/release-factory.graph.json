@@ -105,6 +105,24 @@
             "kind": "string"
           },
           "required": true
+        },
+        "securityFeedback": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "architectureFeedback": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "acceptanceFeedback": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
         }
       }
     },
@@ -173,6 +191,24 @@
               "required": true
             },
             "approvalStatus": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "securityFeedback": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "architectureFeedback": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "acceptanceFeedback": {
               "type": {
                 "kind": "string"
               },
@@ -247,6 +283,24 @@
                   "kind": "string"
                 },
                 "required": true
+              },
+              "securityFeedback": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "architectureFeedback": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "acceptanceFeedback": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
               }
             }
           },
@@ -298,6 +352,24 @@
                       "kind": "string"
                     },
                     "required": true
+                  },
+                  "securityFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "architectureFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "acceptanceFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
                   }
                 }
               },
@@ -317,6 +389,24 @@
                         "required": true
                       },
                       "feedback": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      },
+                      "securityFeedback": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      },
+                      "architectureFeedback": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      },
+                      "acceptanceFeedback": {
                         "type": {
                           "kind": "string"
                         },
@@ -354,6 +444,27 @@
                       "value": {
                         "source": "state",
                         "path": ["feedback"]
+                      }
+                    },
+                    {
+                      "target": ["securityFeedback"],
+                      "value": {
+                        "source": "state",
+                        "path": ["securityFeedback"]
+                      }
+                    },
+                    {
+                      "target": ["architectureFeedback"],
+                      "value": {
+                        "source": "state",
+                        "path": ["architectureFeedback"]
+                      }
+                    },
+                    {
+                      "target": ["acceptanceFeedback"],
+                      "value": {
+                        "source": "state",
+                        "path": ["acceptanceFeedback"]
                       }
                     }
                   ],
@@ -396,6 +507,24 @@
                           "kind": "string"
                         },
                         "required": true
+                      },
+                      "securityFeedback": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      },
+                      "architectureFeedback": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      },
+                      "acceptanceFeedback": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
                       }
                     }
                   },
@@ -415,6 +544,27 @@
                       "value": {
                         "source": "state",
                         "path": ["feedback"]
+                      }
+                    },
+                    {
+                      "target": ["securityFeedback"],
+                      "value": {
+                        "source": "state",
+                        "path": ["securityFeedback"]
+                      }
+                    },
+                    {
+                      "target": ["architectureFeedback"],
+                      "value": {
+                        "source": "state",
+                        "path": ["architectureFeedback"]
+                      }
+                    },
+                    {
+                      "target": ["acceptanceFeedback"],
+                      "value": {
+                        "source": "state",
+                        "path": ["acceptanceFeedback"]
                       }
                     }
                   ],
@@ -653,6 +803,24 @@
                       "kind": "string"
                     },
                     "required": true
+                  },
+                  "securityFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "architectureFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "acceptanceFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
                   }
                 }
               },
@@ -685,7 +853,16 @@
                       }
                     }
                   ],
-                  "writeBindings": [],
+                  "writeBindings": [
+                    {
+                      "target": ["securityFeedback"],
+                      "value": {
+                        "node": "security",
+                        "channel": "diagnostic",
+                        "path": ["message"]
+                      }
+                    }
+                  ],
                   "attempts": 1,
                   "signals": {
                     "verdict": ["accepted", "rejected"]
@@ -730,7 +907,16 @@
                       }
                     }
                   ],
-                  "writeBindings": [],
+                  "writeBindings": [
+                    {
+                      "target": ["architectureFeedback"],
+                      "value": {
+                        "node": "architecture",
+                        "channel": "diagnostic",
+                        "path": ["message"]
+                      }
+                    }
+                  ],
                   "attempts": 1,
                   "signals": {
                     "verdict": ["accepted", "rejected"]
@@ -777,7 +963,7 @@
                   ],
                   "writeBindings": [
                     {
-                      "target": ["feedback"],
+                      "target": ["acceptanceFeedback"],
                       "value": {
                         "node": "acceptance",
                         "channel": "diagnostic",
@@ -802,7 +988,11 @@
                   }
                 }
               ],
-              "promotedStatePaths": [["feedback"]]
+              "promotedStatePaths": [
+                ["securityFeedback"],
+                ["architectureFeedback"],
+                ["acceptanceFeedback"]
+              ]
             },
             {
               "kind": "choice",
@@ -854,26 +1044,44 @@
               "branches": [
                 {
                   "when": {
-                    "kind": "k_of_n",
-                    "count": 2,
-                    "values": [
+                    "kind": "all",
+                    "guards": [
                       {
-                        "name": "security",
-                        "source": "signal",
-                        "field": "verdict"
+                        "kind": "not",
+                        "guard": {
+                          "kind": "k_of_map",
+                          "count": 1,
+                          "value": {
+                            "name": "test_client",
+                            "source": "signal",
+                            "field": "verdict"
+                          },
+                          "labels": ["failed"]
+                        }
                       },
                       {
-                        "name": "architecture",
-                        "source": "signal",
-                        "field": "verdict"
-                      },
-                      {
-                        "name": "acceptance",
-                        "source": "signal",
-                        "field": "verdict"
+                        "kind": "k_of_n",
+                        "count": 2,
+                        "values": [
+                          {
+                            "name": "security",
+                            "source": "signal",
+                            "field": "verdict"
+                          },
+                          {
+                            "name": "architecture",
+                            "source": "signal",
+                            "field": "verdict"
+                          },
+                          {
+                            "name": "acceptance",
+                            "source": "signal",
+                            "field": "verdict"
+                          }
+                        ],
+                        "labels": ["accepted"]
                       }
-                    ],
-                    "labels": ["accepted"]
+                    ]
                   },
                   "node": {
                     "kind": "seq",
@@ -1743,9 +1951,25 @@
               }
             }
           ],
-          "promotedStatePaths": [["title"], ["description"], ["approvalPrompt"], ["feedback"]]
+          "promotedStatePaths": [
+            ["title"],
+            ["description"],
+            ["approvalPrompt"],
+            ["feedback"],
+            ["securityFeedback"],
+            ["architectureFeedback"],
+            ["acceptanceFeedback"]
+          ]
         },
-        "promotedStatePaths": [["title"], ["description"], ["approvalPrompt"], ["feedback"]]
+        "promotedStatePaths": [
+          ["title"],
+          ["description"],
+          ["approvalPrompt"],
+          ["feedback"],
+          ["securityFeedback"],
+          ["architectureFeedback"],
+          ["acceptanceFeedback"]
+        ]
       },
       {
         "kind": "fail",
