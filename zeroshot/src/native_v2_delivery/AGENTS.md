@@ -18,3 +18,11 @@ For interrupted head updates, retain only the dispatched mutation after cancella
 and settle it before cleanup. Only a validated CAS
 receipt advances withdrawal authority; preserve earlier-head merge uncertainty until withdrawal
 is confirmed. [Head-update cleanup tests](adapter/head/handoff_tests.rs)
+
+Contained delivery Git treats workspace configuration as untrusted. Reach transport Git only
+through `GitTransport::workspace_command`, and route other contained delivery Git, including the
+GitHub adapter's, through `confine_repository_configuration`, which reduces repository and
+submodule config to entries that name no program and load no file. Confinement is permanent, so
+removed filters and URL rewrites stay removed. Keep the command-line pins as defence in depth.
+Local runs with a native environment keep the user's configuration. Test fixtures cannot rely on
+workspace config; use marker files under `.git`. [Confinement](command.rs)
