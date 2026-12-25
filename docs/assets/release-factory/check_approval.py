@@ -7,8 +7,9 @@ import sys
 
 def main() -> None:
     payload = json.load(sys.stdin)
-    status = (payload.get("approvalStatus") or "").strip().lower()
-    ready = "no" if status == "revise" else "yes"
+    approval = payload.get("approval") or {}
+    decision = approval.get("decision")
+    ready = "no" if decision == "revise" else "yes"
     message = (
         "release owner requested revisions"
         if ready == "no"

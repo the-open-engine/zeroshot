@@ -100,12 +100,6 @@
           },
           "required": true
         },
-        "approvalStatus": {
-          "type": {
-            "kind": "string"
-          },
-          "required": true
-        },
         "securityFeedback": {
           "type": {
             "kind": "string"
@@ -121,6 +115,21 @@
         "acceptanceFeedback": {
           "type": {
             "kind": "string"
+          },
+          "required": true
+        },
+        "approval": {
+          "type": {
+            "kind": "record",
+            "fields": {
+              "decision": {
+                "type": {
+                  "kind": "enum",
+                  "values": ["approved", "revise"]
+                },
+                "required": false
+              }
+            }
           },
           "required": true
         }
@@ -190,12 +199,6 @@
               },
               "required": true
             },
-            "approvalStatus": {
-              "type": {
-                "kind": "string"
-              },
-              "required": true
-            },
             "securityFeedback": {
               "type": {
                 "kind": "string"
@@ -211,6 +214,21 @@
             "acceptanceFeedback": {
               "type": {
                 "kind": "string"
+              },
+              "required": true
+            },
+            "approval": {
+              "type": {
+                "kind": "record",
+                "fields": {
+                  "decision": {
+                    "type": {
+                      "kind": "enum",
+                      "values": ["approved", "revise"]
+                    },
+                    "required": false
+                  }
+                }
               },
               "required": true
             }
@@ -278,12 +296,6 @@
                 },
                 "required": true
               },
-              "approvalStatus": {
-                "type": {
-                  "kind": "string"
-                },
-                "required": true
-              },
               "securityFeedback": {
                 "type": {
                   "kind": "string"
@@ -299,6 +311,21 @@
               "acceptanceFeedback": {
                 "type": {
                   "kind": "string"
+                },
+                "required": true
+              },
+              "approval": {
+                "type": {
+                  "kind": "record",
+                  "fields": {
+                    "decision": {
+                      "type": {
+                        "kind": "enum",
+                        "values": ["approved", "revise"]
+                      },
+                      "required": false
+                    }
+                  }
                 },
                 "required": true
               }
@@ -347,12 +374,6 @@
                     },
                     "required": true
                   },
-                  "approvalStatus": {
-                    "type": {
-                      "kind": "string"
-                    },
-                    "required": true
-                  },
                   "securityFeedback": {
                     "type": {
                       "kind": "string"
@@ -368,6 +389,21 @@
                   "acceptanceFeedback": {
                     "type": {
                       "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "approval": {
+                    "type": {
+                      "kind": "record",
+                      "fields": {
+                        "decision": {
+                          "type": {
+                            "kind": "enum",
+                            "values": ["approved", "revise"]
+                          },
+                          "required": false
+                        }
+                      }
                     },
                     "required": true
                   }
@@ -618,9 +654,18 @@
                     },
                     "required": true
                   },
-                  "approvalStatus": {
+                  "approval": {
                     "type": {
-                      "kind": "string"
+                      "kind": "record",
+                      "fields": {
+                        "decision": {
+                          "type": {
+                            "kind": "enum",
+                            "values": ["approved", "revise"]
+                          },
+                          "required": false
+                        }
+                      }
                     },
                     "required": true
                   }
@@ -710,9 +755,18 @@
                         },
                         "required": true
                       },
-                      "approvalStatus": {
+                      "approval": {
                         "type": {
-                          "kind": "string"
+                          "kind": "record",
+                          "fields": {
+                            "decision": {
+                              "type": {
+                                "kind": "enum",
+                                "values": ["approved", "revise"]
+                              },
+                              "required": false
+                            }
+                          }
                         },
                         "required": true
                       }
@@ -798,12 +852,6 @@
                     },
                     "required": true
                   },
-                  "approvalStatus": {
-                    "type": {
-                      "kind": "string"
-                    },
-                    "required": true
-                  },
                   "securityFeedback": {
                     "type": {
                       "kind": "string"
@@ -819,6 +867,21 @@
                   "acceptanceFeedback": {
                     "type": {
                       "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "approval": {
+                    "type": {
+                      "kind": "record",
+                      "fields": {
+                        "decision": {
+                          "type": {
+                            "kind": "enum",
+                            "values": ["approved", "revise"]
+                          },
+                          "required": false
+                        }
+                      }
                     },
                     "required": true
                   }
@@ -1033,9 +1096,18 @@
                     },
                     "required": true
                   },
-                  "approvalStatus": {
+                  "approval": {
                     "type": {
-                      "kind": "string"
+                      "kind": "record",
+                      "fields": {
+                        "decision": {
+                          "type": {
+                            "kind": "enum",
+                            "values": ["approved", "revise"]
+                          },
+                          "required": false
+                        }
+                      }
                     },
                     "required": true
                   }
@@ -1122,9 +1194,18 @@
                           },
                           "required": true
                         },
-                        "approvalStatus": {
+                        "approval": {
                           "type": {
-                            "kind": "string"
+                            "kind": "record",
+                            "fields": {
+                              "decision": {
+                                "type": {
+                                  "kind": "enum",
+                                  "values": ["approved", "revise"]
+                                },
+                                "required": false
+                              }
+                            }
                           },
                           "required": true
                         }
@@ -1207,9 +1288,18 @@
                               },
                               "required": true
                             },
-                            "approvalStatus": {
+                            "approval": {
                               "type": {
-                                "kind": "string"
+                                "kind": "record",
+                                "fields": {
+                                  "decision": {
+                                    "type": {
+                                      "kind": "enum",
+                                      "values": ["approved", "revise"]
+                                    },
+                                    "required": false
+                                  }
+                                }
                               },
                               "required": true
                             }
@@ -1265,9 +1355,18 @@
                                     },
                                     "required": true
                                   },
-                                  "approvalStatus": {
+                                  "approval": {
                                     "type": {
-                                      "kind": "string"
+                                      "kind": "record",
+                                      "fields": {
+                                        "decision": {
+                                          "type": {
+                                            "kind": "enum",
+                                            "values": ["approved", "revise"]
+                                          },
+                                          "required": false
+                                        }
+                                      }
                                     },
                                     "required": true
                                   }
@@ -1301,9 +1400,18 @@
                                         },
                                         "required": true
                                       },
-                                      "approvalStatus": {
+                                      "approval": {
                                         "type": {
-                                          "kind": "string"
+                                          "kind": "record",
+                                          "fields": {
+                                            "decision": {
+                                              "type": {
+                                                "kind": "enum",
+                                                "values": ["approved", "revise"]
+                                              },
+                                              "required": false
+                                            }
+                                          }
                                         },
                                         "required": true
                                       }
@@ -1343,12 +1451,6 @@
                                                 "kind": "string"
                                               },
                                               "required": true
-                                            },
-                                            "decisionText": {
-                                              "type": {
-                                                "kind": "string"
-                                              },
-                                              "required": true
                                             }
                                           }
                                         },
@@ -1371,11 +1473,11 @@
                                             }
                                           },
                                           {
-                                            "target": ["approvalStatus"],
+                                            "target": ["approval", "decision"],
                                             "value": {
                                               "node": "ask_release_owner",
-                                              "channel": "out",
-                                              "path": ["decisionText"]
+                                              "channel": "signal",
+                                              "path": ["decision"]
                                             }
                                           }
                                         ],
@@ -1397,7 +1499,7 @@
                                       }
                                     }
                                   ],
-                                  "promotedStatePaths": [["feedback"], ["approvalStatus"]],
+                                  "promotedStatePaths": [["feedback"], ["approval"]],
                                   "otherwise": {
                                     "kind": "map",
                                     "name": "continue_loop_3",
@@ -1413,9 +1515,18 @@
                                           },
                                           "required": true
                                         },
-                                        "approvalStatus": {
+                                        "approval": {
                                           "type": {
-                                            "kind": "string"
+                                            "kind": "record",
+                                            "fields": {
+                                              "decision": {
+                                                "type": {
+                                                  "kind": "enum",
+                                                  "values": ["approved", "revise"]
+                                                },
+                                                "required": false
+                                              }
+                                            }
                                           },
                                           "required": true
                                         }
@@ -1441,9 +1552,18 @@
                                   "input": {
                                     "kind": "record",
                                     "fields": {
-                                      "approvalStatus": {
+                                      "approval": {
                                         "type": {
-                                          "kind": "string"
+                                          "kind": "record",
+                                          "fields": {
+                                            "decision": {
+                                              "type": {
+                                                "kind": "enum",
+                                                "values": ["approved", "revise"]
+                                              },
+                                              "required": false
+                                            }
+                                          }
                                         },
                                         "required": true
                                       }
@@ -1454,10 +1574,10 @@
                                   },
                                   "inputBindings": [
                                     {
-                                      "target": ["approvalStatus"],
+                                      "target": ["approval"],
                                       "value": {
                                         "source": "state",
-                                        "path": ["approvalStatus"]
+                                        "path": ["approval"]
                                       }
                                     }
                                   ],
@@ -1511,9 +1631,18 @@
                                         },
                                         "required": true
                                       },
-                                      "approvalStatus": {
+                                      "approval": {
                                         "type": {
-                                          "kind": "string"
+                                          "kind": "record",
+                                          "fields": {
+                                            "decision": {
+                                              "type": {
+                                                "kind": "enum",
+                                                "values": ["approved", "revise"]
+                                              },
+                                              "required": false
+                                            }
+                                          }
                                         },
                                         "required": true
                                       }
@@ -1563,9 +1692,18 @@
                                               },
                                               "required": true
                                             },
-                                            "approvalStatus": {
+                                            "approval": {
                                               "type": {
-                                                "kind": "string"
+                                                "kind": "record",
+                                                "fields": {
+                                                  "decision": {
+                                                    "type": {
+                                                      "kind": "enum",
+                                                      "values": ["approved", "revise"]
+                                                    },
+                                                    "required": false
+                                                  }
+                                                }
                                               },
                                               "required": true
                                             }
@@ -1742,9 +1880,18 @@
                                                   },
                                                   "required": true
                                                 },
-                                                "approvalStatus": {
+                                                "approval": {
                                                   "type": {
-                                                    "kind": "string"
+                                                    "kind": "record",
+                                                    "fields": {
+                                                      "decision": {
+                                                        "type": {
+                                                          "kind": "enum",
+                                                          "values": ["approved", "revise"]
+                                                        },
+                                                        "required": false
+                                                      }
+                                                    }
                                                   },
                                                   "required": true
                                                 }
@@ -1803,9 +1950,18 @@
                                                     },
                                                     "required": true
                                                   },
-                                                  "approvalStatus": {
+                                                  "approval": {
                                                     "type": {
-                                                      "kind": "string"
+                                                      "kind": "record",
+                                                      "fields": {
+                                                        "decision": {
+                                                          "type": {
+                                                            "kind": "enum",
+                                                            "values": ["approved", "revise"]
+                                                          },
+                                                          "required": false
+                                                        }
+                                                      }
                                                     },
                                                     "required": true
                                                   }
@@ -1845,9 +2001,18 @@
                                           },
                                           "required": true
                                         },
-                                        "approvalStatus": {
+                                        "approval": {
                                           "type": {
-                                            "kind": "string"
+                                            "kind": "record",
+                                            "fields": {
+                                              "decision": {
+                                                "type": {
+                                                  "kind": "enum",
+                                                  "values": ["approved", "revise"]
+                                                },
+                                                "required": false
+                                              }
+                                            }
                                           },
                                           "required": true
                                         }
@@ -1887,9 +2052,18 @@
                                 },
                                 "required": true
                               },
-                              "approvalStatus": {
+                              "approval": {
                                 "type": {
-                                  "kind": "string"
+                                  "kind": "record",
+                                  "fields": {
+                                    "decision": {
+                                      "type": {
+                                        "kind": "enum",
+                                        "values": ["approved", "revise"]
+                                      },
+                                      "required": false
+                                    }
+                                  }
                                 },
                                 "required": true
                               }
@@ -1929,9 +2103,18 @@
                       },
                       "required": true
                     },
-                    "approvalStatus": {
+                    "approval": {
                       "type": {
-                        "kind": "string"
+                        "kind": "record",
+                        "fields": {
+                          "decision": {
+                            "type": {
+                              "kind": "enum",
+                              "values": ["approved", "revise"]
+                            },
+                            "required": false
+                          }
+                        }
                       },
                       "required": true
                     }
