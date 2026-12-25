@@ -29,8 +29,9 @@ the new source revision here when refreshing the drawing.
 ## Workflow diagrams
 
 The [first-run guide](../getting-started/first-run.md) uses `zeroshot-workflow.svg` and
-`zeroshot-workflow-mobile.svg`. The advanced API example in the README uses
-`zeroshot-workflow-api.svg` and `zeroshot-workflow-api-mobile.svg`. Keep its routes in sync with
+`zeroshot-workflow-mobile.svg`. The README uses `zeroshot-workflow-release.svg` for the
+full-stack release example and `zeroshot-workflow-api.svg` / `zeroshot-workflow-api-mobile.svg`
+for the API compatibility decision example. Keep the API routes in sync with
 [the example for agents](../llms.txt). Edit the labeled SVGs in `diagram-sources/`, then regenerate
 the outlined copies in `../assets/`. The exporter preserves accessible labels.
 

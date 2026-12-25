@@ -1,0 +1,1758 @@
+{
+  "profile": "openengine.graph.full/v1",
+  "networks": {
+    "fullstack": {
+      "members": ["api_agent", "ui_agent"],
+      "publishers": ["api_agent", "ui_agent"]
+    }
+  },
+  "initialInput": {
+    "kind": "record",
+    "fields": {
+      "task": {
+        "type": {
+          "kind": "string"
+        },
+        "required": true
+      },
+      "clients": {
+        "type": {
+          "kind": "array",
+          "items": {
+            "kind": "record",
+            "fields": {
+              "name": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              }
+            }
+          }
+        },
+        "required": true
+      }
+    }
+  },
+  "policy": {
+    "policy": "policy.native-v2@1",
+    "default": "deny"
+  },
+  "root": {
+    "kind": "seq",
+    "name": "release_factory",
+    "state": {
+      "kind": "record",
+      "fields": {
+        "task": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "clients": {
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "record",
+              "fields": {
+                "name": {
+                  "type": {
+                    "kind": "string"
+                  },
+                  "required": true
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "title": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "description": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "approvalPrompt": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "feedback": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "continueItems": {
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "null"
+            }
+          },
+          "required": true
+        },
+        "approvalStatus": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        }
+      }
+    },
+    "children": [
+      {
+        "kind": "loop",
+        "name": "release_loop",
+        "maxIterations": 6,
+        "state": {
+          "kind": "record",
+          "fields": {
+            "task": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "clients": {
+              "type": {
+                "kind": "array",
+                "items": {
+                  "kind": "record",
+                  "fields": {
+                    "name": {
+                      "type": {
+                        "kind": "string"
+                      },
+                      "required": true
+                    }
+                  }
+                }
+              },
+              "required": true
+            },
+            "title": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "description": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "approvalPrompt": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "feedback": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "continueItems": {
+              "type": {
+                "kind": "array",
+                "items": {
+                  "kind": "null"
+                }
+              },
+              "required": true
+            },
+            "approvalStatus": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            }
+          }
+        },
+        "body": {
+          "kind": "seq",
+          "name": "release_iteration",
+          "state": {
+            "kind": "record",
+            "fields": {
+              "task": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "clients": {
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "record",
+                    "fields": {
+                      "name": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  }
+                },
+                "required": true
+              },
+              "title": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "description": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "approvalPrompt": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "feedback": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "continueItems": {
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "null"
+                  }
+                },
+                "required": true
+              },
+              "approvalStatus": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              }
+            }
+          },
+          "children": [
+            {
+              "kind": "par",
+              "name": "implement_peers",
+              "join": {
+                "kind": "all"
+              },
+              "state": {
+                "kind": "record",
+                "fields": {
+                  "task": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "title": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "description": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "feedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "continueItems": {
+                    "type": {
+                      "kind": "array",
+                      "items": {
+                        "kind": "null"
+                      }
+                    },
+                    "required": true
+                  },
+                  "approvalStatus": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "branches": [
+                {
+                  "kind": "step",
+                  "name": "api_agent",
+                  "worker": "custom.agent.api-worker@1",
+                  "instructions": "Implement the API and schema changes. Coordinate payload contracts with ui_agent over the fullstack peer network. Address any prior feedback.",
+                  "input": {
+                    "kind": "record",
+                    "fields": {
+                      "task": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      },
+                      "feedback": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "output": {
+                    "kind": "record",
+                    "fields": {
+                      "title": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      },
+                      "description": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "inputBindings": [
+                    {
+                      "target": ["task"],
+                      "value": {
+                        "source": "state",
+                        "path": ["task"]
+                      }
+                    },
+                    {
+                      "target": ["feedback"],
+                      "value": {
+                        "source": "state",
+                        "path": ["feedback"]
+                      }
+                    }
+                  ],
+                  "writeBindings": [
+                    {
+                      "target": ["title"],
+                      "value": {
+                        "node": "api_agent",
+                        "channel": "out",
+                        "path": ["title"]
+                      }
+                    },
+                    {
+                      "target": ["description"],
+                      "value": {
+                        "node": "api_agent",
+                        "channel": "out",
+                        "path": ["description"]
+                      }
+                    }
+                  ],
+                  "attempts": 1
+                },
+                {
+                  "kind": "step",
+                  "name": "ui_agent",
+                  "worker": "custom.agent.ui-worker@1",
+                  "instructions": "Implement the UI changes against the contract agreed with api_agent over the fullstack peer network. Address any prior feedback.",
+                  "input": {
+                    "kind": "record",
+                    "fields": {
+                      "task": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      },
+                      "feedback": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "output": {
+                    "kind": "null"
+                  },
+                  "inputBindings": [
+                    {
+                      "target": ["task"],
+                      "value": {
+                        "source": "state",
+                        "path": ["task"]
+                      }
+                    },
+                    {
+                      "target": ["feedback"],
+                      "value": {
+                        "source": "state",
+                        "path": ["feedback"]
+                      }
+                    }
+                  ],
+                  "writeBindings": [],
+                  "attempts": 1
+                }
+              ],
+              "promotedStatePaths": [["title"], ["description"]]
+            },
+            {
+              "kind": "seq",
+              "name": "compatibility",
+              "state": {
+                "kind": "record",
+                "fields": {
+                  "clients": {
+                    "type": {
+                      "kind": "array",
+                      "items": {
+                        "kind": "record",
+                        "fields": {
+                          "name": {
+                            "type": {
+                              "kind": "string"
+                            },
+                            "required": true
+                          }
+                        }
+                      }
+                    },
+                    "required": true
+                  },
+                  "approvalPrompt": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "feedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "continueItems": {
+                    "type": {
+                      "kind": "array",
+                      "items": {
+                        "kind": "null"
+                      }
+                    },
+                    "required": true
+                  },
+                  "approvalStatus": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "children": [
+                {
+                  "kind": "verifier",
+                  "name": "diff_schemas",
+                  "worker": "custom.agent.schema-diff-verifier@1",
+                  "instructions": "Diff OpenAPI, database schema, and auth files. Emit risk=schema_or_auth if any schema or auth surface changed, otherwise risk=standard. Provide a short summary for release approval.",
+                  "input": {
+                    "kind": "null"
+                  },
+                  "output": {
+                    "kind": "record",
+                    "fields": {
+                      "summary": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "inputBindings": [],
+                  "writeBindings": [
+                    {
+                      "target": ["approvalPrompt"],
+                      "value": {
+                        "node": "diff_schemas",
+                        "channel": "out",
+                        "path": ["summary"]
+                      }
+                    }
+                  ],
+                  "attempts": 1,
+                  "signals": {
+                    "risk": ["standard", "schema_or_auth"]
+                  },
+                  "diagnostic": {
+                    "kind": "record",
+                    "fields": {
+                      "message": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "map",
+                  "name": "test_clients",
+                  "over": {
+                    "source": "state",
+                    "path": ["clients"]
+                  },
+                  "maxItems": 8,
+                  "state": {
+                    "kind": "record",
+                    "fields": {
+                      "clients": {
+                        "type": {
+                          "kind": "array",
+                          "items": {
+                            "kind": "record",
+                            "fields": {
+                              "name": {
+                                "type": {
+                                  "kind": "string"
+                                },
+                                "required": true
+                              }
+                            }
+                          }
+                        },
+                        "required": true
+                      },
+                      "continueItems": {
+                        "type": {
+                          "kind": "array",
+                          "items": {
+                            "kind": "null"
+                          }
+                        },
+                        "required": true
+                      },
+                      "approvalStatus": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "body": {
+                    "kind": "verifier",
+                    "name": "test_client",
+                    "worker": "custom.agent.client-tester@1",
+                    "instructions": "Run the contract test suite for the target client (web, iOS, or CLI). Do not edit files.",
+                    "input": {
+                      "kind": "record",
+                      "fields": {
+                        "client": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        }
+                      }
+                    },
+                    "output": {
+                      "kind": "null"
+                    },
+                    "inputBindings": [
+                      {
+                        "target": ["client"],
+                        "value": {
+                          "source": "item",
+                          "path": ["name"]
+                        }
+                      }
+                    ],
+                    "writeBindings": [],
+                    "attempts": 1,
+                    "signals": {
+                      "verdict": ["passed", "failed"]
+                    },
+                    "diagnostic": {
+                      "kind": "record",
+                      "fields": {
+                        "message": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        }
+                      }
+                    }
+                  },
+                  "promotedStatePaths": []
+                }
+              ],
+              "promotedStatePaths": [["approvalPrompt"]]
+            },
+            {
+              "kind": "par",
+              "name": "review_panel",
+              "join": {
+                "kind": "all"
+              },
+              "state": {
+                "kind": "record",
+                "fields": {
+                  "task": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "feedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "continueItems": {
+                    "type": {
+                      "kind": "array",
+                      "items": {
+                        "kind": "null"
+                      }
+                    },
+                    "required": true
+                  },
+                  "approvalStatus": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "branches": [
+                {
+                  "kind": "verifier",
+                  "name": "security",
+                  "worker": "custom.agent.security-verifier@1",
+                  "instructions": "Audit auth, injection, and data-exposure risks with fresh context. Do not edit files.",
+                  "input": {
+                    "kind": "record",
+                    "fields": {
+                      "task": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "output": {
+                    "kind": "null"
+                  },
+                  "inputBindings": [
+                    {
+                      "target": ["task"],
+                      "value": {
+                        "source": "state",
+                        "path": ["task"]
+                      }
+                    }
+                  ],
+                  "writeBindings": [],
+                  "attempts": 1,
+                  "signals": {
+                    "verdict": ["accepted", "rejected"]
+                  },
+                  "diagnostic": {
+                    "kind": "record",
+                    "fields": {
+                      "message": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "verifier",
+                  "name": "architecture",
+                  "worker": "custom.agent.architecture-verifier@1",
+                  "instructions": "Review API boundaries, schema evolution, and maintainability with fresh context. Do not edit files.",
+                  "input": {
+                    "kind": "record",
+                    "fields": {
+                      "task": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "output": {
+                    "kind": "null"
+                  },
+                  "inputBindings": [
+                    {
+                      "target": ["task"],
+                      "value": {
+                        "source": "state",
+                        "path": ["task"]
+                      }
+                    }
+                  ],
+                  "writeBindings": [],
+                  "attempts": 1,
+                  "signals": {
+                    "verdict": ["accepted", "rejected"]
+                  },
+                  "diagnostic": {
+                    "kind": "record",
+                    "fields": {
+                      "message": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "verifier",
+                  "name": "acceptance",
+                  "worker": "builtin.agent.acceptance-verifier@1",
+                  "instructions": "Verify end-to-end user behavior across API and UI with fresh context. Do not edit files.",
+                  "input": {
+                    "kind": "record",
+                    "fields": {
+                      "task": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "output": {
+                    "kind": "null"
+                  },
+                  "inputBindings": [
+                    {
+                      "target": ["task"],
+                      "value": {
+                        "source": "state",
+                        "path": ["task"]
+                      }
+                    }
+                  ],
+                  "writeBindings": [
+                    {
+                      "target": ["feedback"],
+                      "value": {
+                        "node": "acceptance",
+                        "channel": "diagnostic",
+                        "path": ["message"]
+                      }
+                    }
+                  ],
+                  "attempts": 1,
+                  "signals": {
+                    "verdict": ["accepted", "rejected"]
+                  },
+                  "diagnostic": {
+                    "kind": "record",
+                    "fields": {
+                      "message": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  }
+                }
+              ],
+              "promotedStatePaths": [["feedback"]]
+            },
+            {
+              "kind": "choice",
+              "name": "quorum_vote",
+              "state": {
+                "kind": "record",
+                "fields": {
+                  "title": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "description": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "approvalPrompt": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "feedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "continueItems": {
+                    "type": {
+                      "kind": "array",
+                      "items": {
+                        "kind": "null"
+                      }
+                    },
+                    "required": true
+                  },
+                  "approvalStatus": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "branches": [
+                {
+                  "when": {
+                    "kind": "k_of_n",
+                    "count": 2,
+                    "values": [
+                      {
+                        "name": "security",
+                        "source": "signal",
+                        "field": "verdict"
+                      },
+                      {
+                        "name": "architecture",
+                        "source": "signal",
+                        "field": "verdict"
+                      },
+                      {
+                        "name": "acceptance",
+                        "source": "signal",
+                        "field": "verdict"
+                      }
+                    ],
+                    "labels": ["accepted"]
+                  },
+                  "node": {
+                    "kind": "seq",
+                    "name": "migrate_and_deliver",
+                    "state": {
+                      "kind": "record",
+                      "fields": {
+                        "title": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "description": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "approvalPrompt": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "feedback": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "continueItems": {
+                          "type": {
+                            "kind": "array",
+                            "items": {
+                              "kind": "null"
+                            }
+                          },
+                          "required": true
+                        },
+                        "approvalStatus": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        }
+                      }
+                    },
+                    "children": [
+                      {
+                        "kind": "verifier",
+                        "name": "dry_run_migration",
+                        "worker": "custom.script.dry-run-migration@1",
+                        "input": {
+                          "kind": "null"
+                        },
+                        "output": {
+                          "kind": "null"
+                        },
+                        "inputBindings": [],
+                        "writeBindings": [
+                          {
+                            "target": ["feedback"],
+                            "value": {
+                              "node": "dry_run_migration",
+                              "channel": "diagnostic",
+                              "path": ["message"]
+                            }
+                          }
+                        ],
+                        "attempts": 1,
+                        "signals": {
+                          "status": ["passed", "failed"]
+                        },
+                        "diagnostic": {
+                          "kind": "record",
+                          "fields": {
+                            "message": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "kind": "choice",
+                        "name": "migration_gate",
+                        "state": {
+                          "kind": "record",
+                          "fields": {
+                            "title": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            },
+                            "description": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            },
+                            "approvalPrompt": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            },
+                            "feedback": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            },
+                            "continueItems": {
+                              "type": {
+                                "kind": "array",
+                                "items": {
+                                  "kind": "null"
+                                }
+                              },
+                              "required": true
+                            },
+                            "approvalStatus": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            }
+                          }
+                        },
+                        "branches": [
+                          {
+                            "when": {
+                              "kind": "in",
+                              "value": {
+                                "name": "dry_run_migration",
+                                "source": "signal",
+                                "field": "status"
+                              },
+                              "labels": ["passed"]
+                            },
+                            "node": {
+                              "kind": "seq",
+                              "name": "approve_and_deliver",
+                              "state": {
+                                "kind": "record",
+                                "fields": {
+                                  "title": {
+                                    "type": {
+                                      "kind": "string"
+                                    },
+                                    "required": true
+                                  },
+                                  "description": {
+                                    "type": {
+                                      "kind": "string"
+                                    },
+                                    "required": true
+                                  },
+                                  "approvalPrompt": {
+                                    "type": {
+                                      "kind": "string"
+                                    },
+                                    "required": true
+                                  },
+                                  "feedback": {
+                                    "type": {
+                                      "kind": "string"
+                                    },
+                                    "required": true
+                                  },
+                                  "continueItems": {
+                                    "type": {
+                                      "kind": "array",
+                                      "items": {
+                                        "kind": "null"
+                                      }
+                                    },
+                                    "required": true
+                                  },
+                                  "approvalStatus": {
+                                    "type": {
+                                      "kind": "string"
+                                    },
+                                    "required": true
+                                  }
+                                }
+                              },
+                              "children": [
+                                {
+                                  "kind": "choice",
+                                  "name": "approval_gate",
+                                  "state": {
+                                    "kind": "record",
+                                    "fields": {
+                                      "approvalPrompt": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "feedback": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "continueItems": {
+                                        "type": {
+                                          "kind": "array",
+                                          "items": {
+                                            "kind": "null"
+                                          }
+                                        },
+                                        "required": true
+                                      },
+                                      "approvalStatus": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      }
+                                    }
+                                  },
+                                  "branches": [
+                                    {
+                                      "when": {
+                                        "kind": "in",
+                                        "value": {
+                                          "name": "diff_schemas",
+                                          "source": "signal",
+                                          "field": "risk"
+                                        },
+                                        "labels": ["schema_or_auth"]
+                                      },
+                                      "node": {
+                                        "kind": "verifier",
+                                        "name": "ask_release_owner",
+                                        "worker": "builtin.request.ask@1",
+                                        "input": {
+                                          "kind": "record",
+                                          "fields": {
+                                            "text": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            }
+                                          }
+                                        },
+                                        "output": {
+                                          "kind": "record",
+                                          "fields": {
+                                            "feedback": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            },
+                                            "decisionText": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            }
+                                          }
+                                        },
+                                        "inputBindings": [
+                                          {
+                                            "target": ["text"],
+                                            "value": {
+                                              "source": "state",
+                                              "path": ["approvalPrompt"]
+                                            }
+                                          }
+                                        ],
+                                        "writeBindings": [
+                                          {
+                                            "target": ["feedback"],
+                                            "value": {
+                                              "node": "ask_release_owner",
+                                              "channel": "out",
+                                              "path": ["feedback"]
+                                            }
+                                          },
+                                          {
+                                            "target": ["approvalStatus"],
+                                            "value": {
+                                              "node": "ask_release_owner",
+                                              "channel": "out",
+                                              "path": ["decisionText"]
+                                            }
+                                          }
+                                        ],
+                                        "attempts": 1,
+                                        "signals": {
+                                          "decision": ["approved", "revise"]
+                                        },
+                                        "diagnostic": {
+                                          "kind": "record",
+                                          "fields": {
+                                            "message": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ],
+                                  "promotedStatePaths": [["feedback"], ["approvalStatus"]],
+                                  "otherwise": {
+                                    "kind": "map",
+                                    "name": "continue_loop_3",
+                                    "state": {
+                                      "kind": "record",
+                                      "fields": {
+                                        "continueItems": {
+                                          "type": {
+                                            "kind": "array",
+                                            "items": {
+                                              "kind": "null"
+                                            }
+                                          },
+                                          "required": true
+                                        },
+                                        "approvalStatus": {
+                                          "type": {
+                                            "kind": "string"
+                                          },
+                                          "required": true
+                                        }
+                                      }
+                                    },
+                                    "over": {
+                                      "source": "state",
+                                      "path": ["continueItems"]
+                                    },
+                                    "maxItems": 1,
+                                    "body": {
+                                      "kind": "fail",
+                                      "name": "continue_invalid_3",
+                                      "reason": "invalid_retry_state"
+                                    },
+                                    "promotedStatePaths": []
+                                  }
+                                },
+                                {
+                                  "kind": "verifier",
+                                  "name": "approval_check",
+                                  "worker": "custom.script.approval-check@1",
+                                  "input": {
+                                    "kind": "record",
+                                    "fields": {
+                                      "approvalStatus": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      }
+                                    }
+                                  },
+                                  "output": {
+                                    "kind": "null"
+                                  },
+                                  "inputBindings": [
+                                    {
+                                      "target": ["approvalStatus"],
+                                      "value": {
+                                        "source": "state",
+                                        "path": ["approvalStatus"]
+                                      }
+                                    }
+                                  ],
+                                  "writeBindings": [],
+                                  "attempts": 1,
+                                  "signals": {
+                                    "ready": ["yes", "no"]
+                                  },
+                                  "diagnostic": {
+                                    "kind": "record",
+                                    "fields": {
+                                      "message": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "kind": "choice",
+                                  "name": "ready_to_deliver",
+                                  "state": {
+                                    "kind": "record",
+                                    "fields": {
+                                      "title": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "description": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "feedback": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "continueItems": {
+                                        "type": {
+                                          "kind": "array",
+                                          "items": {
+                                            "kind": "null"
+                                          }
+                                        },
+                                        "required": true
+                                      },
+                                      "approvalStatus": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      }
+                                    }
+                                  },
+                                  "branches": [
+                                    {
+                                      "when": {
+                                        "kind": "in",
+                                        "value": {
+                                          "name": "approval_check",
+                                          "source": "signal",
+                                          "field": "ready"
+                                        },
+                                        "labels": ["yes"]
+                                      },
+                                      "node": {
+                                        "kind": "seq",
+                                        "name": "pr_ci_merge",
+                                        "state": {
+                                          "kind": "record",
+                                          "fields": {
+                                            "title": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            },
+                                            "description": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            },
+                                            "feedback": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            },
+                                            "continueItems": {
+                                              "type": {
+                                                "kind": "array",
+                                                "items": {
+                                                  "kind": "null"
+                                                }
+                                              },
+                                              "required": true
+                                            },
+                                            "approvalStatus": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            }
+                                          }
+                                        },
+                                        "children": [
+                                          {
+                                            "kind": "verifier",
+                                            "name": "deliver",
+                                            "worker": "builtin.git-delivery.merge@3",
+                                            "input": {
+                                              "kind": "record",
+                                              "fields": {
+                                                "title": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                },
+                                                "description": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                }
+                                              }
+                                            },
+                                            "output": {
+                                              "kind": "record",
+                                              "fields": {
+                                                "headRevision": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                },
+                                                "links": {
+                                                  "type": {
+                                                    "kind": "record",
+                                                    "fields": {
+                                                      "commitUrl": {
+                                                        "type": {
+                                                          "kind": "string"
+                                                        },
+                                                        "required": false
+                                                      },
+                                                      "url": {
+                                                        "type": {
+                                                          "kind": "string"
+                                                        },
+                                                        "required": false
+                                                      }
+                                                    }
+                                                  },
+                                                  "required": true
+                                                },
+                                                "mergeRevision": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                },
+                                                "mode": {
+                                                  "type": {
+                                                    "kind": "enum",
+                                                    "values": ["merge"]
+                                                  },
+                                                  "required": true
+                                                },
+                                                "outcome": {
+                                                  "type": {
+                                                    "kind": "enum",
+                                                    "values": [
+                                                      "ci_failed",
+                                                      "conflict",
+                                                      "merged",
+                                                      "repair_required"
+                                                    ]
+                                                  },
+                                                  "required": true
+                                                },
+                                                "pullRequestId": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                },
+                                                "repository": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                },
+                                                "targetBranch": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                },
+                                                "version": {
+                                                  "type": {
+                                                    "kind": "enum",
+                                                    "values": ["v3"]
+                                                  },
+                                                  "required": true
+                                                }
+                                              }
+                                            },
+                                            "inputBindings": [
+                                              {
+                                                "target": ["title"],
+                                                "value": {
+                                                  "source": "state",
+                                                  "path": ["title"]
+                                                }
+                                              },
+                                              {
+                                                "target": ["description"],
+                                                "value": {
+                                                  "source": "state",
+                                                  "path": ["description"]
+                                                }
+                                              }
+                                            ],
+                                            "writeBindings": [
+                                              {
+                                                "target": ["feedback"],
+                                                "value": {
+                                                  "node": "deliver",
+                                                  "channel": "diagnostic",
+                                                  "path": ["message"]
+                                                }
+                                              }
+                                            ],
+                                            "attempts": 1,
+                                            "signals": {
+                                              "delivery": [
+                                                "ci_failed",
+                                                "conflict",
+                                                "merged",
+                                                "repair_required"
+                                              ]
+                                            },
+                                            "diagnostic": {
+                                              "kind": "record",
+                                              "fields": {
+                                                "message": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                }
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "choice",
+                                            "name": "delivery_gate",
+                                            "state": {
+                                              "kind": "record",
+                                              "fields": {
+                                                "title": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                },
+                                                "continueItems": {
+                                                  "type": {
+                                                    "kind": "array",
+                                                    "items": {
+                                                      "kind": "null"
+                                                    }
+                                                  },
+                                                  "required": true
+                                                },
+                                                "approvalStatus": {
+                                                  "type": {
+                                                    "kind": "string"
+                                                  },
+                                                  "required": true
+                                                }
+                                              }
+                                            },
+                                            "branches": [
+                                              {
+                                                "when": {
+                                                  "kind": "in",
+                                                  "value": {
+                                                    "name": "deliver",
+                                                    "source": "signal",
+                                                    "field": "delivery"
+                                                  },
+                                                  "labels": ["merged"]
+                                                },
+                                                "node": {
+                                                  "kind": "succeed",
+                                                  "name": "merged",
+                                                  "output": {
+                                                    "kind": "record",
+                                                    "fields": {
+                                                      "title": {
+                                                        "type": {
+                                                          "kind": "string"
+                                                        },
+                                                        "required": true
+                                                      }
+                                                    }
+                                                  },
+                                                  "bindings": [
+                                                    {
+                                                      "target": ["title"],
+                                                      "value": {
+                                                        "source": "state",
+                                                        "path": ["title"]
+                                                      }
+                                                    }
+                                                  ]
+                                                }
+                                              }
+                                            ],
+                                            "promotedStatePaths": [],
+                                            "otherwise": {
+                                              "kind": "map",
+                                              "name": "continue_loop_5",
+                                              "state": {
+                                                "kind": "record",
+                                                "fields": {
+                                                  "continueItems": {
+                                                    "type": {
+                                                      "kind": "array",
+                                                      "items": {
+                                                        "kind": "null"
+                                                      }
+                                                    },
+                                                    "required": true
+                                                  },
+                                                  "approvalStatus": {
+                                                    "type": {
+                                                      "kind": "string"
+                                                    },
+                                                    "required": true
+                                                  }
+                                                }
+                                              },
+                                              "over": {
+                                                "source": "state",
+                                                "path": ["continueItems"]
+                                              },
+                                              "maxItems": 1,
+                                              "body": {
+                                                "kind": "fail",
+                                                "name": "continue_invalid_5",
+                                                "reason": "invalid_retry_state"
+                                              },
+                                              "promotedStatePaths": []
+                                            }
+                                          }
+                                        ],
+                                        "promotedStatePaths": [["feedback"]]
+                                      }
+                                    }
+                                  ],
+                                  "promotedStatePaths": [["feedback"]],
+                                  "otherwise": {
+                                    "kind": "map",
+                                    "name": "continue_loop_4",
+                                    "state": {
+                                      "kind": "record",
+                                      "fields": {
+                                        "continueItems": {
+                                          "type": {
+                                            "kind": "array",
+                                            "items": {
+                                              "kind": "null"
+                                            }
+                                          },
+                                          "required": true
+                                        },
+                                        "approvalStatus": {
+                                          "type": {
+                                            "kind": "string"
+                                          },
+                                          "required": true
+                                        }
+                                      }
+                                    },
+                                    "over": {
+                                      "source": "state",
+                                      "path": ["continueItems"]
+                                    },
+                                    "maxItems": 1,
+                                    "body": {
+                                      "kind": "fail",
+                                      "name": "continue_invalid_4",
+                                      "reason": "invalid_retry_state"
+                                    },
+                                    "promotedStatePaths": []
+                                  }
+                                }
+                              ],
+                              "promotedStatePaths": [["feedback"]]
+                            }
+                          }
+                        ],
+                        "promotedStatePaths": [["feedback"]],
+                        "otherwise": {
+                          "kind": "map",
+                          "name": "continue_loop_2",
+                          "state": {
+                            "kind": "record",
+                            "fields": {
+                              "continueItems": {
+                                "type": {
+                                  "kind": "array",
+                                  "items": {
+                                    "kind": "null"
+                                  }
+                                },
+                                "required": true
+                              },
+                              "approvalStatus": {
+                                "type": {
+                                  "kind": "string"
+                                },
+                                "required": true
+                              }
+                            }
+                          },
+                          "over": {
+                            "source": "state",
+                            "path": ["continueItems"]
+                          },
+                          "maxItems": 1,
+                          "body": {
+                            "kind": "fail",
+                            "name": "continue_invalid_2",
+                            "reason": "invalid_retry_state"
+                          },
+                          "promotedStatePaths": []
+                        }
+                      }
+                    ],
+                    "promotedStatePaths": [["feedback"]]
+                  }
+                }
+              ],
+              "promotedStatePaths": [["feedback"]],
+              "otherwise": {
+                "kind": "map",
+                "name": "continue_loop_1",
+                "state": {
+                  "kind": "record",
+                  "fields": {
+                    "continueItems": {
+                      "type": {
+                        "kind": "array",
+                        "items": {
+                          "kind": "null"
+                        }
+                      },
+                      "required": true
+                    },
+                    "approvalStatus": {
+                      "type": {
+                        "kind": "string"
+                      },
+                      "required": true
+                    }
+                  }
+                },
+                "over": {
+                  "source": "state",
+                  "path": ["continueItems"]
+                },
+                "maxItems": 1,
+                "body": {
+                  "kind": "fail",
+                  "name": "continue_invalid_1",
+                  "reason": "invalid_retry_state"
+                },
+                "promotedStatePaths": []
+              }
+            }
+          ],
+          "promotedStatePaths": [["title"], ["description"], ["approvalPrompt"], ["feedback"]]
+        },
+        "promotedStatePaths": [["title"], ["description"], ["approvalPrompt"], ["feedback"]]
+      },
+      {
+        "kind": "fail",
+        "name": "release_attempts_exhausted",
+        "reason": "release_attempts_exhausted"
+      }
+    ],
+    "promotedStatePaths": []
+  }
+}

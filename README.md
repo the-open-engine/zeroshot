@@ -50,7 +50,31 @@ run again.
 
 </details>
 
-[See a custom graph for a potentially breaking API change ↓](#design-your-own-graph-and-plan-work)
+[Inspect graph JSON](docs/assets/example-graph/example-graph.graph.json) · [Runtime plan](docs/assets/example-graph/runtime.json)
+
+### Or compose a full release graph
+
+The same engine scales to arbitrary topologies: peer agents implementing API and UI in parallel,
+a nested `Compatibility` profile fanning out across clients, a 2-of-3 cross-vendor review vote,
+a zero-token migration dry-run, and conditional human approval when schema or auth changes.
+
+<p align="center">
+  <img src="docs/assets/zeroshot-workflow-release.svg" alt="Full-stack release graph: API and UI peer agents exchange messages, a nested Compatibility profile diffs schemas and maps contract tests across web, iOS, and CLI, three cross-vendor reviewers vote 2-of-3, a dry-run migration script checks safety, a choice gate asks a release owner only if schema or auth changed, and delivery opens a PR, waits for CI, and merges. Any failure loops back to repair." width="840" />
+</p>
+
+<details>
+<summary>Read the same graph as text</summary>
+
+API and UI agents implement both sides in parallel and exchange peer messages. A nested
+Compatibility profile diffs schemas and maps contract tests across web, iOS, and CLI clients.
+Three independent cross-vendor reviewers vote with a 2-of-3 quorum, followed by a deterministic
+dry-run migration script. If schema or auth changed, a release owner approves or requests
+revisions; otherwise delivery opens a PR, waits for CI, and merges. Any rejection, migration
+failure, revision request, or CI failure loops back to the peer agents for repair.
+
+</details>
+
+[Inspect graph JSON](docs/assets/release-factory/release-factory.graph.json) · [Runtime plan](docs/assets/release-factory/runtime.json) · [See a probabilistic decision graph ↓](#design-your-own-graph-and-plan-work)
 
 ### Benchmarks
 
