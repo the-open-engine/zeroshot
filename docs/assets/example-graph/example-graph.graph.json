@@ -1,0 +1,1057 @@
+{
+  "profile": "openengine.graph.full/v1",
+  "initialInput": {
+    "kind": "record",
+    "fields": {
+      "task": {
+        "type": {
+          "kind": "string"
+        },
+        "required": true
+      }
+    }
+  },
+  "policy": {
+    "policy": "policy.native-v2@1",
+    "default": "deny"
+  },
+  "root": {
+    "kind": "seq",
+    "name": "run",
+    "state": {
+      "kind": "record",
+      "fields": {
+        "task": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "title": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "description": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "acceptanceFeedback": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "codeFeedback": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "testFeedback": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "deliveryFeedback": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "continueItems": {
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "null"
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "children": [
+      {
+        "kind": "loop",
+        "name": "delivery_loop",
+        "maxIterations": 6,
+        "state": {
+          "kind": "record",
+          "fields": {
+            "task": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "title": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "description": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "acceptanceFeedback": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "codeFeedback": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "testFeedback": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "deliveryFeedback": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "continueItems": {
+              "type": {
+                "kind": "array",
+                "items": {
+                  "kind": "null"
+                }
+              },
+              "required": true
+            }
+          }
+        },
+        "body": {
+          "kind": "seq",
+          "name": "iteration",
+          "state": {
+            "kind": "record",
+            "fields": {
+              "task": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "title": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "description": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "acceptanceFeedback": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "codeFeedback": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "testFeedback": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "deliveryFeedback": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "continueItems": {
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "null"
+                  }
+                },
+                "required": true
+              }
+            }
+          },
+          "children": [
+            {
+              "kind": "step",
+              "name": "worker",
+              "worker": "builtin.agent.software-worker@1",
+              "instructions": "Implement the goal. If any reviewer, adversarial test, or CI feedback is present, repair every issue before returning a short PR title and description.",
+              "input": {
+                "kind": "record",
+                "fields": {
+                  "task": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "acceptanceFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "codeFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "testFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "deliveryFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "output": {
+                "kind": "record",
+                "fields": {
+                  "title": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "description": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "inputBindings": [
+                {
+                  "target": ["task"],
+                  "value": {
+                    "source": "state",
+                    "path": ["task"]
+                  }
+                },
+                {
+                  "target": ["acceptanceFeedback"],
+                  "value": {
+                    "source": "state",
+                    "path": ["acceptanceFeedback"]
+                  }
+                },
+                {
+                  "target": ["codeFeedback"],
+                  "value": {
+                    "source": "state",
+                    "path": ["codeFeedback"]
+                  }
+                },
+                {
+                  "target": ["testFeedback"],
+                  "value": {
+                    "source": "state",
+                    "path": ["testFeedback"]
+                  }
+                },
+                {
+                  "target": ["deliveryFeedback"],
+                  "value": {
+                    "source": "state",
+                    "path": ["deliveryFeedback"]
+                  }
+                }
+              ],
+              "writeBindings": [
+                {
+                  "target": ["title"],
+                  "value": {
+                    "node": "worker",
+                    "channel": "out",
+                    "path": ["title"]
+                  }
+                },
+                {
+                  "target": ["description"],
+                  "value": {
+                    "node": "worker",
+                    "channel": "out",
+                    "path": ["description"]
+                  }
+                }
+              ],
+              "attempts": 1
+            },
+            {
+              "kind": "par",
+              "name": "reviews",
+              "join": {
+                "kind": "all"
+              },
+              "state": {
+                "kind": "record",
+                "fields": {
+                  "task": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "acceptanceFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "codeFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "continueItems": {
+                    "type": {
+                      "kind": "array",
+                      "items": {
+                        "kind": "null"
+                      }
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "branches": [
+                {
+                  "kind": "verifier",
+                  "name": "acceptance",
+                  "worker": "builtin.agent.acceptance-verifier@1",
+                  "instructions": "Verify the change against the goal with fresh context. Do not edit files. Reject with concrete reproduction steps if any requirement is missing.",
+                  "input": {
+                    "kind": "record",
+                    "fields": {
+                      "task": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "output": {
+                    "kind": "null"
+                  },
+                  "inputBindings": [
+                    {
+                      "target": ["task"],
+                      "value": {
+                        "source": "state",
+                        "path": ["task"]
+                      }
+                    }
+                  ],
+                  "writeBindings": [
+                    {
+                      "target": ["acceptanceFeedback"],
+                      "value": {
+                        "node": "acceptance",
+                        "channel": "diagnostic",
+                        "path": ["message"]
+                      }
+                    }
+                  ],
+                  "attempts": 1,
+                  "signals": {
+                    "verdict": ["accepted", "rejected"]
+                  },
+                  "diagnostic": {
+                    "kind": "record",
+                    "fields": {
+                      "message": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "verifier",
+                  "name": "code",
+                  "worker": "builtin.agent.code-verifier@1",
+                  "instructions": "Review the diff for correctness, edge cases, and regressions with fresh context. Do not edit files.",
+                  "input": {
+                    "kind": "record",
+                    "fields": {
+                      "task": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  },
+                  "output": {
+                    "kind": "null"
+                  },
+                  "inputBindings": [
+                    {
+                      "target": ["task"],
+                      "value": {
+                        "source": "state",
+                        "path": ["task"]
+                      }
+                    }
+                  ],
+                  "writeBindings": [
+                    {
+                      "target": ["codeFeedback"],
+                      "value": {
+                        "node": "code",
+                        "channel": "diagnostic",
+                        "path": ["message"]
+                      }
+                    }
+                  ],
+                  "attempts": 1,
+                  "signals": {
+                    "verdict": ["accepted", "rejected"]
+                  },
+                  "diagnostic": {
+                    "kind": "record",
+                    "fields": {
+                      "message": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  }
+                }
+              ],
+              "promotedStatePaths": [["acceptanceFeedback"], ["codeFeedback"]]
+            },
+            {
+              "kind": "choice",
+              "name": "review_gate",
+              "state": {
+                "kind": "record",
+                "fields": {
+                  "task": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "title": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "description": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "testFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "deliveryFeedback": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "continueItems": {
+                    "type": {
+                      "kind": "array",
+                      "items": {
+                        "kind": "null"
+                      }
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "branches": [
+                {
+                  "when": {
+                    "kind": "all",
+                    "guards": [
+                      {
+                        "kind": "in",
+                        "value": {
+                          "name": "acceptance",
+                          "source": "signal",
+                          "field": "verdict"
+                        },
+                        "labels": ["accepted"]
+                      },
+                      {
+                        "kind": "in",
+                        "value": {
+                          "name": "code",
+                          "source": "signal",
+                          "field": "verdict"
+                        },
+                        "labels": ["accepted"]
+                      }
+                    ]
+                  },
+                  "node": {
+                    "kind": "seq",
+                    "name": "verify_and_deliver",
+                    "state": {
+                      "kind": "record",
+                      "fields": {
+                        "task": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "title": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "description": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "testFeedback": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "deliveryFeedback": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "continueItems": {
+                          "type": {
+                            "kind": "array",
+                            "items": {
+                              "kind": "null"
+                            }
+                          },
+                          "required": true
+                        }
+                      }
+                    },
+                    "children": [
+                      {
+                        "kind": "verifier",
+                        "name": "adversarial_test",
+                        "worker": "custom.agent.adversarial-tester@1",
+                        "instructions": "Try to break the implementation with end-to-end and edge-case tests. Do not edit tracked files; reject with failing cases if anything breaks.",
+                        "input": {
+                          "kind": "record",
+                          "fields": {
+                            "task": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            }
+                          }
+                        },
+                        "output": {
+                          "kind": "null"
+                        },
+                        "inputBindings": [
+                          {
+                            "target": ["task"],
+                            "value": {
+                              "source": "state",
+                              "path": ["task"]
+                            }
+                          }
+                        ],
+                        "writeBindings": [
+                          {
+                            "target": ["testFeedback"],
+                            "value": {
+                              "node": "adversarial_test",
+                              "channel": "diagnostic",
+                              "path": ["message"]
+                            }
+                          }
+                        ],
+                        "attempts": 1,
+                        "signals": {
+                          "verdict": ["passed", "failed"]
+                        },
+                        "diagnostic": {
+                          "kind": "record",
+                          "fields": {
+                            "message": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "kind": "choice",
+                        "name": "test_gate",
+                        "state": {
+                          "kind": "record",
+                          "fields": {
+                            "title": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            },
+                            "description": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            },
+                            "deliveryFeedback": {
+                              "type": {
+                                "kind": "string"
+                              },
+                              "required": true
+                            },
+                            "continueItems": {
+                              "type": {
+                                "kind": "array",
+                                "items": {
+                                  "kind": "null"
+                                }
+                              },
+                              "required": true
+                            }
+                          }
+                        },
+                        "branches": [
+                          {
+                            "when": {
+                              "kind": "in",
+                              "value": {
+                                "name": "adversarial_test",
+                                "source": "signal",
+                                "field": "verdict"
+                              },
+                              "labels": ["passed"]
+                            },
+                            "node": {
+                              "kind": "seq",
+                              "name": "pr_ci_merge",
+                              "state": {
+                                "kind": "record",
+                                "fields": {
+                                  "title": {
+                                    "type": {
+                                      "kind": "string"
+                                    },
+                                    "required": true
+                                  },
+                                  "description": {
+                                    "type": {
+                                      "kind": "string"
+                                    },
+                                    "required": true
+                                  },
+                                  "deliveryFeedback": {
+                                    "type": {
+                                      "kind": "string"
+                                    },
+                                    "required": true
+                                  },
+                                  "continueItems": {
+                                    "type": {
+                                      "kind": "array",
+                                      "items": {
+                                        "kind": "null"
+                                      }
+                                    },
+                                    "required": true
+                                  }
+                                }
+                              },
+                              "children": [
+                                {
+                                  "kind": "verifier",
+                                  "name": "deliver",
+                                  "worker": "builtin.git-delivery.merge@3",
+                                  "input": {
+                                    "kind": "record",
+                                    "fields": {
+                                      "title": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "description": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      }
+                                    }
+                                  },
+                                  "output": {
+                                    "kind": "record",
+                                    "fields": {
+                                      "headRevision": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "links": {
+                                        "type": {
+                                          "kind": "record",
+                                          "fields": {
+                                            "commitUrl": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": false
+                                            },
+                                            "url": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": false
+                                            }
+                                          }
+                                        },
+                                        "required": true
+                                      },
+                                      "mergeRevision": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "mode": {
+                                        "type": {
+                                          "kind": "enum",
+                                          "values": ["merge"]
+                                        },
+                                        "required": true
+                                      },
+                                      "outcome": {
+                                        "type": {
+                                          "kind": "enum",
+                                          "values": [
+                                            "ci_failed",
+                                            "conflict",
+                                            "merged",
+                                            "repair_required"
+                                          ]
+                                        },
+                                        "required": true
+                                      },
+                                      "pullRequestId": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "repository": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "targetBranch": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "version": {
+                                        "type": {
+                                          "kind": "enum",
+                                          "values": ["v3"]
+                                        },
+                                        "required": true
+                                      }
+                                    }
+                                  },
+                                  "inputBindings": [
+                                    {
+                                      "target": ["title"],
+                                      "value": {
+                                        "source": "state",
+                                        "path": ["title"]
+                                      }
+                                    },
+                                    {
+                                      "target": ["description"],
+                                      "value": {
+                                        "source": "state",
+                                        "path": ["description"]
+                                      }
+                                    }
+                                  ],
+                                  "writeBindings": [
+                                    {
+                                      "target": ["deliveryFeedback"],
+                                      "value": {
+                                        "node": "deliver",
+                                        "channel": "diagnostic",
+                                        "path": ["message"]
+                                      }
+                                    }
+                                  ],
+                                  "attempts": 1,
+                                  "signals": {
+                                    "delivery": [
+                                      "ci_failed",
+                                      "conflict",
+                                      "merged",
+                                      "repair_required"
+                                    ]
+                                  },
+                                  "diagnostic": {
+                                    "kind": "record",
+                                    "fields": {
+                                      "message": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "kind": "choice",
+                                  "name": "delivery_gate",
+                                  "state": {
+                                    "kind": "record",
+                                    "fields": {
+                                      "title": {
+                                        "type": {
+                                          "kind": "string"
+                                        },
+                                        "required": true
+                                      },
+                                      "continueItems": {
+                                        "type": {
+                                          "kind": "array",
+                                          "items": {
+                                            "kind": "null"
+                                          }
+                                        },
+                                        "required": true
+                                      }
+                                    }
+                                  },
+                                  "branches": [
+                                    {
+                                      "when": {
+                                        "kind": "in",
+                                        "value": {
+                                          "name": "deliver",
+                                          "source": "signal",
+                                          "field": "delivery"
+                                        },
+                                        "labels": ["merged"]
+                                      },
+                                      "node": {
+                                        "kind": "succeed",
+                                        "name": "merged",
+                                        "output": {
+                                          "kind": "record",
+                                          "fields": {
+                                            "title": {
+                                              "type": {
+                                                "kind": "string"
+                                              },
+                                              "required": true
+                                            }
+                                          }
+                                        },
+                                        "bindings": [
+                                          {
+                                            "target": ["title"],
+                                            "value": {
+                                              "source": "state",
+                                              "path": ["title"]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ],
+                                  "promotedStatePaths": [],
+                                  "otherwise": {
+                                    "kind": "map",
+                                    "name": "continue_loop_3",
+                                    "state": {
+                                      "kind": "record",
+                                      "fields": {
+                                        "continueItems": {
+                                          "type": {
+                                            "kind": "array",
+                                            "items": {
+                                              "kind": "null"
+                                            }
+                                          },
+                                          "required": true
+                                        }
+                                      }
+                                    },
+                                    "over": {
+                                      "source": "state",
+                                      "path": ["continueItems"]
+                                    },
+                                    "maxItems": 1,
+                                    "body": {
+                                      "kind": "fail",
+                                      "name": "continue_invalid_3",
+                                      "reason": "invalid_retry_state"
+                                    },
+                                    "promotedStatePaths": []
+                                  }
+                                }
+                              ],
+                              "promotedStatePaths": [["deliveryFeedback"]]
+                            }
+                          }
+                        ],
+                        "promotedStatePaths": [["deliveryFeedback"]],
+                        "otherwise": {
+                          "kind": "map",
+                          "name": "continue_loop_2",
+                          "state": {
+                            "kind": "record",
+                            "fields": {
+                              "continueItems": {
+                                "type": {
+                                  "kind": "array",
+                                  "items": {
+                                    "kind": "null"
+                                  }
+                                },
+                                "required": true
+                              }
+                            }
+                          },
+                          "over": {
+                            "source": "state",
+                            "path": ["continueItems"]
+                          },
+                          "maxItems": 1,
+                          "body": {
+                            "kind": "fail",
+                            "name": "continue_invalid_2",
+                            "reason": "invalid_retry_state"
+                          },
+                          "promotedStatePaths": []
+                        }
+                      }
+                    ],
+                    "promotedStatePaths": [["testFeedback"], ["deliveryFeedback"]]
+                  }
+                }
+              ],
+              "promotedStatePaths": [["testFeedback"], ["deliveryFeedback"]],
+              "otherwise": {
+                "kind": "map",
+                "name": "continue_loop_1",
+                "state": {
+                  "kind": "record",
+                  "fields": {
+                    "continueItems": {
+                      "type": {
+                        "kind": "array",
+                        "items": {
+                          "kind": "null"
+                        }
+                      },
+                      "required": true
+                    }
+                  }
+                },
+                "over": {
+                  "source": "state",
+                  "path": ["continueItems"]
+                },
+                "maxItems": 1,
+                "body": {
+                  "kind": "fail",
+                  "name": "continue_invalid_1",
+                  "reason": "invalid_retry_state"
+                },
+                "promotedStatePaths": []
+              }
+            }
+          ],
+          "promotedStatePaths": [
+            ["title"],
+            ["description"],
+            ["acceptanceFeedback"],
+            ["codeFeedback"],
+            ["testFeedback"],
+            ["deliveryFeedback"]
+          ]
+        },
+        "promotedStatePaths": [
+          ["title"],
+          ["description"],
+          ["acceptanceFeedback"],
+          ["codeFeedback"],
+          ["testFeedback"],
+          ["deliveryFeedback"]
+        ]
+      },
+      {
+        "kind": "fail",
+        "name": "delivery_attempts_exhausted",
+        "reason": "delivery_attempts_exhausted"
+      }
+    ],
+    "promotedStatePaths": []
+  }
+}
