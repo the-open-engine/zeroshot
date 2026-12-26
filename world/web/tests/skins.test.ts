@@ -14,6 +14,8 @@ import blueprint from '../src/skins/blueprint';
 import { testGeometry, makeStubCtx, world } from './skin-fixture';
 import { testState } from './state-fixture';
 import { builtinSkins, userSkinEntries } from '../src/skin-catalog';
+import { createSkinRuntime } from '../src/skins-runtime';
+import type { HudStore } from '../src/hud/hud-store';
 import type { Expedition } from '../src/factory-types';
 import { worldFieldWagon } from '../src/layers/profiles/carts';
 import { fieldWagonStatus } from '../src/layers/profiles/units';
@@ -302,4 +304,74 @@ test('Orbital reduced motion keeps structures and status readable without worker
   layerDraw(pipelineLayer, H.layers)(still, { townId: comp.townId, kind: 'prYard', primary: true, pipeline: comp.pipeline! }, 1);
   H.drawMainHealthAtmosphere(still, comp, 1);
   assert.ok(ctx.calls > 0, 'static structures and health indicators remain visible');
+});
+
+test('createSkinRuntime holds initial readiness until async query skin loads and skips redundant re-applies', async () => {
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const classes = new Set<string>();
+  const styleProps = new Map<string, string>();
+  const dataset: Record<string, string> = {};
+  const fakeDoc = {
+    documentElement: {
+      dataset,
+      classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c) },
+      style: { setProperty: (k: string, v: string) => styleProps.set(k, v) },
+      offsetHeight: 0,
+    },
+  };
+  let search = '?skin=blueprint';
+  const fakeWindow = {
+    get location() { return { search, href: `https://zeroshot.sh/world/player/embed.html${search}` }; },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    history: { replaceState: () => {} },
+  };
+  Object.assign(globalThis, { window: fakeWindow, document: fakeDoc, requestAnimationFrame: (fn: () => void) => { fn(); return 0; } });
+  try {
+    const state = testState();
+    const hud = { skins: null as unknown, notifySync() {} } as unknown as HudStore;
+    let clears = 0;
+    let redraws = 0;
+    const runtime = createSkinRuntime(state, hud, {
+      baseHooks: () => baseHooks,
+      fetchSkins: async () => ({ skins: [] }),
+      clearTerrainCache: () => { clears++; },
+      closeMenus: () => {},
+      redraw: () => { redraws++; },
+    });
+
+    const initDone = runtime.init();
+    assert.equal(runtime.isInitialReady(), false, 'blueprint initial load should hold readiness before first paint');
+    const duplicate = runtime.selectSkin('blueprint', false);
+    await runtime.whenInitialReady();
+    await duplicate;
+    await initDone;
+
+    assert.equal(runtime.isInitialReady(), true);
+    assert.equal(runtime.getActiveSkin().id, 'blueprint');
+    assert.equal(dataset.skin, 'blueprint');
+    assert.equal(clears, 1, 'duplicate selectSkin while loading must not apply twice');
+    assert.equal(redraws, 1);
+
+    await runtime.selectSkin('blueprint', false);
+    assert.equal(clears, 1, 're-selecting the already active skin must not clear terrain cache');
+    assert.equal(redraws, 1, 're-selecting the already active skin must not trigger a redundant redraw');
+
+    // Default World skin stays synchronously ready.
+    search = '';
+    const worldRuntime = createSkinRuntime(testState(), hud, {
+      baseHooks: () => baseHooks,
+      fetchSkins: async () => ({ skins: [] }),
+      clearTerrainCache: () => {},
+      closeMenus: () => {},
+      redraw: () => {},
+    });
+    const worldInit = worldRuntime.init();
+    assert.equal(worldRuntime.isInitialReady(), true, 'bundled world skin should remain synchronously ready');
+    await worldInit;
+    assert.equal(worldRuntime.getActiveSkin().id, 'world');
+  } finally {
+    Object.assign(globalThis, { window: prevWindow, document: prevDocument, requestAnimationFrame: prevRaf });
+  }
 });
