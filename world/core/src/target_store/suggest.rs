@@ -50,7 +50,11 @@ fn entry_kind(path: &Path) -> Option<&'static str> {
 }
 
 fn is_path_query(query: &str) -> bool {
-    query.starts_with('/') || query.starts_with('~') || query.starts_with('.')
+    query.starts_with('/')
+        || query.starts_with('\\')
+        || query.starts_with('~')
+        || query.starts_with('.')
+        || Path::new(query).is_absolute()
 }
 
 fn to_suggestion(
@@ -128,7 +132,11 @@ fn exact_dir_suggestion(expanded: &Path, known: &BTreeSet<String>) -> Option<Rep
 }
 
 fn suggest_for_path(query: &str, home: &Path, known: &BTreeSet<String>) -> Vec<RepoSuggestion> {
-    let expanded = host::expand_tilde(query);
+    let expanded = if cfg!(windows) && query.starts_with(r"\\?\") {
+        PathBuf::from(query.replace('/', r"\"))
+    } else {
+        host::expand_tilde(query)
+    };
     let mut out = Vec::new();
     if expanded.is_dir() && !host::is_protected_under_home(&expanded, home) {
         out.extend(exact_dir_suggestion(&expanded, known));

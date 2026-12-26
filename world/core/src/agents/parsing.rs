@@ -17,7 +17,7 @@ static PATHS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?P<win>(?:\\\\\?\\)?[A-Za-z]:[/\\][^\s"'\x60<>|;),}\]]+)"#,
         r#"|(?P<abs>(?:~/|/(?:Users|home|private|Volumes|opt|srv|tmp|workspace|workspaces|var))[^\s"'\x60<>|;),}\]\\]+)"#,
-        r#"|(?:^|[\s"'=(\[:,])(?P<rel>(?:\./)?[A-Za-z0-9_@][A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+\.[A-Za-z0-9]+)"#,
+        r#"|(?:^|[\s"'=(\[:,])(?P<rel>(?:\./)?[A-Za-z0-9_@][A-Za-z0-9_.@-]*(?:[/\\][A-Za-z0-9_.@-]+)+\.[A-Za-z0-9]+)"#,
     ))
     .expect("literal regex")
 });
@@ -93,7 +93,10 @@ fn unquote(s: &str) -> String {
 pub(crate) fn paths(args: &Value) -> Vec<String> {
     named_files(args)
         .into_iter()
-        .filter(|p| Path::new(p).is_absolute())
+        .filter(|p| {
+            let path = Path::new(p);
+            path.is_absolute() || path.has_root()
+        })
         .collect()
 }
 
