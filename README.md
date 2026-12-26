@@ -4,7 +4,7 @@
   <img src="docs/brand/zeroshot-lockup.png" alt="zeroshot" width="840" />
 </a>
 
-**Prompts are suggestions. Graphs are enforced.**
+**Skills are suggestions. Graphs are enforced.**
 
 Your software factory as a typed JSON directed cyclic graph. Wrap Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
 
