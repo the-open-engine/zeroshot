@@ -35,7 +35,7 @@ const PYTHON_PATHS = new Set();
 const NPM_PREFIXES = ['npm/zeroshot/'];
 const NPM_PATHS = new Set();
 
-const DOCS_PREFIXES = ['docs/'];
+const DOCS_PREFIXES = ['docs/', 'tests/docs/'];
 const README_PATHS = new Set(['README.md']);
 const DOCS_PATHS = new Set([
   '.github/workflows/docs.yml',
