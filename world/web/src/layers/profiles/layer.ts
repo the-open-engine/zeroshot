@@ -3,6 +3,7 @@ import type { Layer } from '../types';
 import type { World } from '../../world-types';
 import { STREET_SETBACK } from '../../ground-space';
 import { profileFactories, type ProfileFactory } from './model';
+import { factoryRoofClosure, focusedProfileKey } from './central';
 import { profileHits, profileInteraction } from './interaction';
 import { drawFactory } from './render';
 import { packageHits } from './hits';
@@ -32,7 +33,7 @@ const layer: Layer<ProfileFactory> = {
   hits(env, item) {
     profileHits(env, item);
     outputHit(env, item);
-    packageHits(env, item);
+    if (factoryRoofClosure(item, env.cam, focusedProfileKey(env.state)) < 0.5) packageHits(env, item);
   },
   ...profileInteraction,
   selections: {

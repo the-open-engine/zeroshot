@@ -3,6 +3,7 @@ import { box, P, poly } from '../../iso-primitives';
 import { radialGlow } from '../../lighting/index';
 import { strSeed } from '../../math';
 import type { SkinGeometry } from '../../skin-geometry';
+import { factoryArchetype } from './central';
 import { paintProfileFactory, type Canvas, type CompoundState, type FactorySkinPainter, type PlaqueStyle } from './floor-common';
 import { backShell, beltPacketPosition, drawBeltChevron, gantrySpan, paveYard, quad, strokeGround, strokePath } from './paint-kit';
 import type { FloorStation, ProfileFactory } from './model';
@@ -261,6 +262,22 @@ export function orbitalUnit(ctx: Canvas, unit: WagonUnit, t: number, still: bool
   ctx.restore();
 }
 
+function orbitalRoof(ctx: Canvas, item: ProfileFactory) {
+  const arch = factoryArchetype(item);
+  box(ctx, { x: 0, y: 0, z: YARD_Z, rx: X, ry: Y, tall: 18, colour: '#232c3d', shadow: false });
+  poly(ctx, quad(-X + .08, -Y + .08, X - .08, Y - .08, YARD_Z + 18.5), '#1b2434', '#4e6c8a', 1);
+  if (arch === 'conservatory') {
+    poly(ctx, quad(-X * .78, -Y * .62, X * .78, Y * .62, YARD_Z + 22), 'rgba(72,188,204,.28)', '#56c4d4', .9);
+  } else if (arch === 'sorting') {
+    box(ctx, { x: 0, y: 0, z: YARD_Z + 18.5, rx: .62, ry: .52, tall: 9, colour: '#2c384e', shadow: false });
+    poly(ctx, quad(-.58, -.48, .58, .48, YARD_Z + 28), '#374863', '#8ca4c4', .85);
+  } else {
+    for (let i = -1; i <= 1; i++) {
+      box(ctx, { x: i * X * .56, y: 0, z: YARD_Z + 18.5, rx: .24, ry: Y * .82, tall: 5, colour: '#2b374b', shadow: false });
+    }
+  }
+}
+
 const ORBITAL_PAINTER: FactorySkinPainter = {
   shadowHeight: 12,
   ground: orbitalGround,
@@ -270,6 +287,7 @@ const ORBITAL_PAINTER: FactorySkinPainter = {
   station: orbitalStation,
   unit: orbitalUnit,
   frontWalls: orbitalFrontWalls,
+  roof: orbitalRoof,
   plaque: ORBITAL_PLAQUE,
 };
 

@@ -10,6 +10,7 @@ import { shade, strSeed, townRx, townTall, weatherHex } from './math.js';
 import { drawBlueprintCage, drawBreachedRoof, drawRoof } from './render-roofs.js';
 import { drawRuinedCylinderTop, drawRuinedTop, drawWallCracksAndVines } from './render-ruins.js';
 import { drawFactoryGantry, drawFactoryGear, drawFactoryStack, drawSmoke } from './render-town-walls.js';
+import { townCentralSignals } from './layers/profiles/central';
 import { isRepo } from './selectors.js';
 
 export { drawTownSelection } from './render-selection';
@@ -342,23 +343,31 @@ function townRenderSpec(env: RenderEnv, comp: Compound, t: number) {
   const { f, pf, townId, cx, cy, maturity, ruin = 0 } = comp;
   const eff = pf || f;
   const broken = Boolean(f.error);
-  const alive = Boolean(comp.isWorking);
+  const central = townCentralSignals(comp);
+  const alive = Boolean(comp.isWorking || central.active);
   const grey = Boolean(eff.stalled);
   const style = comp.archStyle || 'guildhall';
   const dim = townDimensions(maturity, style, broken);
-  const cols = townColors(comp, style, broken, grey);
+  const cols = townColors({ ...comp, isWorking: alive }, style, broken, grey);
   const smoking = ruin < 0.6 && (alive || (!grey && comp.vitality >= 0.85));
   return {
     townId, appearanceSeed: comp.appearanceSeed, cx, cy, ...dim, ...cols, maturity, ruin, broken, alive, grey, style, eff, t, smoking,
-    factoryName: f.factory, isFactory: !isRepo(f), variant: strSeed(f.factory || String(townId)) % 3,
+    centralAwaiting: central.awaiting, centralStalled: central.stalled,
+    factoryName: f.factory, isFactory: !isRepo(f) || central.hasHosted, variant: strSeed(f.factory || String(townId)) % 3,
     winCount: townWinCount(maturity), winRows: townWinRows(maturity),
     N: [cx - dim.rx, cy - dim.ry], E: [cx + dim.rx, cy - dim.ry], S: [cx + dim.rx, cy + dim.ry], W: [cx - dim.rx, cy + dim.ry],
     lodScale: env.cam.scale, reducedMotion: env.reducedMotion,
   };
 }
 
-function drawTownFlags(ctx: CanvasRenderingContext2D, eff: Factory, apex: number[], t: number, reducedMotion: boolean) {
-  const flags = [eff.stalled && TONE.bad, eff.paused && TONE.warn, (eff.ownerAlerts || []).length && '#e05246', eff.lastRunFailed && TONE.bad].filter((color): color is string => Boolean(color));
+function drawTownFlags(ctx: CanvasRenderingContext2D, tc: TownRenderSpec, apex: number[]) {
+  const { eff, t, reducedMotion } = tc;
+  const flags = [
+    (eff.stalled || tc.centralStalled) && TONE.bad,
+    (eff.paused || tc.centralAwaiting) && TONE.warn,
+    (eff.ownerAlerts || []).length && '#e05246',
+    eff.lastRunFailed && TONE.bad,
+  ].filter((color): color is string => Boolean(color));
   flags.forEach((colour, k) => {
     const fx = apex[0] + (k - (flags.length - 1) / 2) * 13;
     const fy = apex[1] + 2;
@@ -385,7 +394,7 @@ function drawTownBadgesAndExtras(ctx: CanvasRenderingContext2D, comp: Compound, 
     poly(ctx, [top, [top[0] + 7, top[1] + 2.5], [top[0], top[1] + 5.5]], weatherHex('#7c5cd6', ruin, '#747a80', 0.8));
   }
   if (eff.changeUnderEvaluation || comp.metaActive) drawBlueprintCage(ctx, { x: cx, y: cy, rx: rx + 0.3, ry: ry + 0.3, tall: plinth + tall + 26, t }, reducedMotion);
-  drawTownFlags(ctx, eff, apex, t, reducedMotion);
+  drawTownFlags(ctx, tc, apex);
 }
 
 function drawTownWingsAndTowers(ctx: CanvasRenderingContext2D, tc: TownRenderSpec) {
