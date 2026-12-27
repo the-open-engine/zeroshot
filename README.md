@@ -10,9 +10,9 @@ zeroshot is an open-source engine for building autonomous software factories. We
 
 You define it as a typed directed cyclic graph. Agents exercise judgment, and the engine deterministically enforces what happens next.
 
-[zeroshot.sh](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord?from=readme)
+[zeroshot.sh](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Discord](https://theopenengine.com/discord?from=readme)
 
-[![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE) [![discord](https://img.shields.io/discord/1435269500634140884?style=flat&label=discord&color=4a433a&labelColor=26221c)](https://theopenengine.com/discord?from=readme)
+[![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE)
 
 </div>
 
@@ -52,7 +52,7 @@ run again.
 
 </details>
 
-[Inspect graph JSON](docs/assets/example-graph/example-graph.graph.json) · [Runtime plan](docs/assets/example-graph/runtime.json)
+[Graph JSON](docs/assets/example-graph/example-graph.graph.json) · [Runtime plan](docs/assets/example-graph/runtime.json)
 
 ### Or compose a full release graph
 
@@ -76,7 +76,7 @@ failure, revision request, or CI failure loops back to the peer agents for repai
 
 </details>
 
-[Inspect graph JSON](docs/assets/release-factory/release-factory.graph.json) · [Runtime plan](docs/assets/release-factory/runtime.json) · [See a probabilistic decision graph ↓](#design-your-own-graph-and-plan-work)
+[Graph JSON](docs/assets/release-factory/release-factory.graph.json) · [Runtime plan](docs/assets/release-factory/runtime.json)
 
 ### Benchmarks
 
@@ -85,11 +85,11 @@ failure, revision request, or CI failure loops back to the peer agents for repai
 | **[ReviewBench](https://zeroshot.sh/blog/multi-harness-review/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (219 PRs) | Parallel Claude Code + Codex reviews | **70.7% grounded F1** (highest published entry; runners-up are closed source) in **2m 42s** per PR                                                                                     |
 | **[ProgramBench](https://zeroshot.sh/blog/review-loop/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (20 tasks)        | Two-node build-and-check loop        | Matched the larger model's score at a **median 58% of its cost** and beat it on **15 of 20** tasks at equal cost; **100 of 100** self-checking single sessions stopped after one build |
 
-Zeroshot also builds itself: see [recent merged PRs](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app) opened and verified by zeroshot runs on this repository.
+zeroshot runs have [opened and verified PRs in this repository](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app).
 
-### See it work
+### Arctic flight demo
 
-The same arctic flight game built in one Codex session versus a three-reviewer (`functionality`, `visual`, `integrity`) zeroshot repair loop. [Play both versions and explore more demos](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after).
+The same arctic flight game built in one Codex session versus a three-reviewer (`functionality`, `visual`, `integrity`) zeroshot repair loop.
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after">
@@ -121,8 +121,6 @@ in CI, or on managed targets.
   steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
 
 ### Graph mechanisms
-
-Compose the control flow your codebase actually needs. [Explore all 19 mechanisms interactively](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms).
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms">
@@ -204,9 +202,6 @@ zeroshot it
 
 For a hand-written graph, follow the [review loop guide](docs/guides/review-loop.md).
 
-Want feedback on your graph? Post it in [Discord](https://theopenengine.com/discord?from=readme).
-If setup or a run fails, tell us in [Discord](https://theopenengine.com/discord?from=readme).
-
 ## Built-in graphs
 
 Run any built-in graph as is, or export its JSON as the start of your own with `zeroshot template show <name> --json`.
@@ -235,20 +230,11 @@ Run any built-in graph as is, or export its JSON as the start of your own with `
 The local CLI keeps run history on your machine and sends no telemetry. Agents and scripts use
 their own tools and network settings. [Network access](docs/reference/installation.md#network-access)
 
-## Community
-
-[The Open Engine](https://theopenengine.com/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Discord](https://theopenengine.com/discord?from=readme) · [X](https://x.com/OpenEngineHQ) · [LinkedIn](https://www.linkedin.com/company/the-open-engine-company/) · [Instagram](https://www.instagram.com/theopenengine/)
-
 ## Contributors
 
 <a href="https://github.com/the-open-engine/zeroshot/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=the-open-engine/zeroshot" alt="zeroshot contributors" />
 </a>
-
-Watch the live map of our repositories on
-[zeroshot.sh/world](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot),
-or generate a replay of your own repository locally with `zeroshot world`
-([World docs](docs/world/index.md)).
 
 <p align="center">
   <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
@@ -257,6 +243,8 @@ or generate a replay of your own repository locally with `zeroshot world`
       <img src="docs/assets/zeroshot-world-replay.webp" alt="Blueprint replay of the zeroshot repository history rendered with zeroshot world." width="100%" />
     </picture>
   </a>
+  <br />
+  <sub>Rendered with <a href="docs/world/index.md"><code>zeroshot world</code></a></sub>
 </p>
 
 ## Contributing
