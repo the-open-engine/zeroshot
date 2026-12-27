@@ -1,15 +1,19 @@
 ---
-description: 'Build your own software factory. Orchestrate coding agents through implementation, code review, testing, repair and delivery.'
+description: 'zeroshot makes software development programmable. You define your own development lifecycle as a typed directed cyclic graph, combining agents, scripts and human decisions.'
 ---
 
 # Build your own software factory
 
 <p class="docs-lede">
-zeroshot is an open-source workflow engine for coding agents. Write your team's development and
-QA process as a graph of implementation, independent review, testing, repair and delivery. Agents
-do the work; the graph decides what happens next, and the engine enforces its transitions and
-retry limits.
+zeroshot makes software development programmable. You define your own development lifecycle as
+a typed directed cyclic graph, combining agents, scripts and human decisions.
 </p>
+
+Agents can reach different conclusions on different runs. The engine enforces the same rules for
+acting on those conclusions every time.
+
+[Models and harnesses](concepts/runtimes-and-connections.md) are configured separately, so you
+can change them without redesigning your workflow.
 
 <figure class="docs-example-graph">
 --8<-- "overrides/partials/example-graph-wide.svg"
