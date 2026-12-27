@@ -6,7 +6,9 @@
 
 **Prompts are suggestions. Graphs are enforced.**
 
-Your software factory as a typed JSON directed cyclic graph. Wrap Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
+zeroshot is an open-source engine for building autonomous software factories. We make zero assumptions about what your SDLC should look like.
+
+You define it as a typed directed cyclic graph. Agents exercise judgment, and the engine deterministically enforces what happens next.
 
 [zeroshot.sh](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord?from=readme)
 
@@ -95,7 +97,9 @@ The same arctic flight game built in one Codex session versus a three-reviewer (
   </a>
 </p>
 
-## Your factory is a JSON file
+<a id="your-factory-is-a-json-file"></a>
+
+## Flexibility at design time. Determinism at runtime.
 
 A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
 committed alongside your code, separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes)
