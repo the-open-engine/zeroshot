@@ -107,7 +107,7 @@ Same README, three runs on Claude Code (Opus 5.5) · [try it live](https://zeros
   </a>
 </p>
 
-Same arctic flight game on Codex: one session vs a three-reviewer (`functionality`, `visual`, `integrity`) repair loop · [play both](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo)
+Same arctic flight game on Codex (`functionality`, `visual`, `integrity` reviewers) · [play both](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo)
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo">
