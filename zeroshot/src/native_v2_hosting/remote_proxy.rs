@@ -5,7 +5,6 @@ pub(crate) mod mcp;
 use std::{
     collections::BTreeMap,
     io::{self, Write as _},
-    path::Path,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
@@ -17,11 +16,16 @@ use tokio::{
     net::{TcpListener, TcpStream},
     task::{JoinHandle, JoinSet},
 };
-use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest as _};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{Message, client::IntoClientRequest as _, protocol::Role},
+};
 
 struct Upstream {
     origin: String,
     token: String,
+    client: reqwest::Client,
 }
 struct Attempt {
     mcp: Option<mcp::Bindings>,
@@ -45,12 +49,13 @@ pub(crate) fn is_runner() -> bool {
 pub(crate) fn init_remote_proxy(
     origin: &str,
     runner_token: &str,
-    _storage: &Path,
+    client: reqwest::Client,
 ) -> Result<(), String> {
     SERVER
         .set(Upstream {
             origin: origin.trim_end_matches('/').into(),
             token: runner_token.into(),
+            client,
         })
         .map_err(|_| "runner transport already configured".to_owned())
 }
@@ -102,31 +107,17 @@ pub(crate) async fn prepare(
         upstream.origin,
         run.as_str()
     );
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| ())?;
-    let ca = client
-        .get(format!("{endpoint}/ca"))
-        .bearer_auth(&upstream.token)
-        .header("X-Zeroshot-Proxy", &scope.grant)
-        .send()
-        .await
-        .map_err(|_| ())?
-        .error_for_status()
-        .map_err(|_| ())?
-        .bytes()
-        .await
-        .map_err(|_| ())?;
-    reqwest::Certificate::from_pem(&ca).map_err(|_| ())?;
-    let bundle = trust_bundle(&ca).map_err(|_| ())?;
+    let bridge = Arc::new(Bridge {
+        endpoint,
+        upstream,
+        scope,
+        password: uuid::Uuid::now_v7().simple().to_string(),
+    });
+    let bundle = bridge.trust_bundle().await?;
     let file = bundle.path().to_str().ok_or(())?.to_owned();
     let socket = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|_| ())?;
     let local = socket.local_addr().map_err(|_| ())?;
-    let password = uuid::Uuid::now_v7().simple().to_string();
-    let proxy = format!("http://run:{password}@{local}");
+    let proxy = format!("http://run:{}@{local}", bridge.password);
     let mut values = BTreeMap::new();
     values.insert("NODE_USE_ENV_PROXY".into(), "1".into());
     for key in ["https_proxy", "HTTPS_PROXY"] {
@@ -144,12 +135,6 @@ pub(crate) async fn prepare(
     for key in ["NO_PROXY", "no_proxy"] {
         values.insert(key.into(), "localhost,127.0.0.1,::1".into());
     }
-    let bridge = Arc::new(Bridge {
-        endpoint,
-        upstream,
-        scope,
-        password,
-    });
     let listener = tokio::spawn(async move {
         let _bundle = bundle;
         let mut streams = JoinSet::new();
@@ -232,6 +217,39 @@ fn destination(headers: &str, password: &str) -> Option<String> {
 }
 
 impl Bridge<'_> {
+    // Use the control client's network settings and redirect policy for both requests.
+    fn credentials(&self) -> Result<HeaderMap, ()> {
+        let mut headers = HeaderMap::new();
+        let mut bearer =
+            HeaderValue::from_str(&format!("Bearer {}", self.upstream.token)).map_err(|_| ())?;
+        let mut grant = HeaderValue::from_str(&self.scope.grant).map_err(|_| ())?;
+        bearer.set_sensitive(true);
+        grant.set_sensitive(true);
+        headers.insert(AUTHORIZATION, bearer);
+        headers.insert("x-zeroshot-proxy", grant);
+        Ok(headers)
+    }
+
+    async fn trust_bundle(&self) -> Result<tempfile::NamedTempFile, ()> {
+        let response = self
+            .upstream
+            .client
+            .get(format!("{}/ca", self.endpoint))
+            .timeout(Duration::from_secs(15))
+            .headers(self.credentials()?)
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(());
+        }
+        let ca = crate::http_body::bounded_body(response, 1024 * 1024)
+            .await
+            .map_err(|_| ())?;
+        reqwest::Certificate::from_pem(&ca).map_err(|_| ())?;
+        trust_bundle(&ca).map_err(|_| ())
+    }
+
     async fn serve(&self, stream: TcpStream) -> Result<(), ()> {
         let mut client = BufReader::new(stream);
         let mut headers = String::new();
@@ -274,19 +292,19 @@ impl Bridge<'_> {
             .replacen("http", "ws", 1)
             .into_client_request()
             .map_err(|_| ())?;
-        request.headers_mut().insert(
-            "Authorization",
-            format!("Bearer {}", self.upstream.token)
-                .parse()
-                .map_err(|_| ())?,
-        );
-        request.headers_mut().insert(
-            "X-Zeroshot-Proxy",
-            self.scope.grant.parse().map_err(|_| ())?,
-        );
-        let (mut ws, _) = tokio_tungstenite::connect_async(request)
-            .await
-            .map_err(|_| ())?;
+        request.headers_mut().extend(self.credentials()?);
+        let connection = tokio::time::timeout(
+            Duration::from_secs(30),
+            crate::native_v2_target::upgrade_websocket(
+                &self.upstream.client,
+                &self.upstream.origin,
+                request,
+            ),
+        )
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+        let mut ws = WebSocketStream::from_raw_socket(connection, Role::Client, None).await;
         // Construct a clean request so the listener password never leaves the host.
         let connect = format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n");
         ws.send(Message::binary(connect.into_bytes()))
@@ -312,107 +330,4 @@ impl Bridge<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn requires_attempt_password_and_https() {
-        let auth = crate::native_v2_delivery::git_auth::encode_user_password("run", "test");
-        let headers = format!(
-            "CONNECT Api.Example:443 HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\n\r\n"
-        );
-        assert_eq!(
-            destination(&headers, "test").as_deref(),
-            Some("api.example")
-        );
-        assert_eq!(destination(&headers, "other"), None);
-        assert_eq!(destination(&headers.replace(":443", ":80"), "test"), None);
-        assert_eq!(
-            destination(&headers.replace("CONNECT", "GET"), "test"),
-            None
-        );
-    }
-
-    #[tokio::test]
-    #[allow(clippy::result_large_err)]
-    async fn managed_connect_authenticates_the_upgrade_and_strips_local_headers() {
-        use openengine_cluster_testkit::assertions::AssertValue;
-        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-
-        let platform = TcpListener::bind("127.0.0.1:0").await.assert_value();
-        let local = TcpListener::bind("127.0.0.1:0").await.assert_value();
-        let upstream = Upstream {
-            origin: format!("http://{}", platform.local_addr().assert_value()),
-            token: "runner-only".into(),
-        };
-        let bridge = Bridge {
-            endpoint: format!("{}/proxy/run", upstream.origin),
-            upstream: &upstream,
-            scope: UpstreamProxy {
-                mcp: None,
-                grant: "grant".into(),
-                hosts: vec!["git.example".into()],
-            },
-            password: "local".into(),
-        };
-        let mut client = TcpStream::connect(local.local_addr().assert_value())
-            .await
-            .assert_value();
-        let (stream, _) = local.accept().await.assert_value();
-        let proxy = async {
-            let (socket, _) = platform.accept().await.assert_value();
-            let mut ws =
-                tokio_tungstenite::accept_hdr_async(socket, |req: &Request, response: Response| {
-                    assert_eq!(req.uri().path(), "/proxy/run");
-                    assert_eq!(
-                        req.headers()
-                            .get("authorization")
-                            .and_then(|v| v.to_str().ok()),
-                        Some("Bearer runner-only")
-                    );
-                    assert_eq!(
-                        req.headers()
-                            .get("x-zeroshot-proxy")
-                            .and_then(|v| v.to_str().ok()),
-                        Some("grant")
-                    );
-                    Ok(response)
-                })
-                .await
-                .assert_value();
-            let frame = ws.next().await.assert_value().assert_value();
-            assert_eq!(
-                frame.into_data().as_ref(),
-                b"CONNECT git.example:443 HTTP/1.1\r\nHost: git.example:443\r\n\r\n"
-            );
-            ws.send(Message::binary(b"OK".to_vec()))
-                .await
-                .assert_value();
-            assert_eq!(
-                ws.next()
-                    .await
-                    .assert_value()
-                    .assert_value()
-                    .into_data()
-                    .as_ref(),
-                b"TLS"
-            );
-        };
-        let workload = async {
-            let auth = crate::native_v2_delivery::git_auth::encode_user_password("run", "local");
-            let connect = format!(
-                "CONNECT git.example:443 HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\n\r\n"
-            );
-            client.write_all(connect.as_bytes()).await.assert_value();
-            let mut response = [0; 2];
-            client.read_exact(&mut response).await.assert_value();
-            assert_eq!(&response, b"OK");
-            client.write_all(b"TLS").await.assert_value();
-        };
-        let (result, (), ()) = tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::join!(bridge.serve(stream), proxy, workload)
-        })
-        .await
-        .assert_value();
-        result.assert_value();
-    }
-}
+mod tests;

@@ -450,4 +450,5 @@ async fn exchange_rpc(
 mod tests;
 
 mod registration;
+pub(crate) use auth::native_login_configured;
 pub(crate) use registration::registration;

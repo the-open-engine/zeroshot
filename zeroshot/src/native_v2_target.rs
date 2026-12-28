@@ -46,6 +46,7 @@ mod registry;
 mod serve;
 
 use contract::{prepare_target, validate_bearer_token, validate_target_name};
+pub(crate) use oecp::upgrade as upgrade_websocket;
 pub use oecp::{TargetOecpDialer, TargetOecpWebSocketDialer};
 pub use registry::{
     FileTargetRegistry, TargetRegistry, RecoveryConnectionAuthorization,

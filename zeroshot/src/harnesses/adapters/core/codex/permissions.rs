@@ -10,7 +10,7 @@ use super::{CodexTurn, NativeV2CodexAdapter};
 use crate::execution::process::ProcessSessionCommand;
 use crate::native_v2_capsule::provider_process::{
     ConfigurationRequest, PermissionPolicy, ProviderExecutionFiles, inspect_configuration,
-    provider_redactions, redaction_values, report_unavailable_inspection,
+    provider_redactions, redact_provider_error, redaction_values, report_unavailable_inspection,
 };
 use crate::native_v2_contract::{CodexProvider, EnvironmentVariableName};
 use crate::native_v2_runner::{DriverControl, NodeRunnerError};
@@ -43,7 +43,18 @@ impl NativeV2CodexAdapter {
         let managed = &turn.invocation.environment.mcp;
         if turn.invocation.auxiliary || !managed.is_empty() {
             let disabled = inspection.disabled_mcp_args.ok_or_else(|| {
-                NodeRunnerError::DriverDetail("Codex cannot isolate native MCP settings".into())
+                let message = "Codex cannot isolate native MCP settings";
+                let Err(cause) = &inspection.permission_policy else {
+                    return NodeRunnerError::DriverDetail(message.into());
+                };
+                // Isolation is mandatory here. Keep the provider's diagnostic without
+                // emitting the permission fallback notice that promises to continue.
+                let secrets =
+                    provider_redactions(&turn.invocation.environment, &self.local_environment);
+                redact_provider_error(
+                    NodeRunnerError::DriverDetail(format!("{message}: {cause}")),
+                    &secrets,
+                )
             })?;
             command.argv.extend(disabled);
             super::mcp::managed_overrides(managed, &mut command.argv, &mut command.environment)?;

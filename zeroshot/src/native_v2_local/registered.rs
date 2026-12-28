@@ -31,6 +31,11 @@ fn native_file(
 fn configured_login(lane: &RuntimeLane, environment: &BTreeMap<String, String>) -> bool {
     let token = |value: &serde_json::Value| value.as_str().is_some_and(|text| !text.is_empty());
     match (lane.harness_name(), lane.provider_name()) {
+        ("copilot", "github") => {
+            crate::native_v2_copilot::native_login_configured(environment, || {
+                native_file(environment, "COPILOT_HOME", ".copilot", "config.json")
+            })
+        }
         ("codex", "openai") => native_file(environment, "CODEX_HOME", ".codex", "auth.json")
             .is_some_and(|cache| {
                 token(&cache["OPENAI_API_KEY"])

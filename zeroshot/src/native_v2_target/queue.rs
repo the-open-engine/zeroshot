@@ -1,7 +1,7 @@
 //! Persistent, CLI-owned retry of an exact submission to one direct registration.
 //! Never serialize invocation secrets or switch an outstanding job to a new registration.
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     fs::File,
     io::{self, Write},
     path::PathBuf,
@@ -154,34 +154,55 @@ impl Queue {
         })
     }
 
-    fn claim(&self) -> Result<Vec<Job>, Error> {
+    fn claim(&self) -> Result<Vec<Vec<Job>>, Error> {
         self.edit(|jobs| {
-            let mut targets = BTreeSet::new();
-            let mut selected = Vec::new();
-            for job in jobs {
-                if job.state == State::Blocked || !targets.insert(&job.target.id) {
-                    continue;
-                }
-                selected.push(job.clone());
-                if job.state == State::Waiting {
-                    // A crash between sending and receiving a receipt requires a status read.
-                    job.state = State::Unconfirmed;
+            let mut selected = BTreeMap::<_, Vec<Job>>::new();
+            for job in jobs.iter().filter(|job| job.state != State::Blocked) {
+                // Check pending stops in order, then allow at most one start per target.
+                let batch = selected.entry(&job.target.id).or_default();
+                if batch
+                    .last()
+                    .is_none_or(|last| last.state == State::Stopping)
+                {
+                    batch.push(job.clone());
                 }
             }
-            Ok(selected)
+            Ok(selected.into_values().collect())
         })
     }
 
-    fn settle(&self, job: &Job, outcome: Outcome) -> Result<(), Error> {
+    // A crash while selecting or preparing a job leaves it cancellable without a target.
+    // Only the final check immediately before submission arms receipt recovery.
+    fn begin_submit(&self, job: &Job) -> Result<bool, Error> {
+        self.edit(|jobs| {
+            let Some(entry) = jobs.iter_mut().find(|entry| {
+                entry.target == job.target && entry.request.run_id == job.request.run_id
+            }) else {
+                return Ok(false);
+            };
+            if entry.state != job.state
+                || !matches!(entry.state, State::Waiting | State::Unconfirmed)
+            {
+                return Ok(false);
+            }
+            entry.state = State::Unconfirmed;
+            Ok(true)
+        })
+    }
+
+    fn settle(&self, job: &Job, outcome: Outcome) -> Result<bool, Error> {
         self.edit(|jobs| {
             let Some(index) = jobs
                 .iter()
                 .position(|entry| entry.request.run_id == job.request.run_id)
             else {
-                return Ok(());
+                return Ok(false);
             };
             let current = &mut jobs[index];
             match (current.state, outcome) {
+                // A delayed start could still arrive. Keep checking its stop, but a
+                // missing run need not block the next job from trying the target's slot.
+                (State::Stopping, Outcome::Absent) => return Ok(true),
                 (_, Outcome::Blocked) if job.state != State::Waiting => {
                     // Lost authority to contact the target cannot settle an earlier send.
                 }
@@ -194,9 +215,9 @@ impl Queue {
                 }
                 (_, Outcome::Blocked) => current.state = State::Blocked,
                 (_, Outcome::Wait) => current.state = State::Waiting,
-                (_, Outcome::Unknown) => current.state = State::Unconfirmed,
+                (_, Outcome::Unknown | Outcome::Absent) => {}
             }
-            Ok(())
+            Ok(false)
         })
     }
 }
@@ -205,6 +226,7 @@ enum Outcome {
     Accepted,
     Wait,
     Unknown,
+    Absent,
     Stopped,
     Blocked,
 }
@@ -227,24 +249,20 @@ async fn deliver(queue: &Queue, job: &Job) -> Result<Outcome, Error> {
                 return Ok(Outcome::Stopped);
             }
             Ok(_) => return Ok(Outcome::Accepted),
-            Err(error) if error.is_run_not_found() && job.state != State::Stopping => {}
+            Err(error) if error.is_run_not_found() => {
+                if job.state == State::Stopping {
+                    return Ok(Outcome::Absent);
+                }
+            }
             Err(_) => return Ok(Outcome::Unknown),
         }
-    }
-    if !queue.edit(|jobs| {
-        Ok(jobs.iter().any(|entry| {
-            entry.request.run_id == job.request.run_id && entry.state == State::Unconfirmed
-        }))
-    })? {
-        return Ok(if job.state == State::Waiting {
-            Outcome::Stopped
-        } else {
-            Outcome::Unknown
-        });
     }
     let Ok(request) = job.replay() else {
         return Ok(Outcome::Blocked);
     };
+    if !queue.begin_submit(job)? {
+        return Ok(Outcome::Unknown);
+    }
     match client.submit(request).await {
         Ok(_) => Ok(Outcome::Accepted),
         Err(error) if error.is_target_busy() => Ok(Outcome::Wait),
@@ -284,13 +302,19 @@ async fn dispatch(queue: &Queue) -> Result<(), Error> {
         }
         // One attempt per target per round. An unavailable host cannot block a live one.
         futures_util::stream::iter(jobs)
-            .map(|job| async move {
-                let outcome = tokio::time::timeout(Duration::from_secs(60), deliver(queue, &job))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or(Outcome::Unknown);
-                queue.settle(&job, outcome)
+            .map(|batch| async move {
+                for job in batch {
+                    let outcome =
+                        tokio::time::timeout(Duration::from_secs(60), deliver(queue, &job))
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or(Outcome::Unknown);
+                    if !queue.settle(&job, outcome)? {
+                        break;
+                    }
+                }
+                Ok::<_, Error>(())
             })
             .buffer_unordered(8)
             .try_collect::<()>()

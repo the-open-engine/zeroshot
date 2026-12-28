@@ -199,7 +199,7 @@ pub(super) async fn serve(
     crate::native_v2_hosting::remote_proxy::init_remote_proxy(
         &identity.origin,
         &identity.credential.token,
-        &scoped.storage,
+        client.clone(),
     )
     .map_err(|_| Error::Registration("cannot initialize runner proxy"))?;
     let mut delay = 1;
