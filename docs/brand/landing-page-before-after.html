@@ -83,9 +83,6 @@
         text-align: center;
       }
       .title {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
         font-size: 13.5px;
         font-weight: 500;
         line-height: 1.2;
@@ -96,21 +93,6 @@
         font-size: 15.5px;
         font-weight: 600;
         color: #171411;
-      }
-      .dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        flex: none;
-      }
-      .panel.before .dot {
-        border: 1.5px solid #8a8073;
-        background: transparent;
-      }
-      .panel.after .dot {
-        width: 8px;
-        height: 8px;
-        background: #2a7d3f;
       }
       .note {
         font-size: 11.5px;
@@ -166,7 +148,7 @@
         <div class="before-group">
           <div class="panel before">
             <div class="heading">
-              <span class="title"><span class="dot"></span>Claude Code alone</span>
+              <span class="title">Claude Code alone</span>
               <span class="note">One session</span>
             </div>
             <div class="device">
@@ -180,7 +162,7 @@
           </div>
           <div class="panel before">
             <div class="heading">
-              <span class="title"><span class="dot"></span>Claude Code + design rules</span>
+              <span class="title">Claude Code + design rules</span>
               <span class="note">Rules in prompt</span>
             </div>
             <div class="device">
@@ -196,7 +178,7 @@
         <div class="divider" aria-hidden="true"></div>
         <div class="panel after">
           <div class="heading">
-            <span class="title"><span class="dot"></span>With zeroshot</span>
+            <span class="title">With zeroshot</span>
             <span class="note">Design reviewer repair loop</span>
           </div>
           <div class="device">
