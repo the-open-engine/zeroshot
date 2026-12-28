@@ -10,9 +10,19 @@ zeroshot is an open-source engine for building autonomous software factories. We
 
 You define it as a typed directed cyclic graph. Agents exercise judgment, and the engine deterministically enforces what happens next.
 
-[zeroshot.sh](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Discord](https://theopenengine.com/discord?from=readme)
+<p>
+  <a href="https://github.com/the-open-engine/zeroshot/stargazers"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/stars.svg" alt="Star zeroshot on GitHub" height="38" /></a>
+  &nbsp;
+  <a href="https://theopenengine.com/discord?from=readme"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/discord.svg" alt="Join the zeroshot Discord community" height="38" /></a>
+</p>
 
-[![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE)
+<p>
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot"><img src="docs/brand/badges/website.svg" alt="zeroshot.sh" height="26" /></a>
+  <a href="https://zeroshot.sh/docs/"><img src="docs/brand/badges/docs.svg" alt="Docs" height="26" /></a>
+  <a href="https://www.npmjs.com/package/@the-open-engine-company/zeroshot"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/npm.svg" alt="npm version" height="26" /></a>
+  <a href="https://pypi.org/project/the-open-engine-zeroshot/"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/pypi.svg" alt="PyPI version" height="26" /></a>
+  <a href="LICENSE"><img src="docs/brand/badges/license.svg" alt="License: MIT" height="26" /></a>
+</p>
 
 </div>
 

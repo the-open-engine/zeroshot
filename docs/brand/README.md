@@ -1,11 +1,28 @@
 # Zeroshot README visuals
 
-The [repository README](../../README.md) uses the `zeroshot-lockup.png` masthead, the animated
-example graph (with reduced-motion stills), the Boreal before-and-after comparison
-(`../assets/boreal-before-after.webp`), and the graph mechanisms strip
-(`../assets/graph-mechanisms.png`). All use the light palette on GitHub. The
-[docs home](../index.md) embeds the graph as animated SVGs. See the [design guide](../../ui/DESIGN.md)
-for typography and colors.
+The [repository README](../../README.md) uses the `zeroshot-lockup.png` masthead, branded SVG
+badges (`badges/*.svg` and the `readme-badges` branch), the animated example graph (with
+reduced-motion stills), the Boreal before-and-after comparison (`../assets/boreal-before-after.webp`),
+and the graph mechanisms strip (`../assets/graph-mechanisms.png`). All use the light palette on
+GitHub. The [docs home](../index.md) embeds the graph as animated SVGs. See the
+[design guide](../../ui/DESIGN.md) for typography and colors.
+
+## README badges
+
+`scripts/readme-badges.js` renders the two-tier README badge strip using the warm paper palette
+(`#FAF7F1`), hand-drawn `.sketch-frame` geometry from `zeroshot.sh` (rust `#C2240C` for GitHub
+stars, Discord blue `#5865F2` for community members), and hairline metadata pills (`#D9D2C5`).
+
+- Static badges (`badges/website.svg`, `badges/docs.svg`, `badges/license.svg`) live in this
+  repository. Regenerate them with:
+
+  ```sh
+  node scripts/readme-badges.js --mode static
+  ```
+
+- Dynamic badges (`stars.svg`, `discord.svg`, `npm.svg`, `pypi.svg`) are refreshed by
+  `.github/workflows/readme-badges.yml` on a 6-hour schedule, on releases, and whenever the
+  generator changes, and published to the orphan `readme-badges` branch.
 
 ## Example graph
 
