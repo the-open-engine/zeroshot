@@ -337,13 +337,21 @@ impl PiTranscript {
         self.record_usage(message.get("usage"));
         self.commit_usage();
         let stop = message.get("stopReason").and_then(Value::as_str);
-        // Pi has already applied its own provider retry policy. Only a retry sequence
-        // ending in a failed assistant message warrants one bounded continuation.
+        // Pi has already applied its own provider retry policy. An error warrants one bounded
+        // continuation only after its native retries; output-limit interruptions are handled below.
         let hint = (self.retrying && stop == Some("error")).then_some(RetryHint::Unclassified);
         if stop != Some("error") {
             self.retrying = false;
         }
         match stop {
+            // Truncated text is never a final answer, even if it forms a valid response envelope.
+            // Reuse the invocation's shared budget and replay guards for one safe continuation.
+            Some("length") => {
+                self.terminal = Some(Terminal::Failed {
+                    detail: "Pi's answer was cut at the output token limit".to_owned(),
+                    hint: Some(RetryHint::Unclassified),
+                });
+            }
             // An error or aborted stop reason means the turn produced no usable answer, even
             // though Pi exits successfully and reports it only in the event stream.
             Some("error") | Some("aborted") => {

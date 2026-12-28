@@ -28,6 +28,7 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_target_authority::tests::memory_export::",
     "native_v2_cli::execution::submission::named_source::tests::memory_export_",
     "native_v2_codex::",
+    "native_v2_pi::",
     "native_v2_supervisor::tests::provider_quotas::",
     "native_v2_supervisor::checkpoints::filesystem::tests::checkpoint_git_reconstructs_administration_missing_from_staging",
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",
@@ -206,8 +207,6 @@ def run_cluster_and_lib() -> None:
             "native_v2_hosting::repository::tests::",
             "native_v2_cli::local::local_contract_tests::",
             "native_v2_delivery::transport::chaos_tests::cancelled_git_",
-            "native_v2_pi::tests::process::",
-            "native_v2_pi::tests::output::",
         ):
             run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
 
