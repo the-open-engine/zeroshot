@@ -610,7 +610,7 @@ Commands:
   queue   Manage submissions waiting on this computer for a direct target
   login   Authenticate with a hosted named target
   sizes   List the target's offered size identifiers and descriptions
-  serve   Serve a direct target or connect an outbound registered runner
+  serve   Serve an unauthenticated direct target or connect an outbound registered runner
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -777,7 +777,7 @@ Options:
 #### `zeroshot target serve`
 
 ```text
-Serve a direct target or connect an outbound registered runner.
+Serve an unauthenticated direct target or connect an outbound registered runner.
 
 With --connect, trusted workloads run as the current user by default. Use --contained in the target image. Keep runner storage private.
 
@@ -832,7 +832,7 @@ Commands:
   queue   Manage submissions waiting on this computer for a direct target
   login   Authenticate with a hosted named target
   sizes   List the target's offered size identifiers and descriptions
-  serve   Serve a direct target or connect an outbound registered runner
+  serve   Serve an unauthenticated direct target or connect an outbound registered runner
   help    Print this message or the help of the given subcommand(s)
 ```
 

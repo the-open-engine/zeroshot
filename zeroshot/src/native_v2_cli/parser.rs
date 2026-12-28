@@ -486,7 +486,7 @@ enum TargetCommand {
     /// Requested size identifiers are forwarded unchanged; the target decides admission.
     Sizes(TargetSizesArgs),
 
-    /// Serve a direct target or connect an outbound registered runner.
+    /// Serve an unauthenticated direct target or connect an outbound registered runner.
     ///
     /// With --connect, trusted workloads run as the current user by default.
     /// Use --contained in the target image. Keep runner storage private.
