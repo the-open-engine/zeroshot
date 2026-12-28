@@ -8,6 +8,8 @@ publicOrigin: http://127.0.0.1:8080
 runner:
   connect: ''
   enrollmentSecret: ''
+  # Enable for one upgrade with a fresh enrollment code, then reset.
+  rotate: false
 
 storage:
   size: 20Gi

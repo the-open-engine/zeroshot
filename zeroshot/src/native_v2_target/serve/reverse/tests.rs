@@ -36,6 +36,7 @@ fn registered_origin_validation_confines_credentials() {
 #[tokio::test]
 async fn registered_identity_is_private_restartable_and_bound_to_one_origin() {
     let root = tempfile::tempdir().assert_value();
+    let directory = prepare_storage(root.path(), false).assert_value();
     let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
     let endpoint = format!("http://{}", listener.local_addr().assert_value());
     let mut registration = config(&endpoint);
@@ -66,7 +67,7 @@ async fn registered_identity_is_private_restartable_and_bound_to_one_origin() {
         .assert_value();
     assert_eq!(loaded.credential.token, "second");
     loaded.initialized = true;
-    loaded.persist(root.path(), true).assert_value();
+    loaded.persist(&directory, true).assert_value();
     assert!(identity(&cli, root.path(), &registration).await.is_err());
     assert!(
         identity(&cli, root.path(), &config("https://other.example"))
@@ -76,8 +77,7 @@ async fn registered_identity_is_private_restartable_and_bound_to_one_origin() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = root
-            .path()
+        let mode = directory
             .join("identity.json")
             .metadata()
             .assert_value()
@@ -136,4 +136,35 @@ async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_o
     assert!(document.extensions.run_profiles.is_none());
     assert!(document.extensions.memory_export.is_none());
     assert!(document.extensions.run_suspension.is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn registered_contained_writers_can_traverse_workspaces_but_not_runner_credentials() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().assert_value();
+    let credentials = prepare_storage(root.path(), true).assert_value();
+    let identity = Identity {
+        origin: "https://platform.example".to_owned(),
+        credential: Credential {
+            target_id: Uuid::now_v7().to_string(),
+            token: "runner-only".to_owned(),
+        },
+        initialized: false,
+    };
+    identity.persist(&credentials, false).assert_value();
+    let scoped = identity.storage(root.path()).assert_value();
+    let mut options = super::super::tests::loopback_config(scoped.clone());
+    let mut registration = config(&identity.origin);
+    registration.contained = true;
+    options.reverse = Some(registration);
+    let (_target, _controller) = prepare_target(&options, None).await.assert_value();
+    let mode = |path: &Path| path.metadata().assert_value().permissions().mode() & 0o777;
+    assert_eq!(mode(&credentials), 0o700);
+    assert_eq!(mode(&credentials.join("identity.json")), 0o600);
+    assert_eq!(mode(&scoped.join("runs.sqlite3")), 0o600);
+    let runs = scoped.join("runs");
+    for path in runs.ancestors().take_while(|p| p.starts_with(root.path())) {
+        assert_eq!(mode(path), 0o711);
+    }
 }

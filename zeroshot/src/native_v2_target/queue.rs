@@ -40,7 +40,9 @@ struct Job {
 }
 
 impl Job {
-    fn require_replayable(&self) -> Result<(), Error> {
+    // Replay the very same credential-free request. The registered target may resolve
+    // named requirements. Retrying never authorizes a read of this CLI user's secrets.
+    fn replay(&self) -> Result<&TargetRunRequest, Error> {
         let request = &self.request;
         if matches!(self.target.access, TargetAccess::Direct)
             && request.github_token.is_none()
@@ -49,30 +51,23 @@ impl Job {
             && request.connection_resolver.is_none()
             && request.upstream_proxy.is_none()
             && request.requests.is_none()
+            && !crate::native_v2_files::inputs::has_file_inputs(
+                &request.submission.graph.initial_input,
+                &request.submission.initial_input,
+            )
             && request
                 .submission
                 .workspace
                 .as_ref()
                 .is_none_or(|w| w.seeds.is_empty())
         {
-            Ok(())
+            Ok(request)
         } else {
             Err(Error::Usage(
                 "queueing requires a complete submission without forwarded secrets or staged files"
                     .into(),
             ))
         }
-    }
-
-    fn resolve(&self) -> Result<TargetRunRequest, Error> {
-        self.require_replayable()?;
-        let mut request = self.request.clone();
-        let environment = crate::native_v2_cli::local::connections::resolve_registered(
-            &request.submission,
-            &request.connections,
-        )?;
-        request.connections = environment.bootstrap_values();
-        Ok(request)
     }
 
     fn public(&self) -> serde_json::Value {
@@ -124,7 +119,7 @@ impl Queue {
     }
 
     fn enqueue(&self, job: Job) -> Result<RunId, Error> {
-        job.require_replayable()?;
+        job.replay()?;
         self.edit(|jobs| {
             if let Some(existing) = jobs.iter().find(|entry| {
                 entry.target.id == job.target.id
@@ -187,7 +182,10 @@ impl Queue {
             };
             let current = &mut jobs[index];
             match (current.state, outcome) {
-                (_, Outcome::Stopped) | (State::Stopping, Outcome::Wait) => {
+                (_, Outcome::Blocked) if job.state != State::Waiting => {
+                    // Lost authority to contact the target cannot settle an earlier send.
+                }
+                (_, Outcome::Stopped) | (State::Stopping, Outcome::Wait | Outcome::Blocked) => {
                     jobs.remove(index);
                 }
                 (State::Stopping, _) => {}
@@ -244,10 +242,10 @@ async fn deliver(queue: &Queue, job: &Job) -> Result<Outcome, Error> {
             Outcome::Unknown
         });
     }
-    let Ok(request) = job.resolve() else {
+    let Ok(request) = job.replay() else {
         return Ok(Outcome::Blocked);
     };
-    match client.submit(&request).await {
+    match client.submit(request).await {
         Ok(_) => Ok(Outcome::Accepted),
         Err(error) if error.is_target_busy() => Ok(Outcome::Wait),
         Err(Error::TargetTransport { .. }) if job.state == State::Waiting => Ok(Outcome::Wait),
@@ -353,7 +351,7 @@ pub(super) fn after_failure(
         request,
         state,
     };
-    if let Err(refusal) = job.resolve() {
+    if let Err(refusal) = job.replay() {
         return if state == State::Unconfirmed {
             error
         } else {

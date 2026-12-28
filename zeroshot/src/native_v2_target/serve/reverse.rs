@@ -41,10 +41,10 @@ struct Identity {
 }
 
 impl Identity {
-    fn storage(&self, directory: &Path) -> Result<std::path::PathBuf, Error> {
+    fn storage(&self, root: &Path) -> Result<std::path::PathBuf, Error> {
         let id = Uuid::parse_str(&self.credential.target_id)
             .map_err(|_| Error::Registration("invalid target identity"))?;
-        let root = directory.join(id.to_string());
+        let root = root.join(format!("runner-{id}"));
         if self.initialized && !root.join("runs.sqlite3").is_file() {
             return Err(Error::Registration(
                 "runner ledger missing. Restore the original volume",
@@ -97,9 +97,10 @@ fn validate_token(token: &str) -> Result<(), Error> {
 
 async fn identity(
     client: &Client,
-    directory: &Path,
+    storage: &Path,
     config: &ReverseTargetConfig,
 ) -> Result<Identity, Error> {
+    let directory = storage.join("registered");
     let origin = origin(&config.origin)?;
     let path = directory.join("identity.json");
     let previous = if path.try_exists()? {
@@ -112,7 +113,7 @@ async fn identity(
             ));
         }
         validate_token(&identity.credential.token)?;
-        identity.storage(directory)?;
+        identity.storage(storage)?;
         if !config.rotate {
             return Ok(identity);
         }
@@ -155,8 +156,19 @@ async fn identity(
         credential,
         initialized: previous.is_some_and(|prior| prior.initialized),
     };
-    identity.persist(directory, config.rotate)?;
+    identity.persist(&directory, config.rotate)?;
     Ok(identity)
+}
+
+fn prepare_storage(root: &Path, contained: bool) -> Result<std::path::PathBuf, Error> {
+    // Contained workers need execute permission on the volume and their run's parents.
+    // The credential directory is a private sibling and never grants that permission.
+    if contained {
+        crate::native_v2_hosting::prepare_storage_parent(root)?;
+    }
+    let directory = root.join("registered");
+    platform::private_directory(&directory)?;
+    Ok(directory)
 }
 
 pub(super) async fn serve(
@@ -164,8 +176,7 @@ pub(super) async fn serve(
     reverse: &ReverseTargetConfig,
     output: Option<OperatorDiagnosticOutput>,
 ) -> Result<(), Error> {
-    let directory = config.storage.join("registered");
-    platform::private_directory(&directory)?;
+    let directory = prepare_storage(&config.storage, reverse.contained)?;
     let lock = platform::private_file(&directory.join("runner.lock"), FileAccess::ReadWrite)?;
     fs2::FileExt::try_lock_exclusive(&lock)
         .map_err(|_| Error::Registration("runner storage already in use"))?;
@@ -175,9 +186,9 @@ pub(super) async fn serve(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| Error::Registration("cannot create HTTP client"))?;
-    let mut identity = identity(&client, &directory, reverse).await?;
+    let mut identity = identity(&client, &config.storage, reverse).await?;
     let mut scoped = config.clone();
-    scoped.storage = identity.storage(&directory)?;
+    scoped.storage = identity.storage(&config.storage)?;
     let (target, _controller) = prepare_target(&scoped, output).await?;
     // Persist the marker before accepting work. Losing a previously active ledger must
     // never turn a retry into a second execution under the same runner credential.
@@ -283,7 +294,7 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
         crate::native_v2_cli::local::connections::registered_keys().unwrap_or_default()
     };
     let capabilities = serde_json::json!({
-        "runnerVersion": env!("CARGO_PKG_VERSION"),
+        "runnerVersion": env!("CARGO_PKG_VERSION"), "contained": config.contained,
         "os": std::env::consts::OS,
         "architecture": std::env::consts::ARCH,
         "cpu": std::thread::available_parallelism().map_or(1, usize::from),

@@ -562,6 +562,13 @@ impl ProductionTargetControllerFactory {
         &self,
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
+        if self.registered_contained.is_some()
+            && crate::native_v2_admission::suspension_node(&request.submission.graph.root).is_some()
+        {
+            return Err(TargetAuthorityError::invalid(
+                "registered targets do not support wait or request nodes",
+            ));
+        }
         if crate::native_v2_request::inbox::required_by(&request.submission.graph.root)
             && (!self.supports_request_inbox() || !request.submission.runtime.workspace_checkpoints)
         {
@@ -734,7 +741,7 @@ impl ProductionTargetControllerFactory {
             .await
             .map_err(project_platform_error)?
             .iter()
-            .any(|run| run.phase != crate::v2_run_ledger::RunPhase::Finished)
+            .any(|run| !run.phase.protocol_phase().is_terminal())
         {
             return Err(TargetAuthorityError::new(
                 crate::native_v2_target_authority::TargetAuthorityErrorKind::Busy,
@@ -942,25 +949,13 @@ impl ProductionTargetControllerFactory {
 fn select_image_login(runtime: &mut RuntimePlan) -> Result<(), TargetAuthorityError> {
     let default = runtime.lane();
     for binding in runtime.execution_bindings_mut() {
-        let openengine_cluster_protocol::NodeRuntimeBinding::Agent {
-            lane,
-            connections,
-            harness_config,
-            ..
-        } = binding
+        if !crate::native_v2_cli::image_login_compatible(binding, &default) {
+            continue;
+        }
+        let openengine_cluster_protocol::NodeRuntimeBinding::Agent { harness_config, .. } = binding
         else {
             continue;
         };
-        let effective = lane.as_ref().unwrap_or(&default);
-        if effective.harness_name() != "codex"
-            || effective.provider_name() != "openai"
-            || connections
-                .environment_names()
-                .any(|field| crate::native_v2_codex::auth_conflict(field.as_str()))
-            || harness_config.is_some()
-        {
-            continue;
-        }
         *harness_config = Some(
             openengine_cluster_protocol::HarnessConfiguration::new(
                 serde_json::json!({"options":{"auth":"chatgpt"}}),
@@ -1084,16 +1079,23 @@ pub enum ProductionHostingError {
     Controller,
 }
 
-fn prepare_storage_root(path: &PathBuf) -> Result<PathBuf, ProductionHostingError> {
+fn prepare_storage_root(path: &std::path::Path) -> Result<PathBuf, ProductionHostingError> {
+    let root = prepare_storage_parent(path)?;
+    let runs = prepare_runs_directory(&root)?;
+    set_traversable_directory(&runs).map_err(|_| ProductionHostingError::Storage)?;
+    Ok(root)
+}
+
+pub(crate) fn prepare_storage_parent(
+    path: &std::path::Path,
+) -> Result<PathBuf, ProductionHostingError> {
     std::fs::create_dir_all(path).map_err(|_| ProductionHostingError::Storage)?;
     let root = canonical_directory(path)?;
-    let runs = prepare_runs_directory(&root)?;
     // The direct target's UI profile store shares this root.
     #[cfg(unix)]
     crate::native_v2_cli::secure_existing_profile_store(&root)
         .map_err(|_| ProductionHostingError::Storage)?;
     set_traversable_directory(&root).map_err(|_| ProductionHostingError::Storage)?;
-    set_traversable_directory(&runs).map_err(|_| ProductionHostingError::Storage)?;
     Ok(root)
 }
 

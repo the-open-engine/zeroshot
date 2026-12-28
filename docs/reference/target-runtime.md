@@ -61,8 +61,9 @@ submission waits for the target to report its state before attempting to stop it
 
 The queue stores frozen workload inputs in the local configuration directory. It requires a
 fully resolved submission and refuses remote profile selectors, staged file seeds and forwarded
-credentials. Named connection values come from the submitting account's local connection store
-at dispatch. Hosted targets manage their own queues.
+credentials. Dispatch replays the same request. The target must resolve any named connection
+requirements. Retries never add credentials from the submitting account's local connection
+store. Hosted targets manage their own queues.
 
 ## Wire compatibility
 

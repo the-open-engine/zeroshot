@@ -71,3 +71,11 @@ helm upgrade --install runner ./charts/zeroshot-target \
 After the first connection remove the enrollment mount while retaining `runner.connect`
 and the same PVC. Then delete the one-use Secret. Keep the upstream origin and PVC bound
 to one registration. [Runner lifecycle](../../docs/reference/target-runtime.md#register-an-outbound-runner)
+
+### Rotate a runner identity
+
+Drain the runner. Create a replacement enrollment code for the same registration and put it
+under the key `code` in a new Kubernetes Secret. Upgrade the release with the same storage
+and origin, setting `runner.enrollmentSecret` to the new Secret name and `runner.rotate=true`.
+Once it reconnects, upgrade again with `runner.rotate=false` and `runner.enrollmentSecret=""`.
+Delete the spent Secret. Leaving rotation enabled would retry a single-use code at restart.

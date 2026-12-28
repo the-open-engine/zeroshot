@@ -16,10 +16,17 @@ fn registered_queue_never_persists_credentials_or_duplicate_submissions() {
     let queue = Queue(dir.path().to_owned());
     let mut job = pending();
     job.request.github_token = Some("private".to_owned());
-    assert!(job.resolve().is_err());
+    assert!(job.replay().is_err());
     assert!(queue.enqueue(job.clone()).is_err());
+    let mut staged = pending();
+    staged.request.submission.graph.initial_input =
+        openengine_cluster_protocol::PayloadType::Filepath;
+    staged.request.submission.initial_input = serde_json::json!({"fileId":"staged"});
+    assert!(queue.enqueue(staged).is_err());
     assert!(!dir.path().join("submissions.json").exists());
     job.request.github_token = None;
+    // Retry cannot inject any credential absent from the original online request.
+    assert!(std::ptr::eq(job.replay().assert_value(), &job.request));
     let id = queue.enqueue(job.clone()).assert_value();
     job.request.run_id = RunId::new(uuid::Uuid::now_v7().to_string());
     assert_eq!(queue.enqueue(job).assert_value(), id);
@@ -48,6 +55,10 @@ fn registered_queue_cancellation_supersedes_an_unknown_start_on_restart() {
     let restarted = Queue(dir.path().to_owned());
     let uncertain = restarted.claim().assert_value().pop().assert_value();
     assert_eq!(uncertain.state, State::Unconfirmed);
+    // A removed or changed registration does not prove the prior send was refused.
+    restarted
+        .settle(&uncertain, Outcome::Blocked)
+        .assert_value();
     let stopping = restarted.cancel(id.as_str()).assert_value();
     assert_eq!(stopping["state"], "stopping");
     restarted.settle(&first, Outcome::Accepted).assert_value();

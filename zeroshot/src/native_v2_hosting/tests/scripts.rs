@@ -284,7 +284,16 @@ fn registered_native_login_preserves_authored_provider_bindings() {
         BTreeSet::new(),
         BTreeSet::from([environment_name("OPENAI_API_KEY")]),
     ] {
+        let implicit = fields.is_empty();
         let plan = runtime(fields);
+        let binding = plan.nodes().values().next().assert_value();
+        assert_eq!(
+            crate::native_v2_cli::image_login_compatible(binding, &plan.lane()),
+            implicit
+        );
+        let mut image = plan.clone();
+        select_image_login(&mut image).assert_value();
+        assert_eq!(image != plan, implicit);
         let mut request = target_request(submission(
             plan.clone(),
             &"a".repeat(40),
@@ -294,5 +303,28 @@ fn registered_native_login_preserves_authored_provider_bindings() {
             .prepare_submission_files(&mut request)
             .assert_value();
         assert_eq!(request.submission.runtime, plan);
+    }
+}
+
+#[test]
+fn registered_targets_reject_suspending_nodes_before_allocation() {
+    for worker in [
+        crate::native_v2_wait::WAIT_WORKER_REF,
+        crate::native_v2_request::ASK_WORKER_REF,
+        crate::native_v2_request::inbox::INBOX_WORKER_REF,
+    ] {
+        let mut request = target_request(script_run("true"));
+        let mut graph = serde_json::to_value(&request.submission.graph).assert_value();
+        graph["root"]["children"][1]["worker"] = json!(worker);
+        request.submission.graph = serde_json::from_value(graph).assert_value();
+        for contained in [false, true] {
+            let factory =
+                ProductionTargetControllerFactory::new(ProductionHostingConfig::default())
+                    .registered(contained);
+            let refusal = factory
+                .prepare_submission_files(&mut request)
+                .assert_error();
+            assert!(refusal.message().contains("wait or request nodes"));
+        }
     }
 }

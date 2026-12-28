@@ -171,21 +171,27 @@ impl CapsuleAllocator for NativeAllocator {
         if let Some(hooks) = &attempt.hooks {
             hooks.prepare(&request, loss.clone()).await?;
         }
-        let runner = local::build_local_process_candidate(LocalProcessCandidateRequest {
-            admitted: request.admitted,
-            delivery_run_id: request.run_id.clone(),
-            delivery_receipt: None,
-            adopt_existing_delivery: false,
-            workspace: &paths.workspace,
-            local_branch: None,
-            storage: &attempt.root,
-            memory_storage: self.host.config.memory_storage.as_deref(),
-            github_token: request.github_token.map(str::to_owned),
-            github_token_file: None,
-            delivery_validator: None,
-            git_credentials: request.git_credentials.cloned(),
-            native_environment: &environment,
-        })
+        let runner = local::build_attributed_process_candidate(
+            LocalProcessCandidateRequest {
+                admitted: request.admitted,
+                delivery_run_id: request.run_id.clone(),
+                delivery_receipt: None,
+                adopt_existing_delivery: false,
+                workspace: &paths.workspace,
+                local_branch: None,
+                storage: &attempt.root,
+                memory_storage: self.host.config.memory_storage.as_deref(),
+                github_token: request.github_token.map(str::to_owned),
+                github_token_file: None,
+                delivery_validator: None,
+                git_credentials: request.git_credentials.cloned(),
+                native_environment: &environment,
+            },
+            local::DeliveryAttribution {
+                author: request.commit_identity.cloned(),
+                co_author: request.commit_co_author.cloned(),
+            },
+        )
         .map_err(|_| Failure::Runtime)?;
         let mut capsule = AllocatedCapsule::new(runner, loss, attempt);
         if request.admitted.runtime.workspace_checkpoints {

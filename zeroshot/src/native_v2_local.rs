@@ -433,6 +433,19 @@ fn git_output(
 pub fn build_local_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
+    build_attributed_process_candidate(request, DeliveryAttribution::default())
+}
+
+#[derive(Default)]
+pub(crate) struct DeliveryAttribution {
+    pub(crate) author: Option<openengine_cluster_protocol::CommitIdentity>,
+    pub(crate) co_author: Option<openengine_cluster_protocol::CommitIdentity>,
+}
+
+pub(crate) fn build_attributed_process_candidate(
+    request: LocalProcessCandidateRequest<'_>,
+    attribution: DeliveryAttribution,
+) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
     let admitted = request.admitted;
     check_lane_executables(
         &admitted.runtime,
@@ -454,7 +467,7 @@ pub fn build_local_process_candidate(
     let failure = prepared.as_ref().err().map(|error| {
         crate::active_memory::runtime::initialization_diagnostic(request.memory_storage, error)
     });
-    let runner = build_local_candidate_config(request, false, hooks)?;
+    let runner = build_local_candidate_config(request, false, hooks, attribution)?;
     Ok(match prepared {
         Ok(Some(memory)) => memory.wrap(admitted, runner),
         Ok(None) => Arc::new(runner),
@@ -468,13 +481,14 @@ pub fn build_local_process_candidate(
 pub(crate) fn build_local_owner_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<NativeNodeRunner>, LocalCompositionError> {
-    build_local_candidate_config(request, true, None).map(Arc::new)
+    build_local_candidate_config(request, true, None, DeliveryAttribution::default()).map(Arc::new)
 }
 
 fn build_local_candidate_config(
     request: LocalProcessCandidateRequest<'_>,
     owner_scoped: bool,
     active_memory: Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>>,
+    attribution: DeliveryAttribution,
 ) -> Result<NativeNodeRunner, LocalCompositionError> {
     validate_local_environment(request.admitted.environment.as_ref())?;
     if let Some(branch) = &request.local_branch {
@@ -558,8 +572,8 @@ fn build_local_candidate_config(
             delivery_run_id: delivery_run_id.clone(),
             adopt_existing_delivery,
             git_identity: None,
-            commit_identity: None,
-            commit_co_author: None,
+            commit_identity: attribution.author,
+            commit_co_author: attribution.co_author,
             workspace: workspace.to_owned(),
             git_program: git.clone(),
             target,

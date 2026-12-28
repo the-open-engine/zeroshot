@@ -104,6 +104,31 @@ pub use acp::{AcpServeError, serve_local_acp};
 #[path = "native_v2_cli/tests.rs"]
 mod tests;
 
+/// Whether an implicit image login can satisfy this lane without overriding
+/// an authored harness configuration or a declared credential.
+#[must_use]
+pub fn image_login_compatible(
+    binding: &openengine_cluster_protocol::NodeRuntimeBinding,
+    default: &openengine_cluster_protocol::RuntimeLane,
+) -> bool {
+    let openengine_cluster_protocol::NodeRuntimeBinding::Agent {
+        lane,
+        connections,
+        harness_config,
+        ..
+    } = binding
+    else {
+        return false;
+    };
+    let effective = lane.as_ref().unwrap_or(default);
+    effective.harness_name() == "codex"
+        && effective.provider_name() == "openai"
+        && harness_config.is_none()
+        && !connections
+            .environment_names()
+            .any(|field| crate::native_v2_codex::auth_conflict(field.as_str()))
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, clap::Subcommand)]
 pub enum TargetQueueCommand {
     /// List pending submissions and restart the local dispatcher if needed.

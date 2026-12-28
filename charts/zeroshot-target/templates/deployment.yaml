@@ -1,3 +1,6 @@
+{{- if and .Values.runner.rotate (or (not .Values.runner.connect) (not .Values.runner.enrollmentSecret)) }}
+{{- fail "runner.rotate requires runner.connect and runner.enrollmentSecret" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,6 +34,9 @@ spec:
             - --connect
             - {{ .Values.runner.connect | quote }}
             - --contained
+            {{- if .Values.runner.rotate }}
+            - --rotate
+            {{- end }}
             {{- if .Values.runner.enrollmentSecret }}
             - --enrollment-file
             - /run/zeroshot-enrollment/code
