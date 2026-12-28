@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=840" />
-    <title>Landing page from the same README: Claude Code alone vs rules vs zeroshot</title>
+    <title>Landing page from the same README: Claude Code alone vs design rules vs zeroshot</title>
     <style>
       @font-face {
         font-family: "Spline Sans";
@@ -23,9 +23,15 @@
         position: relative;
         width: 840px;
         border-radius: 8px;
-        background: #faf7f1;
+        background:
+          radial-gradient(
+            ellipse 340px 420px at 78% 55%,
+            rgba(255, 255, 255, 0.72),
+            rgba(255, 255, 255, 0) 70%
+          ),
+          #faf7f1;
         border: 1px solid #d9d2c5;
-        padding: 18px 20px 20px;
+        padding: 26px 46px 32px;
         overflow: hidden;
         font-family: "Spline Sans", system-ui, sans-serif;
         color: #171411;
@@ -35,74 +41,120 @@
         position: absolute;
         inset: 0;
         pointer-events: none;
-        opacity: 0.035;
+        opacity: 0.03;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
       }
-      .grid {
+      .stage {
         position: relative;
         z-index: 1;
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .before-group {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+      }
+      .divider {
+        width: 1px;
+        height: 420px;
+        background: linear-gradient(
+          to bottom,
+          rgba(217, 210, 197, 0),
+          rgba(196, 188, 174, 0.85) 18%,
+          rgba(196, 188, 174, 0.85) 82%,
+          rgba(217, 210, 197, 0)
+        );
+        align-self: center;
+        flex: none;
       }
       .panel {
         display: flex;
         flex-direction: column;
-        gap: 10px;
-        min-width: 0;
+        align-items: center;
+        gap: 12px;
       }
       .heading {
         display: flex;
         flex-direction: column;
-        gap: 3px;
+        align-items: center;
+        gap: 2px;
+        text-align: center;
       }
       .title {
         display: inline-flex;
         align-items: center;
-        gap: 7px;
-        font-size: 14.5px;
-        font-weight: 600;
+        gap: 6px;
+        font-size: 13.5px;
+        font-weight: 500;
         line-height: 1.2;
+        color: #5b5349;
+        letter-spacing: -0.01em;
+      }
+      .panel.after .title {
+        font-size: 15.5px;
+        font-weight: 600;
         color: #171411;
       }
-      .panel.before .title {
-        color: #4a433a;
-      }
       .dot {
-        width: 8px;
-        height: 8px;
+        width: 7px;
+        height: 7px;
         border-radius: 50%;
         flex: none;
       }
       .panel.before .dot {
-        border: 1.5px solid #6a6053;
+        border: 1.5px solid #8a8073;
         background: transparent;
       }
       .panel.after .dot {
+        width: 8px;
+        height: 8px;
         background: #2a7d3f;
       }
       .note {
-        padding-left: 15px;
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 400;
-        line-height: 1.25;
-        color: #6a6053;
+        line-height: 1.2;
+        color: #7c7265;
       }
-      .frame {
-        border-radius: 14px;
+      .panel.after .note {
+        font-size: 12.5px;
+        color: #5b5349;
+      }
+      .device {
+        background: #3d3731;
+        padding: 4px;
+        border-radius: 20px;
+        box-shadow:
+          0 1px 0 rgba(255, 255, 255, 0.14) inset,
+          0 8px 20px rgba(23, 20, 17, 0.1),
+          0 2px 5px rgba(23, 20, 17, 0.06);
+      }
+      .panel.after .device {
+        background: #171411;
+        padding: 6px;
+        border-radius: 24px;
+        box-shadow:
+          0 1px 0 rgba(255, 255, 255, 0.18) inset,
+          0 22px 46px rgba(23, 20, 17, 0.22),
+          0 6px 14px rgba(23, 20, 17, 0.11);
+      }
+      .screen {
+        width: 184px;
+        aspect-ratio: 390 / 844;
+        border-radius: 16px;
         overflow: hidden;
-        border: 1px solid #d9d2c5;
         background: #ffffff;
-        box-shadow: 0 1px 2px rgba(23, 20, 17, 0.04);
       }
-      .panel.after .frame {
-        border-color: #b7ad9d;
-        box-shadow: 0 2px 8px rgba(23, 20, 17, 0.08);
+      .panel.after .screen {
+        width: 226px;
+        border-radius: 18px;
       }
-      .frame img {
+      .screen img {
         display: block;
         width: 100%;
-        aspect-ratio: 390 / 844;
+        height: 100%;
         object-fit: cover;
         object-position: top;
       }
@@ -110,41 +162,50 @@
   </head>
   <body>
     <div class="sheet" id="landing-page">
-      <div class="grid">
-        <div class="panel before">
-          <div class="heading">
-            <span class="title"><span class="dot"></span>Claude Code alone</span>
-            <span class="note">One session, no reviewer</span>
+      <div class="stage">
+        <div class="before-group">
+          <div class="panel before">
+            <div class="heading">
+              <span class="title"><span class="dot"></span>Claude Code alone</span>
+              <span class="note">One session</span>
+            </div>
+            <div class="device">
+              <div class="screen">
+                <img
+                  src="assets/landing-claude-code.webp"
+                  alt="Landing page built by Claude Code alone"
+                />
+              </div>
+            </div>
           </div>
-          <div class="frame">
-            <img
-              src="assets/landing-claude-code.webp"
-              alt="Landing page built by Claude Code alone"
-            />
+          <div class="panel before">
+            <div class="heading">
+              <span class="title"><span class="dot"></span>Claude Code + design rules</span>
+              <span class="note">Rules in prompt</span>
+            </div>
+            <div class="device">
+              <div class="screen">
+                <img
+                  src="assets/landing-claude-code-standards.webp"
+                  alt="Landing page built by Claude Code given the reviewer's design rules in the prompt"
+                />
+              </div>
+            </div>
           </div>
         </div>
-        <div class="panel before">
-          <div class="heading">
-            <span class="title"><span class="dot"></span>Claude Code + design rules</span>
-            <span class="note">Rules in prompt, no reviewer</span>
-          </div>
-          <div class="frame">
-            <img
-              src="assets/landing-claude-code-standards.webp"
-              alt="Landing page built by Claude Code given the reviewer's design rules in the prompt"
-            />
-          </div>
-        </div>
+        <div class="divider" aria-hidden="true"></div>
         <div class="panel after">
           <div class="heading">
             <span class="title"><span class="dot"></span>With zeroshot</span>
             <span class="note">Design reviewer repair loop</span>
           </div>
-          <div class="frame">
-            <img
-              src="assets/landing-zeroshot.webp"
-              alt="Landing page built with zeroshot and an independent design reviewer"
-            />
+          <div class="device">
+            <div class="screen">
+              <img
+                src="assets/landing-zeroshot.webp"
+                alt="Landing page built with zeroshot and an independent design reviewer"
+              />
+            </div>
           </div>
         </div>
       </div>

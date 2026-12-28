@@ -99,9 +99,7 @@ zeroshot runs have [opened and verified PRs in this repository](https://github.c
 
 ### See it work
 
-**Landing page from the same README** — Claude Code on Opus 5.5 alone, given the reviewer's
-design rules in the prompt, and in a zeroshot design-reviewer repair loop
-([interactive comparison](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#design-reviewer)).
+Same README, three runs on Claude Code (Opus 5.5) · [try it live](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#design-reviewer)
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#design-reviewer">
@@ -109,9 +107,7 @@ design rules in the prompt, and in a zeroshot design-reviewer repair loop
   </a>
 </p>
 
-**Arctic flight game** — the same game built in one Codex session versus a three-reviewer
-(`functionality`, `visual`, `integrity`) zeroshot repair loop
-([playable comparison](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo)).
+Same arctic flight game on Codex: one session vs a three-reviewer (`functionality`, `visual`, `integrity`) repair loop · [play both](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo)
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo">
