@@ -96,6 +96,18 @@ pairs and where each adapter runs. The same compatibility rules apply to an agen
 `pi/anthropic`, `pi/openai`, `pi/github` and `pi/google` reuse a local Pi login from
 `~/.pi/agent`; the other `pi` lanes need a connection.
 
+For a local Pi run with OpenAI, use `pi --list-models` to find a model listed under
+`openai`. Replace `MODEL_ID` in this [uniform runtime configuration](#uniform-runtime-configuration)
+with the model ID from that row.
+
+```json
+{ "harness": "pi", "provider": "openai", "model": "MODEL_ID" }
+```
+
+If Pi defaults to `openai-codex`, check that you have credentials for `openai` before running.
+zeroshot rejects `pi/openai-codex` during validation. Passing `--validate-only` checks the
+provider pairing but does not confirm login or model access.
+
 Pi, Copilot, OpenCode and Hermes gateway lanes carry `GATEWAY_BASE_URL`, `GATEWAY_API_KEY`, and `GATEWAY_API`. The last names the
 wire protocol as `openai-responses`, `openai-completions`, or `anthropic-messages`, so one lane
 selects the native transport and the model identifier stays opaque and caller-owned. zeroshot
