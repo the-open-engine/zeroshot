@@ -565,8 +565,14 @@ where
             let mut input =
                 review_input::resolve(run, &resolved, context.backend, context.environment)
                     .await?;
-            if let Some(target)=run.target.as_deref() && resolved.runtime.execution_bindings().any(|binding| matches!(binding,openengine_cluster_protocol::NodeRuntimeBinding::Agent{..})){
-                input.deferred_provider_access=context.backend.defers_provider_access(target).await?;
+            // Validation of a portable profile needs no provider credentials or target registry.
+            if !run.validate_only
+                && let Some(target) = run.target.as_deref()
+                && resolved.runtime.execution_bindings().any(|binding| {
+                    matches!(binding, openengine_cluster_protocol::NodeRuntimeBinding::Agent { .. })
+                })
+            {
+                input.deferred_provider_access = context.backend.defers_provider_access(target).await?;
             }
             let params = prepare_validated_submission_with_environment(
                 run,
