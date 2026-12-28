@@ -99,6 +99,8 @@ zeroshot runs have [opened and verified PRs in this repository](https://github.c
 
 ### See it work
 
+These are just two examples where we used custom UI and design topologies to enforce quality that single agents are otherwise not capable of.
+
 Same README, three runs on Claude Code (Opus 5.5) · [try it live](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#design-reviewer)
 
 <p align="center">
