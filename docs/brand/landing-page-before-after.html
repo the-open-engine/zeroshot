@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=840" />
+    <title>Landing page from the same README: Claude Code alone vs rules vs zeroshot</title>
+    <style>
+      @font-face {
+        font-family: "Spline Sans";
+        src: url("assets/spline-sans.ttf") format("truetype");
+        font-weight: 400 700;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+      }
+      .sheet {
+        position: relative;
+        width: 840px;
+        border-radius: 8px;
+        background: #faf7f1;
+        border: 1px solid #d9d2c5;
+        padding: 18px 20px 20px;
+        overflow: hidden;
+        font-family: "Spline Sans", system-ui, sans-serif;
+        color: #171411;
+      }
+      .sheet::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.035;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      .grid {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .panel {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+      }
+      .heading {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .title {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 14.5px;
+        font-weight: 600;
+        line-height: 1.2;
+        color: #171411;
+      }
+      .panel.before .title {
+        color: #4a433a;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex: none;
+      }
+      .panel.before .dot {
+        border: 1.5px solid #6a6053;
+        background: transparent;
+      }
+      .panel.after .dot {
+        background: #2a7d3f;
+      }
+      .note {
+        padding-left: 15px;
+        font-size: 12px;
+        font-weight: 400;
+        line-height: 1.25;
+        color: #6a6053;
+      }
+      .frame {
+        border-radius: 14px;
+        overflow: hidden;
+        border: 1px solid #d9d2c5;
+        background: #ffffff;
+        box-shadow: 0 1px 2px rgba(23, 20, 17, 0.04);
+      }
+      .panel.after .frame {
+        border-color: #b7ad9d;
+        box-shadow: 0 2px 8px rgba(23, 20, 17, 0.08);
+      }
+      .frame img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 390 / 844;
+        object-fit: cover;
+        object-position: top;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sheet" id="landing-page">
+      <div class="grid">
+        <div class="panel before">
+          <div class="heading">
+            <span class="title"><span class="dot"></span>Claude Code alone</span>
+            <span class="note">One session, no reviewer</span>
+          </div>
+          <div class="frame">
+            <img
+              src="assets/landing-claude-code.webp"
+              alt="Landing page built by Claude Code alone"
+            />
+          </div>
+        </div>
+        <div class="panel before">
+          <div class="heading">
+            <span class="title"><span class="dot"></span>Claude Code + design rules</span>
+            <span class="note">Rules in prompt, no reviewer</span>
+          </div>
+          <div class="frame">
+            <img
+              src="assets/landing-claude-code-standards.webp"
+              alt="Landing page built by Claude Code given the reviewer's design rules in the prompt"
+            />
+          </div>
+        </div>
+        <div class="panel after">
+          <div class="heading">
+            <span class="title"><span class="dot"></span>With zeroshot</span>
+            <span class="note">Design reviewer repair loop</span>
+          </div>
+          <div class="frame">
+            <img
+              src="assets/landing-zeroshot.webp"
+              alt="Landing page built with zeroshot and an independent design reviewer"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
