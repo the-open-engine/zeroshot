@@ -1,0 +1,405 @@
+//! Persistent, CLI-owned retry of an exact submission to one direct registration.
+//! Never serialize invocation secrets or switch an outstanding job to a new registration.
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    io::{self, Write},
+    path::PathBuf,
+    process::Stdio,
+    time::Duration,
+};
+
+use fs2::FileExt;
+use futures_util::{StreamExt, TryStreamExt};
+use openengine_cluster_protocol::{RunForceParams, RunId, RunStatusParams, TargetRunRequest};
+use serde::{Deserialize, Serialize};
+
+use crate::native_v2_cli::{NativeV2CliError as Error, TargetQueueCommand};
+use super::{
+    FileTargetRegistry, TargetAccess, TargetEndpoint, TargetRecord, TargetRegistry,
+    cli_target_error, default_target_registry_path, registry,
+};
+
+const MAX_QUEUE_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum State {
+    Waiting,
+    Unconfirmed,
+    Stopping,
+    Blocked,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Job {
+    target: TargetRecord,
+    request: TargetRunRequest,
+    state: State,
+}
+
+impl Job {
+    fn require_replayable(&self) -> Result<(), Error> {
+        let request = &self.request;
+        if matches!(self.target.access, TargetAccess::Direct)
+            && request.github_token.is_none()
+            && request.connections.is_empty()
+            && request.git_credentials.is_none()
+            && request.connection_resolver.is_none()
+            && request.upstream_proxy.is_none()
+            && request.requests.is_none()
+            && request
+                .submission
+                .workspace
+                .as_ref()
+                .is_none_or(|w| w.seeds.is_empty())
+        {
+            Ok(())
+        } else {
+            Err(Error::Usage(
+                "queueing requires a complete submission without forwarded secrets or staged files"
+                    .into(),
+            ))
+        }
+    }
+
+    fn resolve(&self) -> Result<TargetRunRequest, Error> {
+        self.require_replayable()?;
+        let mut request = self.request.clone();
+        let environment = crate::native_v2_cli::local::connections::resolve_registered(
+            &request.submission,
+            &request.connections,
+        )?;
+        request.connections = environment.bootstrap_values();
+        Ok(request)
+    }
+
+    fn public(&self) -> serde_json::Value {
+        serde_json::json!({
+            "target": self.target.name,
+            "runId": self.request.run_id,
+            "state": self.state,
+            "submissionKey": self.request.submission.submission_key,
+        })
+    }
+}
+
+struct Queue(PathBuf);
+
+impl Queue {
+    fn open() -> Result<Self, Error> {
+        let path = default_target_registry_path()
+            .map_err(cli_target_error)?
+            .with_file_name("queue");
+        registry::create_private_directory(&path).map_err(cli_target_error)?;
+        Ok(Self(path))
+    }
+
+    fn lock(&self, name: &str) -> Result<File, Error> {
+        registry::open_lock(&self.0.join(name)).map_err(cli_target_error)
+    }
+
+    fn edit<T>(&self, action: impl FnOnce(&mut Vec<Job>) -> Result<T, Error>) -> Result<T, Error> {
+        let lock = self.lock("queue.lock")?;
+        lock.lock_exclusive()?;
+        let path = self.0.join("submissions.json");
+        let stored = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => b"[]".to_vec(),
+            Err(error) => return Err(error.into()),
+        };
+        let mut jobs = serde_json::from_slice(&stored)?;
+        let result = action(&mut jobs)?;
+        let bytes = serde_json::to_vec(&jobs)?;
+        if bytes.len() > MAX_QUEUE_BYTES {
+            return Err(Error::Local("local target queue is full".into()));
+        }
+        if stored != bytes {
+            registry::write_private_file(&path, &bytes).map_err(cli_target_error)?;
+            #[cfg(unix)]
+            File::open(&self.0)?.sync_all()?;
+        }
+        Ok(result)
+    }
+
+    fn enqueue(&self, job: Job) -> Result<RunId, Error> {
+        job.require_replayable()?;
+        self.edit(|jobs| {
+            if let Some(existing) = jobs.iter().find(|entry| {
+                entry.target.id == job.target.id
+                    && entry.request.submission.submission_key
+                        == job.request.submission.submission_key
+            }) {
+                if existing.request.submission != job.request.submission {
+                    return Err(Error::SubmissionConflict {
+                        existing_run_id: existing.request.run_id.as_str().to_owned(),
+                    });
+                }
+                return Ok(existing.request.run_id.clone());
+            }
+            let id = job.request.run_id.clone();
+            jobs.push(job);
+            Ok(id)
+        })
+    }
+
+    fn cancel(&self, id: &str) -> Result<serde_json::Value, Error> {
+        self.edit(|jobs| {
+            let index = jobs
+                .iter()
+                .position(|job| job.request.run_id.as_str() == id)
+                .ok_or_else(|| Error::RunNotFound { run_id: id.into() })?;
+            if matches!(jobs[index].state, State::Unconfirmed | State::Stopping) {
+                jobs[index].state = State::Stopping;
+                return Ok(jobs[index].public());
+            }
+            jobs.remove(index);
+            Ok(serde_json::json!({"runId":id,"state":"cancelled"}))
+        })
+    }
+
+    fn claim(&self) -> Result<Vec<Job>, Error> {
+        self.edit(|jobs| {
+            let mut targets = BTreeSet::new();
+            let mut selected = Vec::new();
+            for job in jobs {
+                if job.state == State::Blocked || !targets.insert(&job.target.id) {
+                    continue;
+                }
+                selected.push(job.clone());
+                if job.state == State::Waiting {
+                    // A crash between sending and receiving a receipt requires a status read.
+                    job.state = State::Unconfirmed;
+                }
+            }
+            Ok(selected)
+        })
+    }
+
+    fn settle(&self, job: &Job, outcome: Outcome) -> Result<(), Error> {
+        self.edit(|jobs| {
+            let Some(index) = jobs
+                .iter()
+                .position(|entry| entry.request.run_id == job.request.run_id)
+            else {
+                return Ok(());
+            };
+            let current = &mut jobs[index];
+            match (current.state, outcome) {
+                (_, Outcome::Stopped) | (State::Stopping, Outcome::Wait) => {
+                    jobs.remove(index);
+                }
+                (State::Stopping, _) => {}
+                (_, Outcome::Accepted) => {
+                    jobs.remove(index);
+                }
+                (_, Outcome::Blocked) => current.state = State::Blocked,
+                (_, Outcome::Wait) => current.state = State::Waiting,
+                (_, Outcome::Unknown) => current.state = State::Unconfirmed,
+            }
+            Ok(())
+        })
+    }
+}
+
+enum Outcome {
+    Accepted,
+    Wait,
+    Unknown,
+    Stopped,
+    Blocked,
+}
+
+async fn deliver(queue: &Queue, job: &Job) -> Result<Outcome, Error> {
+    let registry =
+        FileTargetRegistry::new(default_target_registry_path().map_err(cli_target_error)?);
+    if !matches!(job.target.access, TargetAccess::Direct)
+        || registry.get(&job.target.name).ok().as_ref() != Some(&job.target)
+    {
+        return Ok(Outcome::Blocked);
+    }
+    let endpoint = TargetEndpoint::direct(&job.target.origin)?;
+    let client = endpoint.client();
+    let id = job.request.run_id.clone();
+    if matches!(job.state, State::Unconfirmed | State::Stopping) {
+        match client.status(RunStatusParams::new(id.clone())).await {
+            Ok(_) if job.state == State::Stopping => {
+                client.force(RunForceParams::new(id)).await?;
+                return Ok(Outcome::Stopped);
+            }
+            Ok(_) => return Ok(Outcome::Accepted),
+            Err(error) if error.is_run_not_found() && job.state != State::Stopping => {}
+            Err(_) => return Ok(Outcome::Unknown),
+        }
+    }
+    if !queue.edit(|jobs| {
+        Ok(jobs.iter().any(|entry| {
+            entry.request.run_id == job.request.run_id && entry.state == State::Unconfirmed
+        }))
+    })? {
+        return Ok(if job.state == State::Waiting {
+            Outcome::Stopped
+        } else {
+            Outcome::Unknown
+        });
+    }
+    let Ok(request) = job.resolve() else {
+        return Ok(Outcome::Blocked);
+    };
+    match client.submit(&request).await {
+        Ok(_) => Ok(Outcome::Accepted),
+        Err(error) if error.is_target_busy() => Ok(Outcome::Wait),
+        Err(Error::TargetTransport { .. }) if job.state == State::Waiting => Ok(Outcome::Wait),
+        Err(Error::Remote {
+            details: Some(details),
+            ..
+        }) if details["httpStatus"]
+            .as_u64()
+            .is_some_and(|code| (400..500).contains(&code)) =>
+        {
+            Ok(Outcome::Blocked)
+        }
+        Err(_) => Ok(Outcome::Unknown),
+    }
+}
+
+async fn dispatch(queue: &Queue) -> Result<(), Error> {
+    let owner = queue.lock("dispatcher.lock")?;
+    if let Err(error) = owner.try_lock_exclusive() {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            return Ok(());
+        }
+        return Err(error.into());
+    }
+    loop {
+        let jobs = queue.claim()?;
+        if jobs.is_empty() {
+            // Release ownership before the final read so a concurrent enqueue cannot miss us.
+            FileExt::unlock(&owner)?;
+            if !queue.edit(|jobs| Ok(jobs.iter().any(|job| job.state != State::Blocked)))?
+                || owner.try_lock_exclusive().is_err()
+            {
+                return Ok(());
+            }
+            continue;
+        }
+        // One attempt per target per round. An unavailable host cannot block a live one.
+        futures_util::stream::iter(jobs)
+            .map(|job| async move {
+                let outcome = tokio::time::timeout(Duration::from_secs(60), deliver(queue, &job))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or(Outcome::Unknown);
+                queue.settle(&job, outcome)
+            })
+            .buffer_unordered(8)
+            .try_collect::<()>()
+            .await?;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
+fn wake() -> Result<(), Error> {
+    let mut command = tokio::process::Command::new(std::env::current_exe()?);
+    command
+        .args(["target", "queue", "dispatch"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .env_clear();
+    for name in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SystemRoot",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "ZEROSHOT_CONFIG_DIR",
+        "ZEROSHOT_STATE_DIR",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let _child = crate::execution::platform::spawn_controller(
+        &mut command,
+        crate::execution::platform::LocalControllerMode::Detached,
+    )?;
+    Ok(())
+}
+
+pub(super) fn after_failure(
+    target: &TargetRecord,
+    request: TargetRunRequest,
+    error: Error,
+) -> Error {
+    let state = match error {
+        Error::SubmissionOutcomeUnknown { .. } if target.allow_offline => State::Unconfirmed,
+        Error::TargetTransport { .. } if target.allow_offline => State::Waiting,
+        ref error if error.is_target_busy() => State::Waiting,
+        _ => return error,
+    };
+    let job = Job {
+        target: target.clone(),
+        request,
+        state,
+    };
+    if let Err(refusal) = job.resolve() {
+        return if state == State::Unconfirmed {
+            error
+        } else {
+            refusal
+        };
+    }
+    match Queue::open().and_then(|queue| queue.enqueue(job)) {
+        Ok(run_id) => match wake() {
+            Ok(()) => Error::QueuedLocally { run_id },
+            Err(_) => Error::Local(format!(
+                "run {} is queued. Run `zeroshot target queue list` to restart dispatch",
+                run_id.as_str()
+            )),
+        },
+        Err(_) if state == State::Unconfirmed => error,
+        Err(failure) => failure,
+    }
+}
+
+pub(crate) async fn execute(
+    command: TargetQueueCommand,
+    output: &mut impl Write,
+) -> Result<(), Error> {
+    let queue = Queue::open()?;
+    let result = match command {
+        TargetQueueCommand::List => {
+            let pending =
+                queue.edit(|jobs| Ok(jobs.iter().map(Job::public).collect::<Vec<_>>()))?;
+            if !pending.is_empty() {
+                wake()?;
+            }
+            serde_json::Value::Array(pending)
+        }
+        TargetQueueCommand::Cancel { run_id } => {
+            let result = queue.cancel(&run_id)?;
+            if result["state"] == "stopping" {
+                wake()?;
+            }
+            result
+        }
+        TargetQueueCommand::Dispatch => return dispatch(&queue).await,
+    };
+    writeln!(output, "{result}")?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "queue/tests.rs"]
+mod tests;

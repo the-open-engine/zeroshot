@@ -135,6 +135,10 @@ pub trait TargetConnector: Send + Sync {
         name: &str,
         request: RunProfileListRequest,
     ) -> Result<RunProfileListResult, NativeV2CliError>;
+    async fn defers_provider_access(&self, _target: &str) -> Result<bool, NativeV2CliError> {
+        Ok(false)
+    }
+
     async fn validate_runtime_capabilities(
         &self,
         _target: &str,

@@ -240,10 +240,21 @@ impl fmt::Debug for TargetConnectionResolver {
     }
 }
 
+/// Ephemeral access to a credential service on the already authenticated upstream.
+/// Only the runner sees the grant. It is never part of the stored submission.
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UpstreamProxy {
+    pub grant: String,
+    pub hosts: Vec<String>,
+}
+
 /// One run envelope. Explicit secret values are ephemeral and excluded from submission identity.
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TargetRunRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_proxy: Option<UpstreamProxy>,
     /// Route requests exclusively to the authenticated calling run. Hosted ordinary launches only.
     #[serde(
         default,
@@ -673,6 +684,16 @@ pub struct TargetIssueReferencesDiscovery {
     pub kind: String,
 }
 
+/// The target resolves implicit provider access after choosing an executor.
+/// A client must still forward all explicitly declared bindings.
+pub const DEFERRED_PROVIDER_ACCESS_KIND: &str = "openengine.deferred-provider-access/v1";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDeferredProviderAccessDiscovery {
+    pub kind: String,
+}
+
 pub const SAVED_PROFILE_IMPORTS_KIND: &str = "openengine.saved-profile-imports/v1";
 
 /// Host-owned snapshot expansion through the existing saved-profile run operation.
@@ -886,6 +907,8 @@ pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_profile_imports: Option<TargetSavedProfileImportsDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub deferred_provider_access: Option<TargetDeferredProviderAccessDiscovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_harnesses: Option<TargetRuntimeHarnessesDiscovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub managed_mcp: Option<TargetMcpDiscovery>,
@@ -990,6 +1013,7 @@ impl TargetDiscoveryExtensions {
     const fn runtime_extensions_empty(&self) -> bool {
         self.node_runtime_lanes.is_none()
             && self.saved_profile_imports.is_none()
+            && self.deferred_provider_access.is_none()
             && self.runtime_harnesses.is_none()
             && self.managed_mcp.is_none()
             && self.run_size_catalog.is_none()

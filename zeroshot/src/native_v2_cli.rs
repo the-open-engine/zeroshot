@@ -104,8 +104,19 @@ pub use acp::{AcpServeError, serve_local_acp};
 #[path = "native_v2_cli/tests.rs"]
 mod tests;
 
+#[derive(Clone, Debug, Eq, PartialEq, clap::Subcommand)]
+pub enum TargetQueueCommand {
+    /// List pending submissions and restart the local dispatcher if needed.
+    List,
+    /// Cancel one pending submission by its run ID.
+    Cancel { run_id: String },
+    #[command(hide = true)]
+    Dispatch,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetAdd {
+    pub allow_offline: bool,
     pub name: String,
     pub url: String,
     pub direct: bool,
@@ -141,6 +152,15 @@ pub struct TargetServe {
     pub storage: PathBuf,
     pub operator_diagnostics_json: bool,
     pub bootstrap_key_file: Option<PathBuf>,
+    pub reverse: Option<ReverseTargetConfig>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReverseTargetConfig {
+    pub origin: String,
+    pub enrollment_file: Option<PathBuf>,
+    pub contained: bool,
+    pub rotate: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -473,6 +493,7 @@ pub enum NativeV2CliCommand {
     },
     Update,
     TargetAdd(TargetAdd),
+    TargetQueue(TargetQueueCommand),
     TargetList {
         json: bool,
     },
@@ -705,6 +726,8 @@ pub enum NativeV2CliError {
     Randomness,
     #[error("GH_TOKEN is not a valid bounded GitHub credential")]
     GitHubToken,
+    #[error("run {} queued locally", .run_id.as_str())]
+    QueuedLocally { run_id: RunId },
     #[error("target operation failed: {0}")]
     Target(String),
     #[error("local controller operation failed: {0}")]
@@ -772,6 +795,25 @@ pub enum NativeV2CliError {
     Output(#[from] std::io::Error),
     #[error("could not encode CLI output: {0}")]
     OutputJson(#[from] serde_json::Error),
+}
+
+impl NativeV2CliError {
+    /// The executor declined admission because its single slot is occupied.
+    #[must_use]
+    pub fn is_target_busy(&self) -> bool {
+        matches!(self, Self::Remote { code, details: Some(details), .. }
+            if code == "target.busy" && details["httpStatus"] == 409)
+    }
+
+    /// True for explicit run-status absence. A missing HTTP route or a failed
+    /// transport is not evidence that an earlier submission was rejected.
+    #[must_use]
+    pub fn is_run_not_found(&self) -> bool {
+        matches!(self, Self::RunNotFound { .. })
+            || matches!(self, Self::Remote { code, details, .. }
+                if code == openengine_cluster_protocol::NOT_FOUND &&
+                    details.as_ref().and_then(|value| value.get("httpStatus")).is_none())
+    }
 }
 
 #[async_trait]
@@ -943,6 +985,10 @@ pub trait NativeV2CliBackend: Send + Sync {
         request: RunProfileListRequest,
     ) -> Result<CliProfileListResult, NativeV2CliError> {
         self.profile_list(target, request).await.map(Into::into)
+    }
+
+    async fn defers_provider_access(&self, _target: &str) -> Result<bool, NativeV2CliError> {
+        Ok(false)
     }
 
     async fn validate_runtime_capabilities(

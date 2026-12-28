@@ -1,6 +1,10 @@
 //! Prepare and recover host-owned or local workspace checkpoint authority.
 
 use super::*;
+
+#[path = "registered.rs"]
+mod registered;
+pub(in crate::native_v2_hosting) use registered::NativeAllocator;
 use crate::native_v2_admission::writer_nodes;
 use crate::native_v2_hosting::HostedWorkspaceRequest;
 
@@ -14,19 +18,31 @@ pub(in crate::native_v2_hosting) struct HostedPendingRestore {
 
 impl CapsuleBuildRequest<'_> {
     pub(super) fn checkpoint_redactions(&self) -> Vec<String> {
-        let connections = self.preparation.environment.bootstrap_values();
-        let git_secret = self.git_credentials.map(|credentials| match credentials {
-            GitTransportCredentials::Https { password, .. } => password.as_str(),
-            GitTransportCredentials::Ssh { private_key, .. } => private_key.as_str(),
-        });
-        crate::native_v2_capsule::provider_process::redaction_values(
-            connections
-                .values()
-                .flat_map(|values| values.as_map().values().map(String::as_str))
-                .chain(self.checkout_token())
-                .chain(git_secret),
+        checkpoint_redactions(
+            &self.preparation,
+            self.checkout_token(),
+            self.git_credentials,
         )
     }
+}
+
+pub(super) fn checkpoint_redactions(
+    preparation: &CapsulePreparation,
+    token: Option<&str>,
+    credentials: Option<&GitTransportCredentials>,
+) -> Vec<String> {
+    let connections = preparation.environment.bootstrap_values();
+    let git_secret = credentials.map(|credentials| match credentials {
+        GitTransportCredentials::Https { password, .. } => password.as_str(),
+        GitTransportCredentials::Ssh { private_key, .. } => private_key.as_str(),
+    });
+    crate::native_v2_capsule::provider_process::redaction_values(
+        connections
+            .values()
+            .flat_map(|values| values.as_map().values().map(String::as_str))
+            .chain(token)
+            .chain(git_secret),
+    )
 }
 
 pub(super) struct CapsuleBuildPaths {
@@ -719,4 +735,43 @@ impl ProductionCapsuleAllocator {
         write_recovery(&path, &recovery).map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         Ok(Some((path, recovery)))
     }
+}
+
+pub(super) fn storage_key(domain: &str, run_id: &RunId) -> String {
+    let data = format!("zeroshot/native-v2/{domain}/v1\0{}", run_id.as_str());
+    format!("{:x}", Sha256::digest(data))
+}
+
+pub(super) fn run_directory(root: &Path, run_id: &RunId) -> PathBuf {
+    root.join("runs").join(storage_key("workspace", run_id))
+}
+
+pub(in crate::native_v2_hosting) fn checkpoint_directory(root: &Path, run_id: &RunId) -> PathBuf {
+    root.join("checkpoints")
+        .join(storage_key("workspace-checkpoints", run_id))
+}
+
+pub(in crate::native_v2_hosting) fn checkpoint_repository(
+    root: &Path,
+    delivery_run_id: &RunId,
+) -> PathBuf {
+    let key = storage_key("workspace-checkpoint-repository", delivery_run_id);
+    root.join("checkpoint-repositories").join(key)
+}
+
+pub(super) fn controller_lock_path(root: &Path, run_id: &RunId) -> PathBuf {
+    let key = storage_key("controller-lease", run_id);
+    root.join(format!("controller-{key}.lock"))
+}
+
+pub(super) fn remove_run_directory(path: &Path) -> Result<(), CapsuleCleanupUnavailable> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(CapsuleCleanupUnavailable),
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(CapsuleCleanupUnavailable);
+    }
+    std::fs::remove_dir_all(path).map_err(|_| CapsuleCleanupUnavailable)
 }

@@ -6,6 +6,64 @@ description: 'Target discovery, local harness configuration, permissions and wor
 
 [Targets](../concepts/targets.md) covers choosing and connecting a target.
 
+## Register an outbound runner
+
+Register a machine with a compatible hosting service and put its one-use enrollment code in
+an owner-only file. Use a dedicated account and storage location for each registration.
+The service must be trusted to run code as that account. A native run can access that user's
+files, local logins and network. For containerized workers use the
+[Docker image](../../docker/zeroshot-target/README.md) or
+[Helm chart](../../charts/zeroshot-target/README.md).
+
+```sh
+zeroshot target serve --connect https://example.org \
+  --enrollment-file "$HOME/enroll.code" --storage "$HOME/runner"
+```
+
+The runner opens an outbound HTTPS connection and serves one attempt at a time. It exposes
+no incoming public listener, editor or login management. HTTP is allowed only on loopback
+for development. The registration credential is stored unencrypted in an owner-only file
+under `--storage/registered`. Delete the enrollment file after the first connection. Restart
+with the same origin and storage, omitting `--enrollment-file`. To replace the credential,
+obtain a fresh code for the same target and pass `--rotate --enrollment-file PATH` once.
+Keep the storage volume when restarting to retain accepted submissions, run history,
+checkpoints and target-local memory.
+
+Run each harness's normal login as the service account, or configure named connections
+with `zeroshot connection set` on that machine. Reconnect to refresh advertised names and
+provider availability. A configured native login can still expire. Sign in again as the same
+user if a harness rejects its credentials. Install Restic alongside Zeroshot or on the service
+account's PATH for checkpoint capture. Hosts without Restic require `workspaceCheckpoints: false`.
+
+Registration uses the same run submission, status, log, force-stop and checkpoint operations
+as direct targets. The authenticated upstream can read individual run histories. Workload
+data can pass through the service during submission and observation. A credential proxy scopes
+credential delivery to specified destinations. It does not enforce network isolation.
+
+A runner returns HTTP 409 with `target.busy` while another attempt occupies the slot.
+Retry with the same submission key and frozen input after losing a reply. Accepted submissions
+return their original receipt before the runner checks capacity. A transport failure does
+not indicate whether an attempt started.
+
+## Queue a direct submission on the CLI machine
+
+```sh
+zeroshot target add lab --direct --allow-offline --url http://127.0.0.1:8080
+zeroshot target queue list
+zeroshot target queue cancel RUN_ID
+```
+
+Register the direct target while it is online. `--allow-offline` opts in to storing replayable
+submissions locally during outages. A busy target can also leave work queued. The CLI returns
+`queuedLocally: true` with the run ID. Its detached dispatcher retries against the same registration.
+Run `target queue list` after a machine restart to resume dispatch. Cancellation of an unconfirmed
+submission waits for the target to report its state before attempting to stop it.
+
+The queue stores frozen workload inputs in the local configuration directory. It requires a
+fully resolved submission and refuses remote profile selectors, staged file seeds and forwarded
+credentials. Named connection values come from the submitting account's local connection store
+at dispatch. Hosted targets manage their own queues.
+
 ## Wire compatibility
 
 Clients and targets implement `openengine.cluster/v6` at OECP initialization and

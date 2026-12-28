@@ -492,14 +492,11 @@ fn hosted_copilot_harness_and_invalid_filesystem_layout_preserve_capsule_boundar
         run_size("medium"),
         nodes,
     );
-    let filesystem = CapsuleFilesystem {
-        workspace: root.child("workspace"),
-        runtime_home: root.child("runtime"),
-    };
+    let filesystem = test_filesystem(&root);
     let process_pool = allocator.config.process_pool;
 
     let lanes = allocator
-        .lanes(&admitted, &filesystem, process_pool)
+        .lanes((None, &admitted), &filesystem, process_pool)
         .assert_value();
     let [lane] = lanes.as_slice() else {
         panic!("Copilot admission must select exactly one harness configuration");
@@ -542,13 +539,14 @@ fn hosted_lanes_build_one_configuration_per_effective_lane_from_shared_capsule_i
         };
         *lane = Some(node_lane);
     }
-    let filesystem = CapsuleFilesystem {
-        workspace: root.child("workspace"),
-        runtime_home: root.child("runtime"),
-    };
+    let filesystem = test_filesystem(&root);
 
     let lanes = allocator
-        .lanes(&admitted, &filesystem, allocator.config.process_pool)
+        .lanes(
+            (None, &admitted),
+            &filesystem,
+            allocator.config.process_pool,
+        )
         .assert_value();
     assert_eq!(lanes.len(), 3);
     for (harness, provider) in [
@@ -566,6 +564,13 @@ fn hosted_lanes_build_one_configuration_per_effective_lane_from_shared_capsule_i
     }
 }
 
+fn test_filesystem(root: &TestDirectory) -> CapsuleFilesystem {
+    CapsuleFilesystem {
+        workspace: root.child("workspace"),
+        runtime_home: root.child("runtime"),
+    }
+}
+
 #[test]
 fn hosted_pi_harness_builds_the_contained_lane_from_the_capsule() {
     let root = TestDirectory::new("host-pi-harness");
@@ -577,12 +582,13 @@ fn hosted_pi_harness_builds_the_contained_lane_from_the_capsule() {
         run_size("medium"),
         nodes,
     );
-    let filesystem = CapsuleFilesystem {
-        workspace: root.child("workspace"),
-        runtime_home: root.child("runtime"),
-    };
+    let filesystem = test_filesystem(&root);
     let lanes = allocator
-        .lanes(&admitted, &filesystem, allocator.config.process_pool)
+        .lanes(
+            (None, &admitted),
+            &filesystem,
+            allocator.config.process_pool,
+        )
         .assert_value();
     let [lane] = lanes.as_slice() else {
         panic!("Pi admission must select exactly one harness configuration");
@@ -731,10 +737,7 @@ async fn environment_hooks_prepare_private_homes_without_starting_scripts() {
 fn context_environment_and_private_guidance_reach_every_core_harness() {
     let root = TestDirectory::new("context-harnesses");
     let allocator = test_allocator(root.path());
-    let filesystem = CapsuleFilesystem {
-        workspace: root.child("workspace"),
-        runtime_home: root.child("runtime"),
-    };
+    let filesystem = test_filesystem(&root);
     for (harness, provider) in [
         ("codex", "openai"),
         ("claude", "anthropic"),
@@ -748,7 +751,11 @@ fn context_environment_and_private_guidance_reach_every_core_harness() {
         admitted.runtime.provider =
             openengine_cluster_protocol::ProviderId::new(provider).assert_value();
         let absent = allocator
-            .lanes(&admitted, &filesystem, allocator.config.process_pool)
+            .lanes(
+                (None, &admitted),
+                &filesystem,
+                allocator.config.process_pool,
+            )
             .assert_value();
         assert!(absent.iter().all(|lane| {
             !lane
@@ -760,7 +767,11 @@ fn context_environment_and_private_guidance_reach_every_core_harness() {
         admitted.context_sources = vec![openengine_cluster_testkit::native_v2_source_fixture()];
         let authored = admitted.graph.clone();
         let lanes = allocator
-            .lanes(&admitted, &filesystem, allocator.config.process_pool)
+            .lanes(
+                (None, &admitted),
+                &filesystem,
+                allocator.config.process_pool,
+            )
             .assert_value();
         let guidance = context::agent_context(&admitted, root.path(), None)
             .assert_value()

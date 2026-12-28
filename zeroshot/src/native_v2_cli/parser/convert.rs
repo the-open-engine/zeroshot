@@ -18,7 +18,7 @@ use crate::native_v2_cli::{
     StackSubmitCommand, NativeV2CliCommand, NativeV2CliError, ProfileQualifier, ProfileReference,
     RunCommand, RunGraph, RunLogsCommand, RunHistoryCommand, RunRepository, RunSourceForge,
     RunRuntime, RunSelection, RunSelector, RunResumeCommand, RunCheckpointsCommand,
-    RunWatchCommand, TargetAdd, TargetServe, TemplateDelivery,
+    RunWatchCommand, ReverseTargetConfig, TargetAdd, TargetServe, TemplateDelivery,
 };
 
 #[path = "convert/profile_commands.rs"]
@@ -494,9 +494,11 @@ impl TargetCommand {
                     json: args.json,
                 })
             }
+            Self::Queue(command) => Ok(NativeV2CliCommand::TargetQueue(command)),
             Self::Add(args) => {
                 validate_public_id(&args.name, "target name")?;
                 Ok(NativeV2CliCommand::TargetAdd(TargetAdd {
+                    allow_offline: args.allow_offline,
                     name: args.name,
                     url: args.url,
                     direct: args.direct,
@@ -514,8 +516,14 @@ impl TargetCommand {
                 })
             }
             Self::Serve(args) => Ok(NativeV2CliCommand::TargetServe(TargetServe {
-                listen: args.listen,
-                public_origin: args.public_origin,
+                listen: args.listen.unwrap_or(([127, 0, 0, 1], 0).into()),
+                public_origin: args.public_origin.unwrap_or_default(),
+                reverse: args.connect.map(|origin| ReverseTargetConfig {
+                    origin,
+                    enrollment_file: args.enrollment_file,
+                    contained: args.contained,
+                    rotate: args.rotate,
+                }),
                 storage: args.storage,
                 operator_diagnostics_json: args.operator_diagnostics_json,
                 bootstrap_key_file: args.bootstrap_key_file,

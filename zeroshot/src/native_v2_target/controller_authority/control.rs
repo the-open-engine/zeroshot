@@ -462,6 +462,16 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         TargetHttpControlAuthority::profile_list(self, target, request).await
     }
 
+    async fn defers_provider_access(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<bool, TargetAuthorityError> {
+        Ok(self
+            .controller_descriptor(target)
+            .await?
+            .deferred_provider_access)
+    }
+
     async fn validate_runtime_capabilities(
         &self,
         target: &TargetRecord,

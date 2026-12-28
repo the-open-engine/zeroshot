@@ -554,6 +554,7 @@ impl GitTransport {
             },
         );
         if self.config.local_environment.is_none() {
+            self.forge_network.apply_runner_git(&mut command);
             command
                 .env("HOME", &self.config.home_directory)
                 .env("PATH", "/usr/bin:/bin");

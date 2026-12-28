@@ -237,6 +237,13 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<RunProfileListResult, TargetAuthorityError> {
         profile_unavailable()
     }
+    async fn defers_provider_access(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<bool, TargetAuthorityError> {
+        Ok(false)
+    }
+
     async fn validate_runtime_capabilities(
         &self,
         _target: &TargetRecord,

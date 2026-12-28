@@ -4,6 +4,11 @@ image:
 
 publicOrigin: http://127.0.0.1:8080
 
+# Outbound-only mode. Mount an existing Secret with key "code" on first install.
+runner:
+  connect: ''
+  enrollmentSecret: ''
+
 storage:
   size: 20Gi
   storageClassName: null # Uses the cluster default.

@@ -87,6 +87,7 @@ enum TargetServerAccess {
         identity: ConnectionIdentity,
     },
     Direct(ConnectionIdentity),
+    Registered(ConnectionIdentity),
 }
 
 impl TargetServerAccess {
@@ -94,7 +95,7 @@ impl TargetServerAccess {
         match self {
             Self::Hosted(_) => TargetAuthentication::HostedOauth,
             Self::Private { .. } => TargetAuthentication::PrivateCapability,
-            Self::Direct(_) => TargetAuthentication::None,
+            Self::Direct(_) | Self::Registered(_) => TargetAuthentication::None,
         }
     }
 
@@ -118,6 +119,19 @@ impl NativeV2TargetServer {
         oecp_endpoint: impl Into<String>,
     ) -> Result<Self, TargetAuthorityError> {
         Self::new(target, TargetServerAccess::Direct(identity), oecp_endpoint)
+    }
+
+    /// Only the authenticated outbound carrier supplies connections to this server.
+    pub(crate) fn new_registered(
+        target: Arc<NativeV2TargetAuthority>,
+        identity: ConnectionIdentity,
+        oecp_endpoint: impl Into<String>,
+    ) -> Result<Self, TargetAuthorityError> {
+        Self::new(
+            target,
+            TargetServerAccess::Registered(identity),
+            oecp_endpoint,
+        )
     }
 
     pub fn new_private(
@@ -402,7 +416,9 @@ impl NativeV2TargetServer {
                     }
                 })
             }
-            TargetServerAccess::Direct(_) | TargetServerAccess::Private { .. } => {
+            TargetServerAccess::Direct(_)
+            | TargetServerAccess::Registered(_)
+            | TargetServerAccess::Private { .. } => {
                 openengine_cluster_protocol::bounded_json_from_slice(body)
             }
         }
@@ -460,7 +476,17 @@ impl NativeV2TargetServer {
         if !is_canonical_uuid_v7(&submission.run_id) {
             return invalid_request_response("target run ID must be a canonical UUIDv7");
         }
-        match self.target.submit(submission).await {
+        let receipt = if matches!(self.access, TargetServerAccess::Registered(_)) {
+            // A dropped relay may lose the receipt. Complete the admission turn independently
+            // so replay of the submitted key always sees its durable result.
+            let target = self.target.clone();
+            tokio::spawn(async move { target.submit(submission).await })
+                .await
+                .unwrap_or_else(|_| Err(TargetAuthorityError::unavailable("admission interrupted")))
+        } else {
+            self.target.submit(submission).await
+        };
+        match receipt {
             Ok(receipt) => HttpResponse::private_json(200, &receipt),
             Err(error) => run_error_response(error),
         }
@@ -515,13 +541,15 @@ impl NativeV2TargetServer {
                 ),
                 Err(error) => authority_error_response(error),
             },
-            TargetServerAccess::Direct(_) => HttpResponse::private_json(
-                200,
-                &TargetOecpSession {
-                    endpoint: self.oecp_endpoint.clone(),
-                    bearer_token: None,
-                },
-            ),
+            TargetServerAccess::Direct(_) | TargetServerAccess::Registered(_) => {
+                HttpResponse::private_json(
+                    200,
+                    &TargetOecpSession {
+                        endpoint: self.oecp_endpoint.clone(),
+                        bearer_token: None,
+                    },
+                )
+            }
         }
     }
 
@@ -547,7 +575,8 @@ impl NativeV2TargetServer {
     }
 
     fn workspace_checkpoints(&self) -> bool {
-        self.workspace_recovery() && self.target.supports_workspace_checkpoints()
+        (self.workspace_recovery() || matches!(self.access, TargetServerAccess::Registered(_)))
+            && self.target.supports_workspace_checkpoints()
     }
 
     fn discovery_document(&self) -> TargetDiscoveryDocument {
@@ -557,6 +586,13 @@ impl NativeV2TargetServer {
             .with_decision_models()
             .with_issue_references()
             .with_steering();
+        if matches!(self.access, TargetServerAccess::Registered(_)) {
+            document.extensions.deferred_provider_access = Some(
+                openengine_cluster_protocol::TargetDeferredProviderAccessDiscovery {
+                    kind: openengine_cluster_protocol::DEFERRED_PROVIDER_ACCESS_KIND.to_owned(),
+                },
+            );
+        }
         document.extensions.memory_export = self.memory_export_discovery();
         if self.files.is_some() {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {
@@ -671,7 +707,9 @@ impl NativeV2TargetServer {
                 access.authenticate(bearer).await?;
                 Ok(identity.clone())
             }
-            TargetServerAccess::Direct(identity) => Ok(identity.clone()),
+            TargetServerAccess::Direct(identity) | TargetServerAccess::Registered(identity) => {
+                Ok(identity.clone())
+            }
         }
     }
 }

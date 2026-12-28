@@ -7,7 +7,7 @@ mod contracts;
 #[path = "tests/diagnostic.rs"]
 mod diagnostic;
 #[path = "tests/fixtures.rs"]
-mod fixtures;
+pub(super) mod fixtures;
 #[path = "tests/hosted_authority.rs"]
 mod hosted_authority;
 #[path = "tests/hosted_lifecycle.rs"]

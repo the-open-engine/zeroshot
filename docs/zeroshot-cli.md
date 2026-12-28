@@ -607,9 +607,10 @@ Commands:
   list    List local target names, origins and access kinds without login data
   remove  Remove a local target, its stored login and resume permissions
   add     Register a named target
+  queue   Manage submissions waiting on this computer for a direct target
   login   Authenticate with a hosted named target
   sizes   List the target's offered size identifiers and descriptions
-  serve   Serve an unauthenticated direct target
+  serve   Serve a direct target or connect an outbound registered runner
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -666,11 +667,72 @@ Options:
       --url <ORIGIN>
           Target origin URL
 
+      --allow-offline
+          Queue replayable submissions locally when this direct target is offline. The queue stores workload input on disk. Inline secrets cannot be queued
+
       --direct
           Use unauthenticated direct access instead of hosted authentication
 
   -h, --help
           Print help
+```
+
+#### `zeroshot target queue`
+
+```text
+Manage submissions waiting on this computer for a direct target
+
+Usage: zeroshot target queue <COMMAND>
+
+Commands:
+  list    List pending submissions and restart the local dispatcher if needed
+  cancel  Cancel one pending submission by its run ID
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+```
+
+##### `zeroshot target queue list`
+
+```text
+List pending submissions and restart the local dispatcher if needed
+
+Usage: zeroshot target queue list
+
+Options:
+  -h, --help
+          Print help
+```
+
+##### `zeroshot target queue cancel`
+
+```text
+Cancel one pending submission by its run ID
+
+Usage: zeroshot target queue cancel <RUN_ID>
+
+Arguments:
+  <RUN_ID>
+
+
+Options:
+  -h, --help
+          Print help
+```
+
+##### `zeroshot target queue help`
+
+```text
+Print this message or the help of the given subcommand(s)
+
+Usage: zeroshot target queue help [COMMAND]
+
+Commands:
+  list    List pending submissions and restart the local dispatcher if needed
+  cancel  Cancel one pending submission by its run ID
+  help    Print this message or the help of the given subcommand(s)
 ```
 
 #### `zeroshot target login`
@@ -715,13 +777,15 @@ Options:
 #### `zeroshot target serve`
 
 ```text
-Serve an unauthenticated direct target.
+Serve a direct target or connect an outbound registered runner.
 
-Builds with UI support also serve the profile editor and run history at /ui/. The UI shares this listener and stores profiles under --storage.
+With --connect, trusted workloads run as the current user by default. Use --contained in the target image. Keep runner storage private.
+
+Direct listeners built with UI support also serve the profile editor and run history at /ui/. The UI shares this listener and stores profiles under --storage.
 
 Direct mode is unauthenticated. Bind or publish it only on trusted networks.
 
-Usage: zeroshot target serve [OPTIONS] --listen <ADDRESS> --public-origin <ORIGIN> --storage <DIRECTORY>
+Usage: zeroshot target serve [OPTIONS] --storage <DIRECTORY>
 
 Options:
       --listen <ADDRESS>
@@ -731,6 +795,18 @@ Options:
           Public HTTP(S) origin advertised to clients.
 
           Must match the browser's origin, including the published port, when using the UI.
+
+      --connect <ORIGIN>
+          Connect out to a registration service over HTTPS. Opens no public listener
+
+      --enrollment-file <PATH>
+          File containing a one-use enrollment code. Only needed on first connection
+
+      --rotate
+          Exchange a fresh enrollment code for this registration and replace its credential
+
+      --contained
+          Execute inside the Linux target image instead of as the current user
 
       --storage <DIRECTORY>
           Directory that stores target state, UI profiles, and run data
@@ -753,9 +829,10 @@ Commands:
   list    List local target names, origins and access kinds without login data
   remove  Remove a local target, its stored login and resume permissions
   add     Register a named target
+  queue   Manage submissions waiting on this computer for a direct target
   login   Authenticate with a hosted named target
   sizes   List the target's offered size identifiers and descriptions
-  serve   Serve an unauthenticated direct target
+  serve   Serve a direct target or connect an outbound registered runner
   help    Print this message or the help of the given subcommand(s)
 ```
 

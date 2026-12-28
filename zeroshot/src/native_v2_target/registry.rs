@@ -28,6 +28,9 @@ pub struct RecoveryConnectionAuthorization {
 
 #[async_trait]
 pub trait TargetRegistry: Send + Sync {
+    fn local_queue_enabled(&self) -> bool {
+        false
+    }
     fn insert(&self, target: TargetRecord) -> Result<(), TargetConnectorError>;
     fn get(&self, name: &str) -> Result<TargetRecord, TargetConnectorError>;
     fn list(&self) -> Result<Vec<TargetRecord>, TargetConnectorError>;
@@ -168,6 +171,9 @@ impl FileTargetRegistry {
 
 #[async_trait]
 impl TargetRegistry for FileTargetRegistry {
+    fn local_queue_enabled(&self) -> bool {
+        true
+    }
     fn list(&self) -> Result<Vec<TargetRecord>, TargetConnectorError> {
         self.with_state(false, |state| Ok(state.targets.values().cloned().collect()))
     }
@@ -603,6 +609,7 @@ fn initialize_registry(path: &Path) -> Result<(RegistryState, bool), TargetConne
     let initialized = state.version == LEGACY_REGISTRY_VERSION || missing_platform;
     if missing_platform {
         let platform = prepare_target(TargetAdd {
+            allow_offline: false,
             name: "platform".to_owned(),
             url: "https://api.app.zeroshot.sh".to_owned(),
             direct: false,
@@ -771,7 +778,7 @@ fn remove_abandoned_temporaries(path: &Path) -> Result<(), TargetConnectorError>
     Ok(())
 }
 
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), TargetConnectorError> {
+pub(super) fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), TargetConnectorError> {
     let mut suffix = [0_u8; 8];
     getrandom::fill(&mut suffix).map_err(|_| TargetConnectorError::Randomness)?;
     let temporary = path.with_extension(format!("tmp-{}", encode_hex(&suffix)));

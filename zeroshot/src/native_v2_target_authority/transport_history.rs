@@ -73,7 +73,9 @@ impl HistoryRequest {
 impl NativeV2TargetServer {
     pub(super) async fn handle_history(&self, request: HttpRequest) -> HttpResponse {
         // Hosted target-wide authentication is deliberately insufficient for this per-run export.
-        if let Err(response) = self.authenticate_private_control(&request.head).await {
+        if !matches!(self.access, super::TargetServerAccess::Registered(_))
+            && let Err(response) = self.authenticate_private_control(&request.head).await
+        {
             return response;
         }
         if request.body.len() > MAX_HISTORY_REQUEST_BYTES {

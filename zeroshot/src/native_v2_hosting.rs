@@ -9,6 +9,7 @@ mod allocator;
 mod connections;
 mod delivery_validation;
 mod environment;
+pub(crate) mod remote_proxy;
 mod repository;
 mod workspaces;
 
@@ -221,6 +222,7 @@ impl fmt::Debug for ProductionHostingConfig {
 #[derive(Clone, Debug)]
 pub struct ProductionTargetControllerFactory {
     config: Arc<ProductionHostingConfig>,
+    registered_contained: Option<bool>,
     operator_diagnostics: Arc<OperatorDiagnosticStore>,
     // Keep freezing and confirmed refusal cleanup atomic with respect to same-key retries.
     workspace_admission: Arc<tokio::sync::Mutex<()>>,
@@ -234,8 +236,22 @@ impl ProductionTargetControllerFactory {
         ));
         Self {
             config: Arc::new(config),
+            registered_contained: None,
             operator_diagnostics,
             workspace_admission: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    pub(crate) fn registered(mut self, contained: bool) -> Self {
+        self.registered_contained = Some(contained);
+        self
+    }
+
+    fn harnesses(&self) -> crate::harnesses::HarnessRegistry {
+        if self.registered_contained == Some(false) {
+            crate::harnesses::HarnessRegistry::local()
+        } else {
+            self.config.harnesses()
         }
     }
 
@@ -282,10 +298,16 @@ impl ProductionTargetControllerFactory {
         );
         let mut capsule_config = self.config.as_ref().clone();
         capsule_config.storage_root = root;
-        let allocator = Arc::new(ProductionCapsuleAllocator::new(
+        let allocator = ProductionCapsuleAllocator::new(
             Arc::new(capsule_config),
             self.operator_diagnostics.clone(),
-        )?);
+        )?;
+        let allocator: Arc<dyn crate::native_v2_platform::CapsuleAllocator> =
+            if self.registered_contained == Some(false) {
+                Arc::new(allocator::NativeAllocator::new(allocator))
+            } else {
+                Arc::new(allocator)
+            };
         let mut controller = NativeV2PlatformController::new_with_delivery_policy(
             ledger,
             allocator,
@@ -293,7 +315,7 @@ impl ProductionTargetControllerFactory {
         )
         .await
         .map_err(|_| ProductionHostingError::Controller)?
-        .with_harness_registry(self.config.harnesses())
+        .with_harness_registry(self.harnesses())
         .with_operator_diagnostics(self.operator_diagnostics.clone())
         .with_hosted_workspace_checkpoint_opt_out(self.supports_workspace_checkpoint_opt_out());
         if let Some(catalog) = &self.config.run_sizes {
@@ -335,7 +357,7 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_request_ask(&self) -> bool {
-        self.config.supports_request_ask()
+        self.registered_contained.is_none() && self.config.supports_request_ask()
     }
 
     fn supports_request_inbox(&self) -> bool {
@@ -349,7 +371,8 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_run_suspension(&self) -> bool {
-        self.config.workspace_storage.is_none() || self.config.suspension.is_some()
+        self.registered_contained.is_none()
+            && (self.config.workspace_storage.is_none() || self.config.suspension.is_some())
     }
 
     fn supports_issue_delivery(&self) -> bool {
@@ -439,15 +462,17 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_workspace_recovery(&self) -> bool {
-        true
+        self.registered_contained.is_none()
     }
 
     fn supports_workspace_checkpoints(&self) -> bool {
-        true
+        self.registered_contained.is_none()
+            || crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok()
     }
 
     fn supports_workspace_checkpoint_opt_out(&self) -> bool {
-        self.config.workspace_checkpoint_opt_out && self.config.workspace_storage.is_some()
+        self.registered_contained.is_some()
+            || (self.config.workspace_checkpoint_opt_out && self.config.workspace_storage.is_some())
     }
 
     fn supports_run_workspaces(&self) -> bool {
@@ -562,11 +587,33 @@ impl ProductionTargetControllerFactory {
                 "workspace mode rejects Git source credentials and commit identities",
             ));
         }
-        prepare_contained_submission(
-            &mut request.submission,
-            self.supports_workspace_checkpoint_opt_out(),
-            &self.config.harnesses(),
-        )?;
+        if self.registered_contained == Some(false) {
+            crate::native_v2_local::validate_local_environment(
+                request.submission.environment.as_ref(),
+            )
+            .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
+            prepare_target_submission(
+                &mut request.submission,
+                self.supports_workspace_checkpoint_opt_out(),
+                &self.harnesses(),
+                ProviderAccessPlacement::Local,
+            )?;
+        } else {
+            if self.registered_contained == Some(true)
+                && self
+                    .config
+                    .direct_chatgpt
+                    .as_ref()
+                    .is_some_and(|login| login.has_credentials())
+            {
+                select_image_login(&mut request.submission.runtime)?;
+            }
+            prepare_contained_submission(
+                &mut request.submission,
+                self.supports_workspace_checkpoint_opt_out(),
+                &self.harnesses(),
+            )?;
+        }
         Ok(())
     }
 
@@ -627,65 +674,12 @@ impl ProductionTargetControllerFactory {
         Ok(accepted)
     }
 
-    async fn submit_prepared_with_files(
+    async fn freeze_workspace(
         &self,
-        controller: &NativeV2PlatformController,
-        request: (
-            TargetRunRequest,
-            Option<openengine_cluster_protocol::Sha256Digest>,
-            Option<RunId>,
-        ),
-    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
-        let (mut request, profile_digest, public_run_id) = request;
-        if request.requests.is_some() {
-            return Err(TargetAuthorityError::invalid(
-                "private request routing must be bound by the authenticated hosted launch authority",
-            ));
-        }
-        self.prepare_submission_files(&mut request)?;
-        let TargetRunRequest {
-            github_token_checkout_only,
-            requests: _,
-            run_id,
-            mut submission,
-            connections,
-            connection_resolver,
-            github_token,
-            git_credentials,
-            commit_identity,
-            commit_co_author,
-        } = request;
+        run_id: RunId,
+        submission: &RunSubmission,
+    ) -> Result<RunId, TargetAuthorityError> {
         let workspace_files = self.config.workspace_files.as_ref();
-        let _workspace_admission = if workspace_files.is_some() {
-            Some(self.workspace_admission.lock().await)
-        } else {
-            None
-        };
-        let original_input = self.project_submission_files(&run_id, &mut submission)?;
-        let digest = match &profile_digest {
-            Some(digest) => digest.clone(),
-            None => submission_digest(&submission)
-                .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?,
-        };
-        if let Some(receipt) = controller
-            .resolve_submission(&submission.submission_key, &digest)
-            .await
-            .map_err(project_platform_error)?
-        {
-            return Ok(TargetRunReceipt {
-                current_part_id: receipt.run_id.clone(),
-                run_id: receipt.run_id,
-            });
-        }
-        controller
-            .require_unused_run_id(&run_id)
-            .await
-            .map_err(project_platform_error)?;
-        self.config
-            .mcp_inventory(&run_id, &submission.runtime)
-            .map_err(TargetAuthorityError::invalid)?;
-        let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
-        let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = if let Some(workspace) = &submission.workspace {
             if let Some(files) = &self.config.workspace_files {
                 let files = files.clone();
@@ -724,7 +718,137 @@ impl ProductionTargetControllerFactory {
         } else {
             run_id
         };
+        Ok(run_id)
+    }
+
+    async fn prepare_registered(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: &mut TargetRunRequest,
+    ) -> Result<(), TargetAuthorityError> {
+        let Some(contained) = self.registered_contained else {
+            return Ok(());
+        };
+        if controller
+            .list()
+            .await
+            .map_err(project_platform_error)?
+            .iter()
+            .any(|run| run.phase != crate::v2_run_ledger::RunPhase::Finished)
+        {
+            return Err(TargetAuthorityError::new(
+                crate::native_v2_target_authority::TargetAuthorityErrorKind::Busy,
+                "target busy",
+            ));
+        }
+        if !contained {
+            crate::native_v2_local::validate_registered_logins(&request.submission.runtime)?;
+            if let Some(token) =
+                crate::native_v2_cli::local::connections::registered_github_token(request)
+                    .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?
+            {
+                request.github_token = Some(token);
+                request.github_token_checkout_only = true;
+            }
+        }
+        if request.submission.runtime.workspace_checkpoints
+            && !self.supports_workspace_checkpoints()
+        {
+            return Err(TargetAuthorityError::invalid(
+                "workspace checkpoints require Restic on this target. Install Restic or explicitly disable workspace checkpoints",
+            ));
+        }
+        Ok(())
+    }
+
+    fn authored_digest(
+        &self,
+        request: &TargetRunRequest,
+        digest: Option<openengine_cluster_protocol::Sha256Digest>,
+    ) -> Result<Option<openengine_cluster_protocol::Sha256Digest>, TargetAuthorityError> {
+        // Bind replay to the authored request before selecting any runner-local login.
+        if self.registered_contained.is_none() || digest.is_some() {
+            return Ok(digest);
+        }
+        submission_digest(&request.submission)
+            .map(Some)
+            .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
+    }
+
+    async fn submit_prepared_with_files(
+        &self,
+        controller: &NativeV2PlatformController,
+        request: (
+            TargetRunRequest,
+            Option<openengine_cluster_protocol::Sha256Digest>,
+            Option<RunId>,
+        ),
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        let (mut request, profile_digest, public_run_id) = request;
+        if request.requests.is_some() {
+            return Err(TargetAuthorityError::invalid(
+                "private request routing must be bound by the authenticated hosted launch authority",
+            ));
+        }
+        let profile_digest = self.authored_digest(&request, profile_digest)?;
+        self.prepare_submission_files(&mut request)?;
+        let workspace_files = self.config.workspace_files.as_ref();
+        let _workspace_admission =
+            if workspace_files.is_some() || self.registered_contained.is_some() {
+                Some(self.workspace_admission.lock().await)
+            } else {
+                None
+            };
+        let original_input =
+            self.project_submission_files(&request.run_id, &mut request.submission)?;
+        let digest = match &profile_digest {
+            Some(digest) => digest.clone(),
+            None => submission_digest(&request.submission)
+                .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?,
+        };
+        if let Some(receipt) = controller
+            .resolve_submission(&request.submission.submission_key, &digest)
+            .await
+            .map_err(project_platform_error)?
+        {
+            return Ok(TargetRunReceipt {
+                current_part_id: receipt.run_id.clone(),
+                run_id: receipt.run_id,
+            });
+        }
+        // Resolve a lost acknowledgement before considering the slot or any mutable secrets.
+        self.prepare_registered(controller, &mut request).await?;
+        let TargetRunRequest {
+            upstream_proxy,
+            github_token_checkout_only,
+            requests: _,
+            run_id,
+            mut submission,
+            connections,
+            connection_resolver,
+            github_token,
+            git_credentials,
+            commit_identity,
+            commit_co_author,
+        } = request;
+        controller
+            .require_unused_run_id(&run_id)
+            .await
+            .map_err(project_platform_error)?;
+        self.config
+            .mcp_inventory(&run_id, &submission.runtime)
+            .map_err(TargetAuthorityError::invalid)?;
+        let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
+        let original_input = (original_input != submission.initial_input).then_some(original_input);
+        let run_id = self.freeze_workspace(run_id, &submission).await?;
         let environment = (|| {
+            if self.registered_contained == Some(false) && connection_resolver.is_none() {
+                return crate::native_v2_cli::local::connections::resolve_registered(
+                    &submission,
+                    &connections,
+                )
+                .map_err(|error| TargetAuthorityError::invalid(error.to_string()));
+            }
             match connection_resolver {
                 Some(wire) => {
                     let resolution = build_connection_resolver(run_id.clone(), wire)?;
@@ -762,6 +886,13 @@ impl ProductionTargetControllerFactory {
             commit_identity,
             commit_co_author,
         };
+        if let Some(scope) = upstream_proxy {
+            crate::native_v2_hosting::remote_proxy::prepare(&run_id, scope)
+                .await
+                .map_err(|()| {
+                    TargetAuthorityError::unavailable("upstream credential proxy unavailable")
+                })?;
+        }
         let receipt = controller
             .submit_hosted_with_exact_environment(
                 (
@@ -789,14 +920,16 @@ impl ProductionTargetControllerFactory {
                 | crate::v2_run_ledger::RunLedgerError::AdmittedRunTooLarge { .. },
             ),
         ) = &receipt
-            && let Some(files) = workspace_files
         {
-            files
-                .release(&run_id)
-                .map_err(|_| TargetAuthorityError::unavailable("workspace input release failed"))?;
-            files
-                .release_file_inputs(&run_id)
-                .map_err(|_| TargetAuthorityError::unavailable("file input release failed"))?;
+            crate::native_v2_hosting::remote_proxy::finish(&run_id);
+            if let Some(files) = workspace_files {
+                files.release(&run_id).map_err(|_| {
+                    TargetAuthorityError::unavailable("workspace input release failed")
+                })?;
+                files
+                    .release_file_inputs(&run_id)
+                    .map_err(|_| TargetAuthorityError::unavailable("file input release failed"))?;
+            }
         }
         let receipt = receipt.map_err(project_platform_error)?;
         Ok(TargetRunReceipt {
@@ -806,10 +939,56 @@ impl ProductionTargetControllerFactory {
     }
 }
 
+fn select_image_login(runtime: &mut RuntimePlan) -> Result<(), TargetAuthorityError> {
+    let default = runtime.lane();
+    for binding in runtime.execution_bindings_mut() {
+        let openengine_cluster_protocol::NodeRuntimeBinding::Agent {
+            lane,
+            connections,
+            harness_config,
+            ..
+        } = binding
+        else {
+            continue;
+        };
+        let effective = lane.as_ref().unwrap_or(&default);
+        if effective.harness_name() != "codex"
+            || effective.provider_name() != "openai"
+            || connections
+                .environment_names()
+                .any(|field| crate::native_v2_codex::auth_conflict(field.as_str()))
+            || harness_config.is_some()
+        {
+            continue;
+        }
+        *harness_config = Some(
+            openengine_cluster_protocol::HarnessConfiguration::new(
+                serde_json::json!({"options":{"auth":"chatgpt"}}),
+            )
+            .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?,
+        );
+    }
+    Ok(())
+}
+
 fn prepare_contained_submission(
     submission: &mut openengine_cluster_protocol::RunSubmission,
     workspace_checkpoint_opt_out: bool,
     registry: &crate::harnesses::HarnessRegistry,
+) -> Result<(), TargetAuthorityError> {
+    prepare_target_submission(
+        submission,
+        workspace_checkpoint_opt_out,
+        registry,
+        ProviderAccessPlacement::Contained,
+    )
+}
+
+fn prepare_target_submission(
+    submission: &mut openengine_cluster_protocol::RunSubmission,
+    workspace_checkpoint_opt_out: bool,
+    registry: &crate::harnesses::HarnessRegistry,
+    placement: ProviderAccessPlacement,
 ) -> Result<(), TargetAuthorityError> {
     validate_contained_runtime(&submission.runtime, workspace_checkpoint_opt_out, registry)?;
     crate::native_v2_admission::validate_workspace_mode(
@@ -837,12 +1016,8 @@ fn prepare_contained_submission(
     }
     crate::native_v2_admission::materialize_delivery_access(submission)
         .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?;
-    materialize_provider_access_with_registry(
-        &mut submission.runtime,
-        ProviderAccessPlacement::Contained,
-        registry,
-    )
-    .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
+    materialize_provider_access_with_registry(&mut submission.runtime, placement, registry)
+        .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
 }
 
 fn validate_contained_runtime(

@@ -251,6 +251,7 @@ fn run_environment_is_exact_and_request_debug_is_redacted() {
     assert!(!selected_debug.contains("unused-secret"));
 
     let request = crate::native_v2_target_authority::TargetRunRequest {
+        upstream_proxy: None,
         github_token_checkout_only: false,
         requests: None,
         run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
@@ -676,6 +677,7 @@ async fn delivery_metadata_rejection_precedes_hosted_allocation_and_execution() 
                 .submit(
                     &controller,
                     crate::native_v2_target_authority::TargetRunRequest {
+                        upstream_proxy: None,
                         github_token_checkout_only: false,
                         requests: None,
                         run_id: RunId::new("hosted-delivery-metadata"),
@@ -735,6 +737,7 @@ async fn invalid_run_environment_fails_before_allocation() {
         .submit(
             &controller,
             crate::native_v2_target_authority::TargetRunRequest {
+                upstream_proxy: None,
                 github_token_checkout_only: false,
                 requests: None,
                 run_id: RunId::new("018f5e78-7f96-7c22-8d98-3f15af20c991"),
@@ -781,6 +784,7 @@ async fn repository_resolution_and_installation_preserve_the_exact_revision() {
     let workspace = root.path().join("workspace");
     writable_directory(&workspace);
     let installed = install_repository(RepositoryInstall {
+        proxy: Default::default(),
         checkout_references: &[],
         git_credentials: None,
         private_directory: root.path(),

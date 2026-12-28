@@ -35,6 +35,8 @@ const DEFAULT_SEARCH_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const MAX_GIT_OUTPUT_BYTES: usize = 16 * 1024;
 
 mod forge;
+mod registered;
+pub(crate) use registered::{registered_providers, validate_registered_logins};
 mod source;
 pub(crate) use forge::{check_forge_access, check_restored_forge_access};
 use source::resolved_git_source;
@@ -532,7 +534,11 @@ fn build_local_candidate_config(
         .map_err(|_| LocalCompositionError::Storage)?
     };
     prepare_private_directory(&runtime_home)?;
-    let lanes = local_lanes(admitted, workspace, &runtime_home, native_environment)?;
+    let mut lanes = local_lanes(admitted, workspace, &runtime_home, native_environment)?;
+    let transport = crate::native_v2_hosting::remote_proxy::environment(&delivery_run_id);
+    for lane in &mut lanes {
+        lane.context.base_environment.extend(transport.clone());
+    }
     let required_capabilities =
         crate::native_v2_admission::delivery_capabilities(&admitted.graph.root);
     let delivery = if required_capabilities.is_empty() {
@@ -790,7 +796,7 @@ pub(crate) async fn check_lane_versions(
 }
 
 /// Pin the executable from the caller's search path before the controller clears its environment.
-fn local_delivery_git(
+pub(crate) fn local_delivery_git(
     native_environment: &BTreeMap<String, String>,
     working_directory: &Path,
 ) -> Result<PathBuf, LocalCompositionError> {

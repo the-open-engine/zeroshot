@@ -179,3 +179,120 @@ async fn run_scripts(command: &str, cancel: bool) -> TerminalResult {
     .await
     .assert_value()
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn registered_native_scripts_checkpoint_replay_and_reject_a_second_attempt() {
+    use openengine_cluster_protocol::{RunCheckpointsParams, RunStatusParams, RunStatus};
+    let root = TestDirectory::new("registered-native");
+    let mut config = capsule_config(root.path().to_owned());
+    config.run_sizes = Some(host_run_sizes());
+    let factory = ProductionTargetControllerFactory::new(config.clone()).registered(false);
+    let controller = factory.create_controller().await.assert_value();
+    let mut request = target_request(script_run(
+        r#"set -eu
+        test "$SCRIPT_TOKEN" = fixture-credential
+        printf '%s' 'first-worker' > worker-home
+        sleep 0.5
+        printf null
+    "#,
+    ));
+    request.connections =
+        serde_json::from_value(json!({"private":{"SCRIPT_TOKEN":"fixture-credential"}}))
+            .assert_value();
+    if !factory.supports_workspace_checkpoints() {
+        let error = factory.submit(&controller, request).await.assert_error();
+        assert!(error.message().contains("Restic"));
+        assert!(controller.list().await.assert_value().is_empty());
+        return;
+    }
+    let receipt = factory
+        .submit(&controller, request.clone())
+        .await
+        .assert_value();
+    let mut other = request.clone();
+    other.run_id = RunId::new(uuid::Uuid::now_v7().to_string());
+    other.submission.submission_key =
+        openengine_cluster_protocol::IdempotencyKey::new("another-attempt").assert_value();
+    let busy = factory.submit(&controller, other).await.assert_error();
+    assert_eq!(busy.kind(), TargetAuthorityErrorKind::Busy);
+    // Losing a reply must not depend on continued availability of transient credentials.
+    request.connections.clear();
+    let replay = factory
+        .submit(&controller, request.clone())
+        .await
+        .assert_value();
+    assert_eq!(replay.run_id, receipt.run_id);
+    tokio::time::timeout(Duration::from_secs(45), async {
+        controller.wait_runtime_settled(&receipt.run_id).await;
+        let status = controller
+            .status(RunStatusParams::new(receipt.run_id.clone()))
+            .await
+            .assert_value();
+        assert!(
+            matches!(
+                status.status,
+                RunStatus::Finished {
+                    terminal_result: TerminalResult::Succeeded { .. },
+                    ..
+                }
+            ),
+            "{status:?}"
+        );
+    })
+    .await
+    .assert_value();
+    drop(controller);
+    let factory = ProductionTargetControllerFactory::new(config).registered(false);
+    let reopened = factory.create_controller().await.assert_value();
+    let replay = factory.submit(&reopened, request).await.assert_value();
+    assert_eq!(replay.run_id, receipt.run_id);
+    assert_eq!(reopened.list().await.assert_value().len(), 1);
+    let checkpoints = reopened
+        .checkpoints(RunCheckpointsParams::new(replay.run_id))
+        .await
+        .assert_value();
+    // The supervisor collects a successful run's recovery state at completion.
+    assert!(checkpoints.checkpoints.is_empty());
+
+    let mut failure = target_request(script_run("exit 1"));
+    failure.run_id = RunId::new(uuid::Uuid::now_v7().to_string());
+    failure.submission.submission_key =
+        openengine_cluster_protocol::IdempotencyKey::new("failed-attempt").assert_value();
+    failure.connections =
+        serde_json::from_value(json!({"private":{"SCRIPT_TOKEN":"fixture-credential"}}))
+            .assert_value();
+    let failed = factory.submit(&reopened, failure).await.assert_value();
+    tokio::time::timeout(
+        Duration::from_secs(45),
+        reopened.wait_runtime_settled(&failed.run_id),
+    )
+    .await
+    .assert_value();
+    let checkpoints = reopened
+        .checkpoints(RunCheckpointsParams::new(failed.run_id))
+        .await
+        .assert_value();
+    assert!(!checkpoints.checkpoints.is_empty());
+}
+
+#[test]
+fn registered_native_login_preserves_authored_provider_bindings() {
+    let factory = ProductionTargetControllerFactory::new(ProductionHostingConfig::default())
+        .registered(false);
+    for fields in [
+        BTreeSet::new(),
+        BTreeSet::from([environment_name("OPENAI_API_KEY")]),
+    ] {
+        let plan = runtime(fields);
+        let mut request = target_request(submission(
+            plan.clone(),
+            &"a".repeat(40),
+            "native-admission",
+        ));
+        factory
+            .prepare_submission_files(&mut request)
+            .assert_value();
+        assert_eq!(request.submission.runtime, plan);
+    }
+}

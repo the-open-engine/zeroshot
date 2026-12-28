@@ -208,6 +208,7 @@ fn target_origins_match_the_existing_hosted_cli_contract() {
 #[test]
 fn target_access_is_explicit_and_hosted_remains_the_default() {
     let hosted = prepare_target(TargetAdd {
+        allow_offline: false,
         name: "platform".to_owned(),
         url: "https://target.example".to_owned(),
         direct: false,
@@ -216,6 +217,7 @@ fn target_access_is_explicit_and_hosted_remains_the_default() {
     assert!(matches!(hosted.access, TargetAccess::Hosted { .. }));
 
     let direct = prepare_target(TargetAdd {
+        allow_offline: false,
         name: "vm".to_owned(),
         url: "http://127.0.0.1:8080".to_owned(),
         direct: true,
@@ -954,6 +956,7 @@ async fn standalone_profile_retry_namespace_tracks_the_complete_target_record() 
             ..target.clone()
         },
         TargetRecord {
+            allow_offline: false,
             id: uuid::Uuid::now_v7().to_string(),
             ..target.clone()
         },

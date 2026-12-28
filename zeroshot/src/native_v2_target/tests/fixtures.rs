@@ -502,6 +502,7 @@ pub(super) fn target() -> TargetRecord {
 
 pub(super) fn hosted_target(name: &str, origin: impl Into<String>) -> TargetRecord {
     TargetRecord {
+        allow_offline: false,
         id: "11111111-1111-4111-8111-111111111111".to_owned(),
         name: name.to_owned(),
         origin: origin.into(),
@@ -511,8 +512,9 @@ pub(super) fn hosted_target(name: &str, origin: impl Into<String>) -> TargetReco
     }
 }
 
-pub(super) fn direct_target(origin: impl Into<String>) -> TargetRecord {
+pub(in super::super) fn direct_target(origin: impl Into<String>) -> TargetRecord {
     TargetRecord {
+        allow_offline: false,
         id: "11111111-1111-4111-8111-111111111111".to_owned(),
         name: "vm".to_owned(),
         origin: origin.into(),
@@ -569,9 +571,10 @@ pub(super) fn run_request() -> PreparedRunRequest {
     }
 }
 
-pub(super) fn exact_run_request() -> TargetRunRequest {
+pub(in super::super) fn exact_run_request() -> TargetRunRequest {
     let request = run_request();
     TargetRunRequest {
+        upstream_proxy: None,
         github_token_checkout_only: false,
         requests: None,
         run_id: request.run_id,

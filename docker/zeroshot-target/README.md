@@ -3,6 +3,25 @@
 `ghcr.io/the-open-engine/zeroshot-target` runs the native Zeroshot server with the core harness
 adapters and their pinned CLIs. [Supported harnesses](../../docs/project/harness-adapters.md)
 
+## Connect an outbound runner
+
+Obtain a one-use enrollment code and save it in a private file. Use a new volume for this registration.
+The image runs the contained executor and needs no published ports.
+
+```sh
+docker run --detach --restart unless-stopped --name zeroshot-runner \
+  -v zeroshot-runner:/var/lib/zeroshot \
+  -v "$PWD/enroll.code:/run/enroll.code:ro" \
+  ghcr.io/the-open-engine/zeroshot-target:latest \
+  target serve --connect https://example.org --contained \
+  --enrollment-file /run/enroll.code --storage /var/lib/zeroshot/native-v2
+```
+
+On subsequent launches keep the same volume and omit the enrollment mount and flag.
+Keep the volume private. It contains a long-lived credential, local history and snapshots.
+Use the existing image login instructions for a shared Codex subscription, then reconnect.
+[Runner lifecycle](../../docs/reference/target-runtime.md#register-an-outbound-runner)
+
 ## Run
 
 Direct targets accept unauthenticated requests. Bind to loopback, as below, or restrict the port

@@ -470,6 +470,10 @@ enum TargetCommand {
     /// Register a named target.
     Add(TargetAddArgs),
 
+    /// Manage submissions waiting on this computer for a direct target.
+    #[command(subcommand)]
+    Queue(super::TargetQueueCommand),
+
     /// Authenticate with a hosted named target.
     ///
     /// On Linux, desktop sessions prefer Secret Service and headless sessions use a durable
@@ -482,9 +486,12 @@ enum TargetCommand {
     /// Requested size identifiers are forwarded unchanged; the target decides admission.
     Sizes(TargetSizesArgs),
 
-    /// Serve an unauthenticated direct target.
+    /// Serve a direct target or connect an outbound registered runner.
     ///
-    /// Builds with UI support also serve the profile editor and run history at /ui/.
+    /// With --connect, trusted workloads run as the current user by default.
+    /// Use --contained in the target image. Keep runner storage private.
+    ///
+    /// Direct listeners built with UI support also serve the profile editor and run history at /ui/.
     /// The UI shares this listener and stores profiles under --storage.
     ///
     /// Direct mode is unauthenticated. Bind or publish it only on trusted networks.
@@ -596,6 +603,11 @@ struct TargetAddArgs {
     #[arg(long, value_name = "ORIGIN")]
     url: String,
 
+    /// Queue replayable submissions locally when this direct target is offline.
+    /// The queue stores workload input on disk. Inline secrets cannot be queued.
+    #[arg(long, requires = "direct")]
+    allow_offline: bool,
+
     /// Use unauthenticated direct access instead of hosted authentication.
     #[arg(long)]
     direct: bool,
@@ -640,14 +652,40 @@ struct TargetSizesArgs {
 #[derive(Debug, Args)]
 struct TargetServeArgs {
     /// IP socket address on which the target listens.
-    #[arg(long, value_name = "ADDRESS")]
-    listen: SocketAddr,
+    #[arg(
+        long,
+        value_name = "ADDRESS",
+        required_unless_present = "connect",
+        conflicts_with = "connect"
+    )]
+    listen: Option<SocketAddr>,
 
     /// Public HTTP(S) origin advertised to clients.
     ///
     /// Must match the browser's origin, including the published port, when using the UI.
-    #[arg(long, value_name = "ORIGIN")]
-    public_origin: String,
+    #[arg(
+        long,
+        value_name = "ORIGIN",
+        required_unless_present = "connect",
+        conflicts_with = "connect"
+    )]
+    public_origin: Option<String>,
+
+    /// Connect out to a registration service over HTTPS. Opens no public listener.
+    #[arg(long, value_name = "ORIGIN", conflicts_with = "bootstrap_key_file")]
+    connect: Option<String>,
+
+    /// File containing a one-use enrollment code. Only needed on first connection.
+    #[arg(long, value_name = "PATH", requires = "connect")]
+    enrollment_file: Option<PathBuf>,
+
+    /// Exchange a fresh enrollment code for this registration and replace its credential.
+    #[arg(long, requires = "enrollment_file")]
+    rotate: bool,
+
+    /// Execute inside the Linux target image instead of as the current user.
+    #[arg(long, requires = "connect")]
+    contained: bool,
 
     /// Directory that stores target state, UI profiles, and run data.
     #[arg(long, value_name = "DIRECTORY")]

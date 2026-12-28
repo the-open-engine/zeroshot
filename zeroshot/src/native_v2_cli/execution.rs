@@ -936,7 +936,17 @@ where
 {
     let detach = signal.wait();
     tokio::pin!(detach);
-    let (receipt, interrupted) = match submit_run(&run, context, detach.as_mut(), output).await? {
+    let submitted = match submit_run(&run, context, detach.as_mut(), output).await {
+        Err(NativeV2CliError::QueuedLocally { run_id }) => {
+            write_json(
+                output,
+                &serde_json::json!({"runId": run_id, "queuedLocally": true}),
+            )?;
+            return Ok(CliOutcome::Detached);
+        }
+        result => result?,
+    };
+    let (receipt, interrupted) = match submitted {
         RunSubmission::Interrupted => return Ok(CliOutcome::Detached),
         RunSubmission::Validated => {
             write_json(output, &serde_json::json!({ "valid": true }))?;

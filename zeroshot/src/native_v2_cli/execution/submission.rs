@@ -33,6 +33,7 @@ pub(super) use profiles::{load_profile, require_supported_placement, validate_pr
 use profiles::{ResolvedRunProfile, materialize_profile, resolve_run_profile};
 
 struct SubmissionInput {
+    deferred_provider_access: bool,
     /// Input prepared from `--task-from`. A review also fixes its source; a change does not.
     initial_input: Option<serde_json::Value>,
     review_source: Option<openengine_cluster_protocol::ResolvedSource>,
@@ -42,6 +43,7 @@ struct SubmissionInput {
 impl SubmissionInput {
     fn capture(run: &RunCommand) -> Result<Self, NativeV2CliError> {
         Ok(Self {
+            deferred_provider_access: false,
             initial_input: None,
             review_source: None,
             environment: read_run_environment(&run.environment)?,
@@ -250,8 +252,10 @@ where
             "ChatGPT authentication requires a direct Docker or Helm target".into(),
         ));
     }
-    materialize_provider_access(&mut resolved.runtime, placement)
-        .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
+    if !input.deferred_provider_access {
+        materialize_provider_access(&mut resolved.runtime, placement)
+            .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
+    }
     let initial_input = match (input.initial_input, &run.input) {
         (Some(prepared), _) => prepared,
         (None, super::super::RunInput::File(path)) => read_json("input", path)?,
@@ -558,9 +562,12 @@ where
                 None => resolve_run_profile(run, context.backend).await?,
             };
             let frozen = retry.as_ref().map(|_| resolved.clone());
-            let input =
+            let mut input =
                 review_input::resolve(run, &resolved, context.backend, context.environment)
                     .await?;
+            if let Some(target)=run.target.as_deref() && resolved.runtime.execution_bindings().any(|binding| matches!(binding,openengine_cluster_protocol::NodeRuntimeBinding::Agent{..})){
+                input.deferred_provider_access=context.backend.defers_provider_access(target).await?;
+            }
             let params = prepare_validated_submission_with_environment(
                 run,
                 resolved,

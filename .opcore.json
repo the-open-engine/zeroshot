@@ -9,6 +9,10 @@
   "documentation": {
     "bindings": [
       {
+        "source": "zeroshot/src/native_v2_target_authority.rs",
+        "document": "docs/reference/target-runtime.md"
+      },
+      {
         "source": "zeroshot/src/issue_tracker.rs",
         "document": "docs/guides/issue-trackers.md"
       },

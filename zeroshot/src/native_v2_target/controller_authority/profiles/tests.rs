@@ -10,6 +10,7 @@ use super::*;
 
 fn direct_target() -> TargetRecord {
     TargetRecord {
+        allow_offline: false,
         id: "11111111-1111-4111-8111-111111111111".to_owned(),
         name: "vm".to_owned(),
         origin: "http://127.0.0.1:8080".to_owned(),

@@ -259,6 +259,10 @@ where
             .await
     }
 
+    async fn defers_provider_access(&self, target: &str) -> Result<bool, NativeV2CliError> {
+        self.connector.defers_provider_access(target).await
+    }
+
     async fn validate_runtime_capabilities(
         &self,
         target: &str,

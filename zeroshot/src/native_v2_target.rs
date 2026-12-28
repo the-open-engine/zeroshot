@@ -41,6 +41,7 @@ mod endpoint;
 pub use endpoint::TargetEndpoint;
 pub mod files;
 mod oecp;
+pub(crate) mod queue;
 mod registry;
 mod serve;
 
@@ -77,6 +78,8 @@ mod tests;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TargetRecord {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_offline: bool,
     pub id: String,
     pub name: String,
     pub origin: String,
@@ -91,6 +94,8 @@ impl<'de> Deserialize<'de> for TargetRecord {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields, rename_all = "camelCase")]
         struct StoredTarget {
+            #[serde(default)]
+            allow_offline: bool,
             id: String,
             name: String,
             origin: String,
@@ -103,6 +108,7 @@ impl<'de> Deserialize<'de> for TargetRecord {
         let stored = StoredTarget::deserialize(deserializer)?;
         let _ = (stored.repository, stored.default_branch);
         Ok(Self {
+            allow_offline: stored.allow_offline,
             id: stored.id,
             name: stored.name,
             origin: stored.origin,
@@ -429,6 +435,17 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn defers_provider_access(&self, name: &str) -> Result<bool, NativeV2CliError> {
+        let target = self.target(name)?;
+        if matches!(target.access, TargetAccess::Direct) {
+            return Ok(false);
+        }
+        self.authority
+            .defers_provider_access(&target)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn validate_runtime_capabilities(
         &self,
         name: &str,
@@ -616,6 +633,7 @@ where
             .await?
         } else {
             let request = TargetRunRequest {
+                upstream_proxy: None,
                 github_token_checkout_only: false,
                 requests: request.requests,
                 run_id: request.run_id,
@@ -639,10 +657,21 @@ where
                 commit_co_author: None,
                 git_credentials: request.git_credentials,
             };
-            self.submit_with_replays(&target, &request.submission.submission_key, || {
-                self.authority.submit(&target, &request)
-            })
-            .await?
+            let result = self
+                .submit_with_replays(&target, &request.submission.submission_key, || {
+                    self.authority.submit(&target, &request)
+                })
+                .await;
+            match result {
+                Ok(receipt) => receipt,
+                Err(error)
+                    if self.registry.local_queue_enabled()
+                        && matches!(target.access, TargetAccess::Direct) =>
+                {
+                    return Err(queue::after_failure(&target, request, error));
+                }
+                Err(error) => return Err(error),
+            }
         };
         self.record_receipt_recovery_authorization(
             &target,

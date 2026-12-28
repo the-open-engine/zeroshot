@@ -40,6 +40,7 @@ pub enum TargetAuthorityErrorKind {
     Invalid,
     Unauthorized,
     Conflict,
+    Busy,
     Unavailable,
 }
 

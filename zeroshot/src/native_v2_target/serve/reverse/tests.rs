@@ -1,0 +1,139 @@
+use super::*;
+use crate::native_v2_target::TargetEndpoint;
+use openengine_cluster_testkit::assertions::AssertValue;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
+
+fn config(origin: &str) -> ReverseTargetConfig {
+    ReverseTargetConfig {
+        origin: origin.to_owned(),
+        enrollment_file: None,
+        rotate: false,
+        contained: false,
+    }
+}
+
+#[test]
+fn registered_origin_validation_confines_credentials() {
+    assert!(origin("http://unencrypted.example").is_err());
+    assert!(origin("https://platform.example/path").is_err());
+    assert!(origin("https://name:pw@platform.example").is_err());
+    assert!(origin("http://127.0.0.1:8100").is_ok());
+    assert!(origin("https://platform.example").is_ok());
+    for other in [
+        "http://localhost:42",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:42@other",
+        "https://example.org",
+    ] {
+        assert!(TargetEndpoint::reverse(other, "token").is_err());
+    }
+    assert!(TargetEndpoint::reverse("http://127.0.0.1:42", "secret\nheader").is_err());
+}
+
+#[tokio::test]
+async fn registered_identity_is_private_restartable_and_bound_to_one_origin() {
+    let root = tempfile::tempdir().assert_value();
+    let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let endpoint = format!("http://{}", listener.local_addr().assert_value());
+    let mut registration = config(&endpoint);
+    let code = root.path().join("enroll");
+    std::fs::write(&code, "one-use\n").assert_value();
+    registration.enrollment_file = Some(code.clone());
+    let cli = Client::builder().no_proxy().build().assert_value();
+    let exchange = async {
+        let (mut socket, _) = listener.accept().await.assert_value();
+        let mut buffer = vec![0; 4096];
+        let n = socket.read(&mut buffer).await.assert_value();
+        let head = String::from_utf8_lossy(&buffer[..n]).to_ascii_lowercase();
+        assert!(head.contains("post /api/v1/registered-targets/enroll"));
+        assert!(head.contains("authorization: bearer one-use"));
+        let json = serde_json::json!({"targetId":Uuid::now_v7().to_string(), "token":"second"})
+            .to_string();
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+            json.len()
+        );
+        socket.write_all(reply.as_bytes()).await.assert_value();
+    };
+    let (_, enrolled) = tokio::join!(exchange, identity(&cli, root.path(), &registration));
+    assert_eq!(enrolled.assert_value().credential.token, "second");
+    std::fs::remove_file(code).assert_value();
+    let mut loaded = identity(&cli, root.path(), &registration)
+        .await
+        .assert_value();
+    assert_eq!(loaded.credential.token, "second");
+    loaded.initialized = true;
+    loaded.persist(root.path(), true).assert_value();
+    assert!(identity(&cli, root.path(), &registration).await.is_err());
+    assert!(
+        identity(&cli, root.path(), &config("https://other.example"))
+            .await
+            .is_err()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = root
+            .path()
+            .join("identity.json")
+            .metadata()
+            .assert_value()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_origins() {
+    let root = tempfile::tempdir().assert_value();
+    let mut options = super::super::tests::loopback_config(root.path().to_owned());
+    options.reverse = Some(config("https://platform.example"));
+    let (target, _) = prepare_target(&options, None).await.assert_value();
+    let (mut service, mut output) = streams::Streams::new(target);
+    let wire = |id: u8, tag: u8, data: &[u8]| {
+        let mut bytes = vec![0, 0, 0, id, tag];
+        bytes.extend_from_slice(data);
+        Message::binary(bytes)
+    };
+    assert!(
+        service
+            .dispatch(wire(1, 1, b"https://example.com"))
+            .await
+            .is_err()
+    );
+    service
+        .dispatch(wire(2, 1, b"http://127.0.0.1:8100"))
+        .await
+        .assert_value();
+    let request = b"GET /.well-known/zeroshot-native-v2 HTTP/1.1\r\nHost: 127.0.0.1:8100\r\n\r\n";
+    for part in request.chunks(16) {
+        service.dispatch(wire(2, 2, part)).await.assert_value();
+    }
+    let mut reply = Vec::new();
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(5), output.recv())
+            .await
+            .assert_value()
+            .assert_value();
+        let bytes = next.into_data();
+        assert_eq!(&bytes[..4], &[0, 0, 0, 2]);
+        if bytes[4] == 3 {
+            break;
+        }
+        reply.extend_from_slice(&bytes[5..]);
+    }
+    let response = String::from_utf8(reply).assert_value();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let (_, body) = response.split_once("\r\n\r\n").assert_value();
+    let document: openengine_cluster_protocol::TargetDiscoveryDocument =
+        serde_json::from_str(body).assert_value();
+    assert!(document.extensions.deferred_provider_access.is_some());
+    assert!(document.extensions.workspace_recovery.is_none());
+    assert!(document.extensions.run_profiles.is_none());
+    assert!(document.extensions.memory_export.is_none());
+    assert!(document.extensions.run_suspension.is_none());
+}

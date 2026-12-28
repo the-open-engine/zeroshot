@@ -43,6 +43,69 @@ pub(crate) fn read_named(
         .ok_or_else(|| local_message(format!("unknown resource connection {key}")))
 }
 
+/// A registered native process exports only its local connection names. Values stay here.
+pub(crate) fn registered_keys() -> Result<Vec<ConnectionKey>, NativeV2CliError> {
+    let store = LocalConnectionStore::new(super::default_local_state_root()?);
+    let lock = store.lock()?;
+    FileExt::lock_shared(&lock).map_err(local_io)?;
+    Ok(store.read()?.into_keys().collect())
+}
+
+/// A checkout-only fallback is restricted to GitHub.com and an implicit source.
+pub(crate) fn registered_github_token(
+    request: &openengine_cluster_protocol::TargetRunRequest,
+) -> Result<Option<String>, NativeV2CliError> {
+    let Some(source) = &request.submission.source else {
+        return Ok(None);
+    };
+    if request.github_token.is_some()
+        || request.git_credentials.is_some()
+        || request.connection_resolver.is_some()
+        || request
+            .upstream_proxy
+            .as_ref()
+            .is_some_and(|proxy| proxy.hosts.iter().any(|host| host == "github.com"))
+        || source
+            .remote
+            .as_ref()
+            .is_some_and(|remote| remote.connection.is_some())
+        || !crate::source_code_provider::adapters::core::source_remote(source)
+            .starts_with("https://github.com/")
+    {
+        return Ok(None);
+    }
+    let store = LocalConnectionStore::new(super::default_local_state_root()?);
+    let lock = store.lock()?;
+    FileExt::lock_shared(&lock).map_err(local_io)?;
+    let values = store.read()?;
+    Ok(values
+        .iter()
+        .find(|(key, _)| key.as_str() == "github")
+        .and_then(|(_, fields)| {
+            fields
+                .as_map()
+                .iter()
+                .find(|(name, _)| name.as_str() == "GH_TOKEN")
+        })
+        .map(|(_, token)| token.clone()))
+}
+
+pub(crate) fn resolve_registered(
+    submission: &openengine_cluster_protocol::RunSubmission,
+    explicit: &RunConnectionValues,
+) -> Result<RunEnvironment, NativeV2CliError> {
+    if submission
+        .connection_requirements()
+        .keys()
+        .all(|key| explicit.contains_key(key))
+    {
+        return RunEnvironment::exact_for_submission(submission, explicit.clone())
+            .map_err(Into::into);
+    }
+    LocalConnectionStore::new(super::default_local_state_root()?)
+        .resolve_submission(submission, explicit)
+}
+
 impl LocalConnectionStore {
     pub(super) fn new(root: PathBuf) -> Self {
         Self { root }
