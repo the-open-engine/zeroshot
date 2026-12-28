@@ -444,7 +444,9 @@ async function fetchLiveMetrics({
   fetchImpl = fetch,
   env = process.env,
   warn = console.warn,
+  skip = [],
 } = {}) {
+  const skipped = new Set(skip);
   const token = env.GH_TOKEN || env.GITHUB_TOKEN || '';
   const githubHeaders = token
     ? { accept: 'application/vnd.github+json', authorization: `Bearer ${token}` }
@@ -485,7 +487,7 @@ async function fetchLiveMetrics({
         return normalizeVersion(data?.info?.version, { prefixV: true });
       },
     ],
-  ];
+  ].filter(([name]) => !skipped.has(name));
 
   const metrics = {};
   const errors = {};
@@ -652,6 +654,14 @@ async function publishToGithubBranch(
   };
 }
 
+function requireFlagValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (value === undefined || value.trim() === '' || value.startsWith('--')) {
+    throw new Error(`Missing value for ${flag}`);
+  }
+  return value;
+}
+
 function parseArgs(argv) {
   const args = {
     mode: 'dynamic',
@@ -667,19 +677,31 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
-    if (token === '--mode') args.mode = argv[++i];
-    else if (token === '--out') args.outDir = argv[++i];
+    if (token === '--mode') args.mode = requireFlagValue(argv, i++, token);
+    else if (token === '--out') args.outDir = requireFlagValue(argv, i++, token);
     else if (token === '--strict') args.strict = true;
     else if (token === '--publish') args.publish = true;
-    else if (token === '--repo') args.repo = argv[++i];
-    else if (token === '--branch') args.branch = argv[++i];
-    else if (token === '--stars') args.stars = Number(argv[++i]);
-    else if (token === '--discord') args.discord = Number(argv[++i]);
-    else if (token === '--npm') args.npm = argv[++i];
-    else if (token === '--pypi') args.pypi = argv[++i];
+    else if (token === '--repo') args.repo = requireFlagValue(argv, i++, token);
+    else if (token === '--branch') args.branch = requireFlagValue(argv, i++, token);
+    else if (token === '--stars') args.stars = Number(requireFlagValue(argv, i++, token));
+    else if (token === '--discord') args.discord = Number(requireFlagValue(argv, i++, token));
+    else if (token === '--npm') args.npm = requireFlagValue(argv, i++, token);
+    else if (token === '--pypi') args.pypi = requireFlagValue(argv, i++, token);
     else throw new Error(`Unknown argument: ${token}`);
   }
   return args;
+}
+
+async function resolveDynamicMetrics(overrides, options = {}) {
+  const overriddenKeys = Object.keys(overrides);
+  if (DYNAMIC_BADGES.every((name) => overrides[name] !== undefined)) {
+    return { metrics: { ...overrides }, errors: {} };
+  }
+  const fetched = await fetchLiveMetrics({ ...options, skip: overriddenKeys });
+  return {
+    metrics: { ...fetched.metrics, ...overrides },
+    errors: fetched.errors,
+  };
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -705,15 +727,7 @@ async function main(argv = process.argv.slice(2)) {
   if (args.npm !== null) overrides.npm = args.npm;
   if (args.pypi !== null) overrides.pypi = args.pypi;
 
-  const hasAllOverrides = DYNAMIC_BADGES.every((name) => overrides[name] !== undefined);
-  let metrics = { ...overrides };
-  let errors = {};
-
-  if (!hasAllOverrides) {
-    const fetched = await fetchLiveMetrics();
-    metrics = { ...fetched.metrics, ...overrides };
-    errors = fetched.errors;
-  }
+  const { metrics, errors } = await resolveDynamicMetrics(overrides);
 
   const files = {
     ...(args.mode === 'all' ? renderStaticBadges() : {}),
@@ -767,6 +781,7 @@ module.exports = {
   measureMono,
   measureSans,
   normalizeVersion,
+  parseArgs,
   publishToGithubBranch,
   renderDiscordBadge,
   renderDocsBadge,
@@ -777,5 +792,6 @@ module.exports = {
   renderStarsBadge,
   renderStaticBadges,
   renderWebsiteBadge,
+  resolveDynamicMetrics,
   sketchFramePaths,
 };

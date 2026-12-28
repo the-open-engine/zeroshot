@@ -12,6 +12,7 @@ const {
   formatCount,
   gitBlobSha,
   normalizeVersion,
+  parseArgs,
   publishToGithubBranch,
   renderDiscordBadge,
   renderDocsBadge,
@@ -22,6 +23,7 @@ const {
   renderStarsBadge,
   renderStaticBadges,
   renderWebsiteBadge,
+  resolveDynamicMetrics,
 } = require('../../scripts/readme-badges');
 
 const repoRoot = path.resolve(__dirname, '../..');
@@ -118,6 +120,39 @@ describe('readme-badges live fetch', () => {
 
     const rendered = renderDynamicBadges(metrics);
     assert.deepEqual(Object.keys(rendered).sort(), ['discord.svg', 'npm.svg', 'stars.svg']);
+  });
+
+  it('skips fetching overridden metrics so partial overrides succeed under --strict', async () => {
+    const requestedUrls = [];
+    const fetchImpl = async (url) => {
+      requestedUrls.push(url);
+      if (url.includes('theopenengine.com')) {
+        throw new Error('Discord endpoint should not be fetched when overridden');
+      }
+      if (url.includes('api.github.com')) {
+        return { ok: true, status: 200, json: async () => ({ stargazers_count: 2501 }) };
+      }
+      if (url.includes('registry.npmjs.org')) {
+        return { ok: true, status: 200, json: async () => ({ version: '19.1.0' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ info: { version: '19.1.0' } }) };
+    };
+
+    const { metrics, errors } = await resolveDynamicMetrics(
+      { discord: 264 },
+      { fetchImpl, env: {} }
+    );
+
+    assert.deepEqual(metrics, { stars: 2501, discord: 264, npm: 'v19.1.0', pypi: 'v19.1.0' });
+    assert.deepEqual(errors, {});
+    assert.equal(requestedUrls.length, 3);
+  });
+
+  it('rejects value-taking CLI flags with missing or empty values', () => {
+    assert.throws(() => parseArgs(['--publish', '--repo']), /Missing value for --repo/);
+    assert.throws(() => parseArgs(['--branch', '']), /Missing value for --branch/);
+    assert.throws(() => parseArgs(['--repo', '--strict']), /Missing value for --repo/);
+    assert.equal(parseArgs(['--repo', 'org/repo', '--branch', 'badges']).repo, 'org/repo');
   });
 });
 

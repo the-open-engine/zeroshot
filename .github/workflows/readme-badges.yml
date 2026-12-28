@@ -8,8 +8,11 @@ on:
     paths:
       - 'scripts/readme-badges.js'
       - '.github/workflows/readme-badges.yml'
-  release:
-    types: [published]
+  workflow_run:
+    workflows:
+      - Release Zeroshot
+      - Release Python SDK
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -22,6 +25,7 @@ concurrency:
 jobs:
   update:
     name: Refresh README badges
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
