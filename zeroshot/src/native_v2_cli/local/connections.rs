@@ -62,14 +62,20 @@ pub(crate) fn registered_keys() -> Result<BTreeMap<String, Vec<String>>, NativeV
         .collect())
 }
 
-/// A checkout-only fallback is restricted to GitHub.com and an implicit source.
+/// A missing binding must never fall back to an anonymous checkout or another account.
 pub(crate) fn registered_github_token(
     request: &openengine_cluster_protocol::TargetRunRequest,
 ) -> Result<Option<String>, NativeV2CliError> {
-    let Some(source) = &request.submission.source else {
+    let Some(key) = &request.checkout_connection else {
         return Ok(None);
     };
-    if request.github_token.is_some()
+    let source = request
+        .submission
+        .source
+        .as_ref()
+        .ok_or_else(|| local_message("checkout connection requires a source"))?;
+    if key.as_str() != "github"
+        || request.github_token.is_some()
         || request.git_credentials.is_some()
         || request.connection_resolver.is_some()
         || request
@@ -83,22 +89,17 @@ pub(crate) fn registered_github_token(
         || !crate::source_code_provider::adapters::core::source_remote(source)
             .starts_with("https://github.com/")
     {
-        return Ok(None);
+        return Err(local_message("incompatible checkout connection"));
     }
-    let store = LocalConnectionStore::new(super::default_local_state_root()?);
-    let lock = store.lock()?;
-    FileExt::lock_shared(&lock).map_err(local_io)?;
-    let values = store.read()?;
-    Ok(values
+    let values = read_named(&super::default_local_state_root()?, key)?;
+    values
+        .as_map()
         .iter()
-        .find(|(key, _)| key.as_str() == "github")
-        .and_then(|(_, fields)| {
-            fields
-                .as_map()
-                .iter()
-                .find(|(name, _)| name.as_str() == "GH_TOKEN")
+        .find(|(name, value)| name.as_str() == "GH_TOKEN" && !value.is_empty())
+        .map(|(_, token)| Some(token.clone()))
+        .ok_or_else(|| {
+            local_message("checkout requires GH_TOKEN on the runner's github connection")
         })
-        .map(|(_, token)| token.clone()))
 }
 
 pub(crate) fn resolve_registered(

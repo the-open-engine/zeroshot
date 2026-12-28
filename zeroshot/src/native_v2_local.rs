@@ -433,7 +433,7 @@ fn git_output(
 pub fn build_local_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
-    build_attributed_process_candidate(request, DeliveryAttribution::default())
+    build_attributed_process_candidate(request, DeliveryAttribution::default(), None)
 }
 
 #[derive(Default)]
@@ -445,6 +445,7 @@ pub(crate) struct DeliveryAttribution {
 pub(crate) fn build_attributed_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
     attribution: DeliveryAttribution,
+    mcp: Option<crate::harnesses::mcp::Inventory>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
     let admitted = request.admitted;
     check_lane_executables(
@@ -467,7 +468,10 @@ pub(crate) fn build_attributed_process_candidate(
     let failure = prepared.as_ref().err().map(|error| {
         crate::active_memory::runtime::initialization_diagnostic(request.memory_storage, error)
     });
-    let runner = build_local_candidate_config(request, false, hooks, attribution)?;
+    let mut runner = build_local_candidate_config(request, false, hooks, attribution)?;
+    if let Some(inventory) = mcp {
+        runner = runner.with_mcp(inventory);
+    }
     Ok(match prepared {
         Ok(Some(memory)) => memory.wrap(admitted, runner),
         Ok(None) => Arc::new(runner),
@@ -548,11 +552,7 @@ fn build_local_candidate_config(
         .map_err(|_| LocalCompositionError::Storage)?
     };
     prepare_private_directory(&runtime_home)?;
-    let mut lanes = local_lanes(admitted, workspace, &runtime_home, native_environment)?;
-    let transport = crate::native_v2_hosting::remote_proxy::environment(&delivery_run_id);
-    for lane in &mut lanes {
-        lane.context.base_environment.extend(transport.clone());
-    }
+    let lanes = local_lanes(admitted, workspace, &runtime_home, native_environment)?;
     let required_capabilities =
         crate::native_v2_admission::delivery_capabilities(&admitted.graph.root);
     let delivery = if required_capabilities.is_empty() {

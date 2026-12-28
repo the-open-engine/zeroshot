@@ -28,7 +28,7 @@ impl ProductionCapsuleAllocator {
             delivery,
             trusted: TrustedDeliveryCapabilities {
                 hosted_scripts: self.scripts(
-                    (request.run_id, request.admitted),
+                    request.admitted,
                     &prepared.filesystem,
                     pending.process_pool,
                 )?,

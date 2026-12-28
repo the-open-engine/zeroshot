@@ -55,7 +55,7 @@ async fn named_resource_lookup_preserves_checkout_access_to_storage() {
         ConnectionIdentity, ConnectionIdentityConfig, PrincipalId, TenantId,
     };
     let root = TestDirectory::new("hosted-resource-connections");
-    let storage = prepare_storage_root(&root.path().to_owned()).assert_value();
+    let storage = prepare_storage_root(root.path()).assert_value();
     let factory = ProductionTargetControllerFactory::new(capsule_config(storage.clone()));
     let identity = ConnectionIdentity::new(ConnectionIdentityConfig {
         principal: PrincipalId::new("operator"),
@@ -251,6 +251,7 @@ fn run_environment_is_exact_and_request_debug_is_redacted() {
     assert!(!selected_debug.contains("unused-secret"));
 
     let request = crate::native_v2_target_authority::TargetRunRequest {
+        checkout_connection: None,
         upstream_proxy: None,
         github_token_checkout_only: false,
         requests: None,
@@ -524,7 +525,7 @@ fn production_storage_rejects_a_symlinked_profile_store() {
     fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).assert_value();
     symlink(&target, root.path().join("profiles.json")).assert_value();
     assert_eq!(
-        prepare_storage_root(&root.path().to_owned()),
+        prepare_storage_root(root.path()),
         Err(ProductionHostingError::Storage)
     );
     assert_eq!(
@@ -551,7 +552,7 @@ fn root_hosted_worker_cannot_read_the_ledger_or_another_candidate() {
         fs::write(path, "{}").assert_value();
         fs::set_permissions(path, fs::Permissions::from_mode(0o644)).assert_value();
     }
-    let storage = prepare_storage_root(&root.path().to_owned()).assert_value();
+    let storage = prepare_storage_root(root.path()).assert_value();
     let ledger_path = storage.join("runs.sqlite3");
     fs::write(&ledger_path, "private ledger").assert_value();
     prepare_production_ledger(&ledger_path).assert_value();
@@ -677,6 +678,7 @@ async fn delivery_metadata_rejection_precedes_hosted_allocation_and_execution() 
                 .submit(
                     &controller,
                     crate::native_v2_target_authority::TargetRunRequest {
+                        checkout_connection: None,
                         upstream_proxy: None,
                         github_token_checkout_only: false,
                         requests: None,
@@ -737,6 +739,7 @@ async fn invalid_run_environment_fails_before_allocation() {
         .submit(
             &controller,
             crate::native_v2_target_authority::TargetRunRequest {
+                checkout_connection: None,
                 upstream_proxy: None,
                 github_token_checkout_only: false,
                 requests: None,
@@ -806,7 +809,7 @@ async fn repository_resolution_and_installation_preserve_the_exact_revision() {
 async fn allocator_uses_one_workspace_then_cleans_without_replacement() {
     let repository = RepositoryFixture::new();
     let root = TestDirectory::new("hosting-allocator");
-    prepare_storage_root(&root.path().to_owned()).assert_value_with("storage root");
+    prepare_storage_root(root.path()).assert_value_with("storage root");
     let runtime = runtime(BTreeSet::new());
     let admitted = admit(submission(
         runtime.clone(),
@@ -927,7 +930,7 @@ exit 17
 async fn default_claude_environment_owns_private_session_home_until_completion() {
     let repository = RepositoryFixture::new();
     let root = TestDirectory::new("hosting-claude-environment");
-    prepare_storage_root(&root.path().to_owned()).assert_value_with("storage root");
+    prepare_storage_root(root.path()).assert_value_with("storage root");
     let runtime = claude_runtime();
     let admitted = admit(submission(
         runtime,
@@ -1130,7 +1133,7 @@ async fn root_steer_direct_composition_delivers_without_active_memory() {
     use openengine_cluster_protocol::{IdempotencyKey, RunSteerParams, RunVectorContent, Sha256Digest};
     let repository = RepositoryFixture::new();
     let root = TestDirectory::new("hosting-steer");
-    prepare_storage_root(&root.path().to_owned()).assert_value();
+    prepare_storage_root(root.path()).assert_value();
     let mut submission = submission(
         claude_runtime(),
         repository.main_revision.as_str(),

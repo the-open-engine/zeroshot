@@ -332,6 +332,7 @@ async fn direct_test_server(
 
 fn request() -> TargetRunRequest {
     TargetRunRequest {
+        checkout_connection: None,
         upstream_proxy: None,
         github_token_checkout_only: false,
         requests: None,

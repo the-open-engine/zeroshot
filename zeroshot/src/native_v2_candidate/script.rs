@@ -153,9 +153,6 @@ impl ScriptAdapter {
             );
             None
         };
-        environment.extend(crate::native_v2_hosting::remote_proxy::environment(
-            &invocation.node.reference.run_id,
-        ));
         apply_execution_environment(&mut environment, invocation)?;
         let argv = command.as_slice();
         let command = ProcessSessionCommand {

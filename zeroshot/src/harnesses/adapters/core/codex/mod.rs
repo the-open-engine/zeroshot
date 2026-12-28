@@ -179,7 +179,10 @@ impl NativeV2CodexAdapter {
         argv.extend(command::app_server_args(native));
         if !invocation.node.binding.mcp().is_empty() {
             if let Some(user) = &self.config.local_user {
-                argv.extend(mcp::local(&invocation.node.binding, &user.codex_home)?);
+                if invocation.environment.mcp.is_empty() {
+                    argv.extend(mcp::local(&invocation.node.binding, &user.codex_home)?);
+                }
+                // Managed bindings are applied after inspecting the native MCP servers.
             } else {
                 mcp::install(invocation, files.home(), &mut environment)?;
             }

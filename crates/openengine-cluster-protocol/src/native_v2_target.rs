@@ -247,12 +247,18 @@ impl fmt::Debug for TargetConnectionResolver {
 pub struct UpstreamProxy {
     pub grant: String,
     pub hosts: Vec<String>,
+    /// Authenticated per-attempt MCP bindings. This document contains only proxy handles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<serde_json::Value>,
 }
 
 /// One run envelope. Explicit secret values are ephemeral and excluded from submission identity.
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TargetRunRequest {
+    /// Require a named runner-side connection for the primary Git checkout only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_connection: Option<ConnectionKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_proxy: Option<UpstreamProxy>,
     /// Route requests exclusively to the authenticated calling run. Hosted ordinary launches only.

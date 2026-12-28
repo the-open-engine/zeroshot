@@ -89,7 +89,20 @@ pub(crate) struct DecisionAdapter {
 
 impl DecisionAdapter {
     pub(crate) fn new() -> Result<Self, NodeRunnerError> {
-        let client = reqwest::Client::builder()
+        Self::with_network(&BTreeMap::new())
+    }
+
+    fn with_network(network: &BTreeMap<String, String>) -> Result<Self, NodeRunnerError> {
+        let mut builder = reqwest::Client::builder();
+        if !network.is_empty() {
+            builder =
+                crate::source_code_provider::adapters::core::network::ForgeNetwork::from_snapshot(
+                    network,
+                )
+                .client(builder)
+                .map_err(|_| failure("could not configure decision transport"))?;
+        }
+        let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .timeout(REQUEST_TIMEOUT)
@@ -107,7 +120,18 @@ impl DecisionAdapter {
         let body = request_body(invocation, &contract)?;
         let (endpoint, key) = connection(&invocation.environment)?;
         let timer = super::timing::ExecutionTiming::start()?;
-        let response = self.exchange(endpoint, key, body).await;
+        // Decision calls run inside the controller, so child-process proxy settings
+        // alone cannot route a managed credential through the attempt's bridge.
+        let transport =
+            crate::native_v2_hosting::remote_proxy::environment(&invocation.node.reference.run_id);
+        let scoped = (!transport.is_empty())
+            .then(|| Self::with_network(&transport))
+            .transpose()?;
+        let response = scoped
+            .as_ref()
+            .unwrap_or(self)
+            .exchange(endpoint, key, body)
+            .await;
         observed.http = Some(timer.finish("decision_http", response.is_ok()));
         let value = response?;
         observed.usage = parse_token_usage_delta(value.get("usage"), None, None);

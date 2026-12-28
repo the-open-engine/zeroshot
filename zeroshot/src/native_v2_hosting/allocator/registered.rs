@@ -191,6 +191,7 @@ impl CapsuleAllocator for NativeAllocator {
                 author: request.commit_identity.cloned(),
                 co_author: request.commit_co_author.cloned(),
             },
+            Some(self.host.mcp_inventory(request.run_id, request.admitted)?),
         )
         .map_err(|_| Failure::Runtime)?;
         let mut capsule = AllocatedCapsule::new(runner, loss, attempt);

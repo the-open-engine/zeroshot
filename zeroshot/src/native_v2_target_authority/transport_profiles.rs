@@ -273,6 +273,7 @@ impl super::NativeV2TargetAuthority {
                 .submit_profile(
                     &controller,
                     TargetRunRequest {
+                        checkout_connection: None,
                         upstream_proxy: None,
                         github_token_checkout_only: false,
                         requests: None,

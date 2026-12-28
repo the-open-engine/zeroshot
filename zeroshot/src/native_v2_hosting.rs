@@ -244,6 +244,8 @@ impl ProductionTargetControllerFactory {
 
     pub(crate) fn registered(mut self, contained: bool) -> Self {
         self.registered_contained = Some(contained);
+        Arc::make_mut(&mut self.config).mcp_resolver =
+            Some(Arc::new(remote_proxy::mcp::Registered));
         self
     }
 
@@ -733,6 +735,11 @@ impl ProductionTargetControllerFactory {
         controller: &NativeV2PlatformController,
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
+        if request.checkout_connection.is_some() && self.registered_contained != Some(false) {
+            return Err(TargetAuthorityError::invalid(
+                "target cannot resolve checkout credentials",
+            ));
+        }
         let Some(contained) = self.registered_contained else {
             return Ok(());
         };
@@ -766,6 +773,30 @@ impl ProductionTargetControllerFactory {
             ));
         }
         Ok(())
+    }
+
+    fn prepare_mcp(
+        &self,
+        request: &mut TargetRunRequest,
+    ) -> Result<Option<remote_proxy::mcp::Bindings>, TargetAuthorityError> {
+        let runtime = &request.submission.runtime;
+        if self.registered_contained.is_some() {
+            return remote_proxy::mcp::bind(
+                &request.run_id,
+                runtime,
+                request.upstream_proxy.as_mut(),
+            )
+            .map_err(TargetAuthorityError::invalid);
+        }
+        if request.upstream_proxy.is_some() {
+            return Err(TargetAuthorityError::invalid(
+                "an upstream proxy requires an authenticated runner",
+            ));
+        }
+        self.config
+            .mcp_inventory(&request.run_id, runtime)
+            .map_err(TargetAuthorityError::invalid)?;
+        Ok(None)
     }
 
     fn authored_digest(
@@ -825,8 +856,10 @@ impl ProductionTargetControllerFactory {
         }
         // Resolve a lost acknowledgement before considering the slot or any mutable secrets.
         self.prepare_registered(controller, &mut request).await?;
+        let mcp = self.prepare_mcp(&mut request)?;
         let TargetRunRequest {
             upstream_proxy,
+            checkout_connection: _,
             github_token_checkout_only,
             requests: _,
             run_id,
@@ -842,9 +875,6 @@ impl ProductionTargetControllerFactory {
             .require_unused_run_id(&run_id)
             .await
             .map_err(project_platform_error)?;
-        self.config
-            .mcp_inventory(&run_id, &submission.runtime)
-            .map_err(TargetAuthorityError::invalid)?;
         let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
         let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = self.freeze_workspace(run_id, &submission).await?;
@@ -894,7 +924,7 @@ impl ProductionTargetControllerFactory {
             commit_co_author,
         };
         if let Some(scope) = upstream_proxy {
-            crate::native_v2_hosting::remote_proxy::prepare(&run_id, scope)
+            crate::native_v2_hosting::remote_proxy::prepare(&run_id, scope, mcp)
                 .await
                 .map_err(|()| {
                     TargetAuthorityError::unavailable("upstream credential proxy unavailable")

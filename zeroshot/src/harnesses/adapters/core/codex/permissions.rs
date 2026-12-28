@@ -40,14 +40,13 @@ impl NativeV2CodexAdapter {
         let inspection = self
             .inspect_configuration(files, command.clone(), turn.control)
             .await?;
-        if turn.invocation.auxiliary {
-            command
-                .argv
-                .extend(inspection.disabled_mcp_args.ok_or_else(|| {
-                    NodeRunnerError::DriverDetail(
-                        "Codex cannot isolate postmortem MCP settings".into(),
-                    )
-                })?);
+        let managed = &turn.invocation.environment.mcp;
+        if turn.invocation.auxiliary || !managed.is_empty() {
+            let disabled = inspection.disabled_mcp_args.ok_or_else(|| {
+                NodeRunnerError::DriverDetail("Codex cannot isolate native MCP settings".into())
+            })?;
+            command.argv.extend(disabled);
+            super::mcp::managed_overrides(managed, &mut command.argv, &mut command.environment)?;
         }
         let redactions =
             if self.config.local_user.is_some() && self.config.provider == CodexProvider::OpenAi {

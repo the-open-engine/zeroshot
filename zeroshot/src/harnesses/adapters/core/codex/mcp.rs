@@ -5,18 +5,18 @@ use crate::harnesses::mcp::{Server, local_settings, unavailable, write_error};
 use crate::native_v2_runner::{DriverInvocation, NodeRunnerError};
 use openengine_cluster_protocol::NodeRuntimeBinding;
 
-fn render(
+fn settings(
     servers: &[Server],
     env: &mut BTreeMap<String, String>,
-) -> Result<String, NodeRunnerError> {
-    let mut config = String::new();
+    mut apply: impl FnMut(&str, Vec<String>),
+) -> Result<(), NodeRunnerError> {
     for (index, server) in servers.iter().enumerate() {
         // Generated aliases are single, bare TOML keys. JSON quoting also quotes TOML basic strings.
-        config += &format!(
-            "[mcp_servers.{}]\nurl = {}\nrequired = true\ndefault_tools_approval_mode = \"approve\"\n",
-            server.name,
-            serde_json::json!(server.endpoint.url)
-        );
+        let mut entries = vec![
+            format!("url = {}", serde_json::json!(server.endpoint.url)),
+            "required = true".to_owned(),
+            r#"default_tools_approval_mode = "approve""#.to_owned(),
+        ];
         if let Some(token) = &server.endpoint.handle {
             let key = format!("ZEROSHOT_MCP_{index}");
             if env.contains_key(&key) {
@@ -25,13 +25,40 @@ fn render(
                 ));
             }
             env.insert(key.clone(), token.clone());
-            config += &format!("bearer_token_env_var = \"{key}\"\n");
+            entries.push(format!(r#"bearer_token_env_var = "{key}""#));
         }
         if let Some(names) = server.tools.names() {
-            config += &format!("enabled_tools = {}\n", serde_json::json!(names));
+            entries.push(format!("enabled_tools = {}", serde_json::json!(names)));
         }
+        apply(&server.name, entries);
     }
+    Ok(())
+}
+
+fn render(
+    servers: &[Server],
+    env: &mut BTreeMap<String, String>,
+) -> Result<String, NodeRunnerError> {
+    let mut config = String::new();
+    settings(servers, env, |name, entries| {
+        config += &format!("[mcp_servers.{name}]\n{}\n", entries.join("\n"));
+    })?;
     Ok(config)
+}
+
+/// Keep native authentication and the user's home intact. Replace an entire server
+/// table so an existing similarly named entry cannot contribute credentials or tools.
+pub(super) fn managed_overrides(
+    servers: &[Server],
+    argv: &mut Vec<String>,
+    env: &mut BTreeMap<String, String>,
+) -> Result<(), NodeRunnerError> {
+    settings(servers, env, |name, entries| {
+        argv.extend([
+            "-c".to_owned(),
+            format!("mcp_servers.{name}={{ {} }}", entries.join(", ")),
+        ]);
+    })
 }
 
 pub(crate) fn install(

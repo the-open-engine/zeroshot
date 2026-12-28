@@ -274,6 +274,7 @@ pub(crate) async fn submit_test_run(
     request: TargetRunRequest,
 ) -> Result<TargetRunReceipt, TargetAuthorityError> {
     let TargetRunRequest {
+        checkout_connection: _,
         upstream_proxy: _,
         github_token_checkout_only: _,
         requests: _,

@@ -154,6 +154,7 @@ pub(super) fn target_request(
     submission: RunSubmission,
 ) -> crate::native_v2_target_authority::TargetRunRequest {
     crate::native_v2_target_authority::TargetRunRequest {
+        checkout_connection: None,
         upstream_proxy: None,
         github_token_checkout_only: false,
         requests: None,

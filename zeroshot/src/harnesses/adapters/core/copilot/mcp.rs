@@ -21,22 +21,27 @@ pub(crate) fn session(
 ) -> Result<Value, NodeRunnerError> {
     let binding = &invocation.node.binding;
     let error = || unavailable(binding, "Copilot");
-    if binding.mcp().is_empty() {
-        if let Some(home) = user.filter(|_| invocation.auxiliary) {
+    let managed = &invocation.environment.mcp;
+    if binding.mcp().is_empty() || !managed.is_empty() {
+        let selected = if managed.is_empty() {
+            Value::Null
+        } else {
+            render(managed)
+        };
+        if let Some(home) = user.filter(|_| invocation.auxiliary || !managed.is_empty()) {
             let path = home.join("mcp-config.json");
             if path.try_exists().map_err(|_| error())? {
                 let config = local::read(&path, true).ok_or_else(error)?;
-                return mask_omitted(binding, &config, Default::default());
+                return mask_omitted(
+                    binding,
+                    &config,
+                    selected.as_object().cloned().unwrap_or_default(),
+                );
             }
         }
-        return Ok(Value::Null);
+        return Ok(selected);
     }
-    let Some(home) = user else {
-        if invocation.environment.mcp.is_empty() {
-            return Err(error());
-        }
-        return Ok(render(&invocation.environment.mcp));
-    };
+    let home = user.ok_or_else(error)?;
     let config = local::read(&home.join("mcp-config.json"), true).ok_or_else(error)?;
     let path = home.join("settings.json");
     let settings = if path.try_exists().map_err(|_| error())? {

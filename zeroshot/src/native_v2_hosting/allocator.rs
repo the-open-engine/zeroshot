@@ -465,11 +465,7 @@ impl ProductionCapsuleAllocator {
             NativeV2CandidateConfig {
                 active_memory: hooks,
                 comment_delivery,
-                lanes: self.lanes(
-                    (Some(request.run_id), request.admitted),
-                    &filesystem,
-                    active_process_pool,
-                )?,
+                lanes: self.lanes(request.admitted, &filesystem, active_process_pool)?,
                 workspace: filesystem.workspace.clone(),
                 delivery,
             },

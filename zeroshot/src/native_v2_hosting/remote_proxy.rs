@@ -1,5 +1,7 @@
 //! Attempt-scoped CONNECT bridge for an outbound runner. The local password only opens
 //! this listener. Neither the runner bearer nor the remote grant enters child processes.
+pub(crate) mod mcp;
+
 use std::{
     collections::BTreeMap,
     io::{self, Write as _},
@@ -22,6 +24,7 @@ struct Upstream {
     token: String,
 }
 struct Attempt {
+    mcp: Option<mcp::Bindings>,
     run: RunId,
     values: BTreeMap<String, String>,
     listener: JoinHandle<()>,
@@ -79,7 +82,11 @@ struct Bridge<'a> {
     password: String,
 }
 
-pub(crate) async fn prepare(run: &RunId, scope: UpstreamProxy) -> Result<(), ()> {
+pub(crate) async fn prepare(
+    run: &RunId,
+    scope: UpstreamProxy,
+    mcp: Option<mcp::Bindings>,
+) -> Result<(), ()> {
     let upstream = SERVER.get().ok_or(())?;
     if scope.hosts.is_empty()
         || scope.grant.is_empty()
@@ -121,6 +128,7 @@ pub(crate) async fn prepare(run: &RunId, scope: UpstreamProxy) -> Result<(), ()>
     let password = uuid::Uuid::now_v7().simple().to_string();
     let proxy = format!("http://run:{password}@{local}");
     let mut values = BTreeMap::new();
+    values.insert("NODE_USE_ENV_PROXY".into(), "1".into());
     for key in ["https_proxy", "HTTPS_PROXY"] {
         values.insert(key.into(), proxy.clone());
     }
@@ -160,6 +168,7 @@ pub(crate) async fn prepare(run: &RunId, scope: UpstreamProxy) -> Result<(), ()>
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     *guard = Some(Attempt {
+        mcp,
         run: run.clone(),
         values,
         listener,
@@ -339,6 +348,7 @@ mod tests {
             endpoint: format!("{}/proxy/run", upstream.origin),
             upstream: &upstream,
             scope: UpstreamProxy {
+                mcp: None,
                 grant: "grant".into(),
                 hosts: vec!["git.example".into()],
             },

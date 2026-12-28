@@ -302,7 +302,7 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
         "nativeProviders": providers, "connections": connection_fields.keys().collect::<Vec<_>>(),
         "connectionFields":connection_fields, "history": true,
         "checkpoints": crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(), "memory": true, "upstreamProxy": true,
-        "enforcedEgress": false,
+        "enforcedEgress": false, "managedMcp": true,
     });
     #[cfg(target_os = "linux")]
     let capabilities = {

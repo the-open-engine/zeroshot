@@ -574,6 +574,7 @@ pub(super) fn run_request() -> PreparedRunRequest {
 pub(in super::super) fn exact_run_request() -> TargetRunRequest {
     let request = run_request();
     TargetRunRequest {
+        checkout_connection: None,
         upstream_proxy: None,
         github_token_checkout_only: false,
         requests: None,

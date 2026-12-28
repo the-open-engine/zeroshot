@@ -35,7 +35,7 @@ impl ProductionCapsuleAllocator {
     // A script-only run has no harness lane from which to obtain containment.
     pub(super) fn scripts(
         &self,
-        (run, admitted): (&openengine_cluster_protocol::RunId, &AdmittedRun),
+        admitted: &AdmittedRun,
         filesystem: &CapsuleFilesystem,
         pool: HostedProcessPool,
     ) -> Result<Option<ScriptAdapter>, CapsuleAllocationUnavailable> {
@@ -51,16 +51,17 @@ impl ProductionCapsuleAllocator {
             "PATH".into(),
             environment::search_path(root, &self.config.executable_search_path),
         );
-        Ok(Some(ScriptAdapter::hosted(filesystem, pool, values, {
-            let mut transport = self.config.script_transport.clone();
-            transport.extend(crate::native_v2_hosting::remote_proxy::environment(run));
-            transport
-        })))
+        Ok(Some(ScriptAdapter::hosted(
+            filesystem,
+            pool,
+            values,
+            self.config.script_transport.clone(),
+        )))
     }
 
     pub(super) fn lanes(
         &self,
-        (run, admitted): (Option<&openengine_cluster_protocol::RunId>, &AdmittedRun),
+        admitted: &AdmittedRun,
         filesystem: &CapsuleFilesystem,
         process_pool: HostedProcessPool,
     ) -> Result<Vec<NativeV2HarnessConfig>, CapsuleAllocationUnavailable> {
@@ -69,10 +70,7 @@ impl ProductionCapsuleAllocator {
             .parent()
             .ok_or(CapsuleAllocationUnavailable::Runtime)?;
         let search_path = environment::search_path(run_root, &self.config.executable_search_path);
-        let mut shared = workspace_environment(admitted, run_root);
-        if let Some(id) = run {
-            shared.extend(crate::native_v2_hosting::remote_proxy::environment(id));
-        }
+        let shared = workspace_environment(admitted, run_root);
         let registry = self.config.harnesses();
         admitted
             .runtime
