@@ -11,6 +11,9 @@ use serde_json::json;
 #[path = "tests/unicode.rs"]
 mod unicode;
 
+#[path = "tests/output_limit.rs"]
+mod output_limit;
+
 // A steer sent at a tool call is handed over when Pi puts it into the conversation as a user
 // message: the transcript reports every user message, and only those.
 #[test]
