@@ -288,8 +288,8 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
     } else {
         crate::native_v2_local::registered_providers()
     };
-    let connections = if config.contained {
-        Vec::new()
+    let connection_fields = if config.contained {
+        std::collections::BTreeMap::new()
     } else {
         crate::native_v2_cli::local::connections::registered_keys().unwrap_or_default()
     };
@@ -299,7 +299,8 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
         "architecture": std::env::consts::ARCH,
         "cpu": std::thread::available_parallelism().map_or(1, usize::from),
         "slots": 1, "execution": true, "nativeLogin": !providers.is_empty(),
-        "nativeProviders": providers, "connections": connections, "history": true,
+        "nativeProviders": providers, "connections": connection_fields.keys().collect::<Vec<_>>(),
+        "connectionFields":connection_fields, "history": true,
         "checkpoints": crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(), "memory": true, "upstreamProxy": true,
         "enforcedEgress": false,
     });

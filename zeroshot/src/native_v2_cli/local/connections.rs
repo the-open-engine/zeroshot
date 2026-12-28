@@ -43,12 +43,23 @@ pub(crate) fn read_named(
         .ok_or_else(|| local_message(format!("unknown resource connection {key}")))
 }
 
-/// A registered native process exports only its local connection names. Values stay here.
-pub(crate) fn registered_keys() -> Result<Vec<ConnectionKey>, NativeV2CliError> {
+/// A registered native process exports only connection and field names. Values stay here.
+pub(crate) fn registered_keys() -> Result<BTreeMap<String, Vec<String>>, NativeV2CliError> {
     let store = LocalConnectionStore::new(super::default_local_state_root()?);
     let lock = store.lock()?;
     FileExt::lock_shared(&lock).map_err(local_io)?;
-    Ok(store.read()?.into_keys().collect())
+    Ok(store
+        .read()?
+        .into_iter()
+        .map(|(key, values)| {
+            let names = values
+                .as_map()
+                .keys()
+                .map(|name| name.as_str().to_owned())
+                .collect();
+            (key.as_str().to_owned(), names)
+        })
+        .collect())
 }
 
 /// A checkout-only fallback is restricted to GitHub.com and an implicit source.
