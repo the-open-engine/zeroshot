@@ -33,9 +33,9 @@ describe('readme-badges renderer', () => {
     assert.match(svg, /height="38"/);
     assert.ok(svg.includes(PALETTE.paper));
     assert.ok(svg.includes(PALETTE.rust));
-    assert.ok(svg.includes('Star on GitHub'));
+    assert.ok(svg.includes('>Stars</text>'));
     assert.ok(svg.includes('2,483'));
-    assert.ok(svg.includes('<title id="title">Star zeroshot on GitHub (2,483 stars)</title>'));
+    assert.ok(svg.includes('<title id="title">GitHub stars (2,483)</title>'));
   });
 
   it('renders hero Discord badge with zeroshot.sh blue sketch frame and member count', () => {

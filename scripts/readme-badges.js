@@ -227,11 +227,11 @@ function renderStarsBadge(stars) {
   const starIcon = `<path d="M8 11.4l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 21.92l-4.12 2.17.79-4.59-3.34-3.25 4.61-.67Z" fill="${PALETTE.rust}"/>`;
   return renderHeroBadge({
     id: 'stars',
-    title: `Star zeroshot on GitHub (${formatted} stars)`,
+    title: `GitHub stars (${formatted})`,
     description: `zeroshot has ${formatted} stars on GitHub.`,
     iconSvg: starIcon,
     iconWidth: 16,
-    label: 'Star on GitHub',
+    label: 'Stars',
     value: formatted,
     frameColor: PALETTE.rust,
     labelColor: PALETTE.ink,

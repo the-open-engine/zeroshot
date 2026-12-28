@@ -11,7 +11,7 @@ zeroshot is an open-source engine for building autonomous software factories. We
 You define it as a typed directed cyclic graph. Agents exercise judgment, and the engine deterministically enforces what happens next.
 
 <p>
-  <a href="https://github.com/the-open-engine/zeroshot/stargazers"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/stars.svg" alt="Star zeroshot on GitHub" height="38" /></a>
+  <a href="https://github.com/the-open-engine/zeroshot/stargazers"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/stars.svg" alt="GitHub stars" height="38" /></a>
   &nbsp;
   <a href="https://theopenengine.com/discord?from=readme"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/discord.svg" alt="Join the zeroshot Discord community" height="38" /></a>
 </p>
