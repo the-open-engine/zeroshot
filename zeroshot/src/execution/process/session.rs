@@ -130,11 +130,19 @@ pub struct ProcessSessionOutput {
     pub post_launch_error: Option<String>,
 }
 
+/// Private supervisor evidence travels atomically with the unchanged public output.
+#[derive(Debug)]
+pub(super) struct ProcessSessionCompletion {
+    pub(super) output: ProcessSessionOutput,
+    /// The release wait expired and the supervisor escalated to tree termination.
+    pub(super) forced_on_release: bool,
+}
+
 pub struct ProcessSession {
     stdout: mpsc::Receiver<ProcessOutputChunk>,
     stdin: mpsc::Sender<WriterCommand>,
     release: watch::Sender<bool>,
-    completion: watch::Receiver<Option<Arc<ProcessSessionOutput>>>,
+    completion: watch::Receiver<Option<Arc<ProcessSessionCompletion>>>,
     stdin_closed: bool,
 }
 
@@ -240,6 +248,14 @@ impl ProcessSession {
     /// I/O-drain timeout, and discard output that the stdout pump could not enqueue.
     pub async fn wait(&mut self) -> Result<ProcessSessionOutput, ProcessRunnerError> {
         await_completion(&mut self.completion).await
+    }
+
+    /// Only settled supervisor evidence establishes release escalation.
+    pub(crate) fn forced_on_release(&self) -> bool {
+        self.completion
+            .borrow()
+            .as_ref()
+            .is_some_and(|completion| completion.forced_on_release)
     }
 
     pub async fn release(&mut self) -> Result<ProcessSessionOutput, ProcessRunnerError> {
@@ -415,11 +431,11 @@ impl LocalProcessRunner {
 }
 
 async fn await_completion(
-    completion: &mut watch::Receiver<Option<Arc<ProcessSessionOutput>>>,
+    completion: &mut watch::Receiver<Option<Arc<ProcessSessionCompletion>>>,
 ) -> Result<ProcessSessionOutput, ProcessRunnerError> {
     loop {
         if let Some(output) = completion.borrow().as_ref() {
-            return Ok(output.as_ref().clone());
+            return Ok(output.output.clone());
         }
         completion.changed().await.map_err(|_| {
             ProcessRunnerError::Io("process session supervisor stopped unexpectedly".to_owned())

@@ -63,3 +63,10 @@ fn native_bypass_overrides_sandbox_and_authored_toml_in_both_argument_orders() {
         }
     }
 }
+
+#[test]
+fn node_startup_leaves_effort_to_the_turn_protocol() {
+    let mut argv = Vec::new();
+    super::add_node_args(&mut argv, "opaque/model");
+    assert_eq!(argv, ["--config", "model=\"opaque/model\""]);
+}

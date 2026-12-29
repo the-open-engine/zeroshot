@@ -7,7 +7,7 @@ use tokio::time::{Duration, Instant, timeout, timeout_at};
 
 use crate::execution::driver::DriverCancellation;
 use super::platform::{ProcessTreeHandle, process_tree_has_live_members, terminate_process_tree};
-use super::session::ProcessSessionOutput;
+use super::session::{ProcessSessionCompletion, ProcessSessionOutput};
 use super::session_io::IoFailure;
 use super::tail_buffer::TailBuffer;
 use super::{
@@ -29,13 +29,14 @@ pub(super) struct SupervisorRequest {
     pub stderr_task: Option<JoinHandle<()>>,
     pub writer_task: Option<JoinHandle<()>>,
     pub stderr_tail: Arc<Mutex<TailBuffer>>,
-    pub completion: watch::Sender<Option<Arc<ProcessSessionOutput>>>,
+    pub completion: watch::Sender<Option<Arc<ProcessSessionCompletion>>>,
 }
 
 #[derive(Default)]
 struct SessionState {
     cancelled: bool,
     timed_out: bool,
+    forced_on_release: bool,
     cleanup: ProcessCleanupEvidence,
     errors: Vec<String>,
     exit_status: Option<std::process::ExitStatus>,
@@ -73,6 +74,7 @@ impl SessionState {
                 .errors
                 .push(io_error_detail("process release wait failed", &error)),
             Err(_) => {
+                self.forced_on_release = true;
                 self.terminate(request, "process release cleanup failed")
                     .await;
             }
@@ -167,7 +169,12 @@ async fn finish_supervision(request: &mut SupervisorRequest, state: &mut Session
         cleanup: state.cleanup,
         post_launch_error: join_errors(std::mem::take(&mut state.errors)),
     };
-    request.completion.send_replace(Some(Arc::new(output)));
+    request
+        .completion
+        .send_replace(Some(Arc::new(ProcessSessionCompletion {
+            output,
+            forced_on_release: state.forced_on_release,
+        })));
 }
 
 fn drain_io_failures(

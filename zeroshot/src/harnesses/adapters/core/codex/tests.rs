@@ -439,7 +439,6 @@ fn assert_openrouter_capture(capture: &str) {
         "arg=model_providers.openrouter.env_key=\"OPENROUTER_API_KEY\"",
         "arg=model_providers.openrouter.wire_api=\"responses\"",
         "arg=model=\"openai/gpt-5.6-sol\"",
-        "arg=model_reasoning_effort=\"max\"",
         "arg=sandbox_mode=\"danger-full-access\"",
         "Authored instructions:\nExercise the Codex adapter.",
         "Input JSON:\n{\"task\":\"change the workspace\"}",
@@ -458,6 +457,8 @@ fn assert_openrouter_capture(capture: &str) {
     for suppressed in [
         "--ignore-user-config",
         "--ignore-rules",
+        "arg=model_reasoning_effort=",
+        "arg=--effort",
         "--strict-config",
         "web_search=",
         "sandbox_workspace_write.network_access=",

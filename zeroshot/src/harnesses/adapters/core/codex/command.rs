@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::native_v2_capsule::{foundry, gateway};
-use crate::native_v2_capsule::provider_process::effort_token;
 use crate::native_v2_contract::{CodexProvider, NodeRuntimeBinding};
 use crate::native_v2_runner::{NodeRunnerError, ResolvedEnvironment};
 use crate::worker_catalog::{ModelId, ReasoningEffort};
@@ -197,17 +196,11 @@ pub(super) fn add_provider_args(
     Ok(())
 }
 
-pub(super) fn add_node_args(argv: &mut Vec<String>, model: &str, effort: Option<ReasoningEffort>) {
+pub(super) fn add_node_args(argv: &mut Vec<String>, model: &str) {
     argv.extend([
         "--config".to_owned(),
         format!("model={}", serde_json::json!(model)),
     ]);
-    if let Some(effort) = effort {
-        argv.extend([
-            "--config".to_owned(),
-            format!("model_reasoning_effort=\"{}\"", effort_token(effort)),
-        ]);
-    }
 }
 
 /// Exec/TUI convenience options are configuration overrides on app-server. Preserve native TOML

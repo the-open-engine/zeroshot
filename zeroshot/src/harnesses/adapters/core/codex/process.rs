@@ -354,7 +354,32 @@ pub(super) async fn exchange_turn(
     };
     let usage = collected.usage;
     let output = retain_delivery_evidence(collected.output, collected.delivery_error);
-    if let Some(detail) =
+    if expected_forced_release(
+        &output,
+        &completion,
+        input_error.as_ref(),
+        process.forced_on_release(),
+    ) {
+        let detail = completion_detail(&completion, false).unwrap_or_default();
+        // Escalation and the observed exit can coincide with an external kill. Record facts,
+        // without attributing the signal to the supervisor or classifying it as a failure.
+        let text = crate::native_v2_runner::bounded_log_text(
+            ProviderText::new(redactions).redact(&format!(
+                "Codex process settlement after completed turn (release wait expired; tree empty): {detail}"
+            )),
+            8 * 1024,
+        );
+        let publication = tokio::time::timeout(Duration::from_millis(100), async {
+            context
+                .control
+                .emit(LiveOutput::new(LiveOutputStream::System, text)?)
+                .await
+        })
+        .await;
+        if !matches!(publication, Ok(Ok(()))) {
+            context.control.mark_diagnostics_incomplete();
+        }
+    } else if let Some(detail) =
         cleanup_failure_diagnostic(&output, &completion, input_error.as_ref(), redactions)
     {
         report_cleanup_failure(context.control, detail).await;
@@ -419,6 +444,41 @@ fn cleanup_failure_diagnostic(
     details.extend(process);
     (!details.is_empty())
         .then(|| provider_failure_diagnostic("Codex", Some(&details.join("; ")), None, redactions))
+}
+
+fn expected_forced_release(
+    output: &Result<CodexOutput, NodeRunnerError>,
+    completion: &Result<ProcessSessionOutput, ProcessRunnerError>,
+    input_error: Option<&ProcessRunnerError>,
+    forced_on_release: bool,
+) -> bool {
+    forced_on_release
+        && input_error.is_none()
+        && output.as_ref().is_ok_and(CodexOutput::is_completed)
+        && completion.as_ref().is_ok_and(|process| {
+            process.cleanup.proves_tree_empty()
+                && !process.cancelled
+                && !process.timed_out
+                && !process.core_dumped
+                && process.post_launch_error.is_none()
+                && matches_forced_termination(process)
+        })
+}
+
+fn matches_forced_termination(process: &ProcessSessionOutput) -> bool {
+    #[cfg(unix)]
+    {
+        process.exit_code.is_none() && process.termination_signal == Some(libc::SIGKILL)
+    }
+    #[cfg(windows)]
+    {
+        process.exit_code == Some(1) && process.termination_signal.is_none()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = process;
+        false
+    }
 }
 
 fn finish_collection(
