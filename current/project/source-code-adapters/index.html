@@ -2966,10 +2966,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#target-reconciliation" class="md-nav__link">
+  <a href="#target-observation" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Target reconciliation
+        Target observation
       
     </span>
   </a>
@@ -3115,10 +3115,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#target-reconciliation" class="md-nav__link">
+  <a href="#target-observation" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Target reconciliation
+        Target observation
       
     </span>
   </a>
@@ -3211,15 +3211,15 @@ and drives the existing PR and merge nodes through the supervisor and ledger.</p
 <code>zeroshot/src/source_code/adapters/contributed/forgejo/</code>. It registers without effects and gets a
 delivery authority only when the run selects <code>source.forgejo</code> and a Git transport is admitted. Its
 capabilities are <code>Read</code>, <code>Push</code>, <code>PullRequest</code>, <code>Checks</code>, <code>Merge</code>.</p>
-<h2 id="target-reconciliation">Target reconciliation<a class="headerlink" href="#target-reconciliation" title="Permanent link">&para;</a></h2>
-<p><code>SourceDeliveryAuthority::reconcile_delivery_target</code> returns <code>SourceTargetIntegration</code>:</p>
-<ul>
-<li><code>Integrated { target_revision, outcome }</code>: local reconciliation establishes a concrete target
-  revision and outcome.</li>
-<li><code>Deferred</code>: confirmed forge policy owns integration; the adapter establishes no local target revision.</li>
-</ul>
-<p>Consumers must handle both variants. Deferral does not advance <code>reviewBaseRevision</code>. Later delivery
-gates refresh forge policy and require ordinary reconciliation if the forge no longer owns integration.</p>
+<h2 id="target-observation">Target observation<a class="headerlink" href="#target-observation" title="Permanent link">&para;</a></h2>
+<p><code>SourceDeliveryAuthority::observe_review_base</code> validates the configured target and finds its
+unique Git comparison base with the candidate. The adapter may fetch objects. It preserves the
+branch, index and worktree. Multiple valid merge bases or insufficient shallow history leave
+<code>reviewBaseRevision</code> unavailable.
+<code>sourceRevision</code> records the original admitted source independently of the comparison base.</p>
+<p>During PR observation and immediately before merging or enqueuing, refresh forge policy for the
+published head. An observed conflict or an enforced requirement to update the branch can cause
+reconciliation and review. A count of commits missing from the head describes its ancestry.</p>
 <h2 id="required-behavior">Required behavior<a class="headerlink" href="#required-behavior" title="Permanent link">&para;</a></h2>
 <p>An adapter must observe remote identity before effects, preserve the reviewed candidate SHA and
 published ancestry, and reconcile confirmed success after a lost response. It must distinguish
@@ -3272,7 +3272,7 @@ resource permalink; the publisher also checks actor, body hash, and lineage mark
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-09">9 December 2026</time>
+    Last updated <time datetime="2026-12-29">29 December 2026</time>
   </span>
 
     
