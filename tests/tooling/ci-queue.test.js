@@ -333,8 +333,6 @@ unix_fixtures = [
     'native_v2_hosting::repository::tests::',
     'native_v2_cli::local::local_contract_tests::',
     'native_v2_delivery::transport::chaos_tests::cancelled_git_',
-    'native_v2_pi::tests::process::',
-    'native_v2_pi::tests::output::',
 ]
 for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]:
     selected = []
@@ -346,6 +344,7 @@ for platform, name in [('linux', 'posix'), ('darwin', 'posix'), ('win32', 'nt')]
         runner.run_cluster_and_lib()
     assert [s for s in selected if s.startswith(hosting)] == ([hosting] if name != 'nt' else []), (platform, selected)
     assert selected.count(identity) == 1, (platform, selected)
+    assert selected.count('native_v2_pi::') == 1, (platform, selected)
     for selection in unix_fixtures:
         assert selected.count(selection) == (0 if name == 'nt' else 1), (platform, selection, selected)
     for selection in ['native_v2_cli::update::tests::', 'native_v2_target_authority::tests::history::', 'native_v2_target_authority::tests::http_fixture::', 'native_v2_portable_controller::tests::token_file_bootstrap_keeps_credentials_out_of_submission_and_consumes_private_path']:

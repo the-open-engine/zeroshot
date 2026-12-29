@@ -97,12 +97,22 @@ failure, revision request, or CI failure loops back to the peer agents for repai
 
 zeroshot runs have [opened and verified PRs in this repository](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app).
 
-### Arctic flight demo
+### See it work
 
-The same arctic flight game built in one Codex session versus a three-reviewer (`functionality`, `visual`, `integrity`) zeroshot repair loop.
+These are just two examples where we used custom UI and design topologies to enforce quality that single agents are otherwise not capable of.
+
+Same README, three runs on Claude Code (Opus 5.5) · [try it live](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#design-reviewer)
 
 <p align="center">
-  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after">
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#design-reviewer">
+    <img src="docs/assets/landing-page-before-after.webp" alt="Three-way comparison of a landing page built from the same README by Claude Code on Opus 5.5: Claude Code alone (one session, dense copy, truncated install command and stacked buttons), Claude Code with the design rules in the prompt (cleaner layout, demo still below the fold), and with zeroshot's design reviewer repair loop (editorial typography, complete install command, and the illustrative run trace above the fold)." width="840" />
+  </a>
+</p>
+
+Same arctic flight game on Codex (`functionality`, `visual`, `integrity` reviewers) · [play both](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo)
+
+<p align="center">
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo">
     <img src="docs/assets/boreal-before-after.webp" alt="Side-by-side comparison of the Boreal arctic flight game: without zeroshot (single Codex session, low-poly terrain and simple plane) versus with zeroshot (three-reviewer repair loop, glacial terrain, floatplane and full flight HUD)." width="840" />
   </a>
 </p>
@@ -216,14 +226,14 @@ For a hand-written graph, follow the [review loop guide](docs/guides/review-loop
 
 Run any built-in graph as is, or export its JSON as the start of your own with `zeroshot template show <name> --json`.
 
-| Graph                                       | What it does                                                                                                                                                                                                                     |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `software-change`                           | Implements a task, runs acceptance and code review in parallel, repairs rejections, and delivers a PR                                                                                                                            |
-| [`code-review`](docs/guides/code-review.md) | Runs parallel specialist reviewers across model families and posts verified findings in one comment                                                                                                                              |
-| `pr-review`                                 | Checks how an existing pull request behaves and posts a concise review comment                                                                                                                                                   |
-| `issue-review`                              | Reviews a GitHub issue proposal and posts the report as a comment by default                                                                                                                                                     |
-| `auto-research`                             | Runs ten iterative experiment rounds by default, keeping a result only when the progress judge accepts it ([21.1× CPU demo](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after)) |
-| `single-worker`                             | Runs one coding agent with no review loop                                                                                                                                                                                        |
+| Graph                                       | What it does                                                                                                                                                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `software-change`                           | Implements a task, runs acceptance and code review in parallel, repairs rejections, and delivers a PR                                                                                                                               |
+| [`code-review`](docs/guides/code-review.md) | Runs parallel specialist reviewers across model families and posts verified findings in one comment                                                                                                                                 |
+| `pr-review`                                 | Checks how an existing pull request behaves and posts a concise review comment                                                                                                                                                      |
+| `issue-review`                              | Reviews a GitHub issue proposal and posts the report as a comment by default                                                                                                                                                        |
+| `auto-research`                             | Runs ten iterative experiment rounds by default, keeping a result only when the progress judge accepts it ([21.1× CPU demo](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#not-just-coding)) |
+| `single-worker`                             | Runs one coding agent with no review loop                                                                                                                                                                                           |
 
 ## Integrate and deploy
 

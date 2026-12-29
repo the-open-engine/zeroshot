@@ -3,6 +3,9 @@
 #[path = "tests/output.rs"]
 mod output;
 
+#[path = "tests/output_limit.rs"]
+mod output_limit;
+
 use crate::native_v2_capsule::provider_process::turn::ProviderTranscript;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
