@@ -15,6 +15,7 @@ ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
+    "source_code_provider::adapters::core::github::api::tests::mutation_tests::",
     "native_v2_runner::response::tests::review_responses::",
     "native_v2_runner::tests::profile_identity::",
     "execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes",
@@ -204,6 +205,7 @@ def run_cluster_and_lib() -> None:
         for selection in (
             "native_v2_hosting::tests::",
             "native_v2_delivery::tests::queue_conflict::",
+            "source_code_provider::adapters::core::github::unit::queue_tests::",
             "native_v2_local::token_file::tests::delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable",
             "native_v2_cli::local::inspection::tests::",
             "native_v2_claude::tests::failure::",

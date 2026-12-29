@@ -1,6 +1,8 @@
 use crate::source_code_provider::TestReviewCheckpoint;
 use super::*;
 
+#[path = "expected_check_tests.rs"]
+mod expected_check_tests;
 #[path = "head_transition_tests.rs"]
 mod head_transition_tests;
 #[path = "http_effect_tests.rs"]
@@ -180,126 +182,133 @@ async fn policy_read_reconciliation_exhaustion_preserves_ambiguous_queue_submiss
 
 #[tokio::test]
 async fn queued_check_retries_revalidate_the_reviewed_head_and_current_policy() {
-    let green = queue_check_state("semantic", "COMPLETED");
-    let pending = queue_check_state("semantic", "QUEUED");
-    let mut changed_head = green.clone();
-    changed_head["data"]["repository"]["pullRequest"]["headRefOid"] = json!("d".repeat(40));
-    let mut disabled_queue = green.clone();
-    disabled_queue["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(false);
-    disabled_queue["data"]["repository"]["pullRequest"]["baseRef"]["compare"]["behindBy"] =
-        json!(2);
-    for (name, recheck, current, expected) in [
-        (
-            "head-during-rejection",
-            changed_head.clone(),
-            changed_head.clone(),
-            None,
-        ),
-        ("head", pending.clone(), changed_head, None),
-        (
-            "branch-rule",
-            pending.clone(),
-            green.clone(),
-            Some(SourceMergeRequestOutcome::Pending),
-        ),
-        (
-            "queue-disabled",
-            pending.clone(),
-            disabled_queue,
-            Some(SourceMergeRequestOutcome::HeadUpdateRequired),
-        ),
-    ] {
-        let root = tempfile::tempdir().assert_value();
-        let provider = queue_authority(
-            root.path(),
-            &[green.clone(), recheck, current],
-            &[(
-                "enqueuePullRequest",
-                &format!("{}; exit 1", response(&queued_check_rejection("semantic"))),
-            )],
-        );
-        let credential = SourceDeliveryCredential::token("test-token");
-        let initial = provider
-            .request_merge(&review(), credential, &TestReviewCheckpoint)
-            .await;
-        if name == "head-during-rejection" {
-            initial.assert_error();
-        } else {
-            assert_eq!(initial.assert_value(), SourceMergeRequestOutcome::Pending);
+    for status in ["queued", "expected"] {
+        let green = queue_check_state("semantic", "COMPLETED");
+        let pending = queue_check_state("semantic", "QUEUED");
+        let mut changed_head = green.clone();
+        changed_head["data"]["repository"]["pullRequest"]["headRefOid"] = json!("d".repeat(40));
+        let mut disabled_queue = green.clone();
+        disabled_queue["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(false);
+        disabled_queue["data"]["repository"]["pullRequest"]["baseRef"]["compare"]["behindBy"] =
+            json!(2);
+        for (name, recheck, current, expected) in [
+            (
+                "head-during-rejection",
+                changed_head.clone(),
+                changed_head.clone(),
+                None,
+            ),
+            ("head", pending.clone(), changed_head, None),
+            (
+                "branch-rule",
+                pending.clone(),
+                green.clone(),
+                Some(SourceMergeRequestOutcome::Pending),
+            ),
+            (
+                "queue-disabled",
+                pending.clone(),
+                disabled_queue,
+                Some(SourceMergeRequestOutcome::HeadUpdateRequired),
+            ),
+        ] {
+            let root = tempfile::tempdir().assert_value();
+            let provider = queue_authority(
+                root.path(),
+                &[green.clone(), recheck, current],
+                &[(
+                    "enqueuePullRequest",
+                    &format!(
+                        "{}; exit 1",
+                        response(&required_check_rejection("semantic", status))
+                    ),
+                )],
+            );
+            let credential = SourceDeliveryCredential::token("test-token");
+            let initial = provider
+                .request_merge(&review(), credential, &TestReviewCheckpoint)
+                .await;
+            if name == "head-during-rejection" {
+                initial.assert_error();
+            } else {
+                assert_eq!(initial.assert_value(), SourceMergeRequestOutcome::Pending);
+            }
+            if name == "branch-rule" {
+                std::fs::write(
+                    root.path().join("branch-rules.json"),
+                    json!([[{
+                        "type":"required_status_checks","parameters":{"required_status_checks":[
+                            {"context":"newly-required","integration_id":null}
+                        ]}
+                    }]])
+                    .to_string(),
+                )
+                .assert_value();
+            }
+            let retried = provider
+                .request_merge(&review(), credential, &TestReviewCheckpoint)
+                .await;
+            if let Some(expected) = expected {
+                assert_eq!(retried.assert_value(), expected, "{name}");
+            } else {
+                retried.assert_error();
+            }
+            assert_eq!(
+                enqueue_count(root.path()),
+                1,
+                "{name} must prevent another enqueue"
+            );
         }
-        if name == "branch-rule" {
-            std::fs::write(
-                root.path().join("branch-rules.json"),
-                json!([[{
-                    "type":"required_status_checks","parameters":{"required_status_checks":[
-                        {"context":"newly-required","integration_id":null}
-                    ]}
-                }]])
-                .to_string(),
-            )
-            .assert_value();
-        }
-        let retried = provider
-            .request_merge(&review(), credential, &TestReviewCheckpoint)
-            .await;
-        if let Some(expected) = expected {
-            assert_eq!(retried.assert_value(), expected, "{name}");
-        } else {
-            retried.assert_error();
-        }
-        assert_eq!(
-            enqueue_count(root.path()),
-            1,
-            "{name} must prevent another enqueue"
-        );
     }
 }
 
 #[tokio::test]
 async fn permanent_or_mixed_enqueue_refusals_remain_errors_when_checks_are_pending() {
-    let mut policy = rejected_enqueue();
-    policy["errors"][0]["message"] = json!("Policy refused");
-    let mut mixed = queued_check_rejection("semantic");
-    mixed["errors"]
-        .as_array_mut()
-        .assert_value()
-        .push(policy["errors"][0].clone());
-    for rejection in [policy, mixed] {
-        let root = tempfile::tempdir().assert_value();
-        let provider = queue_authority(
-            root.path(),
-            &[
-                queue_check_state("semantic", "COMPLETED"),
-                queue_check_state("semantic", "QUEUED"),
-                queue_check_state("semantic", "COMPLETED"),
-            ],
-            &[(
-                "enqueuePullRequest",
-                &format!("{}; exit 1", response(&rejection)),
-            )],
-        );
-        let error = provider
-            .request_merge(
-                &review(),
-                SourceDeliveryCredential::token("test-token"),
-                &TestReviewCheckpoint,
-            )
-            .await
-            .assert_error();
-        assert!(!error.retryable_operation());
-        assert!(!error.authentication_failed());
-        assert_eq!(error.api_status(), None);
-        assert!(error.to_string().contains("Policy refused"));
-        provider
-            .request_merge(
-                &review(),
-                SourceDeliveryCredential::token("test-token"),
-                &TestReviewCheckpoint,
-            )
-            .await
-            .assert_error();
-        assert_withdrawn(&provider).await;
-        assert_eq!(enqueue_count(root.path()), 1);
+    for status in ["queued", "expected"] {
+        let mut policy = rejected_enqueue();
+        policy["errors"][0]["message"] = json!("Policy refused");
+        let mut mixed = required_check_rejection("semantic", status);
+        mixed["errors"]
+            .as_array_mut()
+            .assert_value()
+            .push(policy["errors"][0].clone());
+        for rejection in [policy, mixed] {
+            let root = tempfile::tempdir().assert_value();
+            let provider = queue_authority(
+                root.path(),
+                &[
+                    queue_check_state("semantic", "COMPLETED"),
+                    queue_check_state("semantic", "QUEUED"),
+                    queue_check_state("semantic", "COMPLETED"),
+                ],
+                &[(
+                    "enqueuePullRequest",
+                    &format!("{}; exit 1", response(&rejection)),
+                )],
+            );
+            let error = provider
+                .request_merge(
+                    &review(),
+                    SourceDeliveryCredential::token("test-token"),
+                    &TestReviewCheckpoint,
+                )
+                .await
+                .assert_error();
+            assert!(!error.retryable_operation());
+            assert!(!error.authentication_failed());
+            assert_eq!(error.api_status(), None);
+            assert!(error.to_string().contains("Policy refused"));
+            provider
+                .request_merge(
+                    &review(),
+                    SourceDeliveryCredential::token("test-token"),
+                    &TestReviewCheckpoint,
+                )
+                .await
+                .assert_error();
+            assert_withdrawn(&provider).await;
+            assert_eq!(enqueue_count(root.path()), 1);
+        }
     }
 }
 
@@ -338,25 +347,27 @@ async fn queued_check_rejections_retain_prior_submission_uncertainty_across_retr
 
 #[tokio::test]
 async fn queued_check_text_cannot_mask_authentication_or_permission_failures() {
-    for status in [401, 403] {
-        let root = tempfile::tempdir().assert_value();
-        let action = format!(
-            "{}; printf 'HTTP {status}: Access denied\\n' >&2; exit 1",
-            response(&queued_check_rejection("semantic"))
-        );
-        let provider = admission(root.path(), &action);
-        let error = provider
-            .request_merge(
-                &review(),
-                SourceDeliveryCredential::token("test-token"),
-                &TestReviewCheckpoint,
-            )
-            .await
-            .assert_error();
-        assert_eq!(error.api_status(), Some(status));
-        assert_eq!(error.authentication_failed(), status == 401);
-        assert!(!error.retryable_operation());
-        assert_eq!(enqueue_count(root.path()), 1);
+    for reason in ["queued", "expected"] {
+        for status in [401, 403] {
+            let root = tempfile::tempdir().assert_value();
+            let action = format!(
+                "{}; printf 'HTTP {status}: Access denied\\n' >&2; exit 1",
+                response(&required_check_rejection("semantic", reason))
+            );
+            let provider = admission(root.path(), &action);
+            let error = provider
+                .request_merge(
+                    &review(),
+                    SourceDeliveryCredential::token("test-token"),
+                    &TestReviewCheckpoint,
+                )
+                .await
+                .assert_error();
+            assert_eq!(error.api_status(), Some(status));
+            assert_eq!(error.authentication_failed(), status == 401);
+            assert!(!error.retryable_operation());
+            assert_eq!(enqueue_count(root.path()), 1);
+        }
     }
 }
 
@@ -383,11 +394,15 @@ fn rejected_enqueue() -> Value {
 }
 
 fn queued_check_rejection(name: &str) -> Value {
+    required_check_rejection(name, "queued")
+}
+
+fn required_check_rejection(name: &str, status: &str) -> Value {
     json!({
         "data": {"enqueuePullRequest": null},
         "errors": [{"type": "UNPROCESSABLE", "path": ["enqueuePullRequest"],
             "locations": [{"line": 3, "column": 3}],
-            "message": format!("Pull request Required status check \"{name}\" is queued.")}]
+            "message": format!("Pull request Required status check \"{name}\" is {status}.")}]
     })
 }
 
@@ -404,11 +419,15 @@ fn queue_check_state(name: &str, status: &str) -> Value {
 
 #[tokio::test]
 async fn queued_check_rerun_retries_on_same_authority_after_fresh_passing_checks() {
-    for (prefix, name) in [
-        ("", "semantic"),
-        ("Pull request ", "semantic"),
-        ("", "Build / Linux (🚀)"),
-        ("Pull request ", "Build / Linux (🚀)"),
+    for (prefix, name, status) in [
+        ("", "semantic", "queued"),
+        ("Pull request ", "semantic", "queued"),
+        ("", "Build / Linux (🚀)", "queued"),
+        ("Pull request ", "Build / Linux (🚀)", "queued"),
+        ("", "semantic", "expected"),
+        ("Pull request ", "semantic", "expected"),
+        ("", "Build / Linux (🚀)", "expected"),
+        ("Pull request ", "Build / Linux (🚀)", "expected"),
     ] {
         let root = tempfile::tempdir().assert_value();
         let green = queue_check_state(name, "COMPLETED");
@@ -418,7 +437,7 @@ async fn queued_check_rerun_retries_on_same_authority_after_fresh_passing_checks
         merged["data"]["repository"]["pullRequest"]["mergeCommit"] = json!({"oid":"c".repeat(40)});
         let mut rejection = queued_check_rejection(name);
         rejection["errors"][0]["message"] = json!(format!(
-            "{prefix}Required status check \"{name}\" is queued."
+            "{prefix}Required status check \"{name}\" is {status}."
         ));
         let action = format!(
             "if [ ! -f \"$HOME/attempted\" ]; then printf seen > \"$HOME/attempted\"; {}; exit 0; fi; {}",

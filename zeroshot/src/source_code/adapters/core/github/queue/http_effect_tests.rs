@@ -266,6 +266,111 @@ async fn a_pre_send_connection_refusal_allows_withdrawal_and_retry() {
 }
 
 #[tokio::test]
+async fn pre_send_failures_preserve_expected_check_retry_until_an_enqueue_is_sent() {
+    for outcome in ["admitted", "expected", "queued", "ambiguous"] {
+        let directory = tempfile::tempdir().assert_value();
+        let root = directory.path().canonicalize().assert_value();
+        let received = Arc::new(AtomicUsize::new(0));
+        let mut server = Server::start(&root, {
+            let received = received.clone();
+            move |request| {
+                let body = graph(&request);
+                assert_eq!(body["variables"]["expectedHeadOid"], review().head_revision);
+                received.fetch_add(1, Ordering::Relaxed);
+                Json(required_check_rejection("semantic", "expected")).into_response()
+            }
+        })
+        .await;
+        let rejected = merge(
+            &server.authority,
+            &review(),
+            (MergeMethod::Queue, "PR_node_17"),
+            TOKEN,
+        )
+        .await
+        .assert_error();
+        assert_eq!(
+            rejected.rejection,
+            Some(api::MutationRejection::RequiredCheckExpected)
+        );
+        server.task.abort();
+        assert!((&mut server.task).await.assert_error().is_cancelled());
+
+        // Hold a port without listening, then recover that same endpoint. The authority
+        // and its exact-head merge state survive every connection refusal.
+        let socket = TcpSocket::new_v4().assert_value();
+        socket
+            .bind("127.0.0.1:0".parse().assert_value())
+            .assert_value();
+        let base = format!("http://{}/", socket.local_addr().assert_value());
+        server.authority.http = Arc::new(tokio::sync::OnceCell::new());
+        server
+            .authority
+            .http
+            .set(Http::loopback(&base, "2026-03-10").assert_value())
+            .assert_value();
+        for _ in 0..3 {
+            let failure = merge(
+                &server.authority,
+                &review(),
+                (MergeMethod::Queue, "PR_node_17"),
+                TOKEN,
+            )
+            .await
+            .assert_error();
+            assert_eq!(failure.rejection, Some(api::MutationRejection::NotSent));
+            assert!(failure.error.retryable_operation(), "{}", failure.error);
+            assert!(!failure.error.retries_exhausted());
+            assert_eq!(received.load(Ordering::Relaxed), 1);
+        }
+
+        let listener = socket.listen(128).assert_value();
+        server.task = tokio::spawn(http_fixture::serve(listener, {
+            let received = received.clone();
+            move |request| {
+                let body = graph(&request);
+                assert_eq!(body["variables"]["expectedHeadOid"], review().head_revision);
+                received.fetch_add(1, Ordering::Relaxed);
+                Json(match outcome {
+                    "admitted" => enqueue_response(),
+                    "ambiguous" => json!({}),
+                    status => required_check_rejection("different-check", status),
+                })
+                .into_response()
+            }
+        }));
+        for poll in 0..3 {
+            let result = merge(
+                &server.authority,
+                &review(),
+                (MergeMethod::Queue, "PR_node_17"),
+                TOKEN,
+            )
+            .await;
+            if outcome == "admitted" {
+                assert_eq!(result.assert_value(), poll == 0);
+            } else {
+                let failure = result.assert_error();
+                assert_eq!(
+                    failure.rejection,
+                    (outcome != "ambiguous").then_some(api::MutationRejection::Policy)
+                );
+                assert!(!failure.error.retryable_operation());
+                assert!(
+                    failure
+                        .error
+                        .to_string()
+                        .contains(&rejected.error.to_string()),
+                    "{}",
+                    failure.error
+                );
+            }
+            assert_eq!(received.load(Ordering::Relaxed), 2);
+        }
+    }
+}
+
+#[tokio::test]
 async fn malformed_or_truncated_queue_output_is_redacted_and_never_resubmitted() {
     assert_unconfirmed_submission(
         MergeMethod::Queue,

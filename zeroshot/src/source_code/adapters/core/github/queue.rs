@@ -36,6 +36,8 @@ struct MergeEffect {
     direct_confirmation_required: bool,
     recovered_removals: std::collections::BTreeSet<String>,
     recoverable: Option<String>,
+    expected_check_rejection: Option<SourceDeliveryError>,
+    expected_check_retry_used: bool,
 }
 
 impl MergeEffect {
@@ -59,6 +61,10 @@ impl MergeEffect {
     fn retains_failure(&self, failure: &api::MutationFailure, method: MergeMethod) -> bool {
         if failure.error.cleanup_unconfirmed()
             || self.method != method && self.has_unresolved_effect()
+            || self.method == MergeMethod::Queue
+                && self.method == method
+                && self.expected_check_retry_used
+                && failure.rejection != Some(api::MutationRejection::NotSent)
         {
             return true;
         }
@@ -75,7 +81,7 @@ impl MergeEffect {
 
     async fn settle(&mut self) -> Submission {
         if let Some(task) = self.task.as_mut() {
-            let result = task.await.unwrap_or_else(|_| {
+            let mut result = task.await.unwrap_or_else(|_| {
                 Err(api::MutationFailure::unknown(SourceDeliveryError::api(
                     None,
                     "GitHub merge submission task failed before confirming the remote effect",
@@ -87,6 +93,37 @@ impl MergeEffect {
                 self.queue_uncertain |= uncertain;
             } else {
                 self.direct_confirmation_required |= uncertain || result.is_ok();
+            }
+            if self.method == MergeMethod::Queue {
+                let not_sent = matches!(&result, Err(failure)
+                    if failure.rejection == Some(api::MutationRejection::NotSent));
+                // Proven pre-send failures leave the one further enqueue available.
+                self.expected_check_retry_used |=
+                    self.expected_check_rejection.is_some() && !not_sent;
+                if let Err(failure) = &mut result
+                    && !not_sent
+                {
+                    if let Some(original) = &self.expected_check_rejection {
+                        failure.error = failure.error.clone().with_context(format!(
+                            "GitHub merge queue admission failed after its single retry for an expected required check. \
+                             Check GitHub's current required checks and branch policy before retrying delivery. \
+                             Original rejection: {original}"
+                        )).exhausted();
+                        if matches!(
+                            failure.rejection,
+                            Some(
+                                api::MutationRejection::RequiredCheckQueued
+                                    | api::MutationRejection::RequiredCheckExpected
+                            )
+                        ) {
+                            failure.rejection = Some(api::MutationRejection::Policy);
+                        }
+                    } else if failure.rejection
+                        == Some(api::MutationRejection::RequiredCheckExpected)
+                    {
+                        self.expected_check_rejection = Some(failure.error.clone());
+                    }
+                }
             }
             self.settled = Some(result);
             self.task = None;
@@ -151,6 +188,8 @@ pub(super) async fn merge(
             direct_confirmation_required: false,
             recovered_removals: Default::default(),
             recoverable: None,
+            expected_check_rejection: None,
+            expected_check_retry_used: false,
         });
     let fresh = !effect.retains_submission(method);
     if fresh {

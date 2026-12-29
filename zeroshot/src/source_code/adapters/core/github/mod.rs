@@ -479,7 +479,13 @@ impl GhCliDeliveryAuthority {
         }
         if !error.authentication_failed()
             && matches!(error.api_status(), None | Some(405 | 409 | 422))
-            && failure.rejection == Some(api::MutationRejection::RequiredCheckQueued)
+            && matches!(
+                failure.rejection,
+                Some(
+                    api::MutationRejection::RequiredCheckQueued
+                        | api::MutationRejection::RequiredCheckExpected
+                )
+            )
             && matches!(snapshot.state, SourceReviewState::Open { .. })
         {
             return Ok(SourceMergeRequestOutcome::Pending);

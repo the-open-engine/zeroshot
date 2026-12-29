@@ -722,11 +722,22 @@ fn mutation_rejection(value: &Value, mutation: &str) -> Option<MutationRejection
                 .as_str()
                 .map(|message| message.strip_prefix("Pull request ").unwrap_or(message))
                 .and_then(|message| message.strip_prefix("Required status check \""))
-                .and_then(|name| name.strip_suffix("\" is queued."))
+                .and_then(|name| {
+                    name.strip_suffix("\" is queued.")
+                        .or_else(|| name.strip_suffix("\" is expected."))
+                })
                 .is_some_and(|name| !name.is_empty())
         })
     {
-        Some(MutationRejection::RequiredCheckQueued)
+        if errors.iter().any(|error| {
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.ends_with("\" is expected."))
+        }) {
+            Some(MutationRejection::RequiredCheckExpected)
+        } else {
+            Some(MutationRejection::RequiredCheckQueued)
+        }
     } else {
         Some(MutationRejection::Policy)
     }
