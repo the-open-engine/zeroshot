@@ -40,6 +40,7 @@ query($owner: String!, $name: String!, $number: Int!, $endCursor: String, $head:
         name
         target { oid }
         compare(headRef: $head) { behindBy baseTarget { oid } headTarget { oid } }
+        branchProtectionRule { requiresStatusChecks requiresStrictStatusChecks }
         refUpdateRule {
           requiredApprovingReviewCount
           requiredStatusCheckContexts
@@ -95,6 +96,8 @@ pub(super) struct PolicySnapshot {
     pub(super) failed_job_ids: Vec<u64>,
     pub(super) is_merge_queue_enabled: bool,
     pub(super) head_update: Option<HeadUpdate>,
+    pub(super) outdated_head: bool,
+    pub(super) reported_behind: bool,
     pub(super) pull_request_ready: bool,
     pub(super) observed_required_checks: BTreeSet<(String, Option<u64>)>,
 }
@@ -111,6 +114,7 @@ enum BranchRuleWire {
 #[derive(Deserialize)]
 struct BranchChecksWire {
     required_status_checks: Vec<BranchCheckWire>,
+    strict_required_status_checks_policy: bool,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +144,12 @@ impl PolicySnapshot {
             let BranchRuleWire::RequiredStatusChecks { parameters } = rule else {
                 continue;
             };
+            if self.outdated_head
+                && parameters.strict_required_status_checks_policy
+                && !parameters.required_status_checks.is_empty()
+            {
+                self.head_update = Some(HeadUpdate(self.pull_request_id.clone()));
+            }
             for check in parameters.required_status_checks {
                 if check.context.trim().is_empty() {
                     return Err(SourceDeliveryError::api(
@@ -160,6 +170,14 @@ impl PolicySnapshot {
                     self.pull_request_ready = false;
                 }
             }
+        }
+        if self.reported_behind && self.head_update.is_none() {
+            // GitHub reports a freshness blocker, but no applicable rule authorized an update.
+            // Wait for a consistent policy snapshot.
+            self.state = SourceReviewState::Open {
+                checks: SourceChecks::Pending,
+            };
+            self.pull_request_ready = false;
         }
         Ok(())
     }
@@ -217,7 +235,16 @@ struct RefWire {
     name: String,
     target: RevisionWire,
     compare: Option<ComparisonWire>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    branch_protection_rule: Option<BranchProtectionRuleWire>,
     ref_update_rule: Option<RefUpdateRuleWire>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct BranchProtectionRuleWire {
+    requires_status_checks: bool,
+    requires_strict_status_checks: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -585,7 +612,9 @@ fn classify_snapshot(
             },
             failed_job_ids: evidence.failed_job_ids,
             is_merge_queue_enabled: pull_request.is_merge_queue_enabled,
-            head_update: head_update(pull_request),
+            head_update: None,
+            outdated_head: false,
+            reported_behind: false,
             pull_request_ready: false,
             observed_required_checks: BTreeSet::new(),
         };
@@ -598,6 +627,21 @@ fn classify_snapshot(
     };
     let pull_request_ready =
         !matches!(evidence.checks, RequiredChecks::Pending) && pull_request_ready(pull_request);
+    let direct = !pull_request.is_merge_queue_enabled
+        && !pull_request.is_in_merge_queue
+        && !pull_request.is_draft
+        && pull_request.mergeable == "MERGEABLE";
+    let outdated_head = direct
+        && pull_request
+            .base_ref
+            .compare
+            .as_ref()
+            .is_some_and(|comparison| comparison.behind_by > 0);
+    let strict = pull_request
+        .base_ref
+        .branch_protection_rule
+        .as_ref()
+        .is_some_and(|rule| rule.requires_status_checks && rule.requires_strict_status_checks);
     PolicySnapshot {
         queue_recovery: None,
         pull_request_id: pull_request.id.clone(),
@@ -606,7 +650,9 @@ fn classify_snapshot(
         state: SourceReviewState::Open { checks },
         failed_job_ids: Vec::new(),
         is_merge_queue_enabled: pull_request.is_merge_queue_enabled,
-        head_update: head_update(pull_request),
+        head_update: (outdated_head && strict).then(|| HeadUpdate(pull_request.id.clone())),
+        outdated_head,
+        reported_behind: direct && pull_request.merge_state_status == "BEHIND",
         pull_request_ready,
         observed_required_checks: contexts
             .iter()
@@ -638,20 +684,6 @@ fn required_context_is_missing(
         .flatten()
         .filter(|name| !name.is_empty())
         .any(|name| !observed.contains(name.as_str()))
-}
-
-fn head_update(pull_request: &PullRequestPolicyWire) -> Option<HeadUpdate> {
-    (!pull_request.is_merge_queue_enabled
-        && !pull_request.is_draft
-        && !pull_request.is_in_merge_queue
-        && pull_request.mergeable == "MERGEABLE"
-        && (pull_request.merge_state_status == "BEHIND"
-            || pull_request
-                .base_ref
-                .compare
-                .as_ref()
-                .is_some_and(|comparison| comparison.behind_by > 0)))
-    .then(|| HeadUpdate(pull_request.id.clone()))
 }
 
 fn merge_gate_ready(pull_request: &PullRequestPolicyWire) -> bool {
@@ -692,6 +724,8 @@ fn terminal_snapshot(
         failed_job_ids: Vec::new(),
         is_merge_queue_enabled: false,
         head_update: None,
+        outdated_head: false,
+        reported_behind: false,
         pull_request_ready: false,
         observed_required_checks: BTreeSet::new(),
     }))
@@ -723,6 +757,8 @@ fn merged_snapshot(
             failed_job_ids: Vec::new(),
             is_merge_queue_enabled: false,
             head_update: None,
+            outdated_head: false,
+            reported_behind: false,
             pull_request_ready: false,
             observed_required_checks: BTreeSet::new(),
         })
@@ -767,6 +803,8 @@ fn waiting_snapshot() -> PolicySnapshot {
         failed_job_ids: Vec::new(),
         is_merge_queue_enabled: false,
         head_update: None,
+        outdated_head: false,
+        reported_behind: false,
         pull_request_ready: false,
         observed_required_checks: BTreeSet::new(),
     }

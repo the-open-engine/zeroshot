@@ -62,8 +62,6 @@ mod review_sync;
 mod routing;
 #[path = "tests/target_base.rs"]
 mod target_base;
-#[path = "tests/target_retry.rs"]
-mod target_retry;
 #[path = "tests/token_file.rs"]
 mod token_file;
 #[path = "tests/trusted_validation.rs"]
@@ -1480,3 +1478,6 @@ fn source_for_revision(revision: &str) -> Option<ResolvedSource> {
         revision: SourceRevisionId::new(revision).assert_value(),
     })
 }
+
+#[path = "tests/live_forges.rs"]
+mod live_forges;

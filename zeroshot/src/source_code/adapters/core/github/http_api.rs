@@ -717,19 +717,35 @@ fn mutation_rejection(value: &Value, mutation: &str) -> Option<MutationRejection
     }) {
         Some(MutationRejection::Conversation)
     } else if mutation == "enqueuePullRequest"
-        && errors.iter().all(|error| {
-            error["message"]
-                .as_str()
-                .map(|message| message.strip_prefix("Pull request ").unwrap_or(message))
-                .and_then(|message| message.strip_prefix("Required status check \""))
-                .and_then(|name| name.strip_suffix("\" is queued."))
-                .is_some_and(|name| !name.is_empty())
-        })
+        && errors
+            .iter()
+            .all(|error| required_check_message(error, "\" is queued."))
     {
         Some(MutationRejection::RequiredCheckQueued)
+    } else if mutation == "mergePullRequest"
+        && errors
+            .iter()
+            .all(|error| required_check_message(error, "\" is expected."))
+    {
+        Some(MutationRejection::RequiredCheckExpected)
+    } else if mutation == "mergePullRequest"
+        && errors
+            .iter()
+            .all(|error| error["message"].as_str() == Some("Pull Request has merge conflicts"))
+    {
+        Some(MutationRejection::MergeConflict)
     } else {
         Some(MutationRejection::Policy)
     }
+}
+
+fn required_check_message(error: &Value, suffix: &str) -> bool {
+    error["message"]
+        .as_str()
+        .map(|message| message.strip_prefix("Pull request ").unwrap_or(message))
+        .and_then(|message| message.strip_prefix("Required status check \""))
+        .and_then(|name| name.strip_suffix(suffix))
+        .is_some_and(|name| !name.is_empty())
 }
 
 fn definitive_rejection<'a>(value: &'a Value, mutation: &str) -> Option<&'a [Value]> {

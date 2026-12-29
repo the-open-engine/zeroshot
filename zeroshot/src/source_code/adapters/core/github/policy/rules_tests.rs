@@ -6,6 +6,7 @@ fn required_rule(contexts: &[&str]) -> Value {
     json!({
         "type": "required_status_checks",
         "parameters": {
+            "strict_required_status_checks_policy": false,
             "required_status_checks": contexts.iter().map(|context| {
                 json!({"context": context, "integration_id": null})
             }).collect::<Vec<_>>()
@@ -38,6 +39,42 @@ fn assert_pending(snapshot: &PolicySnapshot) {
         }
     );
     assert!(!snapshot.pull_request_ready);
+}
+
+#[test]
+fn only_an_applicable_strict_rule_with_required_checks_requests_an_update() {
+    for (queued, strict, required, expected) in [
+        (false, false, vec!["semantic"], false),
+        (false, true, vec![], false),
+        (false, true, vec!["semantic"], true),
+        (true, true, vec!["semantic"], false),
+    ] {
+        let mut page = ruleset_policy(Some(vec![status_context("semantic", "SUCCESS", true)]));
+        let pull = &mut page["data"]["repository"]["pullRequest"];
+        pull["baseRef"]["compare"]["behindBy"] = json!(2);
+        pull["isMergeQueueEnabled"] = json!(queued);
+        let mut snapshot = classify(page);
+        let mut rule = required_rule(&required);
+        rule["parameters"]["strict_required_status_checks_policy"] = json!(strict);
+        snapshot.apply_branch_rules(json!([[rule]])).assert_value();
+        assert_eq!(snapshot.head_update.is_some(), expected);
+        assert_eq!(
+            snapshot.state,
+            SourceReviewState::Open {
+                checks: SourceChecks::Passed
+            }
+        );
+    }
+}
+
+#[test]
+fn a_behind_state_without_authoritative_freshness_policy_stays_pending() {
+    let mut page = policy_page("MERGEABLE", "BEHIND", None, (false, None));
+    page["data"]["repository"]["pullRequest"]["baseRef"]["compare"]["behindBy"] = json!(2);
+    let mut snapshot = classify(page);
+    snapshot.apply_branch_rules(json!([[]])).assert_value();
+    assert!(snapshot.head_update.is_none());
+    assert_pending(&snapshot);
 }
 
 #[test]

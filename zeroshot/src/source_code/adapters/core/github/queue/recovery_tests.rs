@@ -391,7 +391,7 @@ async fn queue_conflict_readmission_requires_complete_current_policy() {
             }
             "changed_head" => repository["pullRequest"]["headRefOid"] = json!("d".repeat(40)),
             "required_check" => {
-                std::fs::write(root.path().join("branch-rules.json"), json!([[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"new-policy","integration_id":null}]}}]]).to_string()).assert_value();
+                std::fs::write(root.path().join("branch-rules.json"), json!([[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"new-policy","integration_id":null}]}}]]).to_string()).assert_value();
             }
             _ => {}
         }
@@ -586,6 +586,10 @@ async fn uncertain_recovery_cannot_expose_a_conflict_before_withdrawal() {
             pull["mergeStateStatus"] = json!("BEHIND");
             pull["isMergeQueueEnabled"] = json!(false);
             pull["baseRef"]["compare"]["behindBy"] = json!(2);
+            pull["baseRef"]["branchProtectionRule"] = json!({
+                "requiresStatusChecks": true,
+                "requiresStrictStatusChecks": true,
+            });
         } else {
             pull["mergeable"] = json!("CONFLICTING");
             pull["mergeStateStatus"] = json!("DIRTY");

@@ -269,13 +269,14 @@ impl SourceDeliveryAuthority for TransportAuthority {
         })
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
+    ) -> Result<Option<String>, SourceDeliveryError> {
         self.concrete
-            .reconcile_delivery_target(request, credential)
+            .observe_review_base(workspace, target, credential)
             .await
     }
 
@@ -526,11 +527,11 @@ async fn updated_delivery(
 }
 
 #[tokio::test]
-async fn http_known_remote_update_retries_a_real_fetch_503_without_graph_repair() {
+async fn http_known_remote_update_retries_real_fetch_then_requests_review_of_new_tree() {
     for refresh in [false, true] {
         let (repo, server, authority, execution) = updated_delivery(Update::Known, refresh).await;
 
-        assert_delivery_signal(&execution.outcome, DELIVERY_MERGED_LABEL);
+        assert_delivery_signal(&execution.outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
         assert_eq!(
             authority.synchronizations.load(Ordering::SeqCst),
             2 + usize::from(refresh)

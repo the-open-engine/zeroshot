@@ -120,6 +120,7 @@ async fn merge_requests_use_the_selected_method_and_exact_head_without_bypass() 
     for method in ["MERGE", "SQUASH", "REBASE"] {
         let root = tempfile::tempdir().assert_value();
         let mut page = policy_page_with_merge_capabilities(true, true, true);
+        base_ref(&mut page)["compare"]["behindBy"] = json!(3);
         set_rules(&mut page, vec![method_rule(json!([method]))]);
         let outcome = merge_authority(root.path(), &page, &page, merge_receipt)
             .request_merge(
@@ -183,7 +184,7 @@ async fn merge_submission_rechecks_terminal_approval_queue_and_freshness_state()
         json!("REVIEW_REQUIRED");
     base_ref(&mut review_required)["refUpdateRule"]["requiredApprovingReviewCount"] = json!(1);
     base_ref(&mut review_required)["rules"] = Value::Null;
-    let mut behind = policy_page("MERGEABLE", "BEHIND", None, (false, None));
+    let mut behind = strict_behind_policy();
     base_ref(&mut behind)["rules"] = Value::Null;
     for (page, expected) in [
         (queued, SourceMergeRequestOutcome::Pending),
@@ -207,7 +208,7 @@ async fn merge_submission_rechecks_terminal_approval_queue_and_freshness_state()
 
 #[cfg(unix)]
 #[tokio::test]
-async fn queue_removal_between_inspection_and_submission_requires_fresh_reconciliation() {
+async fn queue_removal_between_inspection_and_submission_rechecks_strict_policy() {
     let root = tempfile::tempdir().assert_value();
     let mut page = policy_page("MERGEABLE", "CLEAN", None, (false, None));
     base_ref(&mut page)["compare"]["behindBy"] = json!(2);
@@ -243,6 +244,7 @@ async fn queue_removal_between_inspection_and_submission_requires_fresh_reconcil
     assert!(!inspected.head_update_required);
 
     page["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(false);
+    require_current_base(&mut page);
     std::fs::write(&current_policy, page.to_string()).assert_value();
     // Both the existing authority and a recovered one must use current ancestry/policy.
     let recovered = GhCliDeliveryAuthority::new(authority.config.clone());
@@ -324,7 +326,7 @@ async fn permanent_merge_rejection_preserves_diagnostics_and_cannot_become_pendi
         ready.clone(),
         policy_page("UNKNOWN", "BLOCKED", None, (false, None)),
         policy_page("CONFLICTING", "DIRTY", None, (false, None)),
-        policy_page("MERGEABLE", "BEHIND", None, (false, None)),
+        strict_behind_policy(),
     ] {
         for (status, rejection) in [
             (None, "Merge commits are not allowed on this repository."),
@@ -408,7 +410,7 @@ async fn permanent_http_rejection_cannot_request_workspace_repair_or_head_update
     ] {
         for after in [
             policy_page("CONFLICTING", "DIRTY", None, (false, None)),
-            policy_page("MERGEABLE", "BEHIND", None, (false, None)),
+            strict_behind_policy(),
         ] {
             let root = tempfile::tempdir().assert_value();
             let error =
@@ -441,6 +443,10 @@ async fn merge_failure_reconciles_authoritative_success_conflict_and_freshness()
         json!({"oid": "cccccccccccccccccccccccccccccccccccccccc"});
     let transient: fn() -> FixtureResponse = || StatusCode::SERVICE_UNAVAILABLE.into_response();
     let rejected: fn() -> FixtureResponse = || merge_rejection("already merged");
+    let blocked: fn() -> FixtureResponse =
+        || merge_rejection("Required status check \"ci\" is expected.");
+    let conflicting: fn() -> FixtureResponse =
+        || merge_rejection("Pull Request has merge conflicts");
     let cases = [
         (
             merged.clone(),
@@ -454,9 +460,19 @@ async fn merge_failure_reconciles_authoritative_success_conflict_and_freshness()
             transient,
         ),
         (
-            policy_page("MERGEABLE", "BEHIND", None, (false, None)),
+            strict_behind_policy(),
             SourceMergeRequestOutcome::HeadUpdateRequired,
             transient,
+        ),
+        (
+            strict_behind_policy(),
+            SourceMergeRequestOutcome::HeadUpdateRequired,
+            blocked,
+        ),
+        (
+            policy_page("CONFLICTING", "DIRTY", None, (false, None)),
+            SourceMergeRequestOutcome::Conflict,
+            conflicting,
         ),
     ];
     for (after, expected, action) in cases {
@@ -487,10 +503,6 @@ async fn review_observation_and_queue_submission_do_not_read_direct_merge_policy
         let root = tempfile::tempdir().assert_value();
         let mut page = policy_page_with_merge_capabilities(false, false, false);
         base_ref(&mut page)["rules"] = Value::Null;
-        base_ref(&mut page)
-            .as_object_mut()
-            .assert_value()
-            .remove("branchProtectionRule");
         page["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(queued);
         let response = format!(
             "printf '%s' {}",

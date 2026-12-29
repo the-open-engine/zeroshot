@@ -19,7 +19,7 @@ use crate::source_code_provider::{
     SourceReviewState,
 };
 
-use super::api::ApiRequest;
+use super::api::{ApiRequest, MergeSubmission};
 use super::authority::{ForgejoDeliveryAuthority, split_repository};
 use super::checks;
 use super::review;
@@ -114,6 +114,18 @@ pub(super) async fn request(
     if current.merged || current.state != "open" || current.draft || !current.mergeable {
         return Ok(SourceMergeRequestOutcome::Pending);
     }
+    if style == "fast-forward-only" {
+        let Some(target) = context.bound_target(&current, credential).await? else {
+            return Ok(SourceMergeRequestOutcome::Pending);
+        };
+        let git = authority.git()?;
+        let base =
+            transport::observe_review_base(git, &git.config().workspace, &target, credential)
+                .await?;
+        if base.as_deref() != Some(target.as_str()) {
+            return context.require_integration(target);
+        }
+    }
 
     // Claim the attempt atomically so a concurrent call cannot submit a second write.
     if !context.remember()? {
@@ -128,9 +140,9 @@ pub(super) async fn request(
     });
     let result = authority
         .api
-        .empty(ApiRequest::write(&segments, Method::POST, body), credential)
+        .submit_merge(ApiRequest::write(&segments, Method::POST, body), credential)
         .await;
-    context.settle(result, credential).await
+    context.settle(result, &current.base.sha, credential).await
 }
 
 pub(super) async fn withdraw(
@@ -168,7 +180,10 @@ pub(super) async fn materialize_conflict(
 ) -> Result<SourceConflictOutcome, SourceDeliveryError> {
     let context = Merge::new(authority, &request.review);
     authority.api.require_supported(credential).await?;
-    context.pull(credential).await?;
+    let pull = context.pull(credential).await?;
+    if !context.is_open_bound_head(&pull) {
+        return Ok(SourceConflictOutcome::ObservationChanged);
+    }
     let revision = authority
         .branch_revision(&request.review.repository, &request.review.target_branch, credential)
         .await?
@@ -179,7 +194,23 @@ pub(super) async fn materialize_conflict(
                 wire::repository_identity(&request.review.repository),
             ))
         })?;
+    if context.take_required_integration(&pull, &revision)? {
+        return Ok(transport::integrate_review_target(
+            authority.git()?,
+            request,
+            &revision,
+            credential,
+        )
+        .await?
+        .unwrap_or(SourceConflictOutcome::ObservationChanged));
+    }
     transport::materialize_conflict(authority.git()?, request, &revision, credential).await
+}
+
+/// One narrowly confirmed provider requirement, consumed for the same review head and target.
+pub(super) struct RequiredIntegration {
+    review: SourceReviewReceipt,
+    target: String,
 }
 
 /// One review, its merge record key, and the authority that reads it.
@@ -257,6 +288,68 @@ impl<'a> Merge<'a> {
         )
     }
 
+    fn is_open_bound_head(&self, pull: &wire::PullRequest) -> bool {
+        !pull.merged
+            && !pull.draft
+            && pull.state == "open"
+            && pull.head.sha == self.receipt.head_revision
+            && pull
+                .base
+                .repo
+                .as_ref()
+                .is_some_and(|repo| repo.full_name == self.receipt.repository)
+    }
+
+    async fn bound_target(
+        &self,
+        pull: &wire::PullRequest,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        if !self.is_open_bound_head(pull) {
+            return Ok(None);
+        }
+        let target = self
+            .authority
+            .branch_revision(
+                &self.receipt.repository,
+                &self.receipt.target_branch,
+                credential,
+            )
+            .await?;
+        Ok(target.filter(|revision| revision == &pull.base.sha))
+    }
+
+    fn require_integration(
+        &self,
+        target: String,
+    ) -> Result<SourceMergeRequestOutcome, SourceDeliveryError> {
+        *self.required_integration()? = Some(RequiredIntegration {
+            review: self.receipt.clone(),
+            target,
+        });
+        Ok(SourceMergeRequestOutcome::Conflict)
+    }
+
+    fn take_required_integration(
+        &self,
+        pull: &wire::PullRequest,
+        target: &str,
+    ) -> Result<bool, SourceDeliveryError> {
+        let mut required = self.required_integration()?;
+        Ok(required
+            .take_if(|required| required.review == *self.receipt)
+            .is_some_and(|required| required.target == target && pull.base.sha == target))
+    }
+
+    fn required_integration(
+        &self,
+    ) -> Result<MutexGuard<'_, Option<RequiredIntegration>>, SourceDeliveryError> {
+        self.authority
+            .required_integration
+            .lock()
+            .map_err(|_| SourceDeliveryError::Unavailable)
+    }
+
     fn record_exists(&self) -> Result<bool, SourceDeliveryError> {
         Ok(self.effects()?.contains(&self.key))
     }
@@ -281,11 +374,12 @@ impl<'a> Merge<'a> {
     /// uncertain keeps it, because only a later merged read can confirm it.
     async fn settle(
         &self,
-        result: Result<(), SourceDeliveryError>,
+        result: Result<MergeSubmission, SourceDeliveryError>,
+        preceding_base: &str,
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceMergeRequestOutcome, SourceDeliveryError> {
         let error = match result {
-            Ok(()) => {
+            Ok(MergeSubmission::Submitted) => {
                 let pull = self.pull(credential).await?;
                 if pull.merged {
                     review::require_bound_head(&pull, self.receipt)?;
@@ -293,6 +387,17 @@ impl<'a> Merge<'a> {
                     self.release()?;
                 }
                 return Ok(SourceMergeRequestOutcome::Accepted);
+            }
+            Ok(MergeSubmission::OutdatedBranch) => {
+                self.release()?;
+                let pull = self.pull(credential).await?;
+                if !self.is_open_bound_head(&pull) || pull.base.sha != preceding_base {
+                    return Ok(SourceMergeRequestOutcome::Pending);
+                }
+                return match self.bound_target(&pull, credential).await? {
+                    Some(target) => self.require_integration(target),
+                    None => Ok(SourceMergeRequestOutcome::Pending),
+                };
             }
             Err(error) => error,
         };

@@ -12,12 +12,11 @@ use openengine_cluster_protocol::SourceForgeBaseUrl;
 use crate::native_v2_delivery::transport::GitTransport;
 use crate::source_code_provider::adapters::core::network::ForgeNetwork;
 use crate::source_code_provider::{
-    valid_git_revision, SourceConflictOutcome, SourceConflictRequest, SourceDeliveryAuthority,
-    SourceDeliveryCredential, SourceDeliveryError, SourceDeliveryRead, SourceDeliverySnapshot,
-    SourceHeadReconciliation, SourceMergeRequestOutcome, SourceMergeWithdrawal, SourcePushRequest,
-    SourceReconciliationOutcome, SourceReviewCheckpoint, SourceReviewLinks,
-    SourceReviewObservation, SourceReviewReceipt, SourceReviewRequest, SourceTargetIntegration,
-    SourceTargetReconciliation,
+    valid_git_revision, DeliveryTarget, SourceConflictOutcome, SourceConflictRequest,
+    SourceDeliveryAuthority, SourceDeliveryCredential, SourceDeliveryError, SourceDeliveryRead,
+    SourceDeliverySnapshot, SourceHeadReconciliation, SourceMergeRequestOutcome,
+    SourceMergeWithdrawal, SourcePushRequest, SourceReconciliationOutcome, SourceReviewCheckpoint,
+    SourceReviewLinks, SourceReviewObservation, SourceReviewReceipt, SourceReviewRequest,
 };
 
 use super::access;
@@ -37,6 +36,7 @@ pub(crate) struct ForgejoDeliveryAuthority {
     /// At-most-once review creation: a key records the first attempt and is removed only after
     /// that attempt is confirmed.
     pub(super) effects: Arc<Mutex<BTreeSet<String>>>,
+    pub(super) required_integration: Arc<Mutex<Option<merge::RequiredIntegration>>>,
 }
 
 impl std::fmt::Debug for ForgejoDeliveryAuthority {
@@ -63,6 +63,7 @@ impl ForgejoDeliveryAuthority {
             base_url,
             transport,
             effects: Arc::new(Mutex::new(BTreeSet::new())),
+            required_integration: Arc::default(),
         })
     }
 
@@ -80,6 +81,7 @@ impl ForgejoDeliveryAuthority {
             api,
             transport: None,
             effects: Arc::new(Mutex::new(BTreeSet::new())),
+            required_integration: Arc::default(),
         }
     }
 
@@ -202,12 +204,12 @@ impl SourceDeliveryAuthority for ForgejoDeliveryAuthority {
         review::observe(self, request, credential).await
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
-        let target = &request.target;
+    ) -> Result<Option<String>, SourceDeliveryError> {
         let revision = self
             .branch_revision(&target.repository, &target.target_branch, credential)
             .await?
@@ -219,9 +221,9 @@ impl SourceDeliveryAuthority for ForgejoDeliveryAuthority {
                     wire::revision_identity(&target.base_revision),
                 ))
             })?;
-        crate::native_v2_delivery::transport::reconcile_target(
+        crate::native_v2_delivery::transport::observe_review_base(
             self.git()?,
-            request,
+            workspace,
             &revision,
             credential,
         )

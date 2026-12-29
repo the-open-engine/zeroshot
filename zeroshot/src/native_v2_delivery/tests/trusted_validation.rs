@@ -340,10 +340,14 @@ else
     printf '{"verdict":"accepted"}'
 fi"#,
     );
-    let outcome = harness.run().await.unwrap();
-    assert_delivery_signal(&outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
-    assert!(outcome_diagnostic(&outcome).contains("New head requires fresh regression proof"));
+    let repair = harness.run().await.unwrap();
+    assert_delivery_signal(&repair, DELIVERY_REPAIR_REQUIRED_LABEL);
+    assert!(outcome_diagnostic(&repair).contains("changed the candidate tree"));
     assert_eq!(harness.authority.head_updates.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.authority.merge_requests.load(Ordering::SeqCst), 1);
+    let checked = harness.run().await.unwrap();
+    assert_delivery_signal(&checked, DELIVERY_REPAIR_REQUIRED_LABEL);
+    assert!(outcome_diagnostic(&checked).contains("New head requires fresh regression proof"));
     assert_eq!(harness.authority.merge_requests.load(Ordering::SeqCst), 1);
     let requests = harness.requests();
     let first = &requests[0]["headRevision"];

@@ -55,6 +55,7 @@ impl NativeV2DeliveryAdapter {
         if !valid_head_update(&drive.review, &updated) {
             return Err(DeliveryStop::Outcome(WorkerOutcome::malformed()));
         }
+        let previous_revision = drive.review.head_revision.clone();
         self.record_review_base(None);
         let previous = std::mem::replace(&mut drive.review, updated);
         self.record_publication(drive.review.clone());
@@ -77,13 +78,50 @@ impl NativeV2DeliveryAdapter {
             "delivery: forge authorized updated pull request head",
         )
         .await?;
-        self.resume_pending_head(drive.credentials, drive.control, &drive.review.head_branch)
+        self.synchronize_updated_head(drive.credentials, drive.control, &drive.review.head_branch)
             .await?;
         emit(drive.control, "delivery: adopted updated pull request head").await?;
+        self.review_updated_tree(
+            &previous_revision,
+            &drive.review,
+            drive.credentials,
+            drive.control,
+        )
+        .await?;
         Ok(ReviewStep::Continue)
     }
 
-    pub(super) async fn resume_pending_head(
+    pub(super) async fn review_updated_tree(
+        &self,
+        previous_revision: &str,
+        updated: &SourceReviewReceipt,
+        credentials: &mut DeliveryCredentials<'_>,
+        control: &DriverControl,
+    ) -> Result<(), DeliveryStop> {
+        let previous_tree = self
+            .git
+            .revision_tree(&self.config.workspace, previous_revision)
+            .await
+            .map_err(recovery::git_failure)?;
+        let updated_tree = self
+            .git
+            .revision_tree(&self.config.workspace, &updated.head_revision)
+            .await
+            .map_err(recovery::git_failure)?;
+        self.observe_review_base(credentials, control).await?;
+        if updated_tree != previous_tree {
+            // Keep the previous durable head until the graph returns to delivery. A successor
+            // cut off before the repair settles must still detect this change.
+            self.track_published(updated.clone());
+            return Err(recovery::repair(
+                "The published head changed the candidate tree. Review the updated workspace and preserve upstream changes before delivery.",
+            )
+            .with_review(updated));
+        }
+        self.record_published(updated.clone())
+    }
+
+    async fn synchronize_updated_head(
         &self,
         credentials: &mut DeliveryCredentials<'_>,
         control: &DriverControl,
@@ -113,10 +151,7 @@ impl NativeV2DeliveryAdapter {
                 .synchronize_review_head(request, credentials.current())
                 .await
             {
-                Ok(()) => {
-                    self.record_published(updated.clone())?;
-                    return Ok(());
-                }
+                Ok(()) => return Ok(()),
                 Err(error) => self
                     .retry_operation(
                         error,
@@ -367,7 +402,7 @@ impl NativeV2DeliveryAdapter {
         failure.diagnostic = self.redact_feedback(drive.credentials, &failure.diagnostic);
         match outcome {
             SourceReconciliationOutcome::NeedsWork(diagnostic) => {
-                self.record_published(observed.clone())?;
+                self.track_published(observed.clone());
                 Err(
                     recovery::repair(format!("{}\n{diagnostic}", failure.diagnostic))
                         .with_review(&observed),

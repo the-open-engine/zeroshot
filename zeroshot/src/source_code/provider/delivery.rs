@@ -273,6 +273,10 @@ pub struct SourceConflictMaterialization {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SourceConflictOutcome {
     Materialized(SourceConflictMaterialization),
+    Integrated {
+        target_revision: String,
+        diagnostic: String,
+    },
     ObservationChanged,
 }
 
@@ -360,13 +364,14 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceDeliverySnapshot, SourceDeliveryError>;
 
-    /// Reconciles the current target, or explicitly defers integration to the forge.
-    /// Deferred integration requires fresh forge policy at later delivery gates.
-    async fn reconcile_delivery_target(
+    /// Observes the authenticated target and finds its unique comparison base with the
+    /// candidate. This may fetch objects but cannot change the branch, index, or worktree.
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError>;
+    ) -> Result<Option<String>, SourceDeliveryError>;
 
     /// Fetches the observed head and preserves local work while reconciling its published ancestry.
     async fn reconcile_delivery_head(
@@ -615,24 +620,6 @@ pub enum SourceReconciliationOutcome {
     Adopted,
     NeedsWork(String),
     Refused(String),
-}
-
-/// Target integration retains the admitted source revision as provenance.
-#[derive(Clone, Copy)]
-pub struct SourceTargetReconciliation<'a> {
-    pub workspace: &'a std::path::Path,
-    pub target: &'a DeliveryTarget,
-    pub commit_message: &'a str,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SourceTargetIntegration {
-    Integrated {
-        target_revision: String,
-        outcome: SourceReconciliationOutcome,
-    },
-    /// Authoritative forge policy owns integration. No local baseline was established.
-    Deferred,
 }
 
 pub(crate) fn valid_delivery_repository(value: &str) -> bool {

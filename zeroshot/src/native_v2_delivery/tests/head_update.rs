@@ -1,8 +1,35 @@
 use super::*;
 
 #[tokio::test]
-async fn strict_freshness_advances_the_exact_head_before_merge() {
-    assert_head_updates(Script::StrictBehind, 1, 2, 4).await;
+async fn strict_freshness_requires_graph_review_for_the_changed_tree() {
+    let (repo, authority) = delivery_harness(Script::StrictBehind);
+    let adapter = retained_adapter(
+        &repo,
+        authority.clone(),
+        DeliveryPollPolicy::new(4, Duration::ZERO).assert_value(),
+        DeliveryLineage::original("strict-freshness"),
+    );
+    let request = || DeliveryRunRequest {
+        repo: &repo,
+        attempts: 4,
+        mode: DeliveryMode::MergeV3,
+        run_id: "strict-freshness",
+        refresh: None,
+    };
+
+    let update = run_with_adapter(request(), adapter.clone()).await;
+
+    assert_delivery_signal(&update.outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
+    assert!(outcome_diagnostic(&update.outcome).contains("changed the candidate tree"));
+    assert_eq!(authority.head_updates.load(Ordering::SeqCst), 1);
+    assert_eq!(authority.merge_requests.load(Ordering::SeqCst), 1);
+    let reviewed_head = git_output(&repo.workspace, &["rev-parse", "HEAD"]);
+
+    let delivered = run_with_adapter(request(), adapter).await;
+
+    let receipt = assert_delivery_signal(&delivered.outcome, DELIVERY_MERGED_LABEL);
+    assert_eq!(receipt["headRevision"], reviewed_head);
+    assert_eq!(authority.merge_requests.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -334,4 +361,69 @@ async fn withdrawal_uses_the_authorized_head_when_local_adoption_has_not_settled
         withdrawn[0].head_revision,
         git_output(&repo.workspace, &["rev-parse", "HEAD"])
     );
+}
+
+#[tokio::test]
+async fn recovered_binding_requires_review_when_the_updated_head_is_already_local() {
+    let (repo, authority) = delivery_harness(Script::NoCi);
+    let run = "recovered-tree";
+    let branch = delivery_head_branch(&RunId::new(run));
+    let poll = DeliveryPollPolicy::new(4, Duration::ZERO).assert_value();
+    let request = || DeliveryRunRequest {
+        repo: &repo,
+        attempts: 4,
+        mode: DeliveryMode::PullRequestV2,
+        run_id: run,
+        refresh: None,
+    };
+    let first = run_with_adapter(
+        request(),
+        retained_adapter(
+            &repo,
+            authority.clone(),
+            poll,
+            DeliveryLineage::original(run),
+        ),
+    )
+    .await;
+    let receipt = assert_delivery_signal(&first.outcome, DELIVERY_READY_LABEL);
+    let previous = SourceReviewReceipt {
+        review_id: receipt["pullRequestId"].as_str().assert_value().to_owned(),
+        repository: "acme/project".to_owned(),
+        target_branch: "main".to_owned(),
+        head_branch: branch.clone(),
+        head_revision: receipt["headRevision"].as_str().assert_value().to_owned(),
+    };
+
+    fs::write(
+        repo.workspace.join("upstream.txt"),
+        "updated before interruption\n",
+    )
+    .assert_value();
+    crate::native_v2_candidate::test_support::commit_all(&repo.workspace, "updated tree");
+    git(
+        &repo.workspace,
+        &["push", "origin", &format!("HEAD:refs/heads/{branch}")],
+    );
+    let updated_head = git_output(&repo.workspace, &["rev-parse", "HEAD"]);
+    let resumed = Arc::new(
+        Arc::unwrap_or_clone(retained_adapter(
+            &repo,
+            authority,
+            poll,
+            DeliveryLineage::resumed(run),
+        ))
+        .with_recovered_review(Some(contract::RecoveredReview {
+            review: previous,
+            published: true,
+        })),
+    );
+
+    let repair = run_with_adapter(request(), resumed.clone()).await;
+
+    let receipt = assert_delivery_signal(&repair.outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
+    assert_eq!(receipt["headRevision"], updated_head);
+    let ready = run_with_adapter(request(), resumed).await;
+    let receipt = assert_delivery_signal(&ready.outcome, DELIVERY_READY_LABEL);
+    assert_eq!(receipt["headRevision"], updated_head);
 }

@@ -14,7 +14,7 @@ use tokio::process::Command;
 use crate::native_v2_delivery::command::{GitCommandOutput, capture, capture_sensitive};
 
 use crate::native_v2_target_authority::OperatorDiagnosticStore;
-use crate::source_code_provider::SourceReviewLinks;
+use crate::source_code_provider::{DeliveryTarget, SourceReviewLinks};
 
 use crate::native_v2_delivery::{
     SourceDeliveryRead, SourceDeliverySnapshot, SourceHeadReconciliation,
@@ -23,7 +23,7 @@ use crate::native_v2_delivery::{
     SourceHeadSynchronization, SourceHeadUpdateOutcome, SourceMergeRequestOutcome,
     SourceMergeWithdrawal, SourcePushRequest, SourceReviewObservation, SourceReviewReceipt,
     SourceReviewRequest, SourceReviewFeedback, SourceReviewFeedbackItem, SourceReviewState,
-    SourceTargetIntegration, SourceTargetReconciliation, valid_revision,
+    valid_revision,
 };
 
 mod access;
@@ -498,18 +498,24 @@ impl GhCliDeliveryAuthority {
         let permanent_response = !error.retryable_operation();
         match snapshot.state {
             SourceReviewState::Merged { .. } => Ok(SourceMergeRequestOutcome::Accepted),
-            _ if permanent_response => Err(SourceDeliveryError::Rejected),
-            SourceReviewState::Conflict => Ok(SourceMergeRequestOutcome::Conflict),
+            SourceReviewState::Conflict
+                if !permanent_response
+                    || failure.rejection == Some(api::MutationRejection::MergeConflict) =>
+            {
+                Ok(SourceMergeRequestOutcome::Conflict)
+            }
             SourceReviewState::Open {
                 checks: SourceChecks::NotRequired | SourceChecks::Passed,
-            } if snapshot.head_update.is_some() => {
+            } if snapshot.head_update.is_some()
+                && (!permanent_response
+                    || failure.rejection
+                        == Some(api::MutationRejection::RequiredCheckExpected)) =>
+            {
                 Ok(SourceMergeRequestOutcome::HeadUpdateRequired)
             }
             // A changed or pending gate cannot explain away a permanent merge rejection.
             // Preserve the command failure unless GitHub confirms a specific reconciliation.
-            SourceReviewState::Open { .. } | SourceReviewState::Closed => {
-                Err(SourceDeliveryError::Rejected)
-            }
+            _ => Err(SourceDeliveryError::Rejected),
         }
     }
 }
@@ -565,12 +571,13 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         observation::observe(self, request, credential).await
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
-        target::reconcile(self, request, credential).await
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        target::observe_review_base(self, workspace, target, credential).await
     }
 
     async fn reconcile_delivery_head(
@@ -725,7 +732,9 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         }
         match snapshot.state {
             SourceReviewState::Conflict => Ok(SourceHeadUpdateOutcome::Conflict),
-            SourceReviewState::Open { .. } => match snapshot.head_update {
+            SourceReviewState::Open {
+                checks: SourceChecks::NotRequired | SourceChecks::Passed,
+            } => match snapshot.head_update {
                 Some(update) => head::update_review_head(
                     self,
                     head::HeadUpdateRequest {
@@ -739,7 +748,9 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
                 .map(SourceHeadUpdateOutcome::Updated),
                 None => Ok(SourceHeadUpdateOutcome::Pending),
             },
-            SourceReviewState::Merged { .. } => Ok(SourceHeadUpdateOutcome::Pending),
+            SourceReviewState::Open { .. } | SourceReviewState::Merged { .. } => {
+                Ok(SourceHeadUpdateOutcome::Pending)
+            }
             SourceReviewState::Closed => Err(SourceDeliveryError::Rejected
                 .with_context("GitHub update review head: PR is closed")),
         }

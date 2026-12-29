@@ -6,7 +6,11 @@ impl NativeV2DeliveryAdapter {
         drive: &mut ReviewDrive<'_, '_>,
         authority_diagnostic: &str,
     ) -> Result<ReviewStep, DeliveryStop> {
-        emit(drive.control, "delivery: materializing merge conflict").await?;
+        emit(
+            drive.control,
+            "delivery: checking required target integration",
+        )
+        .await?;
         let request = SourceConflictRequest {
             workspace: self.config.workspace.clone(),
             review: drive.review.clone(),
@@ -17,15 +21,28 @@ impl NativeV2DeliveryAdapter {
         let outcome = self
             .materialize_conflict(&request, drive.credentials, drive.control)
             .await?;
-        let SourceConflictOutcome::Materialized(materialization) = outcome else {
-            // ObservationChanged confirms the original clean review head was restored.
-            self.record_review_base(previous_base);
-            emit(
-                drive.control,
-                "delivery: conflict observation changed; rechecking forge",
-            )
-            .await?;
-            return Ok(ReviewStep::Continue);
+        let materialization = match outcome {
+            SourceConflictOutcome::Integrated {
+                target_revision,
+                diagnostic,
+            } => {
+                if !valid_revision(&target_revision) {
+                    return Err(DeliveryStop::Outcome(WorkerOutcome::malformed()));
+                }
+                self.record_review_base(Some(target_revision));
+                return Err(recovery::repair(diagnostic).with_review(&drive.review));
+            }
+            SourceConflictOutcome::ObservationChanged => {
+                // ObservationChanged confirms the original clean review head was restored.
+                self.record_review_base(previous_base);
+                emit(
+                    drive.control,
+                    "delivery: conflict observation changed; rechecking forge",
+                )
+                .await?;
+                return Ok(ReviewStep::Continue);
+            }
+            SourceConflictOutcome::Materialized(materialization) => materialization,
         };
         let diagnostic = conflict_diagnostic(authority_diagnostic, &materialization)
             .ok_or_else(|| DeliveryStop::Outcome(WorkerOutcome::malformed()))?;
