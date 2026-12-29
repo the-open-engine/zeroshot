@@ -120,6 +120,7 @@ pub(super) enum MutationRejection {
     Policy,
     Conversation,
     RequiredCheckQueued,
+    RequiredCheckExpected,
 }
 
 #[derive(Clone, Debug)]

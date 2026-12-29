@@ -6,6 +6,8 @@ const CONVERSATION: &str =
     "A conversation must be resolved before this pull request can be merged.";
 const QUEUED: &str = "Required status check \"Build / Linux (🚀)\" is queued.";
 const PREFIXED_QUEUED: &str = "Pull request Required status check \"semantic\" is queued.";
+const EXPECTED: &str = "Required status check \"Build / Linux (🚀)\" is expected.";
+const PREFIXED_EXPECTED: &str = "Pull request Required status check \"semantic\" is expected.";
 
 fn rejected(field: &str, message: &str) -> Value {
     json!({
@@ -35,15 +37,30 @@ async fn complete_graphql_rejection_is_classified_before_diagnostic_redaction() 
             PREFIXED_QUEUED,
             MutationRejection::RequiredCheckQueued,
         ),
+        (ENQUEUE, EXPECTED, MutationRejection::RequiredCheckExpected),
+        (
+            ENQUEUE,
+            PREFIXED_EXPECTED,
+            MutationRejection::RequiredCheckExpected,
+        ),
         (ENQUEUE, CONVERSATION, MutationRejection::Conversation),
         (MERGE, CONVERSATION, MutationRejection::Conversation),
         (MERGE, QUEUED, MutationRejection::Policy),
         (MERGE, PREFIXED_QUEUED, MutationRejection::Policy),
+        (MERGE, EXPECTED, MutationRejection::Policy),
+        (MERGE, PREFIXED_EXPECTED, MutationRejection::Policy),
     ] {
         let fixture =
             ApiFixture::serve(move |_, _| Json(rejected(field, message)).into_response()).await;
         let authority = fixture.authority();
-        for token in [TOKEN, "is queued", "conversation", "UNPROCESSABLE", field] {
+        for token in [
+            TOKEN,
+            "is queued",
+            "is expected",
+            "conversation",
+            "UNPROCESSABLE",
+            field,
+        ] {
             let failure = failure(&authority, field, token).await;
             assert_eq!(failure.rejection, Some(expected), "{field}: {message}");
             assert_eq!(failure.error.api_status(), None);
@@ -59,6 +76,7 @@ async fn graphql_rejection_requires_null_result_and_exact_rooted_error_types() {
         (ENQUEUE, CONVERSATION),
         (MERGE, CONVERSATION),
         (ENQUEUE, PREFIXED_QUEUED),
+        (ENQUEUE, PREFIXED_EXPECTED),
     ] {
         let rejected = rejected(field, message);
         let mut nested = rejected.clone();
@@ -99,27 +117,33 @@ async fn graphql_rejection_requires_null_result_and_exact_rooted_error_types() {
 }
 
 #[tokio::test]
-async fn queued_check_exception_requires_the_entire_exact_enqueue_reason() {
-    for message in [
-        "Required status check \"semantic\" failed.",
-        "Required status check \"\" is queued.",
-        "Required status check \"semantic\" is queued. Policy refused",
-        "Policy refused: Required status check \"semantic\" is queued.",
-        "Pull request Required status check \"semantic\" failed.",
-        "Pull request Required status check \"\" is queued.",
-        "Pull request Required status check \"semantic\" is queued. Policy refused",
-        "Policy refused: Pull request Required status check \"semantic\" is queued.",
-        "Pull request Pull request Required status check \"semantic\" is queued.",
-        "pull request Required status check \"semantic\" is queued.",
-    ] {
-        let fixture =
-            ApiFixture::serve(move |_, _| Json(rejected(ENQUEUE, message)).into_response()).await;
-        let failure = failure(&fixture.authority(), ENQUEUE, TOKEN).await;
-        assert_eq!(
-            failure.rejection,
-            Some(MutationRejection::Policy),
-            "{message}"
-        );
+async fn required_check_exception_requires_the_entire_exact_enqueue_reason() {
+    for status in ["queued", "expected"] {
+        for template in [
+            "Required status check \"semantic\" failed.",
+            "Required status check \"\" is queued.",
+            "Required status check \"semantic\" is queued. Policy refused",
+            "Policy refused: Required status check \"semantic\" is queued.",
+            "Pull request Required status check \"semantic\" failed.",
+            "Pull request Required status check \"\" is queued.",
+            "Pull request Required status check \"semantic\" is queued. Policy refused",
+            "Policy refused: Pull request Required status check \"semantic\" is queued.",
+            "Pull request Pull request Required status check \"semantic\" is queued.",
+            "pull request Required status check \"semantic\" is queued.",
+        ] {
+            let message = template.replace("is queued", &format!("is {status}"));
+            let fixture = ApiFixture::serve({
+                let message = message.clone();
+                move |_, _| Json(rejected(ENQUEUE, &message)).into_response()
+            })
+            .await;
+            let failure = failure(&fixture.authority(), ENQUEUE, TOKEN).await;
+            assert_eq!(
+                failure.rejection,
+                Some(MutationRejection::Policy),
+                "{message}"
+            );
+        }
     }
     let fixture = ApiFixture::serve(move |_, _| {
         let mut response = rejected(ENQUEUE, PREFIXED_QUEUED);
@@ -135,10 +159,44 @@ async fn queued_check_exception_requires_the_entire_exact_enqueue_reason() {
 }
 
 #[tokio::test]
+async fn every_error_must_be_a_required_check_and_any_expected_reason_applies_the_bound() {
+    for messages in [
+        vec![QUEUED, EXPECTED],
+        vec![EXPECTED, QUEUED],
+        vec![EXPECTED, PREFIXED_EXPECTED],
+        vec![EXPECTED, "Policy refused"],
+        vec!["Policy refused", EXPECTED],
+    ] {
+        let expected = if messages.contains(&"Policy refused") {
+            MutationRejection::Policy
+        } else {
+            MutationRejection::RequiredCheckExpected
+        };
+        let fixture = ApiFixture::serve(move |_, _| {
+            let mut response = rejected(ENQUEUE, messages[0]);
+            response["errors"] = json!(
+                messages
+                    .iter()
+                    .map(|message| rejected(ENQUEUE, message)["errors"][0].clone())
+                    .collect::<Vec<_>>()
+            );
+            Json(response).into_response()
+        })
+        .await;
+        assert_eq!(
+            failure(&fixture.authority(), ENQUEUE, TOKEN)
+                .await
+                .rejection,
+            Some(expected)
+        );
+    }
+}
+
+#[tokio::test]
 async fn partial_oversized_or_unparseable_mutation_response_proves_no_rejection() {
     for kind in ["eof", "oversize", "invalid utf8", "trailing garbage"] {
         let fixture = ApiFixture::serve(move |_, _| {
-            let mut bytes = serde_json::to_vec(&rejected(ENQUEUE, PREFIXED_QUEUED)).unwrap();
+            let mut bytes = serde_json::to_vec(&rejected(ENQUEUE, PREFIXED_EXPECTED)).unwrap();
             match kind {
                 "eof" => {
                     let length = bytes.len();
