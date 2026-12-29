@@ -3,6 +3,9 @@ use serde_json::json;
 
 use super::*;
 
+#[path = "tests/review_responses.rs"]
+mod review_responses;
+
 fn worker_contract() -> NodeResponseContract {
     NodeResponseContract::Worker {
         output: serde_json::from_value(json!({

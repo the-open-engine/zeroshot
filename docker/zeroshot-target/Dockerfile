@@ -98,6 +98,8 @@ RUN export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARG
         native_v2_local::contract_tests::local_git_metadata_rejects_invalid_records_and_bounds_untrusted_output -- --exact \
     && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
         -- delivery_metadata native_v2_delivery::adapter::input::tests \
+        native_v2_runner::response::tests::review_responses \
+        native_v2_runner::tests::profile_identity \
         native_v2_delivery::tests::metadata_diagnostics native_v2_delivery::tests::conversations \
         --test-threads=2 \
     && cargo test --locked --package zeroshot --lib --no-default-features --features ui \

@@ -12,6 +12,9 @@ use tokio::sync::watch;
 #[path = "tests/backpressure.rs"]
 mod backpressure;
 
+#[path = "tests/profile_identity.rs"]
+mod profile_identity;
+
 #[path = "tests/host_context.rs"]
 mod host_context;
 

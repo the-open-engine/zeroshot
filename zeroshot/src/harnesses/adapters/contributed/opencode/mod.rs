@@ -193,7 +193,7 @@ impl OpenCodeAdapter {
                 &invocation.response,
                 &result.message,
                 turn.dialect,
-                Some(invocation.filepaths(&turn.files.workspace)),
+                Some(invocation.response_context(&turn.files.workspace, turn.control)),
             )?;
             feedback
                 .report_correction(turn.control, &answer, response.corrections_exhausted())
