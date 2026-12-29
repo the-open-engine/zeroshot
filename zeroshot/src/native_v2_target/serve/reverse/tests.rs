@@ -247,6 +247,9 @@ fn registered_policy_rejects_invalid_overrides() {
         ("--hide-provider", "openai"),
         ("--hide-connection", ""),
         ("--disable-capability", "execution"),
+        ("--label", "empty="),
+        ("--label", "secret=two words"),
+        ("--gpu-count", "65536"),
     ] {
         let args = [
             "target",
@@ -262,4 +265,45 @@ fn registered_policy_rejects_invalid_overrides() {
             crate::native_v2_cli::parse_native_v2_args(args.map(std::ffi::OsString::from)).is_err()
         );
     }
+}
+
+#[test]
+fn registered_policy_reports_only_declared_resources() {
+    let mut cfg = config("https://example.org");
+    let hello = |cfg: &ReverseTargetConfig| {
+        let body = greeting(cfg).into_text().assert_value();
+        serde_json::from_str::<serde_json::Value>(&body).assert_value()["capabilities"].clone()
+    };
+    let original = hello(&cfg);
+    assert!(original.get("gpuCount").is_none() && original.get("labels").is_none());
+    cfg.policy = policy(&[
+        "--label",
+        "zone=eu-1",
+        "--gpu-count",
+        "2",
+        "--label",
+        "pool=lab",
+    ]);
+    let caps = hello(&cfg);
+    assert_eq!(caps["gpuCount"], 2);
+    assert_eq!(
+        caps["labels"],
+        serde_json::json!({"zone":"eu-1","pool":"lab"})
+    );
+    assert_eq!(caps["slots"], 1);
+    let args = [
+        "target",
+        "serve",
+        "--connect",
+        "https://example.org",
+        "--storage",
+        "runner",
+        "--label",
+        "a=b",
+        "--label",
+        "a=c",
+    ];
+    assert!(
+        crate::native_v2_cli::parse_native_v2_args(args.map(std::ffi::OsString::from)).is_err()
+    );
 }

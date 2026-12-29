@@ -62,6 +62,13 @@ A client can provide missing credentials or decline incompatible work. Hiding a 
 affects automatic resolution. It cannot isolate code running under your account from your files.
 Disabling history hides history queries. Status and live control still require workload data.
 
+A compatible scheduler can match advertised hardware and operator labels. For example, add
+`--label zone=eu-1 --label pool=lab --gpu-count 2` to the outbound command. Set only the
+number of GPUs available to the workload. A declaration does not provision devices or change
+the single execution slot. Up to 32 distinct public keys are allowed. Each key and value can
+contain 1–64 ASCII letters, digits, dots, underscores or hyphens. Never include secrets.
+Leave these options unset when connecting to a server that predates resource metadata.
+
 ## Queue a direct submission on the CLI machine
 
 ```sh

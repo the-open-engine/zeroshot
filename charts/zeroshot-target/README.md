@@ -86,3 +86,8 @@ under the key `code` in a new Kubernetes Secret. Upgrade the release with the sa
 and origin, setting `runner.enrollmentSecret` to the new Secret name and `runner.rotate=true`.
 Once it reconnects, upgrade again with `runner.rotate=false` and `runner.enrollmentSecret=""`.
 Delete the spent Secret. Leaving rotation enabled would retry a single-use code at restart.
+
+To advertise optional scheduling metadata, use e.g.
+`--set-string runner.labels.zone=eu-1 --set runner.gpuCount=1`.
+The values are public. Keep secrets out of labels. A GPU declaration does not allocate
+devices. Configure device access in the pod's resources and verify availability first.

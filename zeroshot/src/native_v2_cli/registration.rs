@@ -29,6 +29,12 @@ pub struct RunnerPolicy {
     /// Exclude one login from native provider discovery. Repeat for more providers.
     #[arg(long = "hide-provider", requires = "connect", value_name = "HARNESS/PROVIDER", value_parser = lane)]
     providers: Vec<String>,
+    /// Public scheduling label. Repeat with up to 32 distinct keys.
+    #[arg(long = "label", requires = "connect", value_name = "KEY=VALUE", value_parser = label)]
+    labels: Vec<(String, String)>,
+    /// Declare the number of GPUs accessible to a run.
+    #[arg(long, requires = "connect")]
+    gpu_count: Option<u16>,
 }
 
 fn key(value: &str) -> Result<String, String> {
@@ -44,7 +50,45 @@ fn lane(value: &str) -> Result<String, String> {
     Ok(value.to_owned())
 }
 
+fn label(value: &str) -> Result<(String, String), String> {
+    let (key, value) = value.split_once('=').ok_or("expected KEY=VALUE")?;
+    for s in [key, value] {
+        if !(1..=64).contains(&s.len())
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return Err("use 1–64 ASCII letters, digits, dots, underscores or hyphens".into());
+        }
+    }
+    Ok((key.to_owned(), value.to_owned()))
+}
+
 impl RunnerPolicy {
+    pub(super) fn check_labels(&self) -> Result<(), super::NativeV2CliError> {
+        let keys: std::collections::BTreeSet<_> = self.labels.iter().map(|(k, _)| k).collect();
+        if keys.len() != self.labels.len() || keys.len() > 32 {
+            return Err(super::NativeV2CliError::Usage(
+                "use at most 32 distinct runner labels".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn advertise_resources(&self, caps: &mut serde_json::Value) {
+        if let Some(count) = self.gpu_count {
+            caps["gpuCount"] = count.into();
+        }
+        if !self.labels.is_empty() {
+            caps["labels"] = serde_json::Value::Object(
+                self.labels
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone().into()))
+                    .collect(),
+            );
+        }
+    }
+
     pub(crate) fn offers(&self, capability: OptionalCapability) -> bool {
         !self.disabled.contains(&capability)
             && (capability != OptionalCapability::ManagedMcp

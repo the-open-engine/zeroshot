@@ -495,7 +495,7 @@ enum TargetCommand {
     /// The UI shares this listener and stores profiles under --storage.
     ///
     /// Direct mode is unauthenticated. Bind or publish it only on trusted networks.
-    Serve(TargetServeArgs),
+    Serve(Box<TargetServeArgs>),
 }
 
 #[derive(Debug, Subcommand)]

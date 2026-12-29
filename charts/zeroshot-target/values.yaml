@@ -13,6 +13,9 @@ runner:
   # Optional features to withhold on connection. See the chart README.
   disableCapabilities: []
   hideProviders: []
+  # Public scheduling metadata. Declare only devices accessible inside the pod.
+  labels: {}
+  gpuCount: null
 
 storage:
   size: 20Gi

@@ -1,7 +1,7 @@
 {{- if and .Values.runner.rotate (or (not .Values.runner.connect) (not .Values.runner.enrollmentSecret)) }}
 {{- fail "runner.rotate requires runner.connect and runner.enrollmentSecret" }}
 {{- end }}
-{{- if and (not .Values.runner.connect) (or .Values.runner.disableCapabilities .Values.runner.hideProviders) }}
+{{- if and (not .Values.runner.connect) (or .Values.runner.disableCapabilities .Values.runner.hideProviders .Values.runner.labels (ne .Values.runner.gpuCount nil)) }}
 {{- fail "runner capability settings require runner.connect" }}
 {{- end }}
 apiVersion: apps/v1
@@ -44,6 +44,14 @@ spec:
             {{- range .Values.runner.hideProviders }}
             - --hide-provider
             - {{ . | quote }}
+            {{- end }}
+            {{- range $key, $value := .Values.runner.labels }}
+            - --label
+            - {{ printf "%s=%v" $key $value | quote }}
+            {{- end }}
+            {{- if ne .Values.runner.gpuCount nil }}
+            - --gpu-count
+            - {{ .Values.runner.gpuCount | quote }}
             {{- end }}
             {{- if .Values.runner.rotate }}
             - --rotate

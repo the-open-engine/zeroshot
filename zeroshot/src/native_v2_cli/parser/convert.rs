@@ -515,20 +515,24 @@ impl TargetCommand {
                     json: args.json,
                 })
             }
-            Self::Serve(args) => Ok(NativeV2CliCommand::TargetServe(TargetServe {
-                listen: args.listen.unwrap_or(([127, 0, 0, 1], 0).into()),
-                public_origin: args.public_origin.unwrap_or_default(),
-                reverse: args.connect.map(|origin| ReverseTargetConfig {
-                    policy: args.policy,
-                    origin,
-                    enrollment_file: args.enrollment_file,
-                    contained: args.contained,
-                    rotate: args.rotate,
-                }),
-                storage: args.storage,
-                operator_diagnostics_json: args.operator_diagnostics_json,
-                bootstrap_key_file: args.bootstrap_key_file,
-            })),
+            Self::Serve(args) => {
+                let args = *args;
+                args.policy.check_labels()?;
+                Ok(NativeV2CliCommand::TargetServe(TargetServe {
+                    listen: args.listen.unwrap_or(([127, 0, 0, 1], 0).into()),
+                    public_origin: args.public_origin.unwrap_or_default(),
+                    reverse: args.connect.map(|origin| ReverseTargetConfig {
+                        policy: args.policy,
+                        origin,
+                        enrollment_file: args.enrollment_file,
+                        contained: args.contained,
+                        rotate: args.rotate,
+                    }),
+                    storage: args.storage,
+                    operator_diagnostics_json: args.operator_diagnostics_json,
+                    bootstrap_key_file: args.bootstrap_key_file,
+                }))
+            }
         }
     }
 }

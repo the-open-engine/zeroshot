@@ -299,7 +299,7 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
         crate::native_v2_cli::local::connections::registered_keys().unwrap_or_default()
     };
     connection_fields.retain(|key, _| policy.connection(key));
-    let capabilities = serde_json::json!({
+    let mut capabilities = serde_json::json!({
         "runnerVersion": env!("CARGO_PKG_VERSION"), "contained": config.contained,
         "os": std::env::consts::OS,
         "architecture": std::env::consts::ARCH,
@@ -311,14 +311,11 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
         "memory": policy.offers(Cap::Memory), "upstreamProxy": policy.offers(Cap::UpstreamProxy),
         "enforcedEgress": false, "managedMcp": policy.offers(Cap::ManagedMcp),
     });
+    policy.advertise_resources(&mut capabilities);
     #[cfg(target_os = "linux")]
-    let capabilities = {
-        let mut fields = capabilities;
-        if let Some(memory) = memory_mib() {
-            fields["memoryMiB"] = memory.into();
-        }
-        fields
-    };
+    if let Some(memory) = memory_mib() {
+        capabilities["memoryMiB"] = memory.into();
+    }
     Message::text(serde_json::json!({"version": 1, "capabilities": capabilities}).to_string())
 }
 
