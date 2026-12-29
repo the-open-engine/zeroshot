@@ -28,6 +28,53 @@ fn native_file(
     serde_json::from_reader(source.take(1024 * 1024)).ok()
 }
 
+// Query only the existence of Claude Code's account-specific Keychain item.
+// The CLI owns access to the secret and refreshes it when the run starts.
+fn claude_keychain_query(
+    environment: &BTreeMap<String, String>,
+    os_username: impl FnOnce() -> Option<String>,
+) -> Option<Command> {
+    use sha2::{Digest, Sha256};
+
+    use unicode_normalization::UnicodeNormalization as _;
+    let user = environment
+        .get("USER")
+        .filter(|name| !name.is_empty())
+        .cloned()
+        .or_else(os_username)?;
+    let mut service = "Claude Code-credentials".to_owned();
+    if let Some(dir) = environment
+        .get("CLAUDE_CONFIG_DIR")
+        .filter(|s| !s.is_empty())
+    {
+        // Claude Code namespaces custom configuration directories by an eight-hex suffix.
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(dir.nfc().collect::<String>().as_bytes())
+        );
+        service.push('-');
+        service.push_str(&digest[..8]);
+    }
+    let mut command = Command::new("/usr/bin/security");
+    command
+        .env_clear()
+        .args(["find-generic-password", "-a", &user, "-s", &service])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Some(command)
+}
+
+fn os_username() -> Option<String> {
+    let output = Command::new("/usr/bin/id")
+        .arg("-un")
+        .env_clear()
+        .output()
+        .ok()?;
+    let user = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && !user.is_empty()).then_some(user)
+}
+
 fn configured_login(lane: &RuntimeLane, environment: &BTreeMap<String, String>) -> bool {
     let token = |value: &serde_json::Value| value.as_str().is_some_and(|text| !text.is_empty());
     match (lane.harness_name(), lane.provider_name()) {
@@ -42,13 +89,19 @@ fn configured_login(lane: &RuntimeLane, environment: &BTreeMap<String, String>) 
                     || (token(&cache["tokens"]["access_token"])
                         && token(&cache["tokens"]["account_id"]))
             }),
-        ("claude", "anthropic") => native_file(
-            environment,
-            "CLAUDE_CONFIG_DIR",
-            ".claude",
-            ".credentials.json",
-        )
-        .is_some_and(|cache| token(&cache["claudeAiOauth"]["accessToken"])),
+        ("claude", "anthropic") => {
+            native_file(
+                environment,
+                "CLAUDE_CONFIG_DIR",
+                ".claude",
+                ".credentials.json",
+            )
+            .is_some_and(|cache| token(&cache["claudeAiOauth"]["accessToken"]))
+                || (cfg!(target_os = "macos")
+                    && claude_keychain_query(environment, os_username).is_some_and(|mut query| {
+                        query.status().is_ok_and(|status| status.success())
+                    }))
+        }
         ("pi", provider) => {
             native_file(environment, "PI_CODING_AGENT_DIR", ".pi/agent", "auth.json").is_some_and(
                 |cache| token(&cache[provider]["access"]) || token(&cache[provider]["key"]),

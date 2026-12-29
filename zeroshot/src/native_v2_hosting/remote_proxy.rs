@@ -1,6 +1,7 @@
 //! Attempt-scoped CONNECT bridge for an outbound runner. The local password only opens
 //! this listener. Neither the runner bearer nor the remote grant enters child processes.
 pub(crate) mod mcp;
+mod network;
 
 use std::{
     collections::BTreeMap,
@@ -10,6 +11,7 @@ use std::{
 };
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use hyper_util::client::proxy::matcher::Matcher;
 use openengine_cluster_protocol::{RunId, UpstreamProxy};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
@@ -26,6 +28,7 @@ struct Upstream {
     origin: String,
     token: String,
     client: reqwest::Client,
+    network: Matcher,
 }
 struct Attempt {
     mcp: Option<mcp::Bindings>,
@@ -56,6 +59,7 @@ pub(crate) fn init_remote_proxy(
             origin: origin.trim_end_matches('/').into(),
             token: runner_token.into(),
             client,
+            network: Matcher::from_env(),
         })
         .map_err(|_| "runner transport already configured".to_owned())
 }
@@ -274,10 +278,14 @@ impl Bridge<'_> {
             .iter()
             .any(|s| s.eq_ignore_ascii_case(&host))
         {
-            // Native logins and other unrelated HTTPS flows stay on this machine.
-            let mut direct = TcpStream::connect((host.as_str(), 443))
-                .await
-                .map_err(|_| ())?;
+            // Only the runner's original network settings apply outside the grant.
+            let destination = format!("https://{host}:443/").parse().map_err(|_| ())?;
+            let mut direct = tokio::time::timeout(
+                Duration::from_secs(30),
+                network::connect(&self.upstream.network, destination),
+            )
+            .await
+            .map_err(|_| ())??;
             client
                 .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
                 .await

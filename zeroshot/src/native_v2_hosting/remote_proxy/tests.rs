@@ -24,13 +24,13 @@ async fn managed_connect_authenticates_the_upgrade_and_strips_local_headers() {
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
     let platform = TcpListener::bind("127.0.0.1:0").await.assert_value();
-    let local = TcpListener::bind("127.0.0.1:0").await.assert_value();
     // No DNS resolution or direct connection to this origin is possible. The
     // control client's forward proxy must receive the CA request and the upgrade.
     let proxy_origin = format!("http://{}", platform.local_addr().assert_value());
     let upstream = Upstream {
         origin: "http://runner.invalid".into(),
         token: "runner-only".into(),
+        network: Matcher::builder().build(),
         client: reqwest::Client::builder()
             .http1_only()
             .redirect(reqwest::redirect::Policy::none())
@@ -38,20 +38,7 @@ async fn managed_connect_authenticates_the_upgrade_and_strips_local_headers() {
             .build()
             .assert_value(),
     };
-    let bridge = Bridge {
-        endpoint: format!("{}/proxy/run", upstream.origin),
-        upstream: &upstream,
-        scope: UpstreamProxy {
-            mcp: None,
-            grant: "grant".into(),
-            hosts: vec!["git.example".into()],
-        },
-        password: "local".into(),
-    };
-    let mut client = TcpStream::connect(local.local_addr().assert_value())
-        .await
-        .assert_value();
-    let (stream, _) = local.accept().await.assert_value();
+    let (bridge, mut client, stream) = test_bridge(&upstream).await;
     let proxy = async {
         serve_ca(&platform).await;
         let (socket, _) = platform.accept().await.assert_value();
@@ -135,4 +122,90 @@ async fn serve_ca(listener: &TcpListener) {
         pem.len()
     );
     socket.write_all(response.as_bytes()).await.assert_value();
+}
+
+#[tokio::test]
+async fn unrelated_https_uses_the_runners_proxy_without_forwarding_grants() {
+    let forward = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let proxy_url = format!("http://corp:pass@{}", forward.local_addr().assert_value());
+    let upstream = Upstream {
+        origin: "https://runner.invalid".into(),
+        token: "runner-only".into(),
+        client: reqwest::Client::new(),
+        network: Matcher::builder().https(proxy_url).build(),
+    };
+    let (bridge, mut client, stream) = test_bridge(&upstream).await;
+    let proxy = async {
+        let (socket, _) = forward.accept().await.assert_value();
+        let mut socket = BufReader::new(socket);
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") {
+            assert!(socket.read_line(&mut head).await.assert_value() > 0);
+        }
+        assert!(head.starts_with("CONNECT login.invalid:443 HTTP/1.1\r\n"));
+        let corporate = crate::native_v2_delivery::git_auth::encode_user_password("corp", "pass");
+        let auth = format!("proxy-authorization: Basic {corporate}");
+        assert!(head.lines().skip(1).all(|line| line.is_empty()
+            || line.to_ascii_lowercase().starts_with("host:")
+            || line.eq_ignore_ascii_case(&auth)));
+        assert!(head.lines().any(|line| line.eq_ignore_ascii_case(&auth)));
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\n\r\n")
+            .await
+            .assert_value();
+        let mut data = [0; 3];
+        socket.read_exact(&mut data).await.assert_value();
+        assert_eq!(&data, b"TLS");
+    };
+    let workload = async move {
+        let auth = crate::native_v2_delivery::git_auth::encode_user_password("run", "local");
+        let head = format!(
+            "CONNECT login.invalid:443 HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\nX-Other: private\r\n\r\n"
+        );
+        client.write_all(head.as_bytes()).await.assert_value();
+        let mut reply = [0; 12];
+        client.read_exact(&mut reply).await.assert_value();
+        assert_eq!(&reply, b"HTTP/1.1 200");
+        client.write_all(b"TLS").await.assert_value();
+        client.shutdown().await.assert_value();
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let _ = tokio::join!(bridge.serve(stream), proxy, workload);
+    })
+    .await
+    .assert_value();
+}
+
+#[tokio::test]
+async fn only_explicit_bypass_allows_direct_access_when_forward_proxy_is_down() {
+    let destination = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let uri = format!("https://{}/", destination.local_addr().assert_value())
+        .parse::<tokio_tungstenite::tungstenite::http::Uri>()
+        .assert_value();
+    let proxy = Matcher::builder().https("http://127.0.0.1:0");
+    assert!(network::connect(&proxy.build(), uri.clone()).await.is_err());
+    let bypass = Matcher::builder()
+        .https("http://127.0.0.1:0")
+        .no("127.0.0.1")
+        .build();
+    assert!(network::connect(&bypass, uri).await.is_ok());
+}
+
+async fn test_bridge(upstream: &Upstream) -> (Bridge<'_>, TcpStream, TcpStream) {
+    let local = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let bridge = Bridge {
+        endpoint: format!("{}/proxy/run", upstream.origin),
+        upstream,
+        scope: UpstreamProxy {
+            mcp: None,
+            grant: "grant".into(),
+            hosts: vec!["git.example".into()],
+        },
+        password: "local".into(),
+    };
+    let client = TcpStream::connect(local.local_addr().assert_value())
+        .await
+        .assert_value();
+    let (stream, _) = local.accept().await.assert_value();
+    (bridge, client, stream)
 }
