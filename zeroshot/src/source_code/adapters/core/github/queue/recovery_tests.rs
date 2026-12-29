@@ -590,6 +590,7 @@ async fn uncertain_recovery_cannot_expose_a_conflict_before_withdrawal() {
                 "requiresStatusChecks": true,
                 "requiresStrictStatusChecks": true,
             });
+            pull["baseRef"]["refUpdateRule"]["requiredStatusCheckContexts"] = json!(["required"]);
         } else {
             pull["mergeable"] = json!("CONFLICTING");
             pull["mergeStateStatus"] = json!("DIRTY");
@@ -630,7 +631,12 @@ async fn uncertain_recovery_cannot_expose_a_conflict_before_withdrawal() {
                 .assert_error()
                 .retryable_operation()
         );
-        let state = inspect(&provider).await;
+        let observation = provider
+            .inspect_review(&review(), SourceDeliveryCredential::token("test-token"))
+            .await
+            .assert_value();
+        assert!(!observation.head_update_required);
+        let state = observation.state;
         if failed_check {
             let SourceReviewState::Open {
                 checks: SourceChecks::Failed { diagnostic },

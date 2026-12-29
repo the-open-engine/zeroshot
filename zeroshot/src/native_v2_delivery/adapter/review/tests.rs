@@ -9,6 +9,24 @@ fn pending_ci_never_becomes_pull_request_ready() {
 }
 
 #[test]
+fn an_authoritative_head_update_can_proceed_while_ci_is_pending() {
+    assert!(matches!(
+        ReviewProgress::from_open(SourceChecks::Pending, false, true),
+        ReviewProgress::Behind
+    ));
+    assert!(matches!(
+        ReviewProgress::from_open(
+            SourceChecks::Failed {
+                diagnostic: "CI failed".to_owned()
+            },
+            false,
+            true,
+        ),
+        ReviewProgress::CiFailed(_)
+    ));
+}
+
+#[test]
 fn passed_ci_can_be_ready_while_approval_is_missing() {
     assert!(matches!(
         ReviewProgress::from_open(SourceChecks::Passed, true, false),

@@ -376,12 +376,16 @@ impl GhCliDeliveryAuthority {
             .await
             .map_err(|error| error.with_context("GitHub read delivery policy"))?;
         let mut snapshot = classify_policy(value, review)?;
-        if matches!(
-            snapshot.state,
-            SourceReviewState::Open {
-                checks: SourceChecks::NotRequired | SourceChecks::Passed
-            }
-        ) {
+        // Rulesets can require an update before checks for a target-only workflow can
+        // appear on the old head. Inspect them even when that head's checks are pending.
+        if snapshot.outdated_head.is_some()
+            || matches!(
+                snapshot.state,
+                SourceReviewState::Open {
+                    checks: SourceChecks::NotRequired | SourceChecks::Passed
+                }
+            )
+        {
             if !crate::source_code_provider::valid_git_branch(&review.target_branch) {
                 return Err(SourceDeliveryError::Rejected
                     .with_context("GitHub read branch rules: target branch name is invalid"));
@@ -413,7 +417,7 @@ impl GhCliDeliveryAuthority {
             (SourceReviewState::Conflict, _) => return Ok(SourceHeadUpdateOutcome::Conflict),
             (
                 SourceReviewState::Open {
-                    checks: SourceChecks::NotRequired | SourceChecks::Passed,
+                    checks: SourceChecks::NotRequired | SourceChecks::Passed | SourceChecks::Pending,
                 },
                 Some(update),
             ) => update,
@@ -561,7 +565,7 @@ impl GhCliDeliveryAuthority {
                 Ok(SourceMergeRequestOutcome::Conflict)
             }
             SourceReviewState::Open {
-                checks: SourceChecks::NotRequired | SourceChecks::Passed,
+                checks: SourceChecks::NotRequired | SourceChecks::Passed | SourceChecks::Pending,
             } if snapshot.head_update.is_some()
                 && (!permanent_response
                     || failure.rejection
@@ -862,10 +866,10 @@ fn merge_action(snapshot: PolicySnapshot) -> Result<MergeAction, SourceDeliveryE
         }
         (
             SourceReviewState::Open {
-                checks: SourceChecks::NotRequired | SourceChecks::Passed,
+                checks: SourceChecks::NotRequired | SourceChecks::Passed | SourceChecks::Pending,
             },
             Some(_),
-            false,
+            _,
         ) => SourceMergeRequestOutcome::HeadUpdateRequired,
         (SourceReviewState::Open { .. }, _, _) => SourceMergeRequestOutcome::Pending,
         (SourceReviewState::Closed, _, _) => {

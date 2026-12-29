@@ -120,7 +120,12 @@ async fn strict_github_update_prepares_only_the_bound_local_candidate() {
         TestGitRepository, commit_all, git, git_output, path_text,
     };
 
-    for moved in [None, Some("main"), Some("zeroshot/v2-run")] {
+    for (strict, moved) in [
+        (true, None),
+        (true, Some("main")),
+        (true, Some("zeroshot/v2-run")),
+        (false, None),
+    ] {
         let repo = TestGitRepository::candidate();
         let target_checkout = repo.root.child("target");
         git(
@@ -150,6 +155,9 @@ async fn strict_github_update_prepares_only_the_bound_local_candidate() {
         pull["baseRef"]["target"]["oid"] = json!(target);
         pull["baseRef"]["compare"]["baseTarget"]["oid"] = json!(target);
         pull["baseRef"]["compare"]["headTarget"]["oid"] = json!(candidate);
+        pull["baseRef"]["branchProtectionRule"] = Value::Null;
+        pull["baseRef"]["refUpdateRule"]["requiredStatusCheckContexts"] =
+            json!(["target-workflow"]);
         let provider = http_authority(repo.root.path(), {
             let candidate = candidate.clone();
             let target = target.clone();
@@ -162,7 +170,14 @@ async fn strict_github_update_prepares_only_the_bound_local_candidate() {
                 }
                 let path = request.uri.path();
                 if path == "/repos/acme/project/rules/branches/main" {
-                    return Json(json!([])).into_response();
+                    return Json(json!([{
+                        "type":"required_status_checks",
+                        "parameters":{
+                            "strict_required_status_checks_policy":strict,
+                            "required_status_checks":[{"context":"target-workflow"}],
+                        },
+                    }]))
+                    .into_response();
                 }
                 let branch = path
                     .strip_prefix("/repos/acme/project/git/ref/heads/")
@@ -183,19 +198,39 @@ async fn strict_github_update_prepares_only_the_bound_local_candidate() {
             }
         })
         .with_git_transport(test_transport(&repo));
+        let credential = SourceDeliveryCredential::token("test-token");
+        let observed = provider
+            .inspect_review(&review, credential)
+            .await
+            .assert_value();
+        assert_eq!(
+            observed.state,
+            SourceReviewState::Open {
+                checks: SourceChecks::Pending
+            }
+        );
+        assert_eq!(observed.head_update_required, strict);
+        let merge = provider
+            .request_merge(&review, credential, &TestReviewCheckpoint)
+            .await
+            .assert_value();
+        assert_eq!(
+            merge,
+            if strict {
+                SourceMergeRequestOutcome::HeadUpdateRequired
+            } else {
+                SourceMergeRequestOutcome::Pending
+            }
+        );
         let outcome = provider
-            .prepare_review_head(
-                &repo.workspace,
-                &review,
-                SourceDeliveryCredential::token("test-token"),
-            )
+            .prepare_review_head(&repo.workspace, &review, credential)
             .await
             .assert_value();
         assert_eq!(
             git_output(&repo.remote, &["rev-parse", "zeroshot/v2-run"]),
             candidate
         );
-        if moved.is_some() {
+        if !strict || moved.is_some() {
             assert_eq!(outcome, SourceHeadUpdateOutcome::Pending);
             assert_eq!(
                 git_output(&repo.workspace, &["rev-parse", "HEAD"]),

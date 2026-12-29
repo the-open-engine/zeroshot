@@ -209,6 +209,7 @@ pub struct SourceReviewObservation {
     pub head_revision: String,
     pub state: SourceReviewState,
     pub pull_request_ready: bool,
+    /// Fresh forge policy requires a branch update independently of the current head's CI.
     pub head_update_required: bool,
 }
 
