@@ -1,16 +1,10 @@
 use super::*;
-use crate::native_v2_candidate::test_support::{commit_all, path_text};
+use crate::native_v2_candidate::test_support::commit_all;
 
 #[derive(Clone, Copy)]
 enum Interruption {
-    Repair,
     Timeout,
     Cancellation,
-}
-
-#[tokio::test]
-async fn observed_review_survives_target_integration_and_another_review_round() {
-    interrupted_target_reconciliation(Interruption::Repair).await;
 }
 
 #[tokio::test]
@@ -29,23 +23,9 @@ async fn interrupted_target_reconciliation(interruption: Interruption) {
     git(&repo.workspace, &["checkout", "-b", branch]);
     commit_all(&repo.workspace, "existing committed candidate");
     git(&repo.workspace, &["push", "origin", branch]);
-    if matches!(interruption, Interruption::Repair) {
-        let upstream = repo.root.child("upstream");
-        git(
-            repo.root.path(),
-            &["clone", path_text(&repo.remote), path_text(&upstream)],
-        );
-        fs::write(upstream.join("README.md"), "advanced target\n").assert_value();
-        commit_all(&upstream, "advance target");
-        git(&upstream, &["push", "origin", "main"]);
-    }
     let authority = Arc::new(FakeGitHub::new(
         repo.remote.clone(),
-        if matches!(interruption, Interruption::Repair) {
-            Script::NoCi
-        } else {
-            Script::TargetUnavailable
-        },
+        Script::TargetUnavailable,
     ));
     // Model an existing active review, observed before this lineage's first publication.
     authority
@@ -125,7 +105,7 @@ async fn interrupted_target_reconciliation(interruption: Interruption) {
     .await;
     let mut durable = handle.take_initial_output().assert_value();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while authority.target_reconciliations.load(Ordering::SeqCst) == 0 {
+        while authority.base_observations.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     })
@@ -143,14 +123,10 @@ async fn interrupted_target_reconciliation(interruption: Interruption) {
         ));
     } else {
         let outcome = handle.completion().await.assert_value().outcome;
-        if matches!(interruption, Interruption::Repair) {
-            assert_delivery_signal(&outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
-        } else {
-            assert_eq!(
-                outcome,
-                WorkerOutcome::declared_failure(WorkerErrorCode::Timeout)
-            );
-        }
+        assert_eq!(
+            outcome,
+            WorkerOutcome::declared_failure(WorkerErrorCode::Timeout)
+        );
     }
     let mut diagnostics = Vec::new();
     while let Ok(event) = durable.recv().await {
@@ -188,19 +164,6 @@ async fn interrupted_target_reconciliation(interruption: Interruption) {
             .with_review_binding_recorder(recorder.clone()),
         )
     };
-    if matches!(interruption, Interruption::Repair) {
-        let before = authority.target_reconciliations.load(Ordering::SeqCst);
-        let adapter = resumed();
-        let execution = run_with_adapter(request(), adapter.clone()).await;
-        assert_delivery_signal(&execution.outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
-        assert_eq!(
-            authority.target_reconciliations.load(Ordering::SeqCst),
-            before + 1
-        );
-        let document: Value =
-            serde_json::from_slice(&fs::read(&path).assert_value()).assert_value();
-        assert_eq!(document["deliveryReceipt"]["published"], false);
-    }
     let head = git_output(&repo.workspace, &["rev-parse", "HEAD"]);
     authority.closed.store(true, Ordering::SeqCst);
     let execution = run_with_adapter(request(), resumed()).await;

@@ -14,7 +14,7 @@ use tokio::process::Command;
 use crate::native_v2_delivery::command::{GitCommandOutput, capture, capture_sensitive};
 
 use crate::native_v2_target_authority::OperatorDiagnosticStore;
-use crate::source_code_provider::SourceReviewLinks;
+use crate::source_code_provider::{DeliveryTarget, SourceReviewLinks};
 
 use crate::native_v2_delivery::{
     SourceDeliveryRead, SourceDeliverySnapshot, SourceHeadReconciliation,
@@ -23,7 +23,7 @@ use crate::native_v2_delivery::{
     SourceHeadSynchronization, SourceHeadUpdateOutcome, SourceMergeRequestOutcome,
     SourceMergeWithdrawal, SourcePushRequest, SourceReviewObservation, SourceReviewReceipt,
     SourceReviewRequest, SourceReviewFeedback, SourceReviewFeedbackItem, SourceReviewState,
-    SourceTargetIntegration, SourceTargetReconciliation, valid_revision,
+    valid_revision,
 };
 
 mod access;
@@ -97,6 +97,11 @@ pub struct GhCliDeliveryAuthority {
 struct OperatorDiagnosticReporter {
     run_id: RunId,
     store: Arc<OperatorDiagnosticStore>,
+}
+
+enum HeadUpdateDestination<'a> {
+    Forge(&'a std::path::Path),
+    Workspace(&'a std::path::Path),
 }
 
 impl GhCliDeliveryAuthority {
@@ -371,12 +376,16 @@ impl GhCliDeliveryAuthority {
             .await
             .map_err(|error| error.with_context("GitHub read delivery policy"))?;
         let mut snapshot = classify_policy(value, review)?;
-        if matches!(
-            snapshot.state,
-            SourceReviewState::Open {
-                checks: SourceChecks::NotRequired | SourceChecks::Passed
-            }
-        ) {
+        // Rulesets can require an update before checks for a target-only workflow can
+        // appear on the old head. Inspect them even when that head's checks are pending.
+        if snapshot.outdated_head.is_some()
+            || matches!(
+                snapshot.state,
+                SourceReviewState::Open {
+                    checks: SourceChecks::NotRequired | SourceChecks::Passed
+                }
+            )
+        {
             if !crate::source_code_provider::valid_git_branch(&review.target_branch) {
                 return Err(SourceDeliveryError::Rejected
                     .with_context("GitHub read branch rules: target branch name is invalid"));
@@ -392,6 +401,57 @@ impl GhCliDeliveryAuthority {
             snapshot.apply_branch_rules(rules)?;
         }
         Ok(snapshot)
+    }
+
+    async fn advance_head(
+        &self,
+        destination: HeadUpdateDestination<'_>,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
+        let mut snapshot = self.policy_snapshot(review, credential).await?;
+        if snapshot.head_update.is_some() {
+            let _ = queue::observe_removal(self, review, &mut snapshot, credential).await?;
+        }
+        let update = match (snapshot.state, snapshot.head_update) {
+            (SourceReviewState::Conflict, _) => return Ok(SourceHeadUpdateOutcome::Conflict),
+            (
+                SourceReviewState::Open {
+                    checks: SourceChecks::NotRequired | SourceChecks::Passed | SourceChecks::Pending,
+                },
+                Some(update),
+            ) => update,
+            (SourceReviewState::Closed, _) => {
+                return Err(SourceDeliveryError::Rejected
+                    .with_context("GitHub update review head: PR is closed"));
+            }
+            _ => return Ok(SourceHeadUpdateOutcome::Pending),
+        };
+        match destination {
+            HeadUpdateDestination::Forge(workspace) => head::update_review_head(
+                self,
+                head::HeadUpdateRequest {
+                    workspace,
+                    review,
+                    pull_request_id: &update.pull_request_id,
+                },
+                credential,
+            )
+            .await
+            .map(SourceHeadUpdateOutcome::Updated),
+            HeadUpdateDestination::Workspace(workspace) => {
+                target::prepare_review_head(
+                    self,
+                    &SourceConflictRequest {
+                        workspace: workspace.to_owned(),
+                        review: review.clone(),
+                    },
+                    &update.target_revision,
+                    credential,
+                )
+                .await
+            }
+        }
     }
 
     async fn policy_snapshot_with_logs(
@@ -498,18 +558,24 @@ impl GhCliDeliveryAuthority {
         let permanent_response = !error.retryable_operation();
         match snapshot.state {
             SourceReviewState::Merged { .. } => Ok(SourceMergeRequestOutcome::Accepted),
-            _ if permanent_response => Err(SourceDeliveryError::Rejected),
-            SourceReviewState::Conflict => Ok(SourceMergeRequestOutcome::Conflict),
+            SourceReviewState::Conflict
+                if !permanent_response
+                    || failure.rejection == Some(api::MutationRejection::MergeConflict) =>
+            {
+                Ok(SourceMergeRequestOutcome::Conflict)
+            }
             SourceReviewState::Open {
-                checks: SourceChecks::NotRequired | SourceChecks::Passed,
-            } if snapshot.head_update.is_some() => {
+                checks: SourceChecks::NotRequired | SourceChecks::Passed | SourceChecks::Pending,
+            } if snapshot.head_update.is_some()
+                && (!permanent_response
+                    || failure.rejection
+                        == Some(api::MutationRejection::RequiredCheckExpected)) =>
+            {
                 Ok(SourceMergeRequestOutcome::HeadUpdateRequired)
             }
             // A changed or pending gate cannot explain away a permanent merge rejection.
             // Preserve the command failure unless GitHub confirms a specific reconciliation.
-            SourceReviewState::Open { .. } | SourceReviewState::Closed => {
-                Err(SourceDeliveryError::Rejected)
-            }
+            _ => Err(SourceDeliveryError::Rejected),
         }
     }
 }
@@ -565,12 +631,13 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         observation::observe(self, request, credential).await
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
-        target::reconcile(self, request, credential).await
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        target::observe_review_base(self, workspace, target, credential).await
     }
 
     async fn reconcile_delivery_head(
@@ -719,30 +786,22 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         review: &SourceReviewReceipt,
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
-        let mut snapshot = self.policy_snapshot(review, credential).await?;
-        if snapshot.head_update.is_some() {
-            let _ = queue::observe_removal(self, review, &mut snapshot, credential).await?;
-        }
-        match snapshot.state {
-            SourceReviewState::Conflict => Ok(SourceHeadUpdateOutcome::Conflict),
-            SourceReviewState::Open { .. } => match snapshot.head_update {
-                Some(update) => head::update_review_head(
-                    self,
-                    head::HeadUpdateRequest {
-                        workspace,
-                        review,
-                        pull_request_id: &update.0,
-                    },
-                    credential,
-                )
-                .await
-                .map(SourceHeadUpdateOutcome::Updated),
-                None => Ok(SourceHeadUpdateOutcome::Pending),
-            },
-            SourceReviewState::Merged { .. } => Ok(SourceHeadUpdateOutcome::Pending),
-            SourceReviewState::Closed => Err(SourceDeliveryError::Rejected
-                .with_context("GitHub update review head: PR is closed")),
-        }
+        self.advance_head(HeadUpdateDestination::Forge(workspace), review, credential)
+            .await
+    }
+
+    async fn prepare_review_head(
+        &self,
+        workspace: &std::path::Path,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
+        self.advance_head(
+            HeadUpdateDestination::Workspace(workspace),
+            review,
+            credential,
+        )
+        .await
     }
 
     async fn settle_review_head_update(
@@ -807,10 +866,10 @@ fn merge_action(snapshot: PolicySnapshot) -> Result<MergeAction, SourceDeliveryE
         }
         (
             SourceReviewState::Open {
-                checks: SourceChecks::NotRequired | SourceChecks::Passed,
+                checks: SourceChecks::NotRequired | SourceChecks::Passed | SourceChecks::Pending,
             },
             Some(_),
-            false,
+            _,
         ) => SourceMergeRequestOutcome::HeadUpdateRequired,
         (SourceReviewState::Open { .. }, _, _) => SourceMergeRequestOutcome::Pending,
         (SourceReviewState::Closed, _, _) => {
@@ -964,4 +1023,4 @@ async fn bounded_git_output(
 #[path = "tests.rs"]
 mod unit;
 #[cfg(all(test, unix))]
-pub(crate) use unit::policy_page as test_policy_page;
+pub(crate) use unit::{policy_page as test_policy_page, test_transport};

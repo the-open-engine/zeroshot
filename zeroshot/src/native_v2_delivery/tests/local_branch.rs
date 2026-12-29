@@ -349,10 +349,7 @@ async fn merged_local_committed_source_is_confirmed_on_resume_without_republicat
         run_id: "committed-merge",
         refresh: None,
     };
-    let original = adapter(false);
-    let review = run_with_adapter(request(), original.clone()).await;
-    assert_delivery_signal(&review.outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
-    let published = run_with_adapter(request(), original).await;
+    let published = run_with_adapter(request(), adapter(false)).await;
     assert_eq!(
         assert_delivery_signal(&published.outcome, DELIVERY_MERGED_LABEL)["headRevision"],
         repo.base

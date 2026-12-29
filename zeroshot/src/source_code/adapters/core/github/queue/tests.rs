@@ -186,8 +186,7 @@ async fn queued_check_retries_revalidate_the_reviewed_head_and_current_policy() 
     changed_head["data"]["repository"]["pullRequest"]["headRefOid"] = json!("d".repeat(40));
     let mut disabled_queue = green.clone();
     disabled_queue["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(false);
-    disabled_queue["data"]["repository"]["pullRequest"]["baseRef"]["compare"]["behindBy"] =
-        json!(2);
+    require_current_base(&mut disabled_queue);
     for (name, recheck, current, expected) in [
         (
             "head-during-rejection",
@@ -231,7 +230,7 @@ async fn queued_check_retries_revalidate_the_reviewed_head_and_current_policy() 
             std::fs::write(
                 root.path().join("branch-rules.json"),
                 json!([[{
-                    "type":"required_status_checks","parameters":{"required_status_checks":[
+                    "type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[
                         {"context":"newly-required","integration_id":null}
                     ]}
                 }]])

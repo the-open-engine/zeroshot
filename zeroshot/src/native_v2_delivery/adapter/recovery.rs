@@ -158,14 +158,12 @@ impl NativeV2DeliveryAdapter {
         let state = self.delivery_state();
         let baseline = match state.review_base_revision.as_deref() {
             Some(revision) => format!(
-                "reviewBaseRevision: {revision}\nReview the candidate against this captured target \
-                 revision. Preserve integrated upstream changes."
+                "reviewBaseRevision: {revision}\nReview the candidate against this comparison \
+                 base. Preserve integrated upstream changes."
             ),
-            None => {
-                "reviewBaseRevision: unavailable\nThe current integrated target revision has not \
-                     been confirmed; do not infer it from sourceRevision."
-                    .to_owned()
-            }
+            None => "reviewBaseRevision: unavailable\nA comparison base could not be confirmed. \
+                     Do not infer it from sourceRevision."
+                .to_owned(),
         };
         format!(
             "sourceRevision: {}\n{baseline}\nsourceRevision is the original admitted source, \

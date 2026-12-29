@@ -586,66 +586,6 @@ async fn native_marker_refusals_keep_the_condition_and_never_patch_the_body() {
     }
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn native_target_queue_refusals_keep_specific_causes_before_git_mutations() {
-    use crate::source_code_provider::adapters::core::http_fixture::{IntoResponse, Json};
-    let target = test_review_request().target;
-    for (repository, queue, reason) in [
-        (
-            "other/test-token\u{1b}[31m",
-            json!({"id":"MQ_exact"}),
-            Some("repository differs"),
-        ),
-        (
-            "acme/project",
-            json!({"id":" \t\n"}),
-            Some("queue ID is empty"),
-        ),
-        ("acme/project", json!({"id":"MQ_exact"}), None),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let workspace = root.path().join("no-git-workspace");
-        let provider = super::merge_tests::http_authority(root.path(), move |request| {
-            assert_eq!(request.method, Method::POST);
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            assert!(
-                body["query"]
-                    .as_str()
-                    .unwrap()
-                    .contains("mergeQueue(branch: $branch)")
-            );
-            assert_eq!(body["variables"]["branch"], "main");
-            Json(json!({"data":{"repository":{"nameWithOwner":repository,"mergeQueue":queue}}}))
-                .into_response()
-        });
-        let result = provider
-            .reconcile_delivery_target(
-                SourceTargetReconciliation {
-                    workspace: &workspace,
-                    target: &target,
-                    commit_message: "candidate",
-                },
-                SourceDeliveryCredential::token("test-token"),
-            )
-            .await;
-        if let Some(reason) = reason {
-            let error = result.unwrap_err();
-            assert_refusal(&error, "GitHub target queue policy", reason);
-            assert_eq!(error.api_status(), None);
-            let text = format!("{error}\n{error:?}");
-            assert!(!text.contains("test-token"));
-            assert!(!text.contains('\u{1b}'));
-        } else {
-            assert_eq!(result.unwrap(), SourceTargetIntegration::Deferred);
-        }
-        assert!(
-            !workspace.exists(),
-            "queue lookup must not reach Git transport"
-        );
-    }
-}
-
 #[test]
 fn policy_refusals_identify_the_failed_condition_without_changing_routing() {
     for (value, reason) in policy_refusals() {

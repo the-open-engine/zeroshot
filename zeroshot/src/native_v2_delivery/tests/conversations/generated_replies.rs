@@ -6,7 +6,7 @@ use crate::native_v2_runner::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GeneratedReplies {
     MalformedThenEmpty,
-    ChangedCandidate,
+    CiRepair,
     AlwaysMalformed,
     Empty,
     ForgedValid,
@@ -20,7 +20,7 @@ impl GeneratedReplies {
         control: &DriverControl,
     ) -> Result<WorkerOutcome, NodeRunnerError> {
         let visit = lane.worker_visits.load(Ordering::SeqCst) - 1;
-        assert!(visit == 0 || self == Self::ChangedCandidate && visit == 1);
+        assert!(visit == 0 || self == Self::CiRepair && visit == 1);
         if visit == 0 {
             assert!(
                 invocation.node.input["codeFeedback"]
@@ -30,7 +30,7 @@ impl GeneratedReplies {
             );
             assert_eq!(invocation.node.input["deliveryFeedback"], "");
         } else {
-            assert_eq!(invocation.node.input["phase"]["after"], "repair_required");
+            assert_eq!(invocation.node.input["phase"]["after"], "ci_failed");
             assert!(
                 invocation.node.input["deliveryFeedback"]
                     .as_str()
@@ -47,7 +47,7 @@ impl GeneratedReplies {
                     .iter()
                     .all(|reviewer| reviewer.load(Ordering::SeqCst) == visit)
             );
-            assert!(lane.forge.review_requests().is_empty());
+            assert_eq!(lane.forge.review_requests().is_empty(), visit == 0);
             if turn > 0 {
                 assert!(response.prompt().contains("reviewResponses[0].version"));
                 assert!(
@@ -60,7 +60,7 @@ impl GeneratedReplies {
             }
             let replies = match self {
                 Self::Empty => json!([]),
-                Self::MalformedThenEmpty | Self::ChangedCandidate if turn > 0 || visit > 0 => {
+                Self::MalformedThenEmpty | Self::CiRepair if turn > 0 || visit > 0 => {
                     json!([])
                 }
                 _ => json!([{"threadId":"REJECTED_INTERNAL_FEEDBACK",
@@ -92,13 +92,13 @@ impl GeneratedReplies {
             !invalid,
             "{terminal:?}"
         );
-        let visits = 1 + usize::from(self == Self::ChangedCandidate);
+        let visits = 1 + usize::from(self == Self::CiRepair);
         assert_eq!(lane.worker_visits.load(Ordering::SeqCst), visits);
         assert_eq!(
             lane.model_calls.load(Ordering::SeqCst),
             match self {
                 Self::MalformedThenEmpty => 2,
-                Self::AlwaysMalformed | Self::ChangedCandidate => 3,
+                Self::AlwaysMalformed | Self::CiRepair => 3,
                 _ => 1,
             }
         );
@@ -152,7 +152,7 @@ async fn generated_review_responses_correct_before_both_reviewers_and_preserve_d
         for import_depth in 0..=2 {
             for generated in [
                 GeneratedReplies::MalformedThenEmpty,
-                GeneratedReplies::ChangedCandidate,
+                GeneratedReplies::CiRepair,
                 GeneratedReplies::AlwaysMalformed,
                 GeneratedReplies::Empty,
                 GeneratedReplies::ForgedValid,

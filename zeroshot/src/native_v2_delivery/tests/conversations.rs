@@ -253,7 +253,7 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
         import_depth,
     } = case;
     let repo = TempRepo::delivery();
-    if generated == Some(GeneratedReplies::ChangedCandidate) {
+    if generated == Some(GeneratedReplies::CiRepair) {
         generated_replies::advance_target(&repo);
     }
     let receipt = SourceReviewReceipt {
@@ -296,6 +296,8 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
         repo.remote.clone(),
         if ci_repair {
             Script::ConversationThenCiRepair
+        } else if generated == Some(GeneratedReplies::CiRepair) {
+            Script::CiFailsThenMerges
         } else {
             Script::NoCi
         },
@@ -419,13 +421,10 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
             .collect::<Vec<_>>();
         assert_eq!(
             nodes.iter().filter(|node| **node == "worker").count(),
-            1 + usize::from(generated == GeneratedReplies::ChangedCandidate)
+            1 + usize::from(generated == GeneratedReplies::CiRepair)
         );
-        if generated == GeneratedReplies::ChangedCandidate {
-            assert_eq!(
-                fs::read_to_string(repo.workspace.join("upstream.txt")).unwrap(),
-                "target work to preserve\n"
-            );
+        if generated == GeneratedReplies::CiRepair {
+            assert!(!repo.workspace.join("upstream.txt").exists());
         }
         for node in ["acceptance", "code", "deliver"] {
             assert_eq!(
@@ -433,7 +432,7 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
                 if generated == GeneratedReplies::AlwaysMalformed {
                     0
                 } else {
-                    1 + usize::from(generated == GeneratedReplies::ChangedCandidate)
+                    1 + usize::from(generated == GeneratedReplies::CiRepair)
                 }
             );
         }

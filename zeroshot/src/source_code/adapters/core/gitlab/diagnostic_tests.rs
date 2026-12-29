@@ -125,6 +125,7 @@ async fn merge_401_distinguishes_missing_permission_from_a_rejected_token() {
 async fn deleted_target_branch_names_the_project_and_branch() {
     let fixture = Fixture::new().await;
     fixture.open_review();
+    fixture.change_review("detailed_merge_status", json!("conflict"));
     fixture.response(
         "GET",
         "/repository/branches/main",
@@ -134,14 +135,7 @@ async fn deleted_target_branch_names_the_project_and_branch() {
     let request = request();
     let target_error = fixture
         .authority
-        .reconcile_delivery_target(
-            SourceTargetReconciliation {
-                workspace: workspace.path(),
-                target: &request.target,
-                commit_message: "Integrate target",
-            },
-            credential(),
-        )
+        .observe_review_base(workspace.path(), &request.target, credential())
         .await
         .unwrap_err();
     let conflict_error = fixture

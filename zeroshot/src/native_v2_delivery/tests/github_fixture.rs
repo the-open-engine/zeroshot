@@ -33,11 +33,8 @@ pub(in crate::native_v2_delivery) enum Script {
     MergeFailed,
     CiFailed,
     ReconcileCompletesThenUnavailable,
-    TargetIntegrationResponseLost,
-    TargetDeferred,
+    TargetReadOnceUnavailable,
     TargetUnavailable,
-    TargetIntegrationThenDeferred,
-    LaterTargetIntegrationFails,
     ConflictMaterializationFailsAfterMutation,
     LargeCiDiagnostic,
     Conflict,
@@ -102,7 +99,7 @@ pub(in crate::native_v2_delivery) struct FakeGitHub {
     pub(super) review_sync_attempts: AtomicUsize,
     pub(super) reject_review_sync: AtomicBool,
     pub(super) conflict_materializations: AtomicUsize,
-    pub(super) target_reconciliations: AtomicUsize,
+    pub(super) base_observations: AtomicUsize,
 }
 
 impl FakeGitHub {
@@ -137,7 +134,7 @@ impl FakeGitHub {
             review_sync_attempts: AtomicUsize::new(0),
             reject_review_sync: AtomicBool::new(false),
             conflict_materializations: AtomicUsize::new(0),
-            target_reconciliations: AtomicUsize::new(0),
+            base_observations: AtomicUsize::new(0),
         }
     }
 
@@ -154,10 +151,7 @@ impl FakeGitHub {
             | Script::Feedback
             | Script::FeedbackReadTransient
             | Script::FeedbackTooLarge
-            | Script::TargetIntegrationResponseLost
-            | Script::TargetDeferred
-            | Script::TargetIntegrationThenDeferred
-            | Script::LaterTargetIntegrationFails
+            | Script::TargetReadOnceUnavailable
             | Script::CredentialExpires
             | Script::ReviewSyncRace
             | Script::PolicyForbidden
@@ -520,57 +514,25 @@ impl SourceDeliveryAuthority for FakeGitHub {
         })
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
-        let attempt = self.target_reconciliations.fetch_add(1, Ordering::SeqCst);
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        let attempt = self.base_observations.fetch_add(1, Ordering::SeqCst);
         if matches!(self.script, Script::TargetUnavailable) {
             return Err(SourceDeliveryError::Unavailable);
         }
-        if matches!(self.script, Script::TargetDeferred)
-            || matches!(self.script, Script::TargetIntegrationThenDeferred) && attempt > 0
-        {
-            return Ok(SourceTargetIntegration::Deferred);
-        }
-        let authority = crate::native_v2_candidate::test_support::local_delivery_authority(
-            request.workspace,
-            &self.remote,
-        );
-        let result = authority
-            .reconcile_delivery_target(request, credential)
-            .await?;
-        if matches!(
-            self.script,
-            Script::TargetIntegrationResponseLost | Script::TargetIntegrationThenDeferred
-        ) && attempt == 0
-        {
-            assert!(matches!(
-                result,
-                SourceTargetIntegration::Integrated {
-                    outcome: SourceReconciliationOutcome::NeedsWork(_),
-                    ..
-                }
-            ));
+        if matches!(self.script, Script::TargetReadOnceUnavailable) && attempt == 0 {
             return Err(SourceDeliveryError::api(
                 Some(503),
-                "target integration completed but confirmation was unavailable",
+                "target read unavailable",
             ));
         }
-        if matches!(self.script, Script::LaterTargetIntegrationFails) && attempt == 1 {
-            assert!(matches!(
-                result,
-                SourceTargetIntegration::Integrated {
-                    outcome: SourceReconciliationOutcome::NeedsWork(_),
-                    ..
-                }
-            ));
-            return Err(SourceDeliveryError::repairable(
-                "target integration completed but its response was malformed",
-            ));
-        }
-        Ok(result)
+        crate::native_v2_candidate::test_support::local_delivery_authority(workspace, &self.remote)
+            .observe_review_base(workspace, target, credential)
+            .await
     }
 
     async fn reconcile_delivery_head(
@@ -982,6 +944,14 @@ impl SourceDeliveryAuthority for FakeGitHub {
         }
         if !self.exercises_head_update() && !matches!(self.script, Script::RepeatedBehind) {
             return Ok(SourceHeadUpdateOutcome::Pending);
+        }
+        if matches!(self.script, Script::StrictBehind) {
+            fs::write(
+                workspace.join("target-update.txt"),
+                "required upstream change\n",
+            )
+            .assert_value();
+            git(workspace, &["add", "target-update.txt"]);
         }
         let status = tokio::process::Command::new("/usr/bin/git")
             .arg("-C")

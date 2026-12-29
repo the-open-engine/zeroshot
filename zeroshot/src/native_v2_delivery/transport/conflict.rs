@@ -24,11 +24,11 @@ pub(crate) async fn materialize_conflict(
         return Err(SourceDeliveryError::Rejected);
     }
     let context = ConflictContext { transport, request };
-    require_clean_review_head(context).await?;
+    require_clean_review_head(transport, request).await?;
     transport.fetch_exact(target_revision, credential).await?;
     require_commit(context, target_revision).await?;
     let merge_status = merge_target(context, target_revision).await?;
-    let conflicted_paths = conflicted_paths(context).await?;
+    let conflicted_paths = conflicted_paths(context.transport, &context.request.workspace).await?;
     if observation_changed(merge_status, &conflicted_paths) {
         restore_clean_review_head(context).await?;
         return Ok(SourceConflictOutcome::ObservationChanged);
@@ -46,9 +46,11 @@ fn observation_changed(merge_status: i32, conflicted_paths: &[String]) -> bool {
     merge_status == 0 && conflicted_paths.is_empty()
 }
 
-async fn require_clean_review_head(
-    context: ConflictContext<'_>,
+pub(super) async fn require_clean_review_head(
+    transport: &GitTransport,
+    request: &SourceConflictRequest,
 ) -> Result<(), SourceDeliveryError> {
+    let context = ConflictContext { transport, request };
     let head = workspace_head(context).await?;
     let status = bounded_git_output(
         context.transport.command(&context.request.workspace).args([
@@ -97,17 +99,15 @@ async fn merge_target(
     bounded_exit_code(command, context.transport.config().deadline).await
 }
 
-async fn conflicted_paths(
-    context: ConflictContext<'_>,
+pub(super) async fn conflicted_paths(
+    transport: &GitTransport,
+    workspace: &Path,
 ) -> Result<Vec<String>, SourceDeliveryError> {
     let output = bounded_git_output(
-        context.transport.command(&context.request.workspace).args([
-            "diff",
-            "--name-only",
-            "--diff-filter=U",
-            "-z",
-        ]),
-        context.transport.config().deadline,
+        transport
+            .command(workspace)
+            .args(["diff", "--name-only", "--diff-filter=U", "-z"]),
+        transport.config().deadline,
         MAX_CONFLICT_PATH_OUTPUT_BYTES,
     )
     .await?;
@@ -176,7 +176,7 @@ async fn restore_clean_review_head(
         command.args(["merge", "--abort"]);
         bounded_status(command, context.transport.config().deadline).await?;
     }
-    require_clean_review_head(context).await
+    require_clean_review_head(context.transport, context.request).await
 }
 
 async fn merge_in_progress(context: ConflictContext<'_>) -> Result<bool, SourceDeliveryError> {

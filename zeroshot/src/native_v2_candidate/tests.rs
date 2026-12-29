@@ -44,9 +44,8 @@ use crate::native_v2_contract::{
 };
 use crate::native_v2_delivery::{
     SourceDeliveryRead, SourceDeliverySnapshot, SourceHeadReconciliation,
-    SourceReconciliationOutcome, SourceTargetIntegration, SourceTargetReconciliation,
-    DeliveryPollPolicy, DeliveryTarget, SourceDeliveryError, SourceChecks,
-    SourceDeliveryCredential, SourceMergeRequestOutcome, SourcePushRequest,
+    SourceReconciliationOutcome, DeliveryPollPolicy, DeliveryTarget, SourceDeliveryError,
+    SourceChecks, SourceDeliveryCredential, SourceMergeRequestOutcome, SourcePushRequest,
     SourceReviewObservation, SourceReviewReceipt, SourceReviewRequest, SourceReviewState,
     GITHUB_TOKEN_ENV,
 };
@@ -89,17 +88,15 @@ impl SourceDeliveryAuthority for ScriptedGitHub {
         Some(GITHUB_TOKEN_ENV)
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
-        crate::native_v2_candidate::test_support::local_delivery_authority(
-            request.workspace,
-            &self.remote,
-        )
-        .reconcile_delivery_target(request, credential)
-        .await
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        crate::native_v2_candidate::test_support::local_delivery_authority(workspace, &self.remote)
+            .observe_review_base(workspace, target, credential)
+            .await
     }
 
     async fn observe_delivery(

@@ -9,7 +9,7 @@ use url::Position;
 use crate::source_code_provider::adapters::core::network::ForgeNetwork;
 use crate::source_code_provider::SourceDeliveryCredential;
 
-use super::api::{Api, ApiRequest, PAGE_LIMIT, PAGE_SIZE, RESPONSE_LIMIT};
+use super::api::{Api, ApiRequest, MergeSubmission, PAGE_LIMIT, PAGE_SIZE, RESPONSE_LIMIT};
 use super::http_fixture::{Fixture, Response};
 use super::wire::ServerVersion;
 
@@ -282,24 +282,31 @@ async fn a9_statuses_and_missing_resources_keep_their_meaning() {
         .assert_error();
     assert_eq!(error.api_status(), Some(404));
 
+    let merge_path = ["repos", "owner", "name", "pulls", "1", "merge"];
+    let merge_request = || ApiRequest::write(&merge_path, Method::POST, json!({"Do": "merge"}));
+
     fixture.queue(Response::status(StatusCode::NO_CONTENT));
-    api.empty(
-        ApiRequest::write(&path, Method::DELETE, json!({"resolution": "declined"})),
-        credential(),
-    )
-    .await
-    .assert_value();
+    assert!(matches!(
+        api.submit_merge(merge_request(), credential())
+            .await
+            .assert_value(),
+        MergeSubmission::Submitted
+    ));
 
     fixture.queue(Response::status(StatusCode::FORBIDDEN));
     let error = api
-        .empty(
-            ApiRequest::write(&path, Method::PATCH, json!({"body": "Edited"})),
-            credential(),
-        )
+        .submit_merge(merge_request(), credential())
         .await
         .assert_error();
     assert_eq!(error.api_status(), Some(403));
     assert!(format!("{error}").contains("Forgejo"), "{error}");
+
+    fixture.queue(Response::status(StatusCode::OK).with_body(vec![b'x'; RESPONSE_LIMIT + 1]));
+    let error = api
+        .submit_merge(merge_request(), credential())
+        .await
+        .assert_error();
+    assert!(format!("{error}").contains("byte bound"), "{error}");
 }
 
 #[tokio::test]

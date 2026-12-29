@@ -65,15 +65,13 @@ impl SourceDeliveryAuthority for ContributedForge {
         });
         Ok(snapshot)
     }
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        _workspace: &std::path::Path,
+        target: &DeliveryTarget,
         _credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
-        Ok(SourceTargetIntegration::Integrated {
-            target_revision: request.target.base_revision.clone(),
-            outcome: SourceReconciliationOutcome::Unchanged,
-        })
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        Ok(Some(target.base_revision.clone()))
     }
     async fn reconcile_delivery_head(
         &self,
