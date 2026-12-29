@@ -214,9 +214,9 @@ async fn local_delivery_uses_caller_snapshot_from_minimal_controller_environment
                 unreachable!()
             };
             assert!(
-                diagnostic
+                diagnostic["message"]
+                    .as_str()
                     .assert_value()
-                    .to_string()
                     .contains("STOP BEFORE PUSH")
             );
         }
