@@ -24,11 +24,15 @@ pub(crate) fn layout(home: PathBuf) -> ConversationLayout {
 }
 fn select(root: &Path, id: &str) -> io::Result<Vec<PathBuf>> {
     let suffix = format!("-{id}.jsonl");
-    select_files(root, |name| {
-        name.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.ends_with(&suffix))
-    })
+    select_files(
+        root,
+        |_| true,
+        |name| {
+            name.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(&suffix))
+        },
+    )
 }
 
 #[cfg(test)]

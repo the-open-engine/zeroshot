@@ -13,7 +13,7 @@ pub(super) fn layout(home: PathBuf) -> ConversationLayout {
     }
 }
 fn select(root: &Path, id: &str) -> io::Result<Vec<PathBuf>> {
-    select_files(root, |name| name.starts_with(id))
+    select_files(root, |_| true, |name| name.starts_with(id))
 }
 
 #[cfg(test)]
