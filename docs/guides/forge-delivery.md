@@ -229,6 +229,14 @@ Internal reviewer feedback alone requires `reviewResponses: []`; a Git commit SH
 feedback field name cannot replace external thread metadata. Delivery still checks that the thread
 and version are current before posting a reply or resolving it.
 
+The built-in software worker's generated replies are validated before its response is accepted and
+reviewers start. Malformed replies receive a field-specific correction in the same provider session,
+using the existing limit of two corrections. Valid replies and empty arrays need no correction.
+Custom graphs using `builtin.agent.software-worker@1` receive the same checks; other workers keep
+their declared contracts. Saved-profile imports retain these checks through nested and repeated
+imports while keeping their independent worker contracts. This runtime check does not rewrite saved graphs or already accepted
+responses, which remain subject to delivery validation.
+
 Invalid delivery metadata identifies the field or array element and its rule in the admission error,
 or in run failure details and logs when generated during execution. `issueNumber` accepts a positive
 decimal within the unsigned 64-bit range without leading zeros, a supported issue URL, or an empty

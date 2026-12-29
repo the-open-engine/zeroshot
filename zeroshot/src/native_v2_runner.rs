@@ -259,6 +259,18 @@ pub struct DriverInvocation {
 }
 
 impl DriverInvocation {
+    pub(crate) fn response_context<'a>(
+        &'a self,
+        workspace: &'a std::path::Path,
+        control: &DriverControl,
+    ) -> response::AgentResponseContext<'a> {
+        response::AgentResponseContext {
+            software_worker: control.software_worker
+                || self.node.worker.as_str() == response::SOFTWARE_WORKER_REF,
+            filepaths: self.filepaths(workspace),
+        }
+    }
+
     pub(crate) fn filepaths<'a>(
         &'a self,
         workspace: &'a std::path::Path,
@@ -331,6 +343,8 @@ struct DeliveryPublication {
 
 #[derive(Clone)]
 pub struct DriverControl {
+    /// Derived from the frozen graph, including saved-profile worker qualification.
+    software_worker: bool,
     recovery: retry::Recovery,
     /// Explicitly admitted forge for a review node, including third-party registry bindings.
     pub(crate) delivery_forge: Option<Arc<openengine_cluster_protocol::SourceForgeIdentity>>,
@@ -874,6 +888,7 @@ impl NodeRunner for NativeNodeRunner {
         let capacity = self.capacity.clone();
         tokio::spawn(async move {
             let task = RunnerTask {
+                software_worker: plan.software_worker,
                 request,
                 role: plan.role,
                 response: plan.response,
@@ -931,6 +946,7 @@ struct RunnerTaskRuntime {
 }
 
 struct RunnerTask<'a> {
+    software_worker: bool,
     request: NodeRunRequest,
     role: NodeRole,
     response: NodeResponseContract,
@@ -992,6 +1008,7 @@ async fn execute(
         auxiliary: task.auxiliary,
     };
     let control = DriverControl {
+        software_worker: task.software_worker,
         recovery: retry::Recovery::new(RetrySettings::from_env(task.subscription_wait)),
         delivery_forge: runtime.delivery_forge,
         token_usage_observation: Default::default(),

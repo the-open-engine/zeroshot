@@ -15,6 +15,8 @@ ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
+    "native_v2_runner::response::tests::review_responses::",
+    "native_v2_runner::tests::profile_identity::",
     "execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes",
     "native_v2_request::inbox::tests::",
     "native_v2_admission::tests::inbox::",

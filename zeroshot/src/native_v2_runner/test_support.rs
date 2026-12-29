@@ -476,6 +476,7 @@ pub(crate) fn control_with_capacity(
     (
         cancel,
         DriverControl {
+            software_worker: false,
             recovery: super::retry::Recovery::new(super::RetrySettings::default()),
             delivery_forge: None,
             token_usage_observation: Default::default(),
