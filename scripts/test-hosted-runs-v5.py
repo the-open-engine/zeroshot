@@ -31,6 +31,8 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::execution::submission::named_source::tests::memory_export_",
     "native_v2_codex::",
     "native_v2_pi::",
+    "harnesses::adapters::core::antigravity::conversation::tests::",
+    "native_v2_runner::conversations::tests::",
     "native_v2_supervisor::tests::provider_quotas::",
     "native_v2_supervisor::checkpoints::filesystem::tests::checkpoint_git_reconstructs_administration_missing_from_staging",
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",

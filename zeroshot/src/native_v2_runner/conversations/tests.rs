@@ -1,5 +1,5 @@
 use super::*;
-use openengine_cluster_testkit::assertions::AssertValue;
+use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 
 fn source(root: &Path, names: Vec<PathBuf>) -> ConversationSource {
     ConversationSource::new(
@@ -17,6 +17,34 @@ pub(super) fn saved(source: ConversationSource) -> ConversationCapture {
         NodeInstanceId::new(1).assert_value(),
         (NodeName::new("worker").assert_value(), Ok(source)),
     )]))
+}
+
+#[test]
+fn selection_entry_limit_counts_both_files_and_directories() {
+    let root = tempfile::tempdir().assert_value();
+    for index in 0..MAX_FILES - 1 {
+        fs::create_dir(root.path().join(index.to_string())).assert_value();
+    }
+    fs::write(root.path().join("transcript"), b"conversation").assert_value();
+    let select = || select_files(root.path(), |_| true, |_| true);
+    assert_eq!(select().assert_value(), [PathBuf::from("transcript")]);
+    for directory in [false, true] {
+        let extra = root.path().join("extra");
+        if directory {
+            fs::create_dir(&extra).assert_value();
+        } else {
+            fs::write(&extra, b"journal").assert_value();
+        }
+        assert_eq!(
+            select().assert_error().to_string(),
+            "conversation directory is too large"
+        );
+        if directory {
+            fs::remove_dir(extra).assert_value();
+        } else {
+            fs::remove_file(extra).assert_value();
+        }
+    }
 }
 
 #[tokio::test]

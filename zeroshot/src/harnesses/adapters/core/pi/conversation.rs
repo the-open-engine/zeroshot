@@ -28,11 +28,15 @@ pub(super) fn layout(home: &Path, workspace: &Path) -> ConversationLayout {
 fn select(root: &Path, id: &str) -> io::Result<Vec<PathBuf>> {
     let suffix = format!("_{id}.jsonl");
     let exact = format!("{id}.jsonl");
-    select_files(root, |name| {
-        name.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name == exact || name.ends_with(&suffix))
-    })
+    select_files(
+        root,
+        |_| true,
+        |name| {
+            name.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == exact || name.ends_with(&suffix))
+        },
+    )
 }
 
 /// Pi finds a session ID only among the sessions of its working directory, which every session
