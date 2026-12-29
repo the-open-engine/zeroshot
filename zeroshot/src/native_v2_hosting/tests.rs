@@ -228,6 +228,40 @@ fn explicit_postmortem_alone_requires_its_provider_before_execution() {
 }
 
 #[test]
+fn registered_policy_rejects_stale_requests() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Flags {
+        #[arg(long)]
+        connect: bool,
+        #[command(flatten)]
+        policy: crate::native_v2_cli::RunnerPolicy,
+    }
+    let policy = Flags::try_parse_from([
+        "serve",
+        "--connect",
+        "--hide-connection",
+        "github",
+        "--disable-capability",
+        "checkpoints",
+    ])
+    .assert_value()
+    .policy;
+    let mut request = fixtures::target_request(submission(
+        runtime(BTreeSet::new()),
+        &"a".repeat(40),
+        "registered",
+    ));
+    request.submission.runtime.workspace_checkpoints = false;
+    policy.validate(&request).assert_value();
+    request.checkout_connection = Some(ConnectionKey::new("github").assert_value());
+    assert!(policy.validate(&request).is_err());
+    request.checkout_connection = None;
+    request.submission.runtime.workspace_checkpoints = true;
+    assert!(policy.validate(&request).is_err());
+}
+
+#[test]
 fn run_environment_is_exact_and_request_debug_is_redacted() {
     let declared = environment_name("OPENAI_API_KEY");
     let unused = environment_name("UNUSED_SECRET");

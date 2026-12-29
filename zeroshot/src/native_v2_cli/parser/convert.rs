@@ -519,6 +519,7 @@ impl TargetCommand {
                 listen: args.listen.unwrap_or(([127, 0, 0, 1], 0).into()),
                 public_origin: args.public_origin.unwrap_or_default(),
                 reverse: args.connect.map(|origin| ReverseTargetConfig {
+                    policy: args.policy,
                     origin,
                     enrollment_file: args.enrollment_file,
                     contained: args.contained,

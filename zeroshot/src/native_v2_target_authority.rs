@@ -95,6 +95,10 @@ impl TargetAuthorityError {
 /// environment, exact source checkout, and private capsule allocator for this target process.
 #[async_trait]
 pub trait TargetControllerFactory: Send + Sync {
+    fn exposes_history(&self) -> bool {
+        true
+    }
+
     fn supports_memory_export(&self) -> bool {
         false
     }
@@ -353,6 +357,9 @@ impl NativeV2TargetAuthority {
 
     /// Reads only an existing controller. History must never trigger reconciliation or recovery.
     async fn history(&self) -> Option<crate::native_v2_observability::history::RunHistoryService> {
+        if !self.factory.exposes_history() {
+            return None;
+        }
         self.state
             .lock()
             .await

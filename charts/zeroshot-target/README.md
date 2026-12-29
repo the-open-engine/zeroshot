@@ -68,6 +68,13 @@ helm upgrade --install runner ./charts/zeroshot-target \
   --set runner.enrollmentSecret=runner-enrollment
 ```
 
+To withhold optional features, set `runner.disableCapabilities` to a list containing any of
+`native-login`, `checkpoints`, `history`, `memory`, `connections`, `upstream-proxy` or `managed-mcp`.
+Disabling the upstream proxy also disables managed MCP. For example, use
+`--set 'runner.disableCapabilities[0]=memory'`. To hide an individual login use
+`--set 'runner.hideProviders[0]=codex/openai'`. These options only reduce advertised support.
+The contained runner does not offer arbitrary named connections.
+
 After the first connection remove the enrollment mount while retaining `runner.connect`
 and the same PVC. Then delete the one-use Secret. Keep the upstream origin and PVC bound
 to one registration. [Runner lifecycle](../../docs/reference/target-runtime.md#register-an-outbound-runner)

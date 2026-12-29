@@ -67,6 +67,8 @@ pub use definition::DefinitionErrors;
 
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
+mod registration;
+pub use registration::{OptionalCapability, RunnerPolicy};
 
 pub mod files;
 pub use files::{FileCommand, FileCommandTransfer};
@@ -182,6 +184,7 @@ pub struct TargetServe {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReverseTargetConfig {
+    pub policy: RunnerPolicy,
     pub origin: String,
     pub enrollment_file: Option<PathBuf>,
     pub contained: bool,

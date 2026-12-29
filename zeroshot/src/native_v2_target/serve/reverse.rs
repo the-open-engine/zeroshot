@@ -278,7 +278,11 @@ fn memory_mib() -> Option<u64> {
 }
 
 fn greeting(config: &ReverseTargetConfig) -> Message {
-    let providers = if config.contained {
+    use crate::native_v2_cli::OptionalCapability as Cap;
+    let policy = &config.policy;
+    let mut providers = if !policy.offers(Cap::NativeLogin) {
+        Vec::new()
+    } else if config.contained {
         crate::native_v2_codex::DirectChatGpt::for_target_image()
             .ok()
             .flatten()
@@ -288,11 +292,13 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
     } else {
         crate::native_v2_local::registered_providers()
     };
-    let connection_fields = if config.contained {
+    providers.retain(|name| policy.provider(name));
+    let mut connection_fields = if config.contained || !policy.offers(Cap::Connections) {
         std::collections::BTreeMap::new()
     } else {
         crate::native_v2_cli::local::connections::registered_keys().unwrap_or_default()
     };
+    connection_fields.retain(|key, _| policy.connection(key));
     let capabilities = serde_json::json!({
         "runnerVersion": env!("CARGO_PKG_VERSION"), "contained": config.contained,
         "os": std::env::consts::OS,
@@ -300,9 +306,10 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
         "cpu": std::thread::available_parallelism().map_or(1, usize::from),
         "slots": 1, "execution": true, "nativeLogin": !providers.is_empty(),
         "nativeProviders": providers, "connections": connection_fields.keys().collect::<Vec<_>>(),
-        "connectionFields":connection_fields, "history": true,
-        "checkpoints": crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(), "memory": true, "upstreamProxy": true,
-        "enforcedEgress": false, "managedMcp": true,
+        "connectionFields":connection_fields, "history": policy.offers(Cap::History),
+        "checkpoints": policy.offers(Cap::Checkpoints) && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(),
+        "memory": policy.offers(Cap::Memory), "upstreamProxy": policy.offers(Cap::UpstreamProxy),
+        "enforcedEgress": false, "managedMcp": policy.offers(Cap::ManagedMcp),
     });
     #[cfg(target_os = "linux")]
     let capabilities = {

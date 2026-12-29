@@ -8,6 +8,7 @@ use tokio::{
 
 fn config(origin: &str) -> ReverseTargetConfig {
     ReverseTargetConfig {
+        policy: Default::default(),
         origin: origin.to_owned(),
         enrollment_file: None,
         rotate: false,
@@ -166,5 +167,99 @@ async fn registered_contained_writers_can_traverse_workspaces_but_not_runner_cre
     let runs = scoped.join("runs");
     for path in runs.ancestors().take_while(|p| p.starts_with(root.path())) {
         assert_eq!(mode(path), 0o711);
+    }
+}
+
+fn policy(flags: &[&str]) -> crate::native_v2_cli::RunnerPolicy {
+    use crate::native_v2_cli::{NativeV2CliCommand, parse_native_v2_args};
+    let args = [
+        "target",
+        "serve",
+        "--connect",
+        "https://example.org",
+        "--storage",
+        "runner",
+    ];
+    let result =
+        parse_native_v2_args(args.iter().chain(flags).map(std::ffi::OsString::from)).assert_value();
+    let NativeV2CliCommand::TargetServe(serve) = result else {
+        panic!("expected target serve")
+    };
+    serve.reverse.assert_value().policy
+}
+
+#[test]
+fn registered_policy_can_only_reduce_discovered_features() {
+    let mut cfg = config("https://example.org");
+    cfg.policy = policy(&[
+        "--disable-capability",
+        "history,upstream-proxy,checkpoints",
+        "--disable-capability",
+        "connections,memory,native-login",
+    ]);
+    for contained in [false, true] {
+        cfg.contained = contained;
+        let hello = greeting(&cfg).into_text().assert_value();
+        let parsed: serde_json::Value = serde_json::from_str(&hello).assert_value();
+        let c = &parsed["capabilities"];
+        assert_eq!(c["execution"], true);
+        assert_eq!(c["slots"], 1);
+        for k in [
+            "nativeLogin",
+            "history",
+            "memory",
+            "upstreamProxy",
+            "managedMcp",
+            "checkpoints",
+        ] {
+            assert_eq!(c[k], false, "{k}");
+        }
+        assert_eq!(c["connections"], serde_json::json!([]));
+        assert_eq!(c["connectionFields"], serde_json::json!({}));
+        assert_eq!(c["nativeProviders"], serde_json::json!([]));
+    }
+}
+
+#[test]
+fn registered_policy_allows_selective_fallback() {
+    use crate::native_v2_cli::OptionalCapability as Cap;
+    let policy = policy(&[
+        "--hide-provider",
+        "codex/openai",
+        "--hide-connection",
+        "github",
+        "--disable-capability",
+        "managed-mcp",
+    ]);
+    assert!(!policy.provider("codex/openai"));
+    assert!(policy.provider("pi/openai"));
+    assert!(!policy.connection("github"));
+    assert!(policy.connection("other"));
+    assert!(policy.offers(Cap::UpstreamProxy));
+    assert!(!policy.offers(Cap::ManagedMcp));
+    assert!(policy.offers(Cap::Memory));
+    assert!(policy.offers(Cap::History));
+}
+
+#[test]
+fn registered_policy_rejects_invalid_overrides() {
+    for (flag, value) in [
+        ("--hide-provider", "openai"),
+        ("--hide-connection", ""),
+        ("--disable-capability", "execution"),
+    ] {
+        let args = [
+            "target",
+            "serve",
+            "--connect",
+            "https://example.org",
+            "--storage",
+            "runner",
+            flag,
+            value,
+        ];
+        assert!(
+            crate::native_v2_cli::parse_native_v2_args(args.map(std::ffi::OsString::from)).is_err()
+        );
     }
 }

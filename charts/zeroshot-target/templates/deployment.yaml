@@ -1,6 +1,9 @@
 {{- if and .Values.runner.rotate (or (not .Values.runner.connect) (not .Values.runner.enrollmentSecret)) }}
 {{- fail "runner.rotate requires runner.connect and runner.enrollmentSecret" }}
 {{- end }}
+{{- if and (not .Values.runner.connect) (or .Values.runner.disableCapabilities .Values.runner.hideProviders) }}
+{{- fail "runner capability settings require runner.connect" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -34,6 +37,14 @@ spec:
             - --connect
             - {{ .Values.runner.connect | quote }}
             - --contained
+            {{- range .Values.runner.disableCapabilities }}
+            - --disable-capability
+            - {{ . | quote }}
+            {{- end }}
+            {{- range .Values.runner.hideProviders }}
+            - --hide-provider
+            - {{ . | quote }}
+            {{- end }}
             {{- if .Values.runner.rotate }}
             - --rotate
             {{- end }}

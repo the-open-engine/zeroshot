@@ -197,7 +197,12 @@ async fn prepare_target(
             directory: config.storage.join("workspace-inputs"),
         }
     });
-    let direct_chatgpt = if direct || config.reverse.as_ref().is_some_and(|r| r.contained) {
+    let direct_chatgpt = if direct
+        || config
+            .reverse
+            .as_ref()
+            .is_some_and(|r| r.contained && r.policy.provider("codex/openai"))
+    {
         zeroshot_engine::native_v2_codex::DirectChatGpt::for_target_image()?.map(Arc::new)
     } else {
         None
@@ -210,7 +215,14 @@ async fn prepare_target(
         workspace_files,
         run_sizes: (direct || config.reverse.is_some())
             .then(zeroshot_engine::native_v2_hosting::host_run_sizes),
-        memory_storage: Some(config.storage.join("active-memory").join("lessons.sqlite3")),
+        memory_storage: config
+            .reverse
+            .as_ref()
+            .is_none_or(|r| {
+                r.policy
+                    .offers(crate::native_v2_cli::OptionalCapability::Memory)
+            })
+            .then(|| config.storage.join("active-memory").join("lessons.sqlite3")),
         storage_root: config.storage.clone(),
         operator_diagnostic_output: output,
         forge_network: zeroshot_engine::native_v2_hosting::process_forge_network(),
@@ -219,6 +231,7 @@ async fn prepare_target(
     let target = Arc::new(if let Some(reverse) = &config.reverse {
         zeroshot_engine::native_v2_hosting::ProductionTargetControllerFactory::new(hosting)
             .registered(reverse.contained)
+            .with_runner_policy(reverse.policy.clone())
             .target_authority()
     } else {
         build_production_target_authority(hosting).await?

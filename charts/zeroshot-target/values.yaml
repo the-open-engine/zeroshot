@@ -10,6 +10,9 @@ runner:
   enrollmentSecret: ''
   # Enable for one upgrade with a fresh enrollment code, then reset.
   rotate: false
+  # Optional features to withhold on connection. See the chart README.
+  disableCapabilities: []
+  hideProviders: []
 
 storage:
   size: 20Gi

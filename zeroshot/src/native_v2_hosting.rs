@@ -223,6 +223,7 @@ impl fmt::Debug for ProductionHostingConfig {
 pub struct ProductionTargetControllerFactory {
     config: Arc<ProductionHostingConfig>,
     registered_contained: Option<bool>,
+    runner_policy: crate::native_v2_cli::RunnerPolicy,
     operator_diagnostics: Arc<OperatorDiagnosticStore>,
     // Keep freezing and confirmed refusal cleanup atomic with respect to same-key retries.
     workspace_admission: Arc<tokio::sync::Mutex<()>>,
@@ -237,6 +238,7 @@ impl ProductionTargetControllerFactory {
         Self {
             config: Arc::new(config),
             registered_contained: None,
+            runner_policy: Default::default(),
             operator_diagnostics,
             workspace_admission: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -246,6 +248,11 @@ impl ProductionTargetControllerFactory {
         self.registered_contained = Some(contained);
         Arc::make_mut(&mut self.config).mcp_resolver =
             Some(Arc::new(remote_proxy::mcp::Registered));
+        self
+    }
+
+    pub(crate) fn with_runner_policy(mut self, policy: crate::native_v2_cli::RunnerPolicy) -> Self {
+        self.runner_policy = policy;
         self
     }
 
@@ -469,7 +476,11 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
 
     fn supports_workspace_checkpoints(&self) -> bool {
         self.registered_contained.is_none()
-            || crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok()
+            || (self
+                .runner_policy
+                .offers(crate::native_v2_cli::OptionalCapability::Checkpoints)
+                && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover()
+                    .is_ok())
     }
 
     fn supports_workspace_checkpoint_opt_out(&self) -> bool {
@@ -498,6 +509,11 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         self.submit_with_files(controller, (request, None, None))
             .await
+    }
+
+    fn exposes_history(&self) -> bool {
+        self.runner_policy
+            .offers(crate::native_v2_cli::OptionalCapability::History)
     }
 
     fn supports_memory_export(&self) -> bool {
@@ -755,8 +771,12 @@ impl ProductionTargetControllerFactory {
                 "target busy",
             ));
         }
+        self.runner_policy.validate(request)?;
         if !contained {
-            crate::native_v2_local::validate_registered_logins(&request.submission.runtime)?;
+            crate::native_v2_local::validate_registered_logins(
+                &request.submission.runtime,
+                &self.runner_policy,
+            )?;
             if let Some(token) =
                 crate::native_v2_cli::local::connections::registered_github_token(request)
                     .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?

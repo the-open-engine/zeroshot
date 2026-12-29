@@ -90,6 +90,7 @@ pub(crate) fn registered_providers() -> Vec<String> {
 
 pub(crate) fn validate_registered_logins(
     runtime: &RuntimePlan,
+    policy: &crate::native_v2_cli::RunnerPolicy,
 ) -> Result<(), TargetAuthorityError> {
     let registry = HarnessRegistry::local();
     let mut available = None;
@@ -107,9 +108,10 @@ pub(crate) fn validate_registered_logins(
         let explicit = crate::native_v2_candidate::supports_authored_access(connections, access);
         if access.native_local && !explicit {
             let id = format!("{}/{}", lane.harness_name(), lane.provider_name());
-            if !available
-                .get_or_insert_with(registered_providers)
-                .contains(&id)
+            if !policy.provider(&id)
+                || !available
+                    .get_or_insert_with(registered_providers)
+                    .contains(&id)
             {
                 return Err(TargetAuthorityError::invalid(format!(
                     "native login unavailable for {id}. Sign in as the runner user and reconnect this target"

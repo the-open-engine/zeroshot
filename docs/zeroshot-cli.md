@@ -788,6 +788,17 @@ Direct mode is unauthenticated. Bind or publish it only on trusted networks.
 Usage: zeroshot target serve [OPTIONS] --storage <DIRECTORY>
 
 Options:
+      --disable-capability <DISABLED>
+          Withhold an optional runner capability. Repeat to disable more than one
+
+          [possible values: native-login, connections, history, checkpoints, memory, upstream-proxy, managed-mcp]
+
+      --hide-connection <KEY>
+          Exclude a named local connection from runner resolution. Repeat for more keys
+
+      --hide-provider <HARNESS/PROVIDER>
+          Exclude one login from native provider discovery. Repeat for more providers
+
       --listen <ADDRESS>
           IP socket address on which the target listens
 

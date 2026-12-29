@@ -375,27 +375,30 @@ impl ProductionCapsuleAllocator {
                 workspace_prepared: false,
                 resumed_from: None,
                 comment_publications: None,
-                checkpoints: Arc::new(
-                    ResticCheckpointStore::new_with_fallback(
-                        checkpoints::ResticCheckpointStoreRequest {
-                            directory: directory.clone(),
-                            repository: checkpoint_repository(
-                                &self.config.storage_root,
-                                request.delivery_run_id,
-                            ),
-                            workspace: request.workspace.to_owned(),
-                            writers,
-                        },
-                        Some(&checkpoint_directory(
+                checkpoints: local_checkpoint_store(
+                    request.admitted.runtime.workspace_checkpoints,
+                    checkpoints::ResticCheckpointStoreRequest {
+                        directory,
+                        repository: checkpoint_repository(
                             &self.config.storage_root,
-                            request.checkpoint_source.unwrap_or(request.run_id),
-                        )),
-                    )
-                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
-                    .with_file_inputs(inputs)
-                    .with_redactions(request.redactions.to_vec())
-                    .with_conversation_restore(request.state.conversation_restore.get().cloned()),
-                ),
+                            request.delivery_run_id,
+                        ),
+                        workspace: request.workspace.to_owned(),
+                        writers,
+                    },
+                    &checkpoint_directory(
+                        &self.config.storage_root,
+                        request.checkpoint_source.unwrap_or(request.run_id),
+                    ),
+                    |store| {
+                        store
+                            .with_file_inputs(inputs)
+                            .with_redactions(request.redactions.to_vec())
+                            .with_conversation_restore(
+                                request.state.conversation_restore.get().cloned(),
+                            )
+                    },
+                )?,
                 execution_seed: Vec::new(),
                 request_continuation: None,
                 vector_seed: Vec::new(),
@@ -559,29 +562,41 @@ impl ProductionCapsuleAllocator {
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
                 .checkpoints
         } else {
-            let delivery_run_id = lineage.unwrap_or(run_id);
-            Arc::new(
-                ResticCheckpointStore::new_with_fallback(
-                    checkpoints::ResticCheckpointStoreRequest {
-                        directory: directory.clone(),
-                        repository: checkpoint_repository(
-                            &self.config.storage_root,
-                            delivery_run_id,
-                        ),
-                        workspace,
-                        writers: crate::native_v2_admission::writer_nodes(&stored.admitted),
-                    },
-                    Some(&directory),
-                )
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
-                .with_file_inputs(inputs),
-            )
+            local_checkpoint_store(
+                stored.admitted.runtime.workspace_checkpoints,
+                checkpoints::ResticCheckpointStoreRequest {
+                    directory: directory.clone(),
+                    repository: checkpoint_repository(&self.config.storage_root, owner),
+                    workspace,
+                    writers: crate::native_v2_admission::writer_nodes(&stored.admitted),
+                },
+                &directory,
+                |store| store.with_file_inputs(inputs),
+            )?
         };
         Ok(crate::native_v2_platform::RecoveredBranchCheckpoints {
             checkpoints,
             workspace_claim: None,
         })
     }
+}
+
+// When snapshots are off, only the delivery receipts survive. Neither fresh
+// allocation nor re-opening a committed publication needs a Restic executable.
+fn local_checkpoint_store(
+    enabled: bool,
+    request: checkpoints::ResticCheckpointStoreRequest,
+    fallback: &Path,
+    configure: impl FnOnce(ResticCheckpointStore) -> ResticCheckpointStore,
+) -> Result<Arc<dyn RunCheckpointStore>, CapsuleAllocationUnavailable> {
+    if !enabled {
+        return Ok(Arc::new(checkpoints::DeliveryCheckpointStore::new(
+            request.repository,
+        )));
+    }
+    let store = ResticCheckpointStore::new_with_fallback(request, Some(fallback))
+        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+    Ok(Arc::new(configure(store)))
 }
 
 pub(super) fn transfer_retained_workspace_to_writer(

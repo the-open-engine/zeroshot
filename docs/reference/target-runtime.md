@@ -45,6 +45,23 @@ Retry with the same submission key and frozen input after losing a reply. Accept
 return their original receipt before the runner checks capacity. A transport failure does
 not indicate whether an attempt started.
 
+### Limit what a registered runner offers
+
+A runner advertises detected features each time it connects. Restart the runner after changing
+credentials or options. Use the same storage directory and omit the one-use enrollment file.
+
+```sh
+zeroshot target serve --connect https://example.org --storage /srv/runner \
+  --hide-provider codex/openai --hide-connection github \
+  --disable-capability memory,checkpoints
+```
+
+Use `--disable-capability` for `native-login`, `connections`, `history`, `memory`, `checkpoints`,
+`upstream-proxy` or `managed-mcp`. Disabling the upstream proxy also disables managed MCP.
+A client can provide missing credentials or decline incompatible work. Hiding a login or key
+affects automatic resolution. It cannot isolate code running under your account from your files.
+Disabling history hides history queries. Status and live control still require workload data.
+
 ## Queue a direct submission on the CLI machine
 
 ```sh

@@ -651,6 +651,9 @@ struct TargetSizesArgs {
 
 #[derive(Debug, Args)]
 struct TargetServeArgs {
+    #[command(flatten)]
+    policy: super::RunnerPolicy,
+
     /// IP socket address on which the target listens.
     #[arg(
         long,
