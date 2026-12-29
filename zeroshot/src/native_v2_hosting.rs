@@ -351,6 +351,10 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         self.config
             .mcp_resolver
             .as_deref()
+            .filter(|_| {
+                self.runner_policy
+                    .offers(crate::native_v2_cli::OptionalCapability::ManagedMcp)
+            })
             .map(crate::harnesses::mcp::discovery)
     }
 

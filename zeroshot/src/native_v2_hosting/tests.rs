@@ -243,10 +243,16 @@ fn registered_policy_rejects_stale_requests() {
         "--hide-connection",
         "github",
         "--disable-capability",
-        "checkpoints",
+        "checkpoints,upstream-proxy",
     ])
     .assert_value()
     .policy;
+    let root = TestDirectory::new("registration-discovery");
+    let storage = prepare_storage_root(root.path()).assert_value();
+    let factory = ProductionTargetControllerFactory::new(capsule_config(storage)).registered(true);
+    assert!(factory.managed_mcp().is_some());
+    let restricted = factory.with_runner_policy(policy.clone());
+    assert!(restricted.managed_mcp().is_none());
     let mut request = fixtures::target_request(submission(
         runtime(BTreeSet::new()),
         &"a".repeat(40),
