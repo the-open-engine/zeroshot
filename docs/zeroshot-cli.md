@@ -800,7 +800,7 @@ Options:
           Exclude one login from native provider discovery. Repeat for more providers
 
       --label <KEY=VALUE>
-          Public scheduling label. Repeat with up to 32 distinct keys
+          Public scheduling label. Repeat with distinct keys
 
       --gpu-count <GPU_COUNT>
           Declare the number of GPUs accessible to a run

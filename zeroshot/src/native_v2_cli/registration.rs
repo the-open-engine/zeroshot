@@ -29,7 +29,7 @@ pub struct RunnerPolicy {
     /// Exclude one login from native provider discovery. Repeat for more providers.
     #[arg(long = "hide-provider", requires = "connect", value_name = "HARNESS/PROVIDER", value_parser = lane)]
     providers: Vec<String>,
-    /// Public scheduling label. Repeat with up to 32 distinct keys.
+    /// Public scheduling label. Repeat with distinct keys.
     #[arg(long = "label", requires = "connect", value_name = "KEY=VALUE", value_parser = label)]
     labels: Vec<(String, String)>,
     /// Declare the number of GPUs accessible to a run.
@@ -67,9 +67,9 @@ fn label(value: &str) -> Result<(String, String), String> {
 impl RunnerPolicy {
     pub(super) fn check_labels(&self) -> Result<(), super::NativeV2CliError> {
         let keys: std::collections::BTreeSet<_> = self.labels.iter().map(|(k, _)| k).collect();
-        if keys.len() != self.labels.len() || keys.len() > 32 {
+        if keys.len() != self.labels.len() {
             return Err(super::NativeV2CliError::Usage(
-                "use at most 32 distinct runner labels".into(),
+                "use distinct runner label keys".into(),
             ));
         }
         Ok(())

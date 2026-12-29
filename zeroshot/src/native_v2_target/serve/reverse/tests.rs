@@ -268,6 +268,18 @@ fn registered_policy_rejects_invalid_overrides() {
 }
 
 #[test]
+fn registered_policy_advertises_large_label_sets() {
+    let mut cfg = config("https://example.org");
+    let flags: Vec<_> = (0..256).map(|i| format!("--label=key{i}=zone")).collect();
+    cfg.policy = policy(&flags.iter().map(String::as_str).collect::<Vec<_>>());
+    let body = greeting(&cfg).into_text().assert_value();
+    let value = serde_json::from_str::<serde_json::Value>(&body).assert_value();
+    let labels = &value["capabilities"]["labels"];
+    assert_eq!(labels.as_object().assert_value().len(), 256);
+    assert_eq!(labels["key255"], "zone");
+}
+
+#[test]
 fn registered_policy_reports_only_declared_resources() {
     let mut cfg = config("https://example.org");
     let hello = |cfg: &ReverseTargetConfig| {
