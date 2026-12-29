@@ -1007,7 +1007,7 @@ async fn rewritten_history_is_rejected_before_push() {
     let outcome = run_delivery(&repo, authority.clone(), 2, DeliveryMode::Merge).await;
 
     assert_delivery_signal(&outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
-    assert!(outcome_diagnostic(&outcome).contains("rev-parse"));
+    assert!(outcome_diagnostic(&outcome).contains("merge-base"));
     assert!(!authority.pushed.load(Ordering::SeqCst));
     assert!(authority.review_requests().is_empty());
 }

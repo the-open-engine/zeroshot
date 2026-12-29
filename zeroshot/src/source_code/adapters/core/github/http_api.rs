@@ -175,6 +175,7 @@ impl GhCliDeliveryAuthority {
         Ok((value, has_next_rest_page(reply, base, page)?))
     }
 
+    #[cfg(test)]
     pub(super) async fn graphql(
         &self,
         document: &str,

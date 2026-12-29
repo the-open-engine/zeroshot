@@ -1,7 +1,7 @@
 use super::*;
 use zeroshot_engine::native_v2_delivery::{
     SourceDeliveryRead, SourceDeliverySnapshot, SourceHeadReconciliation,
-    SourceReconciliationOutcome, SourceTargetIntegration, SourceTargetReconciliation,
+    SourceReconciliationOutcome,
 };
 
 #[derive(Clone, Copy)]
@@ -174,29 +174,24 @@ impl SourceDeliveryAuthority for DeliveryAuthority {
         })
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
+    ) -> Result<Option<String>, SourceDeliveryError> {
         require_test_credential(credential)?;
         let target_revision = git_output(
             &self.remote,
-            &[
-                "rev-parse",
-                &format!("refs/heads/{}", request.target.target_branch),
-            ],
+            &["rev-parse", &format!("refs/heads/{}", target.target_branch)],
         );
         // This fixture advances neither the target branch nor its admitted source.
-        assert_eq!(target_revision, request.target.base_revision);
+        assert_eq!(target_revision, target.base_revision);
         git(
-            request.workspace,
+            workspace,
             &["merge-base", "--is-ancestor", &target_revision, "HEAD"],
         );
-        Ok(SourceTargetIntegration::Integrated {
-            target_revision,
-            outcome: SourceReconciliationOutcome::Unchanged,
-        })
+        Ok(Some(target_revision))
     }
 
     async fn reconcile_delivery_head(

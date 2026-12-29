@@ -327,8 +327,7 @@ impl NativeV2DeliveryAdapter {
                 {
                     return self
                         .review_updated_tree(
-                            &published.head_revision,
-                            &observed,
+                            (&published.head_revision, &observed),
                             preparation.credentials,
                             preparation.control,
                         )

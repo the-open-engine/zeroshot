@@ -235,6 +235,25 @@ pub(crate) fn policy_page(
     })
 }
 
+#[cfg(unix)]
+pub(crate) fn test_transport(
+    repo: &crate::native_v2_candidate::test_support::TestGitRepository,
+) -> crate::native_v2_delivery::transport::GitTransport {
+    use crate::native_v2_delivery::transport::{GitTransport, GitTransportConfig};
+    GitTransport::new(
+        GitTransportConfig {
+            git_program: "/usr/bin/git".into(),
+            workspace: repo.workspace.clone(),
+            home_directory: repo.root.path().into(),
+            private_directory: repo.root.path().into(),
+            identity: None,
+            local_environment: None,
+            deadline: Duration::from_secs(5),
+        },
+        &repo.remote,
+    )
+}
+
 fn classify(page: Value) -> PolicySnapshot {
     classify_policy(json!([page]), &review()).assert_value()
 }
@@ -422,7 +441,9 @@ fn policy_query_is_repository_generic_and_paginates_required_contexts() {
     assert!(!query.contains("mergeCommitAllowed"));
     assert!(query.contains("requiredApprovingReviewCount"));
     assert!(query.contains("requiresConversationResolution"));
-    assert!(!query.contains("branchProtectionRule"));
+    assert!(
+        query.contains("branchProtectionRule { requiresStatusChecks requiresStrictStatusChecks }")
+    );
     assert!(!query.contains("rules(first:"));
     assert_eq!(
         query
@@ -1092,7 +1113,7 @@ fn merge_actions_preserve_terminal_authority_and_queue_ownership() {
         failed_job_ids: Vec::new(),
         is_merge_queue_enabled: queued,
         head_update: None,
-        outdated_head: false,
+        outdated_head: None,
         reported_behind: false,
         pull_request_ready: false,
         observed_required_checks: Default::default(),

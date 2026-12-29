@@ -269,14 +269,6 @@ impl Api {
         Ok((self.parse_json(&bytes, credential)?, total))
     }
 
-    pub(super) async fn empty(
-        &self,
-        request: ApiRequest<'_>,
-        credential: SourceDeliveryCredential<'_>,
-    ) -> Result<(), SourceDeliveryError> {
-        self.bytes(request, credential).await.map(|_| ())
-    }
-
     pub(super) async fn submit_merge(
         &self,
         request: ApiRequest<'_>,

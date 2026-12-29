@@ -370,6 +370,22 @@ impl<'a> Merge<'a> {
             .map_err(|_| SourceDeliveryError::Unavailable)
     }
 
+    async fn reconcile_outdated_rejection(
+        &self,
+        preceding_base: &str,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<SourceMergeRequestOutcome, SourceDeliveryError> {
+        self.release()?;
+        let pull = self.pull(credential).await?;
+        if pull.base.sha != preceding_base {
+            return Ok(SourceMergeRequestOutcome::Pending);
+        }
+        match self.bound_target(&pull, credential).await? {
+            Some(target) => self.require_integration(target),
+            None => Ok(SourceMergeRequestOutcome::Pending),
+        }
+    }
+
     /// What the write answered. A confirmed write releases the record; a write whose outcome is
     /// uncertain keeps it, because only a later merged read can confirm it.
     async fn settle(
@@ -389,15 +405,9 @@ impl<'a> Merge<'a> {
                 return Ok(SourceMergeRequestOutcome::Accepted);
             }
             Ok(MergeSubmission::OutdatedBranch) => {
-                self.release()?;
-                let pull = self.pull(credential).await?;
-                if !self.is_open_bound_head(&pull) || pull.base.sha != preceding_base {
-                    return Ok(SourceMergeRequestOutcome::Pending);
-                }
-                return match self.bound_target(&pull, credential).await? {
-                    Some(target) => self.require_integration(target),
-                    None => Ok(SourceMergeRequestOutcome::Pending),
-                };
+                return self
+                    .reconcile_outdated_rejection(preceding_base, credential)
+                    .await;
             }
             Err(error) => error,
         };

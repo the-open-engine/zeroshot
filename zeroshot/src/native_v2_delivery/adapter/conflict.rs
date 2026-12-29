@@ -21,6 +21,16 @@ impl NativeV2DeliveryAdapter {
         let outcome = self
             .materialize_conflict(&request, drive.credentials, drive.control)
             .await?;
+        self.finish_target_integration(drive, outcome, (previous_base, authority_diagnostic))
+            .await
+    }
+
+    pub(super) async fn finish_target_integration(
+        &self,
+        drive: &mut ReviewDrive<'_, '_>,
+        outcome: SourceConflictOutcome,
+        (previous_base, authority_diagnostic): (Option<String>, &str),
+    ) -> Result<ReviewStep, DeliveryStop> {
         let materialization = match outcome {
             SourceConflictOutcome::Integrated {
                 target_revision,
@@ -37,7 +47,7 @@ impl NativeV2DeliveryAdapter {
                 self.record_review_base(previous_base);
                 emit(
                     drive.control,
-                    "delivery: conflict observation changed; rechecking forge",
+                    "delivery: target integration is no longer confirmed; rechecking forge",
                 )
                 .await?;
                 return Ok(ReviewStep::Continue);

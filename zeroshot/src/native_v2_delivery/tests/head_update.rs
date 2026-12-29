@@ -228,6 +228,11 @@ async fn native_head_refusal_cause_survives_unchanged_remote_recovery() {
         pr["headRefName"] = json!(branch);
         pr["headRefOid"] = json!(head);
         pr["baseRef"]["target"]["oid"] = json!(repo.base);
+        pr["baseRef"]["branchProtectionRule"] = json!({
+            "requiresStatusChecks":true,
+            "requiresStrictStatusChecks":true,
+        });
+        pr["baseRef"]["compare"]["behindBy"] = json!(1);
         pr["baseRef"]["compare"]["baseTarget"]["oid"] = json!(repo.base);
         pr["baseRef"]["compare"]["headTarget"]["oid"] = json!(head);
         let (listener, address) = http_fixture::loopback().await;

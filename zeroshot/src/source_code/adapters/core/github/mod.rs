@@ -99,6 +99,11 @@ struct OperatorDiagnosticReporter {
     store: Arc<OperatorDiagnosticStore>,
 }
 
+enum HeadUpdateDestination<'a> {
+    Forge(&'a std::path::Path),
+    Workspace(&'a std::path::Path),
+}
+
 impl GhCliDeliveryAuthority {
     #[must_use]
     pub fn new(config: GhCliAuthorityConfig) -> Self {
@@ -392,6 +397,57 @@ impl GhCliDeliveryAuthority {
             snapshot.apply_branch_rules(rules)?;
         }
         Ok(snapshot)
+    }
+
+    async fn advance_head(
+        &self,
+        destination: HeadUpdateDestination<'_>,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
+        let mut snapshot = self.policy_snapshot(review, credential).await?;
+        if snapshot.head_update.is_some() {
+            let _ = queue::observe_removal(self, review, &mut snapshot, credential).await?;
+        }
+        let update = match (snapshot.state, snapshot.head_update) {
+            (SourceReviewState::Conflict, _) => return Ok(SourceHeadUpdateOutcome::Conflict),
+            (
+                SourceReviewState::Open {
+                    checks: SourceChecks::NotRequired | SourceChecks::Passed,
+                },
+                Some(update),
+            ) => update,
+            (SourceReviewState::Closed, _) => {
+                return Err(SourceDeliveryError::Rejected
+                    .with_context("GitHub update review head: PR is closed"));
+            }
+            _ => return Ok(SourceHeadUpdateOutcome::Pending),
+        };
+        match destination {
+            HeadUpdateDestination::Forge(workspace) => head::update_review_head(
+                self,
+                head::HeadUpdateRequest {
+                    workspace,
+                    review,
+                    pull_request_id: &update.pull_request_id,
+                },
+                credential,
+            )
+            .await
+            .map(SourceHeadUpdateOutcome::Updated),
+            HeadUpdateDestination::Workspace(workspace) => {
+                target::prepare_review_head(
+                    self,
+                    &SourceConflictRequest {
+                        workspace: workspace.to_owned(),
+                        review: review.clone(),
+                    },
+                    &update.target_revision,
+                    credential,
+                )
+                .await
+            }
+        }
     }
 
     async fn policy_snapshot_with_logs(
@@ -726,34 +782,22 @@ impl SourceDeliveryAuthority for GhCliDeliveryAuthority {
         review: &SourceReviewReceipt,
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
-        let mut snapshot = self.policy_snapshot(review, credential).await?;
-        if snapshot.head_update.is_some() {
-            let _ = queue::observe_removal(self, review, &mut snapshot, credential).await?;
-        }
-        match snapshot.state {
-            SourceReviewState::Conflict => Ok(SourceHeadUpdateOutcome::Conflict),
-            SourceReviewState::Open {
-                checks: SourceChecks::NotRequired | SourceChecks::Passed,
-            } => match snapshot.head_update {
-                Some(update) => head::update_review_head(
-                    self,
-                    head::HeadUpdateRequest {
-                        workspace,
-                        review,
-                        pull_request_id: &update.0,
-                    },
-                    credential,
-                )
-                .await
-                .map(SourceHeadUpdateOutcome::Updated),
-                None => Ok(SourceHeadUpdateOutcome::Pending),
-            },
-            SourceReviewState::Open { .. } | SourceReviewState::Merged { .. } => {
-                Ok(SourceHeadUpdateOutcome::Pending)
-            }
-            SourceReviewState::Closed => Err(SourceDeliveryError::Rejected
-                .with_context("GitHub update review head: PR is closed")),
-        }
+        self.advance_head(HeadUpdateDestination::Forge(workspace), review, credential)
+            .await
+    }
+
+    async fn prepare_review_head(
+        &self,
+        workspace: &std::path::Path,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
+        self.advance_head(
+            HeadUpdateDestination::Workspace(workspace),
+            review,
+            credential,
+        )
+        .await
     }
 
     async fn settle_review_head_update(
@@ -975,4 +1019,4 @@ async fn bounded_git_output(
 #[path = "tests.rs"]
 mod unit;
 #[cfg(all(test, unix))]
-pub(crate) use unit::policy_page as test_policy_page;
+pub(crate) use unit::{policy_page as test_policy_page, test_transport};

@@ -96,7 +96,7 @@ pub(super) struct PolicySnapshot {
     pub(super) failed_job_ids: Vec<u64>,
     pub(super) is_merge_queue_enabled: bool,
     pub(super) head_update: Option<HeadUpdate>,
-    pub(super) outdated_head: bool,
+    pub(super) outdated_head: Option<HeadUpdate>,
     pub(super) reported_behind: bool,
     pub(super) pull_request_ready: bool,
     pub(super) observed_required_checks: BTreeSet<(String, Option<u64>)>,
@@ -144,11 +144,10 @@ impl PolicySnapshot {
             let BranchRuleWire::RequiredStatusChecks { parameters } = rule else {
                 continue;
             };
-            if self.outdated_head
-                && parameters.strict_required_status_checks_policy
+            if parameters.strict_required_status_checks_policy
                 && !parameters.required_status_checks.is_empty()
             {
-                self.head_update = Some(HeadUpdate(self.pull_request_id.clone()));
+                self.head_update.clone_from(&self.outdated_head);
             }
             for check in parameters.required_status_checks {
                 if check.context.trim().is_empty() {
@@ -205,7 +204,10 @@ pub(super) fn branch_rules_arguments(
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct HeadUpdate(pub(super) String);
+pub(super) struct HeadUpdate {
+    pub(super) pull_request_id: String,
+    pub(super) target_revision: String,
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -613,7 +615,7 @@ fn classify_snapshot(
             failed_job_ids: evidence.failed_job_ids,
             is_merge_queue_enabled: pull_request.is_merge_queue_enabled,
             head_update: None,
-            outdated_head: false,
+            outdated_head: None,
             reported_behind: false,
             pull_request_ready: false,
             observed_required_checks: BTreeSet::new(),
@@ -631,12 +633,16 @@ fn classify_snapshot(
         && !pull_request.is_in_merge_queue
         && !pull_request.is_draft
         && pull_request.mergeable == "MERGEABLE";
-    let outdated_head = direct
+    let outdated_head = (direct
         && pull_request
             .base_ref
             .compare
             .as_ref()
-            .is_some_and(|comparison| comparison.behind_by > 0);
+            .is_some_and(|comparison| comparison.behind_by > 0))
+    .then(|| HeadUpdate {
+        pull_request_id: pull_request.id.clone(),
+        target_revision: pull_request.base_ref.target.oid.clone(),
+    });
     let strict = pull_request
         .base_ref
         .branch_protection_rule
@@ -650,7 +656,7 @@ fn classify_snapshot(
         state: SourceReviewState::Open { checks },
         failed_job_ids: Vec::new(),
         is_merge_queue_enabled: pull_request.is_merge_queue_enabled,
-        head_update: (outdated_head && strict).then(|| HeadUpdate(pull_request.id.clone())),
+        head_update: outdated_head.clone().filter(|_| strict),
         outdated_head,
         reported_behind: direct && pull_request.merge_state_status == "BEHIND",
         pull_request_ready,
@@ -724,7 +730,7 @@ fn terminal_snapshot(
         failed_job_ids: Vec::new(),
         is_merge_queue_enabled: false,
         head_update: None,
-        outdated_head: false,
+        outdated_head: None,
         reported_behind: false,
         pull_request_ready: false,
         observed_required_checks: BTreeSet::new(),
@@ -757,7 +763,7 @@ fn merged_snapshot(
             failed_job_ids: Vec::new(),
             is_merge_queue_enabled: false,
             head_update: None,
-            outdated_head: false,
+            outdated_head: None,
             reported_behind: false,
             pull_request_ready: false,
             observed_required_checks: BTreeSet::new(),
@@ -803,7 +809,7 @@ fn waiting_snapshot() -> PolicySnapshot {
         failed_job_ids: Vec::new(),
         is_merge_queue_enabled: false,
         head_update: None,
-        outdated_head: false,
+        outdated_head: None,
         reported_behind: false,
         pull_request_ready: false,
         observed_required_checks: BTreeSet::new(),

@@ -114,6 +114,111 @@ fn merge_rejection(message: &str) -> FixtureResponse {
     .into_response()
 }
 
+#[tokio::test]
+async fn strict_github_update_prepares_only_the_bound_local_candidate() {
+    use crate::native_v2_candidate::test_support::{
+        TestGitRepository, commit_all, git, git_output, path_text,
+    };
+
+    for moved in [None, Some("main"), Some("zeroshot/v2-run")] {
+        let repo = TestGitRepository::candidate();
+        let target_checkout = repo.root.child("target");
+        git(
+            repo.root.path(),
+            &[
+                "clone",
+                path_text(&repo.remote),
+                path_text(&target_checkout),
+            ],
+        );
+        git(&repo.workspace, &["switch", "-c", "zeroshot/v2-run"]);
+        std::fs::write(repo.workspace.join("change.txt"), "reviewed candidate\n").assert_value();
+        commit_all(&repo.workspace, "reviewed candidate");
+        git(&repo.workspace, &["push", "origin", "zeroshot/v2-run"]);
+        std::fs::write(target_checkout.join("upstream.txt"), "new upstream work\n").assert_value();
+        commit_all(&target_checkout, "advanced target");
+        git(&target_checkout, &["push", "origin", "main"]);
+        let candidate = git_output(&repo.workspace, &["rev-parse", "HEAD"]);
+        let target = git_output(&target_checkout, &["rev-parse", "HEAD"]);
+        let review = SourceReviewReceipt {
+            head_revision: candidate.clone(),
+            ..review()
+        };
+        let mut page = strict_behind_policy();
+        let pull = &mut page["data"]["repository"]["pullRequest"];
+        pull["headRefOid"] = json!(candidate);
+        pull["baseRef"]["target"]["oid"] = json!(target);
+        pull["baseRef"]["compare"]["baseTarget"]["oid"] = json!(target);
+        pull["baseRef"]["compare"]["headTarget"]["oid"] = json!(candidate);
+        let provider = http_authority(repo.root.path(), {
+            let candidate = candidate.clone();
+            let target = target.clone();
+            move |request| {
+                if request.method == Method::POST {
+                    let body = graph_body(request);
+                    let query = body["query"].as_str().assert_value();
+                    assert!(query.trim_start().starts_with("query"), "{query}");
+                    return Json(page.clone()).into_response();
+                }
+                let path = request.uri.path();
+                if path == "/repos/acme/project/rules/branches/main" {
+                    return Json(json!([])).into_response();
+                }
+                let branch = path
+                    .strip_prefix("/repos/acme/project/git/ref/heads/")
+                    .assert_value();
+                let revision = match (branch, moved == Some(branch)) {
+                    ("main", false) => target.as_str(),
+                    ("zeroshot/v2-run", false) => candidate.as_str(),
+                    ("main" | "zeroshot/v2-run", true) => {
+                        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                    }
+                    _ => panic!("unexpected ref {branch}"),
+                };
+                Json(json!({
+                    "ref":format!("refs/heads/{branch}"),
+                    "object":{"sha":revision,"type":"commit"},
+                }))
+                .into_response()
+            }
+        })
+        .with_git_transport(test_transport(&repo));
+        let outcome = provider
+            .prepare_review_head(
+                &repo.workspace,
+                &review,
+                SourceDeliveryCredential::token("test-token"),
+            )
+            .await
+            .assert_value();
+        assert_eq!(
+            git_output(&repo.remote, &["rev-parse", "zeroshot/v2-run"]),
+            candidate
+        );
+        if moved.is_some() {
+            assert_eq!(outcome, SourceHeadUpdateOutcome::Pending);
+            assert_eq!(
+                git_output(&repo.workspace, &["rev-parse", "HEAD"]),
+                candidate
+            );
+            assert!(!repo.workspace.join("upstream.txt").exists());
+        } else {
+            assert!(matches!(
+                outcome,
+                SourceHeadUpdateOutcome::Reconciled(SourceConflictOutcome::Integrated {
+                    target_revision,
+                    ..
+                }) if target_revision == target
+            ));
+            assert_eq!(
+                git_output(&repo.workspace, &["rev-parse", "HEAD^1", "HEAD^2"]),
+                format!("{candidate}\n{target}")
+            );
+            assert!(git_output(&repo.workspace, &["status", "--porcelain"]).is_empty());
+        }
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn merge_requests_use_the_selected_method_and_exact_head_without_bypass() {
@@ -452,30 +557,40 @@ async fn merge_failure_reconciles_authoritative_success_conflict_and_freshness()
             merged.clone(),
             SourceMergeRequestOutcome::Accepted,
             rejected,
+            false,
         ),
-        (merged, SourceMergeRequestOutcome::Accepted, transient),
+        (
+            merged,
+            SourceMergeRequestOutcome::Accepted,
+            transient,
+            false,
+        ),
         (
             policy_page("CONFLICTING", "DIRTY", None, (false, None)),
             SourceMergeRequestOutcome::Conflict,
             transient,
+            false,
         ),
         (
             strict_behind_policy(),
             SourceMergeRequestOutcome::HeadUpdateRequired,
             transient,
+            true,
         ),
         (
             strict_behind_policy(),
             SourceMergeRequestOutcome::HeadUpdateRequired,
             blocked,
+            false,
         ),
         (
             policy_page("CONFLICTING", "DIRTY", None, (false, None)),
             SourceMergeRequestOutcome::Conflict,
             conflicting,
+            false,
         ),
     ];
-    for (after, expected, action) in cases {
+    for (after, expected, action, holds_update) in cases {
         let root = tempfile::tempdir().assert_value();
         let authority = merge_authority(root.path(), &ready, &after, action);
         let credential = SourceDeliveryCredential::token("test-token");
@@ -484,7 +599,7 @@ async fn merge_failure_reconciles_authoritative_success_conflict_and_freshness()
             .await
             .unwrap_or_else(|error| panic!("expected {expected:?}, got {error}"));
         assert_eq!(outcome, expected);
-        if outcome == SourceMergeRequestOutcome::HeadUpdateRequired {
+        if holds_update {
             assert_eq!(
                 authority
                     .update_review_head(root.path(), &review(), credential)

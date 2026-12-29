@@ -17,7 +17,13 @@ impl NativeV2DeliveryAdapter {
         &self,
         drive: &mut ReviewDrive<'_, '_>,
     ) -> Result<ReviewStep, DeliveryStop> {
-        emit(drive.control, "delivery: updating pull request branch").await?;
+        emit(
+            drive.control,
+            "delivery: preparing required pull request update",
+        )
+        .await?;
+        let previous_base = self.delivery_state().review_base_revision;
+        self.record_review_base(None);
         let outcome = match self.request_head_update(drive).await {
             Ok(outcome) => outcome,
             Err(DeliveryStop::Repair(failure)) => {
@@ -29,7 +35,23 @@ impl NativeV2DeliveryAdapter {
             SourceHeadUpdateOutcome::Updated(updated) => {
                 self.adopt_updated_head(drive, updated).await
             }
+            SourceHeadUpdateOutcome::Reconciled(outcome) => {
+                self.state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pending_head = None;
+                self.finish_target_integration(
+                    drive,
+                    outcome,
+                    (
+                        previous_base,
+                        "the required target update has merge conflicts",
+                    ),
+                )
+                .await
+            }
             SourceHeadUpdateOutcome::Pending => {
+                self.record_review_base(previous_base);
                 emit(
                     drive.control,
                     "delivery: pull request update is not yet available",
@@ -38,6 +60,7 @@ impl NativeV2DeliveryAdapter {
                 Ok(ReviewStep::Continue)
             }
             SourceHeadUpdateOutcome::Conflict => {
+                self.record_review_base(previous_base);
                 self.complete_conflict(
                     drive,
                     "forge authoritatively rejected branch update due to conflict",
@@ -82,8 +105,7 @@ impl NativeV2DeliveryAdapter {
             .await?;
         emit(drive.control, "delivery: adopted updated pull request head").await?;
         self.review_updated_tree(
-            &previous_revision,
-            &drive.review,
+            (&previous_revision, &drive.review),
             drive.credentials,
             drive.control,
         )
@@ -93,8 +115,7 @@ impl NativeV2DeliveryAdapter {
 
     pub(super) async fn review_updated_tree(
         &self,
-        previous_revision: &str,
-        updated: &SourceReviewReceipt,
+        (previous_revision, updated): (&str, &SourceReviewReceipt),
         credentials: &mut DeliveryCredentials<'_>,
         control: &DriverControl,
     ) -> Result<(), DeliveryStop> {
@@ -183,7 +204,7 @@ impl NativeV2DeliveryAdapter {
             ensure_active(drive.control)?;
             match self
                 .authority
-                .update_review_head(
+                .prepare_review_head(
                     &self.config.workspace,
                     &drive.review,
                     drive.credentials.current(),

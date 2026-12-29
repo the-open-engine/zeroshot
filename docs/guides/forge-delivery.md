@@ -58,7 +58,9 @@ Delivery can publish existing committed work without creating another commit and
 published commit again on resume. Before a fresh PR/MR publication, it observes the configured target
 and publishes the reviewed candidate on its existing base, including when the feature branch already
 exists on the remote. An enforced branch update or a merge conflict can send the candidate through
-repair and review.
+repair and review. After an interruption during that update, select the last reviewed checkpoint
+with workspace restoration to recover the earlier reviewed tree. Resuming with the retained
+workspace keeps later changes.
 Runs without a bound review reuse an unambiguous active review or open a new one, including
 resumes before any delivery was recorded. Closed and merged reviews on a reused feature branch
 belong to earlier runs. Bound review IDs retain terminal-review safeguards.

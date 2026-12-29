@@ -489,6 +489,17 @@ pub trait SourceDeliveryAuthority: Send + Sync {
         Ok(SourceHeadUpdateOutcome::Pending)
     }
 
+    /// Prepares a forge-required update. Providers that can authenticate the target and
+    /// integrate it in the workspace should return that result before any source-ref update.
+    async fn prepare_review_head(
+        &self,
+        workspace: &std::path::Path,
+        review: &SourceReviewReceipt,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<SourceHeadUpdateOutcome, SourceDeliveryError> {
+        self.update_review_head(workspace, review, credential).await
+    }
+
     /// Settles only a previously dispatched head mutation, without starting a new update.
     /// Only its validated CAS receipt may grant withdrawal authority for a different head.
     async fn settle_review_head_update(
@@ -570,6 +581,7 @@ pub enum SourceMergeWithdrawal {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SourceHeadUpdateOutcome {
     Updated(SourceReviewReceipt),
+    Reconciled(SourceConflictOutcome),
     Pending,
     Conflict,
 }
