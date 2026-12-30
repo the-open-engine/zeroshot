@@ -87,11 +87,11 @@ pub enum RunnerCommand {
         options: ManagementOptions,
         /// Registration UUID from runner list.
         id: Uuid,
-        /// Confirm invalidation. Drain active work before rotating.
+        /// Confirm invalidation. Finish or cancel queued and active work before rotating.
         #[arg(long, required = true)]
         confirm: bool,
     },
-    /// Permanently revoke a runner. Processes already running on the machine may continue.
+    /// Permanently revoke a runner. Queued runs fail. Active processes may continue.
     Revoke {
         #[command(flatten)]
         options: ManagementOptions,
@@ -107,7 +107,7 @@ pub enum RunnerCommand {
         options: ManagementOptions,
         /// Lost run UUID from runner list.
         run_id: Uuid,
-        /// Confirm you verified the process has stopped on the machine. This action is irreversible.
+        /// Confirm you verified the process has stopped and cannot start later. This action is irreversible.
         #[arg(long, required = true)]
         confirmed_stopped: bool,
     },
@@ -214,7 +214,7 @@ pub(super) async fn execute(
         } => {
             if !confirmed_stopped {
                 return Err(Error::Usage(
-                    "verify the process stopped and pass --confirmed-stopped".into(),
+                    "verify the process stopped and cannot start later, then pass --confirmed-stopped".into(),
                 ));
             }
             let target = inventory(&options, backend).await?.target_for(run)?;

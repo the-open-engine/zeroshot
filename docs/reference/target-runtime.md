@@ -787,17 +787,21 @@ zeroshot runner set "$RUNNER_ID" --lost-timeout-hours never
 You can also set the timeout during registration. Automatic failure releases
 capacity but **cannot stop the process**. Check the machine before repeating
 work with side effects. To resolve a lost run yourself, first verify that the
-process has stopped. Use the run UUID in the lost runs section of `runner list`,
+process has stopped and cannot start later. Use the run UUID in the lost runs section of `runner list`,
 including for revoked runners.
 
 ```sh
 zeroshot runner resolve "$RUN_ID" --confirmed-stopped
 ```
 
-Drain active work before rotating credentials. Rotation invalidates the old
+If a connected runner reports no record of an attempt that can no longer be
+retried, the same manual confirmation is available. The automatic timeout only
+counts time without contact.
+
+Finish or cancel queued and active work before rotating credentials. Rotation invalidates the old
 credential and prints a fresh enrollment command. Keep the same storage.
 Omit `--rotate` from the printed command if the runner never enrolled.
-Revocation permanently disables the registration and may leave processes
+Revocation permanently disables the registration, fails queued runs and may leave processes
 running on the machine.
 
 ```sh

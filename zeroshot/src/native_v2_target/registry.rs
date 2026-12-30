@@ -127,6 +127,18 @@ impl FileTargetRegistry {
         Self { path }
     }
 
+    /// Hold the same registry lock as removal across the queue append.
+    pub(super) fn lock_registration(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<File, TargetConnectorError> {
+        let (lock, state, _) = self.locked_state()?;
+        if state.targets.get(&target.name) != Some(target) {
+            return Err(TargetConnectorError::RegistrationChanged);
+        }
+        Ok(lock)
+    }
+
     fn with_state<T>(
         &self,
         mutate: bool,

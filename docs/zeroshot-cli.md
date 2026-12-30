@@ -877,7 +877,7 @@ Commands:
   register  Register a runner and print its one-time enrollment command. Keep the output private
   set       Change automatic failure for lost runs. A shorter timeout can release capacity immediately
   rotate    Invalidate the current credential and print a new one-time enrollment command
-  revoke    Permanently revoke a runner. Processes already running on the machine may continue
+  revoke    Permanently revoke a runner. Queued runs fail. Active processes may continue
   resolve   Mark a lost run failed and release capacity after verifying that the process stopped
   help      Print this message or the help of the given subcommand(s)
 
@@ -1016,7 +1016,7 @@ Options:
           Write the result as JSON
 
       --confirm
-          Confirm invalidation. Drain active work before rotating
+          Confirm invalidation. Finish or cancel queued and active work before rotating
 
   -h, --help
           Print help
@@ -1025,7 +1025,7 @@ Options:
 #### `zeroshot runner revoke`
 
 ```text
-Permanently revoke a runner. Processes already running on the machine may continue
+Permanently revoke a runner. Queued runs fail. Active processes may continue
 
 Usage: zeroshot runner revoke [OPTIONS] --confirm <ID>
 
@@ -1070,7 +1070,7 @@ Options:
           Write the result as JSON
 
       --confirmed-stopped
-          Confirm you verified the process has stopped on the machine. This action is irreversible
+          Confirm you verified the process has stopped and cannot start later. This action is irreversible
 
   -h, --help
           Print help
@@ -1089,7 +1089,7 @@ Commands:
   register  Register a runner and print its one-time enrollment command. Keep the output private
   set       Change automatic failure for lost runs. A shorter timeout can release capacity immediately
   rotate    Invalidate the current credential and print a new one-time enrollment command
-  revoke    Permanently revoke a runner. Processes already running on the machine may continue
+  revoke    Permanently revoke a runner. Queued runs fail. Active processes may continue
   resolve   Mark a lost run failed and release capacity after verifying that the process stopped
   help      Print this message or the help of the given subcommand(s)
 ```

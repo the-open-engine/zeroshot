@@ -148,12 +148,28 @@ fn unconfirmed_queue_removal_requires_stopping_and_no_live_send() {
     let stopped = claim_one(&queue);
     queue.settle(&stopped, Outcome::Blocked).assert_value();
     assert!(check_removal(&registry, &job.target).is_err());
-    let sending = queue.lock("sending.lock").assert_value();
+    let sending = queue.send_lock(&job.target).assert_value();
     FileExt::lock_shared(&sending).assert_value();
     assert!(queue.confirm_stopped(id.as_str()).is_err());
     drop(sending);
+    let mut other = job.target.clone();
+    other.id = uuid::Uuid::now_v7().to_string();
+    let other_send = queue.send_lock(&other).assert_value();
+    FileExt::lock_shared(&other_send).assert_value();
     queue.confirm_stopped(id.as_str()).assert_value();
     assert!(!queue.begin_submit(&job).assert_value());
     check_removal(&registry, &job.target).assert_value();
     assert!(queue.claim().assert_value().is_empty());
+}
+
+#[test]
+fn queue_append_requires_the_original_registration() {
+    let dir = tempfile::tempdir().assert_value();
+    let registry = FileTargetRegistry::new(dir.path().join("targets.json"));
+    let mut target = pending().target;
+    assert!(registry.lock_registration(&target).is_err());
+    registry.insert(target.clone()).assert_value();
+    drop(registry.lock_registration(&target).assert_value());
+    target.id = uuid::Uuid::now_v7().to_string();
+    assert!(registry.lock_registration(&target).is_err());
 }

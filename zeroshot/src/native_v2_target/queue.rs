@@ -176,16 +176,15 @@ impl Queue {
         })
     }
 
+    fn send_lock(&self, target: &TargetRecord) -> Result<File, Error> {
+        let id = uuid::Uuid::parse_str(&target.id)
+            .map_err(|_| Error::Local("invalid queued target identity".into()))?;
+        self.lock(&format!("sending-{id}.lock"))
+    }
+
     fn confirm_stopped(&self, id: &str) -> Result<serde_json::Value, Error> {
         // A dispatcher that already armed a send may still be inside submit().
         // No new send can arm once cancel() has marked the job stopping.
-        let sending = self.lock("sending.lock")?;
-        FileExt::try_lock_exclusive(&sending).map_err(|_| {
-            Error::Usage(
-                "a local submission is in progress. Verify the attempt again before retrying"
-                    .into(),
-            )
-        })?;
         self.edit(|jobs| {
             let index = jobs
                 .iter()
@@ -196,6 +195,13 @@ impl Queue {
                     "cancel the local submission before confirming it stopped".into(),
                 ));
             }
+        let sending = self.send_lock(&jobs[index].target)?;
+        FileExt::try_lock_exclusive(&sending).map_err(|_| {
+            Error::Usage(
+                "a submission to this target is in progress. Verify the attempt again before retrying"
+                    .into(),
+            )
+        })?;
             jobs.remove(index);
             Ok(serde_json::json!({"runId":id,"state":"cancelled"}))
         })
@@ -307,7 +313,7 @@ async fn deliver(queue: &Queue, job: &Job) -> Result<Outcome, Error> {
     let Ok(request) = job.replay() else {
         return Ok(Outcome::Blocked);
     };
-    let sending = queue.lock("sending.lock")?;
+    let sending = queue.send_lock(&job.target)?;
     FileExt::lock_shared(&sending)?;
     if !queue.begin_submit(job)? {
         return Ok(Outcome::Unknown);
@@ -423,7 +429,16 @@ pub(super) fn after_failure(
             refusal
         };
     }
-    match Queue::open().and_then(|queue| queue.enqueue(job)) {
+    // The initial online request may have raced with removal or replacement.
+    // Never strand its input under an identity we can no longer contact.
+    let Ok(registration) = default_target_registry_path()
+        .and_then(|path| FileTargetRegistry::new(path).lock_registration(target))
+    else {
+        return error;
+    };
+    let queued = Queue::open().and_then(|queue| queue.enqueue(job));
+    drop(registration);
+    match queued {
         Ok(run_id) => match wake() {
             Ok(()) => Error::QueuedLocally { run_id },
             Err(_) => Error::Local(format!(
