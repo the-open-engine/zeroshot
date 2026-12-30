@@ -129,6 +129,10 @@ pub(crate) fn artifacts() -> Vec<Artifact> {
             logs_fixture(),
         ),
         json_artifact(
+            format!("{ROOT}/fixtures/native_v2_observation/logs-selection.json"),
+            selected_logs_fixture(),
+        ),
+        json_artifact(
             format!("{ROOT}/fixtures/native_v2_observation/attach.json"),
             attach_fixture(),
         ),
@@ -305,12 +309,16 @@ fn graph_result_fixture() -> Value {
 fn logs_fixture() -> Value {
     json!({
         "params": RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: run_id(),
             from_cursor: Some(cursor(7)),
             execution: Some(execution("opaque-verifier-b")),
         },
         "result": RunLogsResult {
+            through_cursor: None,
             subscription_id: SubscriptionId::new("logs-1"),
             run_id: run_id(),
             at_cursor: cursor(7),
@@ -412,4 +420,21 @@ fn suspension_fixture(wait: bool) -> Value {
         metadata: RunMetadata::default(),
     };
     serde_json::to_value(status).assert_value()
+}
+
+fn selected_logs_fixture() -> Value {
+    let mut params = RunLogsParams::new(run_id());
+    params.no_follow = true;
+    params.tail = Some(20);
+    params.from_cursor = Some(cursor(7));
+    params.execution = Some(execution("opaque-verifier-b"));
+    json!({
+        "params": params,
+        "result": RunLogsResult {
+            subscription_id: SubscriptionId::new("selected-logs"),
+            run_id: run_id(),
+            at_cursor: cursor(40),
+            through_cursor: Some(cursor(81)),
+        },
+    })
 }

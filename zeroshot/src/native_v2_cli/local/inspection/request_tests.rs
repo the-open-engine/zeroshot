@@ -245,6 +245,9 @@ async fn stalled_status_bounds_inspection_resume_and_stream_replay() {
                 let mut stream = fixture
                     .backend
                     .inspect_logs(RunLogsParams {
+                        no_follow: false,
+                        tail: None,
+                        through_cursor: None,
                         part_id: None,
                         run_id: fixture.id.clone(),
                         from_cursor: None,
@@ -422,6 +425,7 @@ impl ClusterBackend for RequestController {
         params: RunLogsParams,
     ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
         self.subscribe(|subscription_id| RunLogsResult {
+            through_cursor: None,
             subscription_id,
             run_id: params.run_id,
             at_cursor: self.status.at_cursor.clone(),
@@ -479,6 +483,9 @@ async fn subscription_acknowledgements_and_suspend_reply_have_a_deadline() {
                         .map(|_| ()),
                     "logs" => backend
                         .inspect_logs(RunLogsParams {
+                            no_follow: false,
+                            tail: None,
+                            through_cursor: None,
                             part_id: None,
                             run_id,
                             from_cursor: None,
@@ -544,6 +551,9 @@ async fn delayed_status_is_current_and_established_streams_can_remain_quiet() {
     let mut logs = fixture
         .backend
         .inspect_logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: fixture.id.clone(),
             from_cursor: None,
@@ -598,6 +608,9 @@ async fn live_local_subscriptions_preserve_native_close_reasons() {
             .run_logs(
                 None,
                 RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     run_id: fixture.id.clone(),
                     part_id: None,
                     from_cursor: None,

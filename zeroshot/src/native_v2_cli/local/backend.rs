@@ -734,7 +734,11 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunLogsParams,
     ) -> Result<Self::Logs, NativeV2CliError> {
         require_local(target)?;
-        self.run_stream(params).await
+        if params.selects_history() {
+            self.selected_logs(params).await
+        } else {
+            self.run_stream(params).await
+        }
     }
 
     async fn run_attach(

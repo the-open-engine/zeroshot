@@ -143,6 +143,9 @@ async fn private_factory_tasks_keep_exact_observation_and_control_with_public_or
         assert_eq!(watch.run_id, task);
         let (logs, _log_events) = subscriptions
             .run_logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 run_id: task.clone(),
                 part_id: None,
                 from_cursor: None,

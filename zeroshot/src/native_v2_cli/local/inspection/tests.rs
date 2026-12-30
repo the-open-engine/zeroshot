@@ -448,6 +448,9 @@ async fn inspection_leaves_read_only_running_lost_and_finished_directories_uncha
             let mut logs = fixture
                 .backend
                 .inspect_logs(RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     part_id: None,
                     run_id: fixture.id.clone(),
                     from_cursor: None,

@@ -219,6 +219,7 @@ impl ClusterBackend for FakeBackend {
         let subscription_id = SubscriptionId::new("logs-1");
         Ok((
             RunLogsResult {
+                through_cursor: None,
                 subscription_id: subscription_id.clone(),
                 run_id: run_id(),
                 at_cursor: cursor(3),
@@ -397,6 +398,9 @@ async fn typed_direct_subscription_surface_reuses_run_observation_values() {
 
     let (_, mut logs) = dispatcher
         .run_logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: run_id(),
             from_cursor: None,

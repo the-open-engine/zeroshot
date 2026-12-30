@@ -205,15 +205,16 @@ impl LocalCliBackend {
             }
             Inspection::Recorded(observation, status) => (observation, status),
         };
+        let finite = params.no_follow;
+        let through = params
+            .through_cursor
+            .clone()
+            .unwrap_or_else(|| status.at_cursor.clone());
         let family = params.part_id.is_none().then(|| self.clone());
         let (_, mut replay) = observation.logs(params).await.map_err(local_error)?;
         Ok(ChannelSubscription::recorded(move |sender| async move {
             let result = async {
-                while let Some(event) = replay
-                    .recv_recorded(&status.at_cursor)
-                    .await
-                    .map_err(local_error)?
-                {
+                while let Some(event) = replay.recv_recorded(&through).await.map_err(local_error)? {
                     if sender
                         .send(Ok(CliSubscriptionItem::Event(event)))
                         .await
@@ -222,7 +223,16 @@ impl LocalCliBackend {
                         return Ok(());
                     }
                 }
-                finish_recorded(&sender, &status, family.as_ref()).await
+                if finite {
+                    let _ = sender
+                        .send(Ok(CliSubscriptionItem::Closed {
+                            reason: openengine_cluster_protocol::SubscriptionCloseReason::Done,
+                        }))
+                        .await;
+                    Ok(())
+                } else {
+                    finish_recorded(&sender, &status, family.as_ref()).await
+                }
             }
             .await;
             if let Err(error) = result {
@@ -257,6 +267,9 @@ impl LocalCliBackend {
         }
         let (_, mut replay) = observation
             .logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 part_id: None,
                 run_id: params.run_id.clone(),
                 from_cursor: None,

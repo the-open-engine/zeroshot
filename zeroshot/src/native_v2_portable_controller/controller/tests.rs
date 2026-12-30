@@ -712,6 +712,9 @@ async fn assert_exact_backend_delegation(
         controller,
         context,
         RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: run_id.clone(),
             from_cursor: None,

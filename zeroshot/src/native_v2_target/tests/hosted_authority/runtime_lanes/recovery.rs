@@ -208,6 +208,9 @@ async fn hosted_request_status_list_and_watch_accept_large_requests_with_bounded
                 .hosted_run_logs(
                     &record,
                     RunLogsParams {
+                        no_follow: false,
+                        tail: None,
+                        through_cursor: None,
                         part_id: None,
                         run_id: RunId::new("question-run"),
                         from_cursor: None,

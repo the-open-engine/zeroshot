@@ -144,7 +144,11 @@ impl RunFailure {
                     backend,
                     target,
                     run_id: run_id.clone(),
-                    kind: DurableFollowKind::Logs,
+                    kind: DurableFollowKind::Logs {
+                        no_follow: false,
+                        tail: None,
+                    },
+                    through_cursor: None,
                     initial_cursor: None,
                     execution: None,
                 };

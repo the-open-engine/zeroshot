@@ -196,6 +196,16 @@ pub trait TargetControlAuthority: Send + Sync {
         ))
     }
 
+    async fn log_selection_session(
+        &self,
+        _target: &TargetRecord,
+        _request: &openengine_cluster_protocol::TargetOecpSessionRequest,
+    ) -> Result<TargetOecpAccess, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.log-selection/v1",
+        ))
+    }
+
     async fn run_vectors_session(
         &self,
         _target: &TargetRecord,

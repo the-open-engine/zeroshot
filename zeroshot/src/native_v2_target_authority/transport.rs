@@ -557,6 +557,10 @@ impl NativeV2TargetServer {
             .with_decision_models()
             .with_issue_references()
             .with_steering();
+        document.extensions.log_selection =
+            Some(openengine_cluster_protocol::TargetLogSelectionDiscovery {
+                kind: openengine_cluster_protocol::LOG_SELECTION_KIND.to_owned(),
+            });
         document.extensions.memory_export = self.memory_export_discovery();
         if self.files.is_some() {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {

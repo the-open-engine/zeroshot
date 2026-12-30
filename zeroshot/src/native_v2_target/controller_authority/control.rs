@@ -397,6 +397,21 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         self.issue_oecp_session(target, request, access).await
     }
 
+    async fn log_selection_session(
+        &self,
+        target: &TargetRecord,
+        request: &openengine_cluster_protocol::TargetOecpSessionRequest,
+    ) -> Result<TargetOecpAccess, TargetAuthorityError> {
+        let access = self
+            .controller_access_inner(
+                target,
+                super::TargetSessionPurpose::LogSelection,
+                super::RequestCapabilities::default(),
+            )
+            .await?;
+        self.issue_oecp_session(target, request, access).await
+    }
+
     async fn run_vectors_session(
         &self,
         target: &TargetRecord,

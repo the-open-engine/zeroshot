@@ -64,6 +64,7 @@ pub(super) struct ControllerDescriptor {
     pub(super) run_suspension: bool,
     pub(super) steering: bool,
     pub(super) run_vectors: bool,
+    pub(super) log_selection: bool,
     pub(super) workspace_checkpoints: bool,
     pub(super) workspace_checkpoint_opt_out: bool,
     pub(super) node_runtime_lanes: bool,
@@ -199,6 +200,14 @@ pub(super) fn build_controller_descriptor(
             .is_some_and(|marker| {
                 marker.kind == openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND
             }),
+        log_selection: wire.extensions.hosted_runs.is_none()
+            && wire
+                .extensions
+                .log_selection
+                .as_ref()
+                .is_some_and(|marker| {
+                    marker.kind == openengine_cluster_protocol::LOG_SELECTION_KIND
+                }),
         saved_profile_imports: wire.extensions.saved_profile_imports.as_ref().is_some_and(
             |marker| marker.kind == openengine_cluster_protocol::SAVED_PROFILE_IMPORTS_KIND,
         ),
