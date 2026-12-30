@@ -171,6 +171,10 @@ impl CodexProtocol {
             }
             return Ok(Vec::new()); // terminal turn still required
         }
+        self.accept_pending_response(id, message)
+    }
+
+    fn accept_pending_response(&mut self, id: u64, message: &Value) -> Result<Vec<Value>, String> {
         if self.pending.map(u64::from) != Some(id) {
             return Err("Codex response has an unexpected request ID".to_owned());
         }

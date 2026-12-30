@@ -99,6 +99,10 @@ fn codex_process_fixture() {
         }
         std::io::stdout().flush().assert_value();
     }
+    finish_fixture_turn(&mode, root, capture_names);
+}
+
+fn finish_fixture_turn(mode: &str, root: &Path, capture_names: bool) {
     let mut descendant = None;
     if mode == "hang" {
         descendant = Some(
@@ -125,11 +129,11 @@ fn codex_process_fixture() {
         println!("{event}");
     }
     std::io::stdout().flush().assert_value();
-    if capture_names || matches!(mode.as_str(), "clean" | "delayed-startup") {
+    if capture_names || matches!(mode, "clean" | "delayed-startup") {
         std::process::exit(0);
     }
     eprintln!("teardown detail {SECRET}");
-    match mode.as_str() {
+    match mode {
         "exit" => std::process::exit(1),
         "signal" => {
             #[cfg(unix)]
