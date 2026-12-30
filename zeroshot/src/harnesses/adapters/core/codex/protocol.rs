@@ -3,11 +3,12 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::output::CodexOutputDecoder;
-use crate::native_v2_contract::ExecutionRef;
+use crate::native_v2_runner::DriverInvocation;
 
 const NAME_REQUEST_ID: u64 = 6;
 
-fn thread_name(reference: &ExecutionRef, redactions: &[String]) -> String {
+fn thread_name(invocation: &DriverInvocation, redactions: &[String]) -> String {
+    let reference = &invocation.node.reference;
     let run = reference
         .public_run_id
         .as_ref()
@@ -18,17 +19,48 @@ fn thread_name(reference: &ExecutionRef, redactions: &[String]) -> String {
         Ok(id) => format!("{:08x}", id.as_u128() as u32),
         Err(_) => format!("{:x}", Sha256::digest(run.as_bytes()))[..8].to_owned(),
     };
-    // NodeName is a public ASCII identifier. Avoid partial labels and known private values.
+    // Only the runtime can identify an auxiliary invocation. An authored node can
+    // have the same name and still needs its instance and execution numbers.
     let node = reference.node.as_str();
-    let label = if node.len() > 32 || redactions.iter().any(|secret| node.contains(secret)) {
-        "node"
-    } else {
-        node
+    let (label, suffix) = match (invocation.auxiliary, node) {
+        (true, "active_memory_graph") => ("Graph memory".to_owned(), String::new()),
+        (true, "active_memory_graph_maintenance") => {
+            ("Graph memory maintenance".to_owned(), String::new())
+        }
+        (true, "active_memory_repository") => ("Repository memory".to_owned(), String::new()),
+        // Repository maintenance maps batches concurrently. Keep one distinguishing ID.
+        (true, "active_memory_repository_maintenance") => (
+            "Repository memory maintenance".to_owned(),
+            format!(" · {}", reference.execution),
+        ),
+        _ => (
+            node_label(node),
+            format!(" · {}.{}", reference.node_instance, reference.execution),
+        ),
     };
-    format!(
-        "Zeroshot · {tag} · {label} · {}.{}",
-        reference.node_instance, reference.execution
-    )
+    // The display spelling can match a private value even if the identifier did not.
+    let private = redactions
+        .iter()
+        .any(|secret| node.contains(secret) || label.contains(secret));
+    let label = if private { "Node" } else { &label };
+    format!("Zeroshot · {tag} · {label}{suffix}")
+}
+
+fn node_label(node: &str) -> String {
+    if node.len() > 32 {
+        return "Node".to_owned();
+    }
+    let mut label = node
+        .split(['_', '-'])
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    // NodeName contains only ASCII. A separators-only name has no displayable words.
+    let Some(first) = label.get_mut(..1) else {
+        return "Node".to_owned();
+    };
+    first.make_ascii_uppercase();
+    label
 }
 
 #[derive(Default)]
@@ -100,7 +132,7 @@ impl CodexProtocol {
     pub(super) fn name_new_thread(
         &mut self,
         request: &Value,
-        reference: &ExecutionRef,
+        invocation: &DriverInvocation,
         redactions: &[String],
     ) -> Option<Value> {
         if self.resume.is_some() || request["method"] != "turn/start" {
@@ -110,7 +142,7 @@ impl CodexProtocol {
         self.name_pending = true;
         Some(
             json!({"id":NAME_REQUEST_ID,"method":"thread/name/set","params":{
-                "threadId":thread,"name":thread_name(reference, redactions)
+                "threadId":thread,"name":thread_name(invocation, redactions)
             }}),
         )
     }

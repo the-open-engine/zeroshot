@@ -53,11 +53,16 @@ initializes the protocol, starts or resumes the exact native thread, and correla
 by thread and turn ID. Native configuration, credentials and hooks retain their existing owner. API keys use the private
 login RPC with ephemeral native storage; saved user logins are preserved.
 
-For a new thread, Zeroshot requests a title such as `Zeroshot · 8f21a4bc · worker · 2.1`.
-The fields are the last eight hexadecimal digits of the public run UUID (a short digest for other IDs), the
-public node name, and the node instance and execution numbers. Names longer than 32 characters
-or containing a known private value appear as `node`. Codex can ignore or reject the request
-without delaying the turn. Resuming a thread leaves its title alone.
+For a new thread, Zeroshot requests a title such as `Zeroshot · 8f21a4bc · Worker · 2.1`.
+Here `2.1` means instance 2, execution 1. The run tag uses the last eight hexadecimal digits
+of the public run UUID, or a short digest for other IDs. The public node name is capitalized
+and hyphens and underscores become spaces. Empty labels, identifiers longer than 32 characters
+and labels containing known private values appear as `Node`.
+
+Active Memory helpers use role names such as `Zeroshot · 8f21a4bc · Graph memory`.
+Parallel repository maintenance batches keep one execution ID to distinguish them.
+Codex can ignore or reject the request without delaying the turn. Resuming a thread
+leaves its title alone.
 
 Remote control is disabled for every owned child, including configuration inspection, without
 changing saved preferences. `--remote-control` is reserved by Zeroshot.

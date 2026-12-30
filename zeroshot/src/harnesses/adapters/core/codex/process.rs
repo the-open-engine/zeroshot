@@ -257,7 +257,7 @@ impl ProtocolReader<'_> {
             if self.sender.capacity() > 1
                 && let Some(name) = self.protocol.name_new_thread(
                     &request,
-                    &self.context.invocation.node.reference,
+                    self.context.invocation,
                     self.redactions,
                 )
             {

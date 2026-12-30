@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_v2_runner::test_support;
 use openengine_cluster_testkit::assertions::AssertValue;
 
 fn protocol(resume: Option<&str>) -> CodexProtocol {
@@ -79,10 +80,11 @@ fn naming_only_accepts_its_own_reply_and_cannot_acknowledge_the_turn() {
         let requests = protocol
             .accept(&json!({"id":1,"result":{"thread":{"id":"thread"}}}))
             .assert_value();
-        let reference = crate::native_v2_runner::test_support::request("run", "worker", (1, 1))
-            .invocation
-            .reference;
-        let name = protocol.name_new_thread(&requests[0], &reference, &[]);
+        let invocation = test_support::null_worker_invocation(
+            test_support::request("run", "worker", (1, 1)),
+            std::sync::Arc::new(super::super::CodexSession::new()),
+        );
+        let name = protocol.name_new_thread(&requests[0], &invocation, &[]);
         assert_eq!(name.is_some(), resume.is_none());
         let reply = json!({"id":6,"error":{"code":-32601,"message":"unsupported"}});
         if resume.is_none() {
