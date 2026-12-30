@@ -29,18 +29,18 @@ pub struct RunnerCapabilities {
     pub labels: BTreeMap<String, String>,
     pub slots: i16,
     pub execution: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub run_workspaces: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub file_inputs: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub files: bool,
     #[serde(default)]
     pub contained: bool,
     pub native_login: bool,
     pub native_providers: Vec<String>,
     pub connections: Vec<String>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(default)]
     pub connection_fields: std::collections::BTreeMap<
         String,
         Vec<openengine_cluster_protocol::EnvironmentVariableName>,
