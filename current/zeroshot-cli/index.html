@@ -7115,24 +7115,30 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
 <a id="__codelineno-75-7" name="__codelineno-75-7" href="#__codelineno-75-7"></a>          Public run ID
 <a id="__codelineno-75-8" name="__codelineno-75-8" href="#__codelineno-75-8"></a>
 <a id="__codelineno-75-9" name="__codelineno-75-9" href="#__codelineno-75-9"></a>Options:
-<a id="__codelineno-75-10" name="__codelineno-75-10" href="#__codelineno-75-10"></a>      --target &lt;NAME&gt;
-<a id="__codelineno-75-11" name="__codelineno-75-11" href="#__codelineno-75-11"></a>          Use this named target. If omitted, use the local controller
+<a id="__codelineno-75-10" name="__codelineno-75-10" href="#__codelineno-75-10"></a>      --no-follow
+<a id="__codelineno-75-11" name="__codelineno-75-11" href="#__codelineno-75-11"></a>          Print a fixed snapshot and exit, even while the run is active
 <a id="__codelineno-75-12" name="__codelineno-75-12" href="#__codelineno-75-12"></a>
-<a id="__codelineno-75-13" name="__codelineno-75-13" href="#__codelineno-75-13"></a>      --after &lt;CURSOR&gt;
-<a id="__codelineno-75-14" name="__codelineno-75-14" href="#__codelineno-75-14"></a>          Resume strictly after this durable cursor
+<a id="__codelineno-75-13" name="__codelineno-75-13" href="#__codelineno-75-13"></a>      --tail &lt;N&gt;
+<a id="__codelineno-75-14" name="__codelineno-75-14" href="#__codelineno-75-14"></a>          Print the latest N matching retained records (1-10000), then follow
 <a id="__codelineno-75-15" name="__codelineno-75-15" href="#__codelineno-75-15"></a>
-<a id="__codelineno-75-16" name="__codelineno-75-16" href="#__codelineno-75-16"></a>      --execution &lt;EXECUTION_REF&gt;
-<a id="__codelineno-75-17" name="__codelineno-75-17" href="#__codelineno-75-17"></a>          Return records only for this opaque execution selector
+<a id="__codelineno-75-16" name="__codelineno-75-16" href="#__codelineno-75-16"></a>      --target &lt;NAME&gt;
+<a id="__codelineno-75-17" name="__codelineno-75-17" href="#__codelineno-75-17"></a>          Use this named target. If omitted, use the local controller
 <a id="__codelineno-75-18" name="__codelineno-75-18" href="#__codelineno-75-18"></a>
-<a id="__codelineno-75-19" name="__codelineno-75-19" href="#__codelineno-75-19"></a>  -h, --help
-<a id="__codelineno-75-20" name="__codelineno-75-20" href="#__codelineno-75-20"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-75-19" name="__codelineno-75-19" href="#__codelineno-75-19"></a>      --after &lt;CURSOR&gt;
+<a id="__codelineno-75-20" name="__codelineno-75-20" href="#__codelineno-75-20"></a>          Resume strictly after this durable cursor
 <a id="__codelineno-75-21" name="__codelineno-75-21" href="#__codelineno-75-21"></a>
-<a id="__codelineno-75-22" name="__codelineno-75-22" href="#__codelineno-75-22"></a>EXIT STATUS
-<a id="__codelineno-75-23" name="__codelineno-75-23" href="#__codelineno-75-23"></a>  0  The log stream ended or Ctrl-C detached, whatever the run's result. Read the result with
-<a id="__codelineno-75-24" name="__codelineno-75-24" href="#__codelineno-75-24"></a>     `zeroshot watch` or `zeroshot status`.
-<a id="__codelineno-75-25" name="__codelineno-75-25" href="#__codelineno-75-25"></a>  1  The command failed, for example because the run was not found or its logs could not be
-<a id="__codelineno-75-26" name="__codelineno-75-26" href="#__codelineno-75-26"></a>     read. An unavailable local controller replays recorded logs, then names `zeroshot resume RUN_ID`
-<a id="__codelineno-75-27" name="__codelineno-75-27" href="#__codelineno-75-27"></a>     and `zeroshot force-stop RUN_ID`. Inspection leaves durable state unchanged.
+<a id="__codelineno-75-22" name="__codelineno-75-22" href="#__codelineno-75-22"></a>      --execution &lt;EXECUTION_REF&gt;
+<a id="__codelineno-75-23" name="__codelineno-75-23" href="#__codelineno-75-23"></a>          Return records only for this opaque execution selector
+<a id="__codelineno-75-24" name="__codelineno-75-24" href="#__codelineno-75-24"></a>
+<a id="__codelineno-75-25" name="__codelineno-75-25" href="#__codelineno-75-25"></a>  -h, --help
+<a id="__codelineno-75-26" name="__codelineno-75-26" href="#__codelineno-75-26"></a>          Print help (see a summary with '-h')
+<a id="__codelineno-75-27" name="__codelineno-75-27" href="#__codelineno-75-27"></a>
+<a id="__codelineno-75-28" name="__codelineno-75-28" href="#__codelineno-75-28"></a>EXIT STATUS
+<a id="__codelineno-75-29" name="__codelineno-75-29" href="#__codelineno-75-29"></a>  0  The log stream ended or Ctrl-C detached, whatever the run's result. Read the result with
+<a id="__codelineno-75-30" name="__codelineno-75-30" href="#__codelineno-75-30"></a>     `zeroshot watch` or `zeroshot status`.
+<a id="__codelineno-75-31" name="__codelineno-75-31" href="#__codelineno-75-31"></a>  1  The command failed, for example because the run was not found or its logs could not be
+<a id="__codelineno-75-32" name="__codelineno-75-32" href="#__codelineno-75-32"></a>     read. An unavailable local controller replays recorded logs, then names `zeroshot resume RUN_ID`
+<a id="__codelineno-75-33" name="__codelineno-75-33" href="#__codelineno-75-33"></a>     and `zeroshot force-stop RUN_ID`. Inspection leaves durable state unchanged.
 </code></pre></div>
 <h3 id="zeroshot-attach"><code>zeroshot attach</code><a class="headerlink" href="#zeroshot-attach" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>Attach to an execution's interactive event stream as NDJSON.
@@ -7566,7 +7572,7 @@ Regenerate it with <code>cargo run -p zeroshot --example generate_cli_docs -- --
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-22">22 December 2026</time>
+    Last updated <time datetime="2026-12-30">30 December 2026</time>
   </span>
 
     

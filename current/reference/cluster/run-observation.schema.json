@@ -2050,7 +2050,7 @@
     },
     "RunLogsParams": {
       "additionalProperties": false,
-      "description": "Establishes durable run log replay followed by live delivery.\n\nAn optional execution filter selects one active or settled execution using the exact opaque\nreference advertised by status. `fromCursor` is exclusive, with the same reconnect semantics\nas [`RunWatchParams`]. Omitting both fields after `runId` replays the run's complete retained\nsafe log history.",
+      "description": "Establishes durable run log replay followed by live delivery.\n\nAn optional execution filter selects one active or settled execution using the exact opaque\nreference advertised by status. `fromCursor` is exclusive, with the same reconnect semantics\nas [`RunWatchParams`]. Omitting both fields after `runId` replays the run's complete retained\nsafe log history. Source-side selection requires `openengine.log-selection/v1` on direct\ntarget discovery. `noFollow` captures a fixed retained boundary and closes with `done`, even\nwhen no logs match. `tail` selects the latest 1..=10000 matching retained records after both\nfilters, in chronological order, then follows unless `noFollow` is true. Reconnect with the\nresult's `atCursor` (or last delivered cursor), omit `tail`, and preserve `throughCursor` for\nfinite reads. Unselected requests and notifications retain their original wire shape.",
       "properties": {
         "execution": {
           "maxLength": 128,
@@ -2067,8 +2067,29 @@
             "null"
           ]
         },
+        "noFollow": {
+          "description": "Stop at the captured retained head instead of following new records.",
+          "type": "boolean"
+        },
         "runId": {
           "type": "string"
+        },
+        "tail": {
+          "description": "Latest matching retained records, from 1 through 10000, before live delivery.",
+          "format": "uint32",
+          "maximum": 10000,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "throughCursor": {
+          "description": "Inclusive fixed boundary returned by a finite read; preserve on reconnect.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2087,6 +2108,13 @@
         },
         "subscriptionId": {
           "type": "string"
+        },
+        "throughCursor": {
+          "description": "Fixed finite replay boundary, present only for selected finite requests.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
