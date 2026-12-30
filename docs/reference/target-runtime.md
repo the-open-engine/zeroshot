@@ -80,7 +80,7 @@ Disabling history hides history queries. Status and live control still require w
 A compatible scheduler can match advertised hardware and operator labels. For example, add
 `--label zone=eu-1 --label pool=lab --gpu-count 2` to the outbound command. Set only the
 number of GPUs available to the workload. A declaration does not provision devices or change
-the single execution slot. Up to 32 distinct public keys are allowed. Each key and value can
+the single execution slot. Use distinct public keys. The complete advertisement must fit in one 65,541-byte frame. Each key and value can
 contain 1–64 ASCII letters, digits, dots, underscores or hyphens. Never include secrets.
 Leave these options unset when connecting to a server that predates resource metadata.
 
@@ -135,6 +135,10 @@ submissions locally during outages. A busy target can also leave work queued. Th
 `queuedLocally: true` with the run ID. Its detached dispatcher retries against the same registration.
 Run `target queue list` after a machine restart to resume dispatch. Cancellation of an unconfirmed
 submission waits for the target to report its state before attempting to stop it.
+Resolve pending submissions before removing a target. If a submission stays in `stopping`,
+check the original machine and make sure the attempt has stopped and cannot start later.
+Only then run `zeroshot target queue cancel RUN_ID --confirmed-stopped` to discard the local
+entry. This confirmation sends no stop request and cannot undo work already performed.
 
 The queue stores frozen workload inputs in the local configuration directory. It requires a
 fully resolved submission and refuses remote profile selectors, staged file seeds and forwarded

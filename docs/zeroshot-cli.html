@@ -726,13 +726,16 @@ Options:
 <section id="zeroshot-target-queue-cancel"><h5><code>zeroshot target queue cancel</code></h5>
 <pre><code>Cancel one pending submission by its run ID
 
-Usage: zeroshot target queue cancel &lt;RUN_ID&gt;
+Usage: zeroshot target queue cancel [OPTIONS] &lt;RUN_ID&gt;
 
 Arguments:
   &lt;RUN_ID&gt;
 
 
 Options:
+      --confirmed-stopped
+          Clear a stopping entry only after verifying the attempt cannot start or still be running
+
   -h, --help
           Print help</code></pre></section>
 <section id="zeroshot-target-queue-help"><h5><code>zeroshot target queue help</code></h5>

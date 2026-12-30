@@ -82,6 +82,28 @@ impl Job {
 
 struct Queue(PathBuf);
 
+// Caller holds the registry lock. A queued retry must retain its original identity.
+pub(super) fn check_removal(
+    path: &std::path::Path,
+    target: &TargetRecord,
+) -> Result<(), super::TargetConnectorError> {
+    let queue = Queue(path.with_file_name("queue"));
+    if matches!(target.access, TargetAccess::Direct)
+        && queue
+            .0
+            .try_exists()
+            .map_err(super::TargetConnectorError::RegistryIo)?
+    {
+        let pending = queue
+            .edit(|jobs| Ok(jobs.iter().any(|j| j.target.id == target.id)))
+            .map_err(|_| super::TargetConnectorError::PendingQueue)?;
+        if pending {
+            return Err(super::TargetConnectorError::PendingQueue);
+        }
+    }
+    Ok(())
+}
+
 impl Queue {
     fn open() -> Result<Self, Error> {
         let path = default_target_registry_path()
@@ -148,6 +170,31 @@ impl Queue {
             if matches!(jobs[index].state, State::Unconfirmed | State::Stopping) {
                 jobs[index].state = State::Stopping;
                 return Ok(jobs[index].public());
+            }
+            jobs.remove(index);
+            Ok(serde_json::json!({"runId":id,"state":"cancelled"}))
+        })
+    }
+
+    fn confirm_stopped(&self, id: &str) -> Result<serde_json::Value, Error> {
+        // A dispatcher that already armed a send may still be inside submit().
+        // No new send can arm once cancel() has marked the job stopping.
+        let sending = self.lock("sending.lock")?;
+        FileExt::try_lock_exclusive(&sending).map_err(|_| {
+            Error::Usage(
+                "a local submission is in progress. Verify the attempt again before retrying"
+                    .into(),
+            )
+        })?;
+        self.edit(|jobs| {
+            let index = jobs
+                .iter()
+                .position(|j| j.request.run_id.as_str() == id)
+                .ok_or_else(|| Error::RunNotFound { run_id: id.into() })?;
+            if jobs[index].state != State::Stopping {
+                return Err(Error::Usage(
+                    "cancel the local submission before confirming it stopped".into(),
+                ));
             }
             jobs.remove(index);
             Ok(serde_json::json!({"runId":id,"state":"cancelled"}))
@@ -260,6 +307,8 @@ async fn deliver(queue: &Queue, job: &Job) -> Result<Outcome, Error> {
     let Ok(request) = job.replay() else {
         return Ok(Outcome::Blocked);
     };
+    let sending = queue.lock("sending.lock")?;
+    FileExt::lock_shared(&sending)?;
     if !queue.begin_submit(job)? {
         return Ok(Outcome::Unknown);
     }
@@ -267,15 +316,7 @@ async fn deliver(queue: &Queue, job: &Job) -> Result<Outcome, Error> {
         Ok(_) => Ok(Outcome::Accepted),
         Err(error) if error.is_target_busy() => Ok(Outcome::Wait),
         Err(Error::TargetTransport { .. }) if job.state == State::Waiting => Ok(Outcome::Wait),
-        Err(Error::Remote {
-            details: Some(details),
-            ..
-        }) if details["httpStatus"]
-            .as_u64()
-            .is_some_and(|code| (400..500).contains(&code)) =>
-        {
-            Ok(Outcome::Blocked)
-        }
+        Err(error) if error.is_run_rejected() => Ok(Outcome::Blocked),
         Err(_) => Ok(Outcome::Unknown),
     }
 }
@@ -409,8 +450,15 @@ pub(crate) async fn execute(
             }
             serde_json::Value::Array(pending)
         }
-        TargetQueueCommand::Cancel { run_id } => {
-            let result = queue.cancel(&run_id)?;
+        TargetQueueCommand::Cancel {
+            run_id,
+            confirmed_stopped,
+        } => {
+            let result = if confirmed_stopped {
+                queue.confirm_stopped(&run_id)?
+            } else {
+                queue.cancel(&run_id)?
+            };
             if result["state"] == "stopping" {
                 wake()?;
             }

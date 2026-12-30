@@ -713,13 +713,16 @@ Options:
 ```text
 Cancel one pending submission by its run ID
 
-Usage: zeroshot target queue cancel <RUN_ID>
+Usage: zeroshot target queue cancel [OPTIONS] <RUN_ID>
 
 Arguments:
   <RUN_ID>
 
 
 Options:
+      --confirmed-stopped
+          Clear a stopping entry only after verifying the attempt cannot start or still be running
+
   -h, --help
           Print help
 ```

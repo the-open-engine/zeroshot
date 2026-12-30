@@ -212,6 +212,7 @@ impl TargetRegistry for FileTargetRegistry {
             .targets
             .get(name)
             .ok_or_else(|| TargetConnectorError::NotFound(name.to_owned()))?;
+        super::queue::check_removal(&self.path, target)?;
         // Keep the record until cleanup succeeds, so failures can be retried by name.
         authority.forget(target).await?;
         let _recovery_lock = self.lock_recovery_authorizations()?;

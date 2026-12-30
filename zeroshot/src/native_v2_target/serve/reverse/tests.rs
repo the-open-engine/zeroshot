@@ -206,7 +206,7 @@ fn registered_policy_can_only_reduce_discovered_features() {
     ]);
     for contained in [false, true] {
         cfg.contained = contained;
-        let hello = greeting(&cfg).into_text().assert_value();
+        let hello = greeting(&cfg).assert_value().into_text().assert_value();
         let parsed: serde_json::Value = serde_json::from_str(&hello).assert_value();
         let c = &parsed["capabilities"];
         assert_eq!(c["execution"], true);
@@ -279,7 +279,7 @@ fn registered_policy_advertises_large_label_sets() {
     let mut cfg = config("https://example.org");
     let flags: Vec<_> = (0..256).map(|i| format!("--label=key{i}=zone")).collect();
     cfg.policy = policy(&flags.iter().map(String::as_str).collect::<Vec<_>>());
-    let body = greeting(&cfg).into_text().assert_value();
+    let body = greeting(&cfg).assert_value().into_text().assert_value();
     let value = serde_json::from_str::<serde_json::Value>(&body).assert_value();
     let labels = &value["capabilities"]["labels"];
     assert_eq!(labels.as_object().assert_value().len(), 256);
@@ -290,7 +290,7 @@ fn registered_policy_advertises_large_label_sets() {
 fn registered_policy_reports_only_declared_resources() {
     let mut cfg = config("https://example.org");
     let hello = |cfg: &ReverseTargetConfig| {
-        let body = greeting(cfg).into_text().assert_value();
+        let body = greeting(cfg).assert_value().into_text().assert_value();
         serde_json::from_str::<serde_json::Value>(&body).assert_value()["capabilities"].clone()
     };
     let original = hello(&cfg);
@@ -347,7 +347,7 @@ fn registered_workspaces_and_file_capabilities_follow_runner_policy() {
         if !disabled.is_empty() {
             cfg.policy = policy(&["--disable-capability", disabled]);
         }
-        let body = greeting(&cfg).into_text().assert_value();
+        let body = greeting(&cfg).assert_value().into_text().assert_value();
         let doc: serde_json::Value = serde_json::from_str(&body).assert_value();
         for (name, value) in ["runWorkspaces", "fileInputs", "files"]
             .into_iter()
@@ -363,3 +363,14 @@ mod file_tests;
 
 #[path = "enrollment_tests.rs"]
 mod enrollment_tests;
+
+#[test]
+fn oversized_advertisement_is_rejected_before_connecting() {
+    let mut cfg = config("https://example.org");
+    cfg.policy.labels = (0..1024)
+        .map(|i| (format!("k{i}"), "v".repeat(64)))
+        .collect();
+    assert!(
+        matches!(greeting(&cfg),Err(Error::Registration(message)) if message.contains("frame size"))
+    );
+}

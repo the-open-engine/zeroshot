@@ -16,8 +16,8 @@ use super::super::{direct_identity, oecp_endpoint};
 use super::super::super::endpoint::validate_relay_origin;
 
 const PAYLOAD: usize = 64 * 1024;
-pub(super) const FRAME_BYTES: usize = PAYLOAD + 5;
-const MAX_STREAMS: usize = 32;
+pub(super) use crate::target_client::RUNNER_FRAME_BYTES as FRAME_BYTES;
+use crate::target_client::RUNNER_STREAMS as MAX_STREAMS;
 const OPEN: u8 = 1;
 const DATA: u8 = 2;
 const CLOSE: u8 = 3;

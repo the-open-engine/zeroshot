@@ -142,7 +142,12 @@ pub enum TargetQueueCommand {
     /// List pending submissions and restart the local dispatcher if needed.
     List,
     /// Cancel one pending submission by its run ID.
-    Cancel { run_id: String },
+    Cancel {
+        run_id: String,
+        /// Clear a stopping entry only after verifying the attempt cannot start or still be running.
+        #[arg(long)]
+        confirmed_stopped: bool,
+    },
     #[command(hide = true)]
     Dispatch,
 }
@@ -895,6 +900,14 @@ impl NativeV2CliError {
     pub fn is_target_busy(&self) -> bool {
         matches!(self, Self::Remote { code, details: Some(details), .. }
             if code == "target.busy" && details["httpStatus"] == 409)
+    }
+
+    /// The target explicitly declined this submission before admission. Generic
+    /// HTTP errors may come from a relay after the target accepted the request.
+    #[must_use]
+    pub fn is_run_rejected(&self) -> bool {
+        matches!(self, Self::Remote { code, details: Some(details), .. }
+            if code == openengine_cluster_protocol::TARGET_RUN_REJECTED_CODE && details["httpStatus"] == 400)
     }
 
     /// True for explicit run-status absence. A missing HTTP route or a failed

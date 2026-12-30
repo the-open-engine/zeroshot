@@ -131,3 +131,29 @@ fn registered_queue_missing_stop_checks_for_late_acceptance_without_blocking_fif
     assert!(!restarted.settle(&batch[0], Outcome::Stopped).assert_value());
     assert_eq!(claim_one(&restarted).request.run_id, next.request.run_id);
 }
+
+#[test]
+fn unconfirmed_queue_removal_requires_stopping_and_no_live_send() {
+    let dir = tempfile::tempdir().assert_value();
+    let registry = dir.path().join("targets.json");
+    let path = dir.path().join("queue");
+    std::fs::create_dir(&path).assert_value();
+    let queue = Queue(path);
+    let id = queue.enqueue(pending()).assert_value();
+    let job = claim_one(&queue);
+    assert!(check_removal(&registry, &job.target).is_err());
+    assert!(queue.begin_submit(&job).assert_value());
+    assert!(queue.confirm_stopped(id.as_str()).is_err());
+    queue.cancel(id.as_str()).assert_value();
+    let stopped = claim_one(&queue);
+    queue.settle(&stopped, Outcome::Blocked).assert_value();
+    assert!(check_removal(&registry, &job.target).is_err());
+    let sending = queue.lock("sending.lock").assert_value();
+    FileExt::lock_shared(&sending).assert_value();
+    assert!(queue.confirm_stopped(id.as_str()).is_err());
+    drop(sending);
+    queue.confirm_stopped(id.as_str()).assert_value();
+    assert!(!queue.begin_submit(&job).assert_value());
+    check_removal(&registry, &job.target).assert_value();
+    assert!(queue.claim().assert_value().is_empty());
+}

@@ -17,6 +17,12 @@
 //! # }
 //! ```
 
+#[path = "target_client/advertisement.rs"]
+mod advertisement;
+pub use advertisement::{
+    RunnerAdvertisement, RunnerCapabilities, RUNNER_ADVERTISEMENT_VERSION, RUNNER_FRAME_BYTES,
+    RUNNER_STREAMS,
+};
 pub use crate::native_v2_target::TargetEndpoint;
 
 use openengine_cluster_client::ClusterClient;

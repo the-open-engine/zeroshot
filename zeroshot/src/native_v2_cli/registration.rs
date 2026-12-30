@@ -34,10 +34,10 @@ pub struct RunnerPolicy {
     providers: Vec<String>,
     /// Public scheduling label. Repeat with distinct keys.
     #[arg(long = "label", requires = "connect", value_name = "KEY=VALUE", value_parser = label)]
-    labels: Vec<(String, String)>,
+    pub(crate) labels: Vec<(String, String)>,
     /// Declare the number of GPUs accessible to a run.
     #[arg(long, requires = "connect")]
-    gpu_count: Option<u16>,
+    pub(crate) gpu_count: Option<u16>,
 }
 
 fn key(value: &str) -> Result<String, String> {
@@ -76,20 +76,6 @@ impl RunnerPolicy {
             ));
         }
         Ok(())
-    }
-
-    pub(crate) fn advertise_resources(&self, caps: &mut serde_json::Value) {
-        if let Some(count) = self.gpu_count {
-            caps["gpuCount"] = count.into();
-        }
-        if !self.labels.is_empty() {
-            caps["labels"] = serde_json::Value::Object(
-                self.labels
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone().into()))
-                    .collect(),
-            );
-        }
     }
 
     pub(crate) fn offers(&self, capability: OptionalCapability) -> bool {

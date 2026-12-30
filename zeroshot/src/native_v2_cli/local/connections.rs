@@ -44,7 +44,8 @@ pub(crate) fn read_named(
 }
 
 /// A registered native process exports only connection and field names. Values stay here.
-pub(crate) fn registered_keys() -> Result<BTreeMap<String, Vec<String>>, NativeV2CliError> {
+pub(crate) fn registered_keys()
+-> Result<BTreeMap<String, Vec<EnvironmentVariableName>>, NativeV2CliError> {
     let store = LocalConnectionStore::new(super::default_local_state_root()?);
     let lock = store.lock()?;
     FileExt::lock_shared(&lock).map_err(local_io)?;
@@ -52,11 +53,7 @@ pub(crate) fn registered_keys() -> Result<BTreeMap<String, Vec<String>>, NativeV
         .read()?
         .into_iter()
         .map(|(key, values)| {
-            let names = values
-                .as_map()
-                .keys()
-                .map(|name| name.as_str().to_owned())
-                .collect();
+            let names = values.as_map().keys().cloned().collect();
             (key.as_str().to_owned(), names)
         })
         .collect())

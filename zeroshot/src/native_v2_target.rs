@@ -132,6 +132,10 @@ pub enum TargetConnectorError {
     RegistrationChanged,
     #[error("built-in target \"platform\" cannot be removed")]
     BuiltinTarget,
+    #[error(
+        "check the local queue with `zeroshot target queue list` and resolve its entries before removing this target"
+    )]
+    PendingQueue,
     #[error("target registry path cannot be resolved: {0}")]
     RegistryPath(&'static str),
     #[error("target registry I/O failed: {0}")]
@@ -163,6 +167,7 @@ impl TargetConnectorError {
         match self {
             Self::NotFound(_)
             | Self::RegistrationChanged
+            | Self::PendingQueue
             | Self::BuiltinTarget
             | Self::RecoveryAuthorizationUnavailable
             | Self::RecoveryAuthorizationMismatch

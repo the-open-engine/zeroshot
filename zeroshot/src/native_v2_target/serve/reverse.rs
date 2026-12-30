@@ -273,13 +273,14 @@ pub(super) async fn serve(
                 .await
                 .map_err(std::io::Error::other)??;
         }
+        let hello = greeting(reverse)?;
         if let Ok(socket) = connect(&client, &identity).await {
             delay = 1;
             eprintln!(
                 "Connected registered target {}",
                 identity.credential.target_id
             );
-            session(socket, &target, reverse, staging.clone()).await;
+            session(socket, &target, staging.clone(), hello).await;
         }
         eprintln!("Target disconnected. Reconnecting in {delay}s.");
         tokio::time::sleep(Duration::from_secs(delay)).await;
@@ -346,7 +347,10 @@ fn memory_mib() -> Option<u64> {
     (mib > 0).then_some(mib)
 }
 
-fn greeting(config: &ReverseTargetConfig) -> Message {
+fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
+    use crate::target_client::{
+        RunnerAdvertisement, RunnerCapabilities, RUNNER_ADVERTISEMENT_VERSION, RUNNER_FRAME_BYTES,
+    };
     use crate::native_v2_cli::OptionalCapability as Cap;
     let policy = &config.policy;
     let files = RunnerFiles::new(policy, config.contained);
@@ -369,34 +373,56 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
         crate::native_v2_cli::local::connections::registered_keys().unwrap_or_default()
     };
     connection_fields.retain(|key, _| policy.connection(key));
-    let mut capabilities = serde_json::json!({
-        "runnerVersion": env!("CARGO_PKG_VERSION"), "contained": config.contained,
-        "os": std::env::consts::OS,
-        "architecture": std::env::consts::ARCH,
-        "cpu": std::thread::available_parallelism().map_or(1, usize::from),
-        "slots": 1, "execution": true, "nativeLogin": !providers.is_empty(),
-        "nativeProviders": providers, "connections": connection_fields.keys().collect::<Vec<_>>(),
-        "connectionFields":connection_fields, "history": policy.offers(Cap::History),
-        "checkpoints": policy.offers(Cap::Checkpoints) && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(),
-        "memory": policy.offers(Cap::Memory), "upstreamProxy": policy.offers(Cap::UpstreamProxy),
-        "enforcedEgress": false, "managedMcp": policy.offers(Cap::ManagedMcp),
-        "runWorkspaces":files.workspaces, "fileInputs":files.inputs, "files":files.library,
-    });
-    policy.advertise_resources(&mut capabilities);
-    #[cfg(target_os = "linux")]
-    if let Some(memory) = memory_mib() {
-        capabilities["memoryMiB"] = memory.into();
+    let capabilities = RunnerCapabilities {
+        runner_version: env!("CARGO_PKG_VERSION").into(),
+        contained: config.contained,
+        os: std::env::consts::OS.into(),
+        architecture: std::env::consts::ARCH.into(),
+        cpu: std::thread::available_parallelism()
+            .map_or(1, |n| n.get().try_into().unwrap_or(u32::MAX)),
+        slots: 1,
+        execution: true,
+        native_login: !providers.is_empty(),
+        native_providers: providers,
+        connections: connection_fields.keys().cloned().collect(),
+        connection_fields,
+        history: policy.offers(Cap::History),
+        checkpoints: policy.offers(Cap::Checkpoints)
+            && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(),
+        memory: policy.offers(Cap::Memory),
+        upstream_proxy: policy.offers(Cap::UpstreamProxy),
+        enforced_egress: false,
+        managed_mcp: policy.offers(Cap::ManagedMcp),
+        run_workspaces: files.workspaces,
+        file_inputs: files.inputs,
+        files: files.library,
+        gpu_count: policy.gpu_count,
+        labels: policy.labels.iter().cloned().collect(),
+        #[cfg(target_os = "linux")]
+        memory_mib: memory_mib(),
+        #[cfg(not(target_os = "linux"))]
+        memory_mib: None,
+    };
+    let hello = serde_json::to_string(&RunnerAdvertisement {
+        version: RUNNER_ADVERTISEMENT_VERSION,
+        capabilities,
+    })
+    .map_err(|_| Error::Registration("cannot serialize runner capabilities"))?;
+    if hello.len() > RUNNER_FRAME_BYTES {
+        return Err(Error::Registration(
+            "runner advertisement exceeds the frame size. Reduce labels or advertised connections",
+        ));
     }
-    Message::text(serde_json::json!({"version": 1, "capabilities": capabilities}).to_string())
+    Ok(Message::text(hello))
 }
 
 async fn session(
     mut socket: Socket,
     target: &Arc<NativeV2TargetAuthority>,
-    config: &ReverseTargetConfig,
     staging: Option<WorkspaceFiles>,
+    hello: Message,
 ) {
-    if socket.send(greeting(config)).await.is_err() {
+    if socket.send(hello).await.is_err() {
         return;
     }
     let (mut streams, mut outgoing) = streams::Streams::new(target.clone(), staging);
