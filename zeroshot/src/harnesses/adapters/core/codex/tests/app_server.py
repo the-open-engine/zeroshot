@@ -42,6 +42,8 @@ for line in sys.stdin:
         confirmed = False
         emit({'id': request['id'], 'result': {'thread': thread, 'modelProvider': 'openai'}})
         if scenario == 'input-failure':
+            # The first byte of the name request is not evidence of a blocked prompt.
+            assert json.loads(sys.stdin.readline())['method'] == 'thread/name/set'
             # Hold the large turn request until the caller cancels. Failing input first can
             # legitimately finish this attempt and start continuation before cancellation.
             assert sys.stdin.read(1)

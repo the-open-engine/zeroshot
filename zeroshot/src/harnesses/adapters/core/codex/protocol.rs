@@ -1,7 +1,35 @@
 //! One private app-server conversation. Request IDs and native thread/turn IDs never cross owners.
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::output::CodexOutputDecoder;
+use crate::native_v2_contract::ExecutionRef;
+
+const NAME_REQUEST_ID: u64 = 6;
+
+fn thread_name(reference: &ExecutionRef, redactions: &[String]) -> String {
+    let run = reference
+        .public_run_id
+        .as_ref()
+        .unwrap_or(&reference.run_id)
+        .as_str();
+    // UUIDv7 prefixes are timestamps shared by concurrent runs. Never echo arbitrary run IDs.
+    let tag = match uuid::Uuid::try_parse(run) {
+        Ok(id) => format!("{:08x}", id.as_u128() as u32),
+        Err(_) => format!("{:x}", Sha256::digest(run.as_bytes()))[..8].to_owned(),
+    };
+    // NodeName is a public ASCII identifier. Avoid partial labels and known private values.
+    let node = reference.node.as_str();
+    let label = if node.len() > 32 || redactions.iter().any(|secret| node.contains(secret)) {
+        "node"
+    } else {
+        node
+    };
+    format!(
+        "Zeroshot · {tag} · {label} · {}.{}",
+        reference.node_instance, reference.execution
+    )
+}
 
 #[derive(Default)]
 pub(super) enum Limits {
@@ -15,6 +43,7 @@ pub(super) struct CodexProtocol {
     pub(super) limits: Limits,
     pub(super) decoder: CodexOutputDecoder,
     pending: Option<u8>,
+    name_pending: bool,
     interrupt_pending: bool,
     resume: Option<String>,
     login: Option<Value>,
@@ -34,6 +63,7 @@ impl CodexProtocol {
             limits: Limits::Disabled,
             decoder: CodexOutputDecoder::new(),
             pending: Some(0),
+            name_pending: false,
             interrupt_pending: false,
             resume: resume.map(str::to_owned),
             login: api_key.map(|key| json!({"type":"apiKey","apiKey":key})),
@@ -67,6 +97,24 @@ impl CodexProtocol {
         self.pending.is_some()
     }
 
+    pub(super) fn name_new_thread(
+        &mut self,
+        request: &Value,
+        reference: &ExecutionRef,
+        redactions: &[String],
+    ) -> Option<Value> {
+        if self.resume.is_some() || request["method"] != "turn/start" {
+            return None;
+        }
+        let thread = self.decoder.thread_id()?;
+        self.name_pending = true;
+        Some(
+            json!({"id":NAME_REQUEST_ID,"method":"thread/name/set","params":{
+                "threadId":thread,"name":thread_name(reference, redactions)
+            }}),
+        )
+    }
+
     pub(super) fn accept(&mut self, message: &Value) -> Result<Vec<Value>, String> {
         if message.get("method").is_some() {
             if let Some(id) = message.get("id") {
@@ -79,6 +127,11 @@ impl CodexProtocol {
         let id = message["id"]
             .as_u64()
             .ok_or("Codex response has no request ID")?;
+        if id == NAME_REQUEST_ID && self.name_pending {
+            // Naming is optional. Its reply cannot settle, reject or extend the turn.
+            self.name_pending = false;
+            return Ok(Vec::new());
+        }
         if id == 3 && self.interrupt_pending {
             self.interrupt_pending = false;
             if message.get("error").is_some() || !message["result"].is_object() {

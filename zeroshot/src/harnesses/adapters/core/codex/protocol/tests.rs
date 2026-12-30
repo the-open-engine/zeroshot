@@ -56,6 +56,7 @@ fn rejects_missing_unknown_duplicate_ambiguous_and_changed_identifiers() {
         json!({"result":{}}),
         json!({"id":1,"result":{}}),
         json!({"id":3,"result":{}}),
+        json!({"id":6,"result":{}}),
         json!({"id":0,"result":{},"error":{"code":1,"message":"bad"}}),
     ] {
         assert!(protocol(None).accept(&response).is_err());
@@ -68,6 +69,29 @@ fn rejects_missing_unknown_duplicate_ambiguous_and_changed_identifiers() {
             .accept(&json!({"id":1,"result":{"thread":{"id":"foreign"}}}))
             .is_err()
     );
+}
+
+#[test]
+fn naming_only_accepts_its_own_reply_and_cannot_acknowledge_the_turn() {
+    for resume in [None, Some("thread")] {
+        let mut protocol = protocol(resume);
+        protocol.accept(&json!({"id":0,"result":{}})).assert_value();
+        let requests = protocol
+            .accept(&json!({"id":1,"result":{"thread":{"id":"thread"}}}))
+            .assert_value();
+        let reference = crate::native_v2_runner::test_support::request("run", "worker", (1, 1))
+            .invocation
+            .reference;
+        let name = protocol.name_new_thread(&requests[0], &reference, &[]);
+        assert_eq!(name.is_some(), resume.is_none());
+        let reply = json!({"id":6,"error":{"code":-32601,"message":"unsupported"}});
+        if resume.is_none() {
+            assert!(protocol.accept(&reply).assert_value().is_empty());
+            assert!(protocol.waiting());
+            assert!(!protocol.decoder.is_settled());
+        }
+        assert!(protocol.accept(&reply).is_err());
+    }
 }
 
 #[test]
