@@ -195,6 +195,12 @@ impl TargetHttpControlAuthority {
         let (routes, access, launch_names) = self.profile_access(target, input).await?;
         let mut body = serde_json::to_value(input)
             .map_err(|_| authority_error("profile request is malformed"))?;
+        if matches!(operation, ProfileOperation::Run)
+            && let Some(environment) = &self.environment_ref
+        {
+            body["environmentRef"] = serde_json::to_value(environment)
+                .map_err(|_| authority_error("invalid saved environment"))?;
+        }
         if !launch_names && let Some(body) = body.as_object_mut() {
             body.remove("profileName");
             body.remove("environmentName");

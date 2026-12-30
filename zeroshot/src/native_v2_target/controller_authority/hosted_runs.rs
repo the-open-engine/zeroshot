@@ -154,12 +154,11 @@ impl TargetHttpControlAuthority {
         Ok((routes, access))
     }
 
-    pub(super) async fn hosted_json<T: DeserializeOwned>(
+    pub(super) async fn hosted_response(
         &self,
         request: (RequestBuilder, &AccessToken),
         operation: &'static str,
-        maximum_bytes: Option<usize>,
-    ) -> Result<T, TargetAuthorityError> {
+    ) -> Result<(Response, Url), TargetAuthorityError> {
         let (request, access) = request;
         let request = request.build().map_err(|_| {
             TargetAuthorityError::disconnected(format!("{operation} request failed"))
@@ -173,6 +172,16 @@ impl TargetHttpControlAuthority {
         require_response_route(&response, &expected)?;
         self.invalidate_rejected_access(&response, Some(access))
             .await;
+        Ok((response, expected))
+    }
+
+    pub(super) async fn hosted_json<T: DeserializeOwned>(
+        &self,
+        request: (RequestBuilder, &AccessToken),
+        operation: &'static str,
+        maximum_bytes: Option<usize>,
+    ) -> Result<T, TargetAuthorityError> {
+        let (response, expected) = self.hosted_response(request, operation).await?;
         if let Some(maximum_bytes) = maximum_bytes {
             read_success_json_with_limit(response, &expected, operation, maximum_bytes).await
         } else {

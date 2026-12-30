@@ -493,7 +493,10 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_run_workspaces(&self) -> bool {
-        true
+        self.registered_contained.is_none_or(|contained| {
+            crate::native_v2_files::registered::RunnerFiles::new(&self.runner_policy, contained)
+                .workspaces
+        })
     }
 
     fn supports_git_transport(&self) -> bool {
@@ -569,6 +572,13 @@ impl ProductionTargetControllerFactory {
             Option<RunId>,
         ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        if let Some(contained) = self.registered_contained {
+            crate::native_v2_files::registered::RunnerFiles::new(&self.runner_policy, contained)
+                .validate(&request.0)
+                .map_err(TargetAuthorityError::invalid)?;
+            // Registered requests reference named copies, never local CLI private uploads.
+            return self.submit_prepared_with_files(controller, request).await;
+        }
         let uploads = request.0.submission.initial_input.clone();
         let schema = request.0.submission.graph.initial_input.clone();
         let result = self.submit_prepared_with_files(controller, request).await;
@@ -837,6 +847,14 @@ impl ProductionTargetControllerFactory {
             .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
     }
 
+    async fn lock_workspace_admission(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if self.config.workspace_files.is_some() || self.registered_contained.is_some() {
+            Some(self.workspace_admission.lock().await)
+        } else {
+            None
+        }
+    }
+
     async fn submit_prepared_with_files(
         &self,
         controller: &NativeV2PlatformController,
@@ -855,12 +873,7 @@ impl ProductionTargetControllerFactory {
         let profile_digest = self.authored_digest(&request, profile_digest)?;
         self.prepare_submission_files(&mut request)?;
         let workspace_files = self.config.workspace_files.as_ref();
-        let _workspace_admission =
-            if workspace_files.is_some() || self.registered_contained.is_some() {
-                Some(self.workspace_admission.lock().await)
-            } else {
-                None
-            };
+        let _workspace_admission = self.lock_workspace_admission().await;
         let original_input =
             self.project_submission_files(&request.run_id, &mut request.submission)?;
         let digest = match &profile_digest {
@@ -899,6 +912,18 @@ impl ProductionTargetControllerFactory {
             .require_unused_run_id(&run_id)
             .await
             .map_err(project_platform_error)?;
+        // Proxy preparation can fail transiently. Do it before pinning files:
+        // releasing a frozen workspace would retire the key and prevent retry.
+        // A pending listener is dropped automatically on any subsequent refusal.
+        let pending_proxy = if let Some(scope) = upstream_proxy {
+            remote_proxy::prepare(&run_id, scope, mcp)
+                .await
+                .map_err(|()| {
+                    TargetAuthorityError::unavailable("upstream credential proxy unavailable")
+                })?
+        } else {
+            None
+        };
         let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
         let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = self.freeze_workspace(run_id, &submission).await?;
@@ -947,12 +972,10 @@ impl ProductionTargetControllerFactory {
             commit_identity,
             commit_co_author,
         };
-        if let Some(scope) = upstream_proxy {
-            crate::native_v2_hosting::remote_proxy::prepare(&run_id, scope, mcp)
-                .await
-                .map_err(|()| {
-                    TargetAuthorityError::unavailable("upstream credential proxy unavailable")
-                })?;
+        if let Some(proxy) = pending_proxy {
+            proxy.activate(&run_id).map_err(|()| {
+                TargetAuthorityError::invalid("upstream proxy belongs to another attempt")
+            })?;
         }
         let receipt = controller
             .submit_hosted_with_exact_environment(

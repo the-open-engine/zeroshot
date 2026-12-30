@@ -30,7 +30,7 @@ struct Upstream {
     client: reqwest::Client,
     network: Matcher,
 }
-struct Attempt {
+pub(super) struct Attempt {
     mcp: Option<mcp::Bindings>,
     run: RunId,
     values: BTreeMap<String, String>,
@@ -91,11 +91,11 @@ struct Bridge<'a> {
     password: String,
 }
 
-pub(crate) async fn prepare(
+pub(super) async fn prepare(
     run: &RunId,
     scope: UpstreamProxy,
     mcp: Option<mcp::Bindings>,
-) -> Result<(), ()> {
+) -> Result<Option<Attempt>, ()> {
     let upstream = SERVER.get().ok_or(())?;
     if scope.hosts.is_empty()
         || scope.grant.is_empty()
@@ -104,7 +104,7 @@ pub(crate) async fn prepare(
         return Err(());
     }
     if matches!(&*ACTIVE.lock().map_err(|_| ())?,Some(active) if active.run == *run) {
-        return Ok(());
+        return Ok(None);
     }
     let endpoint = format!(
         "{}/api/v1/registered-targets/proxy/{}",
@@ -153,16 +153,25 @@ pub(crate) async fn prepare(
             }
         }
     });
-    let mut guard = ACTIVE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *guard = Some(Attempt {
+    Ok(Some(Attempt {
         mcp,
         run: run.clone(),
         values,
         listener,
-    });
-    Ok(())
+    }))
+}
+
+impl Attempt {
+    pub(super) fn activate(self, run: &RunId) -> Result<(), ()> {
+        if self.run != *run {
+            return Err(());
+        }
+        let mut guard = ACTIVE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(self);
+        Ok(())
+    }
 }
 
 fn trust_bundle(ca: &[u8]) -> io::Result<tempfile::NamedTempFile> {

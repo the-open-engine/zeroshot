@@ -362,6 +362,18 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn management(
+        &self,
+        name: &str,
+        request: zeroshot_engine::native_v2_cli::ManagementRequest,
+    ) -> Result<zeroshot_engine::native_v2_cli::ManagementResponse, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .management(&target, request)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn delegation(
         &self,
         command: zeroshot_engine::native_v2_cli::DelegationCommand,
@@ -610,6 +622,12 @@ where
         }
         let recovery_requirements =
             self.record_initial_recovery_authorization(&target, &request)?;
+        let scoped = request
+            .environment_ref
+            .map(|environment| self.authority.with_saved_environment(environment))
+            .transpose()
+            .map_err(|error| error.into_cli(&target))?;
+        let authority = scoped.as_ref().unwrap_or(&self.authority);
         let receipt = if let Some(profile) = request.profile {
             let request = RunProfileRunRequest {
                 requests: request.requests,
@@ -629,7 +647,7 @@ where
                 git_credentials: request.git_credentials,
             };
             self.submit_with_replays(&target, &request.submission_key, || {
-                self.authority.profile_run(&target, &request)
+                authority.profile_run(&target, &request)
             })
             .await?
         } else {
@@ -661,13 +679,14 @@ where
             };
             let result = self
                 .submit_with_replays(&target, &request.submission.submission_key, || {
-                    self.authority.submit(&target, &request)
+                    authority.submit(&target, &request)
                 })
                 .await;
             match result {
                 Ok(receipt) => receipt,
                 Err(error)
-                    if self.registry.local_queue_enabled()
+                    if scoped.is_none()
+                        && self.registry.local_queue_enabled()
                         && matches!(target.access, TargetAccess::Direct) =>
                 {
                     return Err(queue::after_failure(&target, request, error));

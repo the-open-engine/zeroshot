@@ -71,7 +71,7 @@ struct DirectTaskResolutionRequest {
 /// Concrete target-wide HTTP/WebSocket binding. Hosted access consumes bearer authority supplied
 /// by its host. Explicit direct access uses one static target identity and no Authorization.
 pub struct NativeV2TargetServer {
-    files: Option<TargetFilesMount>,
+    files: Option<files::MountedFiles>,
     memory_export_enabled: bool,
     target: Arc<NativeV2TargetAuthority>,
     access: TargetServerAccess,
@@ -126,12 +126,15 @@ impl NativeV2TargetServer {
         target: Arc<NativeV2TargetAuthority>,
         identity: ConnectionIdentity,
         oecp_endpoint: impl Into<String>,
+        staging: Option<&crate::native_v2_files::WorkspaceFiles>,
     ) -> Result<Self, TargetAuthorityError> {
-        Self::new(
+        let mut server = Self::new(
             target,
             TargetServerAccess::Registered(identity),
             oecp_endpoint,
-        )
+        )?;
+        server.files = staging.cloned().map(files::MountedFiles::Registered);
+        Ok(server)
     }
 
     pub fn new_private(
@@ -594,7 +597,8 @@ impl NativeV2TargetServer {
             );
         }
         document.extensions.memory_export = self.memory_export_discovery();
-        if self.files.is_some() {
+        // Registered mounts receive staged copies only, not general library operations.
+        if self.files.is_some() && !matches!(self.access, TargetServerAccess::Registered(_)) {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {
                 kind: openengine_cluster_protocol::TARGET_FILES_KIND.to_owned(),
             });

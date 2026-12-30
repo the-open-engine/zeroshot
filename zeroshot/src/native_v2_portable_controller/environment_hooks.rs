@@ -92,10 +92,10 @@ impl EnvironmentHooks {
     }
 
     pub(crate) fn registered(
-        workspace: &std::path::Path,
-        runtime: &std::path::Path,
+        (workspace, runtime): (&std::path::Path, &std::path::Path),
         environment: &std::collections::BTreeMap<String, String>,
         request: &CapsuleAllocationRequest<'_>,
+        inputs: Option<&std::path::Path>,
     ) -> Result<Arc<Self>, CapsuleAllocationUnavailable> {
         let mut shell = HookShell {
             workspace: workspace.to_owned(),
@@ -111,6 +111,12 @@ impl EnvironmentHooks {
             .extend(crate::native_v2_hosting::remote_proxy::environment(
                 request.run_id,
             ));
+        if let Some(location) = inputs {
+            shell.environment.insert(
+                "ZEROSHOT_INPUTS".into(),
+                location.to_string_lossy().into_owned(),
+            );
+        }
         let lease = ControllerLease::acquire_workspace_for_run(
             &runtime.join("environment.lock"),
             workspace,

@@ -202,6 +202,14 @@ where
             .await
     }
 
+    async fn management(
+        &self,
+        target: &str,
+        request: crate::native_v2_cli::ManagementRequest,
+    ) -> Result<crate::native_v2_cli::ManagementResponse, NativeV2CliError> {
+        self.connector.management(target, request).await
+    }
+
     async fn delegation(
         &self,
         command: crate::native_v2_cli::DelegationCommand,

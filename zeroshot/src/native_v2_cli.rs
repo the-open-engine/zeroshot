@@ -72,6 +72,12 @@ pub use registration::{OptionalCapability, RunnerPolicy};
 
 pub mod files;
 pub use files::{FileCommand, FileCommandTransfer};
+mod environments;
+mod management;
+mod runners;
+pub use environments::EnvironmentCommand;
+pub use management::{ManagementOptions, ManagementRequest, ManagementResponse};
+pub use runners::RunnerCommand;
 mod delegations;
 mod profiles;
 pub use delegations::{DelegationAction, DelegationCommand, DelegationResult};
@@ -182,8 +188,26 @@ pub struct TargetServe {
     pub reverse: Option<ReverseTargetConfig>,
 }
 
+/// A one-use credential. Never include the argument value in command diagnostics.
+#[derive(Clone, Eq, PartialEq)]
+pub struct EnrollmentCode(std::ffi::OsString);
+
+impl From<std::ffi::OsString> for EnrollmentCode {
+    fn from(value: std::ffi::OsString) -> Self {
+        Self(value)
+    }
+}
+
+impl fmt::Debug for EnrollmentCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("[REDACTED]")
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReverseTargetConfig {
+    pub registration: Option<uuid::Uuid>,
+    pub enrollment_code: Option<EnrollmentCode>,
     pub policy: RunnerPolicy,
     pub origin: String,
     pub enrollment_file: Option<PathBuf>,
@@ -294,8 +318,42 @@ impl RunRepository {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunEnvironmentInput {
+    Saved(SavedEnvironment),
     File(PathBuf),
     Empty,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct SavedEnvironment {
+    scope: openengine_cluster_protocol::RunProfileScope,
+    id: String,
+}
+
+impl SavedEnvironment {
+    pub fn scope(&self) -> openengine_cluster_protocol::RunProfileScope {
+        self.scope
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl std::str::FromStr for SavedEnvironment {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        use openengine_cluster_protocol::RunProfileScope;
+        const FORMAT: &str = "expected user:UUID or org:UUID";
+        let (scope, id) = value.split_once(':').ok_or(FORMAT)?;
+        let scope = match scope {
+            "org" => RunProfileScope::Org,
+            "user" => RunProfileScope::User,
+            _ => return Err(FORMAT),
+        };
+        let id = uuid::Uuid::parse_str(id).map_err(|_| FORMAT)?.to_string();
+        Ok(Self { scope, id })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -312,6 +370,7 @@ pub enum RunRuntime {
 /// [`openengine_cluster_protocol::TargetRunRequest`]; local runs snapshot the current workspace.
 #[derive(Clone, PartialEq)]
 pub struct PreparedRunRequest {
+    pub environment_ref: Option<SavedEnvironment>,
     pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub run_id: RunId,
     pub intent: TargetRunIntent,
@@ -537,6 +596,8 @@ pub enum NativeV2CliCommand {
         name: String,
         json: bool,
     },
+    Runner(RunnerCommand),
+    Environment(EnvironmentCommand),
     Delegation(DelegationCommand),
     WorldRender(WorldRenderArgs),
     World {
@@ -655,7 +716,10 @@ impl NativeV2CliCommand {
         self.is_connection_operation()
             || self.is_profile_operation()
             || self.is_target_operation()
-            || matches!(self, Self::Delegation(_) | Self::Memory(_))
+            || matches!(
+                self,
+                Self::Delegation(_) | Self::Runner(_) | Self::Environment(_) | Self::Memory(_)
+            )
     }
 
     fn product_info(&self) -> Option<&str> {
@@ -955,6 +1019,16 @@ pub trait NativeV2CliBackend: Send + Sync {
         _target: Option<&str>,
     ) -> Result<ConnectionScope, NativeV2CliError> {
         Ok(ConnectionScope::User)
+    }
+
+    async fn management(
+        &self,
+        _target: &str,
+        _request: ManagementRequest,
+    ) -> Result<ManagementResponse, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not support this management operation".to_owned(),
+        ))
     }
 
     async fn delegation(
@@ -1406,6 +1480,7 @@ impl RunCommand {
 impl PreparedRunRequest {
     fn fixture(run_id: RunId, intent: TargetRunIntent) -> Self {
         Self {
+            environment_ref: None,
             run_id,
             intent,
             requests: None,

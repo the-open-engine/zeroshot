@@ -273,6 +273,10 @@ where
     }
     let (connections, github_token) = submission_credentials(run, &intent, &available)?;
     Ok(PreparedRunRequest {
+        environment_ref: match &run.environment {
+            Some(crate::native_v2_cli::RunEnvironmentInput::Saved(value)) => Some(value.clone()),
+            _ => None,
+        },
         requests: run.requests,
         run_id: openengine_cluster_protocol::RunId::new(uuid::Uuid::now_v7().to_string()),
         intent,
@@ -789,7 +793,7 @@ fn read_run_environment(
     input: &Option<crate::native_v2_cli::RunEnvironmentInput>,
 ) -> Result<Option<openengine_cluster_protocol::RuntimeEnvironment>, NativeV2CliError> {
     match input {
-        None => Ok(None),
+        None | Some(crate::native_v2_cli::RunEnvironmentInput::Saved(_)) => Ok(None),
         Some(crate::native_v2_cli::RunEnvironmentInput::Empty) => Ok(Some(Default::default())),
         Some(crate::native_v2_cli::RunEnvironmentInput::File(path)) => {
             read_json("run environment", path).map(Some)

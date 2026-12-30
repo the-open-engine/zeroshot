@@ -6,10 +6,20 @@ use tokio::{
     net::TcpListener,
 };
 
+async fn enrollment_fixture() -> (tempfile::TempDir, std::path::PathBuf, TcpListener, String) {
+    let root = tempfile::tempdir().assert_value();
+    let directory = prepare_storage(root.path(), false).assert_value();
+    let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let endpoint = format!("http://{}", listener.local_addr().assert_value());
+    (root, directory, listener, endpoint)
+}
+
 fn config(origin: &str) -> ReverseTargetConfig {
     ReverseTargetConfig {
         policy: Default::default(),
         origin: origin.to_owned(),
+        registration: None,
+        enrollment_code: None,
         enrollment_file: None,
         rotate: false,
         contained: false,
@@ -36,10 +46,7 @@ fn registered_origin_validation_confines_credentials() {
 
 #[tokio::test]
 async fn registered_identity_is_private_restartable_and_bound_to_one_origin() {
-    let root = tempfile::tempdir().assert_value();
-    let directory = prepare_storage(root.path(), false).assert_value();
-    let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
-    let endpoint = format!("http://{}", listener.local_addr().assert_value());
+    let (root, directory, listener, endpoint) = enrollment_fixture().await;
     let mut registration = config(&endpoint);
     let code = root.path().join("enroll");
     std::fs::write(&code, "one-use\n").assert_value();
@@ -93,8 +100,8 @@ async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_o
     let root = tempfile::tempdir().assert_value();
     let mut options = super::super::tests::loopback_config(root.path().to_owned());
     options.reverse = Some(config("https://platform.example"));
-    let (target, _) = prepare_target(&options, None).await.assert_value();
-    let (mut service, mut output) = streams::Streams::new(target);
+    let (target, _) = prepare_target(&options, None, None).await.assert_value();
+    let (mut service, mut output) = streams::Streams::new(target, None);
     let wire = |id: u8, tag: u8, data: &[u8]| {
         let mut bytes = vec![0, 0, 0, id, tag];
         bytes.extend_from_slice(data);
@@ -159,7 +166,7 @@ async fn registered_contained_writers_can_traverse_workspaces_but_not_runner_cre
     let mut registration = config(&identity.origin);
     registration.contained = true;
     options.reverse = Some(registration);
-    let (_target, _controller) = prepare_target(&options, None).await.assert_value();
+    let (_target, _controller) = prepare_target(&options, None, None).await.assert_value();
     let mode = |path: &Path| path.metadata().assert_value().permissions().mode() & 0o777;
     assert_eq!(mode(&credentials), 0o700);
     assert_eq!(mode(&credentials.join("identity.json")), 0o600);
@@ -319,3 +326,40 @@ fn registered_policy_reports_only_declared_resources() {
         crate::native_v2_cli::parse_native_v2_args(args.map(std::ffi::OsString::from)).is_err()
     );
 }
+
+#[test]
+fn registered_workspaces_and_file_capabilities_follow_runner_policy() {
+    for (contained, disabled, expected) in [
+        (true, "", [false, false, false]),
+        (false, "", [true, true, true]),
+        (false, "run-workspaces", [false, true, true]),
+        (false, "file-inputs", [true, false, true]),
+        (false, "files", [true, true, false]),
+        (false, "files,file-inputs", [true, false, false]),
+        (
+            false,
+            "run-workspaces,file-inputs,files",
+            [false, false, false],
+        ),
+    ] {
+        let mut cfg = config("https://example.org");
+        cfg.contained = contained;
+        if !disabled.is_empty() {
+            cfg.policy = policy(&["--disable-capability", disabled]);
+        }
+        let body = greeting(&cfg).into_text().assert_value();
+        let doc: serde_json::Value = serde_json::from_str(&body).assert_value();
+        for (name, value) in ["runWorkspaces", "fileInputs", "files"]
+            .into_iter()
+            .zip(expected)
+        {
+            assert_eq!(doc["capabilities"][name], value);
+        }
+    }
+}
+
+#[path = "file_tests.rs"]
+mod file_tests;
+
+#[path = "enrollment_tests.rs"]
+mod enrollment_tests;

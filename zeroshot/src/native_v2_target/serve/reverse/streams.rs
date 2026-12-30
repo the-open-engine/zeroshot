@@ -10,6 +10,7 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::native_v2_files::WorkspaceFiles;
 use crate::native_v2_target_authority::{NativeV2TargetAuthority, NativeV2TargetServer};
 use super::super::{direct_identity, oecp_endpoint};
 use super::super::super::endpoint::validate_relay_origin;
@@ -23,6 +24,7 @@ const CLOSE: u8 = 3;
 
 pub(super) struct Streams {
     target: Arc<NativeV2TargetAuthority>,
+    staging: Option<WorkspaceFiles>,
     incoming: HashMap<u32, mpsc::Sender<Vec<u8>>>,
     outgoing: mpsc::Sender<Message>,
     tasks: JoinSet<()>,
@@ -37,11 +39,15 @@ fn frame(id: u32, tag: u8, bytes: &[u8]) -> Message {
 }
 
 impl Streams {
-    pub(super) fn new(target: Arc<NativeV2TargetAuthority>) -> (Self, mpsc::Receiver<Message>) {
+    pub(super) fn new(
+        target: Arc<NativeV2TargetAuthority>,
+        staging: Option<WorkspaceFiles>,
+    ) -> (Self, mpsc::Receiver<Message>) {
         let (outgoing, receiver) = mpsc::channel(64);
         (
             Self {
                 target,
+                staging,
                 outgoing,
                 incoming: HashMap::new(),
                 tasks: JoinSet::new(),
@@ -103,6 +109,7 @@ impl Streams {
             self.target.clone(),
             direct_identity(),
             oecp_endpoint(origin).map_err(|_| ())?,
+            self.staging.as_ref(),
         )
         .map_err(|_| ())?;
         let (sender, incoming) = mpsc::channel(16);

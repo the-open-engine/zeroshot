@@ -66,6 +66,16 @@ impl TargetHttpControlAuthority {
 
 #[async_trait]
 impl TargetControlAuthority for TargetHttpControlAuthority {
+    fn with_saved_environment(
+        &self,
+        environment: zeroshot_engine::native_v2_cli::SavedEnvironment,
+    ) -> Result<Self, TargetAuthorityError> {
+        Ok(Self {
+            environment_ref: Some(environment),
+            ..self.clone()
+        })
+    }
+
     async fn workspace_preservation(
         &self,
         target: &TargetRecord,
@@ -219,6 +229,14 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         .await
     }
 
+    async fn management(
+        &self,
+        target: &TargetRecord,
+        request: zeroshot_engine::native_v2_cli::ManagementRequest,
+    ) -> Result<zeroshot_engine::native_v2_cli::ManagementResponse, TargetAuthorityError> {
+        self.manage_target(target, request).await
+    }
+
     async fn delegation(
         &self,
         target: &TargetRecord,
@@ -241,6 +259,18 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
             request.submission.profile_name = None;
             request.submission.environment_name = None;
         }
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Submission<'a> {
+            #[serde(flatten)]
+            request: &'a TargetRunRequest,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            environment_ref: Option<&'a zeroshot_engine::native_v2_cli::SavedEnvironment>,
+        }
+        let request = Submission {
+            request: &request,
+            environment_ref: self.environment_ref.as_ref(),
+        };
         let response = self
             .with_access(
                 self.client.post(controller.run_url.clone()),

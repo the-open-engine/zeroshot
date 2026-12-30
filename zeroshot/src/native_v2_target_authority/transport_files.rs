@@ -30,13 +30,23 @@ pub struct TargetFilesMount {
     pub transfers: PathBuf,
 }
 
+pub(super) enum MountedFiles {
+    General(TargetFilesMount),
+    Registered(crate::native_v2_files::WorkspaceFiles),
+}
+
 impl NativeV2TargetServer {
     pub fn with_files(mut self, mount: TargetFilesMount) -> io::Result<Self> {
+        if matches!(self.access, super::TargetServerAccess::Registered(_)) {
+            return Err(io::Error::other(
+                "registered runners only accept staged transfers",
+            ));
+        }
         if mount.target.is_empty() {
             return Err(io::Error::other("file target identity is required"));
         }
         reclaim_transfers(&mount.transfers)?;
-        self.files = Some(mount);
+        self.files = Some(MountedFiles::General(mount));
         Ok(self)
     }
 
@@ -148,10 +158,6 @@ impl NativeV2TargetServer {
         head: &RequestHead,
         identity: openengine_cluster_server::identity::ConnectionIdentity,
     ) -> io::Result<FileReply> {
-        let mount = self
-            .files
-            .clone()
-            .ok_or_else(|| io::Error::other("file host is unavailable"))?;
         if head.has_header("transfer-encoding")
             || head.header_exact("content-type") != Some(TARGET_FILES_MEDIA_TYPE)
         {
@@ -174,6 +180,24 @@ impl NativeV2TargetServer {
         tokio::time::timeout(Duration::from_secs(30), stream.read_exact(&mut metadata)).await??;
         let request: FileRequest = serde_json::from_slice(&metadata)
             .map_err(|_| io::Error::other("invalid file request"))?;
+        let (mount, identity) = match self.files.as_ref() {
+            Some(MountedFiles::General(mount)) => (mount.clone(), identity),
+            Some(MountedFiles::Registered(files))
+                if crate::native_v2_files::registered::permits_transfer(&request) =>
+            {
+                // The authenticated relay can write a staged copy as the runner account.
+                // It retains its normal control identity for all other target operations.
+                (
+                    TargetFilesMount {
+                        target: files.target.clone(),
+                        host: files.host.clone(),
+                        transfers: files.directory.join("transfers"),
+                    },
+                    files.identity.clone(),
+                )
+            }
+            _ => return Err(crate::native_v2_files::denied()),
+        };
         self.bind_publication_run(&mount, &request).await?;
         let payload_len = length - 4 - metadata_len as u64;
         if !matches!(

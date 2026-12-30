@@ -11,6 +11,9 @@ pub enum OptionalCapability {
     Memory,
     UpstreamProxy,
     ManagedMcp,
+    RunWorkspaces,
+    FileInputs,
+    Files,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, clap::Args)]

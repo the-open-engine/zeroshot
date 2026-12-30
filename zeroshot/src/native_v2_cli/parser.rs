@@ -13,8 +13,8 @@ use files::FileCliCommand;
 /// Enforce your team's QA process on coding agents: run the graph you define locally or on named
 /// Zeroshot targets.
 ///
-/// Single-result commands write JSON. Foreground `run`, `watch`, `logs`, and `attach` stream
-/// newline-delimited JSON (NDJSON).
+/// Runner and environment commands offer `--json` for scripts. Other single-result commands
+/// write JSON. Foreground `run`, `watch`, `logs`, and `attach` stream newline-delimited JSON (NDJSON).
 #[derive(Debug, Parser)]
 #[command(
     name = "zeroshot",
@@ -73,6 +73,18 @@ enum CliCommand {
     Target {
         #[command(subcommand)]
         command: TargetCommand,
+    },
+
+    /// Register execution runners and manage them on a hosted target.
+    Runner {
+        #[command(subcommand)]
+        command: super::RunnerCommand,
+    },
+
+    /// Manage saved environments on a hosted target using JSON files.
+    Environment {
+        #[command(subcommand)]
+        command: super::EnvironmentCommand,
     },
 
     /// Manage user or organization machine delegations and API keys.
@@ -650,6 +662,7 @@ struct TargetSizesArgs {
 }
 
 #[derive(Debug, Args)]
+#[command(group(ArgGroup::new("enrollment").args(["enrollment_file", "enrollment_code"])))]
 struct TargetServeArgs {
     #[command(flatten)]
     policy: super::RunnerPolicy,
@@ -678,21 +691,38 @@ struct TargetServeArgs {
     #[arg(long, value_name = "ORIGIN", conflicts_with = "bootstrap_key_file")]
     connect: Option<String>,
 
+    /// Bind to this registered target UUID and use its local state directory unless --storage is set.
+    #[arg(long, value_name = "UUID", requires = "connect")]
+    registration: Option<uuid::Uuid>,
+
+    /// One-use enrollment code. Shell history and process listings can expose it. Use --enrollment-file to avoid this.
+    #[arg(
+        long,
+        value_name = "CODE",
+        requires = "connect",
+        allow_hyphen_values = true
+    )]
+    enrollment_code: Option<crate::native_v2_cli::EnrollmentCode>,
+
     /// File containing a one-use enrollment code. Only needed on first connection.
     #[arg(long, value_name = "PATH", requires = "connect")]
     enrollment_file: Option<PathBuf>,
 
     /// Exchange a fresh enrollment code for this registration and replace its credential.
-    #[arg(long, requires = "enrollment_file")]
+    #[arg(long, requires = "enrollment")]
     rotate: bool,
 
     /// Execute inside the Linux target image instead of as the current user.
     #[arg(long, requires = "connect")]
     contained: bool,
 
-    /// Directory that stores target state, UI profiles, and run data.
-    #[arg(long, value_name = "DIRECTORY")]
-    storage: PathBuf,
+    /// Directory that stores target state, UI profiles, and run data. Required without --registration.
+    #[arg(
+        long,
+        value_name = "DIRECTORY",
+        required_unless_present = "registration"
+    )]
+    storage: Option<PathBuf>,
 
     /// Write private operator diagnostics as JSON lines to stdout.
     #[arg(long)]
@@ -907,6 +937,10 @@ struct RunArgs {
     /// Expand one secret-free agent runtime across every executable graph node.
     #[arg(long, value_name = "FILE")]
     uniform_runtime_config: Option<PathBuf>,
+
+    /// Select a saved user:UUID or org:UUID environment at the named target.
+    #[arg(long, value_name = "SCOPE:UUID", requires = "target", conflicts_with_all = ["environment", "no_environment", "validate_only"])]
+    environment_ref: Option<crate::native_v2_cli::SavedEnvironment>,
 
     /// Load setup, startup, teardown, public variables, and hook connections from JSON.
     ///

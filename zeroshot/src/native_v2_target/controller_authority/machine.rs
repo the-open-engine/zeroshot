@@ -140,7 +140,7 @@ impl TargetHttpControlAuthority {
     pub(super) fn require_human_credential(&self) -> Result<(), TargetAuthorityError> {
         if self.machine.is_some() {
             return Err(authority_error(
-                "human login required; unset ZEROSHOT_API_KEY for delegation management or target login",
+                "human login required; unset ZEROSHOT_API_KEY to use your target login",
             ));
         }
         Ok(())

@@ -125,7 +125,7 @@ async fn prepare_server_with_output(
     let bootstrap_key = bootstrap_key(config)?;
     let listener = TcpListener::bind(config.listen).await?;
     let endpoint = oecp_endpoint(public_origin)?;
-    let (target, controller) = prepare_target(config, output).await?;
+    let (target, controller) = prepare_target(config, output, None).await?;
     #[cfg(not(feature = "ui"))]
     let _ = controller;
     let server = match bootstrap_key {
@@ -163,6 +163,7 @@ async fn prepare_server_with_output(
 async fn prepare_target(
     config: &TargetServe,
     output: Option<OperatorDiagnosticOutput>,
+    registered_files: Option<crate::native_v2_files::WorkspaceFiles>,
 ) -> Result<
     (
         Arc<zeroshot_engine::native_v2_target_authority::NativeV2TargetAuthority>,
@@ -212,7 +213,7 @@ async fn prepare_target(
         direct_chatgpt,
         file_store: file_store
             .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity)),
-        workspace_files,
+        workspace_files: workspace_files.or(registered_files),
         run_sizes: (direct || config.reverse.is_some())
             .then(zeroshot_engine::native_v2_hosting::host_run_sizes),
         memory_storage: config

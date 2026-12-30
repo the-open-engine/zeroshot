@@ -45,6 +45,7 @@ mod checkout;
 mod delivery_validation;
 pub(super) mod fixtures;
 mod harnesses;
+mod registered_files;
 mod scripts;
 
 use fixtures::*;

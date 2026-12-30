@@ -20,6 +20,10 @@ use uuid::Uuid;
 
 use crate::execution::platform::{self, FileAccess};
 use crate::native_v2_cli::{ReverseTargetConfig, TargetServe};
+use crate::native_v2_files::{
+    WorkspaceFiles,
+    registered::{RunnerFiles, clear_staging},
+};
 use crate::native_v2_target_authority::{NativeV2TargetAuthority, OperatorDiagnosticOutput};
 
 use super::{TargetServeError, normalize_origin, prepare_target};
@@ -95,6 +99,35 @@ fn validate_token(token: &str) -> Result<(), Error> {
     validate_bearer_token(token).map_err(|_| Error::Registration("invalid registration token"))
 }
 
+fn check_registration(credential: &Credential, config: &ReverseTargetConfig) -> Result<(), Error> {
+    let id = Uuid::parse_str(&credential.target_id)
+        .map_err(|_| Error::Registration("invalid enrollment target identity"))?;
+    if config.registration.is_some_and(|expected| expected != id) {
+        return Err(Error::Registration(
+            "target identity does not match --registration",
+        ));
+    }
+    Ok(())
+}
+
+fn enrollment_code(config: &ReverseTargetConfig) -> Result<String, Error> {
+    let code = match (&config.enrollment_file, &config.enrollment_code) {
+        (Some(path), None) => std::fs::read_to_string(path)?,
+        (None, Some(code)) => code
+            .0
+            .to_str()
+            .ok_or(Error::Registration("invalid enrollment code"))?
+            .to_owned(),
+        _ => {
+            return Err(Error::Registration(
+                "provide --enrollment-code or --enrollment-file for the first connection",
+            ));
+        }
+    };
+    validate_token(code.trim())?;
+    Ok(code)
+}
+
 async fn identity(
     client: &Client,
     storage: &Path,
@@ -112,6 +145,7 @@ async fn identity(
                 "runner storage belongs to another origin",
             ));
         }
+        check_registration(&identity.credential, config)?;
         validate_token(&identity.credential.token)?;
         identity.storage(storage)?;
         if !config.rotate {
@@ -123,11 +157,7 @@ async fn identity(
     } else {
         None
     };
-    let path_to_code = config.enrollment_file.as_ref().ok_or(Error::Registration(
-        "the first connection requires --enrollment-file",
-    ))?;
-    let code = std::fs::read_to_string(path_to_code)?;
-    validate_token(code.trim())?;
+    let code = enrollment_code(config)?;
     let credential: Credential = client
         .post(format!("{origin}{API}/enroll"))
         .timeout(TIMEOUT)
@@ -141,8 +171,7 @@ async fn identity(
         .await
         .map_err(|_| Error::Registration("invalid enrollment response"))?;
     validate_token(&credential.token)?;
-    Uuid::parse_str(&credential.target_id)
-        .map_err(|_| Error::Registration("invalid enrollment target identity"))?;
+    check_registration(&credential, config)?;
     if previous
         .as_ref()
         .is_some_and(|prior| prior.credential.target_id != credential.target_id)
@@ -171,6 +200,38 @@ fn prepare_storage(root: &Path, contained: bool) -> Result<std::path::PathBuf, E
     Ok(directory)
 }
 
+fn runner_files(storage: &Path) -> Result<WorkspaceFiles, Error> {
+    let (host, identity, _) = crate::native_v2_cli::files::local_file_store_at(storage)
+        .map_err(|_| Error::Registration("cannot open registered file store"))?;
+    let directory = storage.join("workspace-inputs");
+    crate::native_v2_files::reclaim_transfers(&directory.join("transfers"))?;
+    Ok(WorkspaceFiles {
+        target: host.target().to_owned(),
+        host: Arc::new(host.with_runner_staging()),
+        identity,
+        directory,
+    })
+}
+
+fn restore_runner_files(
+    storage: &Path,
+    reverse: &ReverseTargetConfig,
+) -> Result<Option<WorkspaceFiles>, Error> {
+    let capabilities = RunnerFiles::new(&reverse.policy, reverse.contained);
+    if reverse.contained
+        || (!capabilities.inputs && !capabilities.library && !storage.join("files").try_exists()?)
+    {
+        return Ok(None);
+    }
+    let files = runner_files(storage)?;
+    // Previous attempts can still own pins after a policy change. Keep the store
+    // for cleanup, while admission and transport use the new policy.
+    if !capabilities.inputs {
+        clear_staging(&files, None)?;
+    }
+    Ok(Some(files))
+}
+
 pub(super) async fn serve(
     config: &TargetServe,
     reverse: &ReverseTargetConfig,
@@ -189,7 +250,10 @@ pub(super) async fn serve(
     let mut identity = identity(&client, &config.storage, reverse).await?;
     let mut scoped = config.clone();
     scoped.storage = identity.storage(&config.storage)?;
-    let (target, _controller) = prepare_target(&scoped, output).await?;
+    let capabilities = RunnerFiles::new(&reverse.policy, reverse.contained);
+    let files = restore_runner_files(&scoped.storage, reverse)?;
+    let (target, _controller) = prepare_target(&scoped, output, files.clone()).await?;
+    let staging = files.filter(|_| capabilities.inputs);
     // Persist the marker before accepting work. Losing a previously active ledger must
     // never turn a retry into a second execution under the same runner credential.
     if !identity.initialized {
@@ -204,13 +268,18 @@ pub(super) async fn serve(
     .map_err(|_| Error::Registration("cannot initialize runner proxy"))?;
     let mut delay = 1;
     loop {
+        if let Some(files) = staging.clone() {
+            tokio::task::spawn_blocking(move || clear_staging(&files, None))
+                .await
+                .map_err(std::io::Error::other)??;
+        }
         if let Ok(socket) = connect(&client, &identity).await {
             delay = 1;
             eprintln!(
                 "Connected registered target {}",
                 identity.credential.target_id
             );
-            session(socket, &target, reverse).await;
+            session(socket, &target, reverse, staging.clone()).await;
         }
         eprintln!("Target disconnected. Reconnecting in {delay}s.");
         tokio::time::sleep(Duration::from_secs(delay)).await;
@@ -280,6 +349,7 @@ fn memory_mib() -> Option<u64> {
 fn greeting(config: &ReverseTargetConfig) -> Message {
     use crate::native_v2_cli::OptionalCapability as Cap;
     let policy = &config.policy;
+    let files = RunnerFiles::new(policy, config.contained);
     let mut providers = if !policy.offers(Cap::NativeLogin) {
         Vec::new()
     } else if config.contained {
@@ -310,6 +380,7 @@ fn greeting(config: &ReverseTargetConfig) -> Message {
         "checkpoints": policy.offers(Cap::Checkpoints) && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(),
         "memory": policy.offers(Cap::Memory), "upstreamProxy": policy.offers(Cap::UpstreamProxy),
         "enforcedEgress": false, "managedMcp": policy.offers(Cap::ManagedMcp),
+        "runWorkspaces":files.workspaces, "fileInputs":files.inputs, "files":files.library,
     });
     policy.advertise_resources(&mut capabilities);
     #[cfg(target_os = "linux")]
@@ -323,11 +394,12 @@ async fn session(
     mut socket: Socket,
     target: &Arc<NativeV2TargetAuthority>,
     config: &ReverseTargetConfig,
+    staging: Option<WorkspaceFiles>,
 ) {
     if socket.send(greeting(config)).await.is_err() {
         return;
     }
-    let (mut streams, mut outgoing) = streams::Streams::new(target.clone());
+    let (mut streams, mut outgoing) = streams::Streams::new(target.clone(), staging);
     let (mut sink, mut source) = socket.split();
     let writer = async {
         while let Some(frame) = outgoing.recv().await {

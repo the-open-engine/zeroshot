@@ -87,6 +87,8 @@ impl CliCommand {
                 },
             )),
             Self::File { command } => command.into_command(),
+            Self::Runner { command } => Ok(NativeV2CliCommand::Runner(command)),
+            Self::Environment { command } => Ok(NativeV2CliCommand::Environment(command)),
             Self::Delegation { command } => command.into_command(),
             Self::Connection { command } => command.into_command(),
             Self::Profile { command } => command.into_command(),
@@ -518,17 +520,26 @@ impl TargetCommand {
             Self::Serve(args) => {
                 let args = *args;
                 args.policy.check_labels()?;
+                let storage = match (args.storage, args.registration) {
+                    (Some(path), _) => path,
+                    (None, Some(id)) => crate::native_v2_cli::default_local_state_root()?
+                        .join("runners")
+                        .join(id.to_string()),
+                    (None, None) => return Err(usage("provide --registration or --storage")),
+                };
                 Ok(NativeV2CliCommand::TargetServe(TargetServe {
                     listen: args.listen.unwrap_or(([127, 0, 0, 1], 0).into()),
                     public_origin: args.public_origin.unwrap_or_default(),
                     reverse: args.connect.map(|origin| ReverseTargetConfig {
                         policy: args.policy,
                         origin,
+                        registration: args.registration,
+                        enrollment_code: args.enrollment_code,
                         enrollment_file: args.enrollment_file,
                         contained: args.contained,
                         rotate: args.rotate,
                     }),
-                    storage: args.storage,
+                    storage,
                     operator_diagnostics_json: args.operator_diagnostics_json,
                     bootstrap_key_file: args.bootstrap_key_file,
                 }))
@@ -661,7 +672,9 @@ impl RunArgs {
             title: RunTitle::new(self.title)
                 .map_err(|error| usage(format!("invalid --title: {error}")))?,
             input: run_input(self.input, self.task_from, self.task_connection)?,
-            environment: if self.no_environment {
+            environment: if let Some(value) = self.environment_ref {
+                Some(crate::native_v2_cli::RunEnvironmentInput::Saved(value))
+            } else if self.no_environment {
                 Some(crate::native_v2_cli::RunEnvironmentInput::Empty)
             } else {
                 self.environment

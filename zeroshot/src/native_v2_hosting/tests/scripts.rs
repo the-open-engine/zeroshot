@@ -328,3 +328,138 @@ fn registered_targets_reject_suspending_nodes_before_allocation() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn registered_native_workspace_seeds_and_filepath_inputs_are_available_before_startup() {
+    use crate::native_v2_files::{FileAccess, FileReplaceRequest};
+    use openengine_cluster_protocol::{
+        FileAddress, FilePath, FileScope, FileSelection, IdempotencyKey, PayloadType, RunStatus,
+        RunStatusParams,
+    };
+
+    let root = TestDirectory::new("registered-files");
+    let mut config = capsule_config(root.path().to_owned());
+    config.run_sizes = Some(host_run_sizes());
+    let files = crate::native_v2_cli::files::workspace_files(&config.storage_root).assert_value();
+    let mut request = target_request(script_run(
+        r#"set -eu
+        cat >/dev/null
+        test ! -d .git
+        test "$(cat report.txt)" = seed
+        test "$(cat startup-read)" = input
+        printf recorded > worker-home
+        printf null"#,
+    ));
+    request.submission.runtime.workspace_checkpoints = false;
+    request.submission.environment = Some(
+        serde_json::from_value(json!({
+            "startup": r#"set -eu
+        test "$(cat report.txt)" = seed
+        find "$ZEROSHOT_INPUTS" -type f -exec cat {} \; > startup-read"#
+        }))
+        .assert_value(),
+    );
+    request.connections =
+        serde_json::from_value(json!({"private":{"SCRIPT_TOKEN":"fixture-credential"}}))
+            .assert_value();
+    let upload = |name: &str, data: &str| {
+        let source = root.child(data);
+        fs::write(&source, data).assert_value();
+        let mut bytes = Vec::new();
+        crate::native_v2_files::pack(&source, &mut bytes).assert_value();
+        let address = FileAddress {
+            scope: FileScope::Org,
+            path: FilePath::new(name).assert_value(),
+        };
+        files
+            .host
+            .replace(
+                &FileAccess {
+                    target: &files.target,
+                    identity: &files.identity,
+                },
+                &FileReplaceRequest {
+                    address: address.clone(),
+                    operation: IdempotencyKey::new(data).assert_value(),
+                },
+                &mut std::io::Cursor::new(bytes),
+            )
+            .assert_value();
+        FileSelection {
+            address,
+            member: FilePath::new("").assert_value(),
+        }
+    };
+    let seed = upload("library/report.txt", "seed");
+    let input = upload(
+        &format!(
+            ".zeroshot-staging/{}/0/accepted-input",
+            request.run_id.as_str()
+        ),
+        "input",
+    );
+    request
+        .submission
+        .workspace
+        .as_mut()
+        .assert_value()
+        .seeds
+        .push(seed.clone());
+    let graph = &mut request.submission.graph;
+    graph.initial_input = PayloadType::Filepath;
+    if let openengine_cluster_protocol::GraphNode::Seq(root) = &mut graph.root {
+        root.state = graph.initial_input.clone();
+    }
+    request.submission.initial_input = json!({"kind": "target", "selection": input});
+    config.workspace_files = Some(files.clone());
+    let factory = ProductionTargetControllerFactory::new(config).registered(false);
+    let controller = factory.create_controller().await.assert_value();
+    // A failed proxy bootstrap must not pin inputs or consume the workspace key.
+    let mut blocked = request.clone();
+    blocked.upstream_proxy = Some(openengine_cluster_protocol::UpstreamProxy {
+        grant: String::new(),
+        hosts: vec!["docs.example".into()],
+        mcp: None,
+    });
+    let failure = factory.submit(&controller, blocked).await.assert_error();
+    assert!(
+        failure
+            .message()
+            .contains("upstream credential proxy unavailable")
+    );
+    let catalog: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.child("files/catalog.json")).assert_value())
+            .assert_value();
+    assert_eq!(catalog["pins"], json!({}));
+    let receipt = factory
+        .submit(&controller, request)
+        .await
+        .unwrap_or_else(|error| panic!("{}", error.message()));
+    tokio::time::timeout(
+        Duration::from_secs(45),
+        controller.wait_runtime_settled(&receipt.run_id),
+    )
+    .await
+    .assert_value();
+    let status = controller
+        .status(RunStatusParams::new(receipt.run_id))
+        .await
+        .assert_value();
+    assert!(
+        matches!(
+            status.status,
+            RunStatus::Finished {
+                terminal_result: TerminalResult::Succeeded { .. },
+                ..
+            }
+        ),
+        "{status:?}"
+    );
+    let access = FileAccess {
+        target: &files.target,
+        identity: &files.identity,
+    };
+    files.host.list_members(&access, &seed).assert_value();
+    assert!(files.host.list_members(&access, &input).is_err());
+}
