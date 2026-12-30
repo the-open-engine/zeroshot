@@ -494,8 +494,15 @@ impl ConversationLayout {
         if !valid_id(&metadata.id) {
             return Err("provider conversation identifier is invalid");
         }
-        let files = (self.select)(&self.storage, &metadata.id)
-            .map_err(|_| "provider conversation layout cannot be captured")?;
+        let files = (self.select)(&self.storage, &metadata.id).map_err(|error| {
+            error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<SelectionFailure>())
+                .map_or(
+                    "provider conversation layout cannot be captured",
+                    |reason| reason.0,
+                )
+        })?;
         let mut source = ConversationSource::new(metadata, self.storage.clone(), files);
         self.format.validate(&source)?;
         source.private_home = private_home;
@@ -666,25 +673,28 @@ pub(crate) fn valid_id(id: &str) -> bool {
         && id != ".."
 }
 
-/// Bounded, symlink-rejecting filename discovery. The predicate owns provider-specific naming.
+/// A fixed, path-free discovery refusal that is safe to publish in a capture notice.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct SelectionFailure(&'static str);
+
+/// Bounded, symlink-rejecting discovery. Predicates own provider-specific traversal and naming.
 pub(crate) fn select_files(
     root: &Path,
+    descend: impl Fn(&Path) -> bool,
     include: impl Fn(&Path) -> bool,
 ) -> io::Result<Vec<PathBuf>> {
-    struct Selection {
+    struct Selection<'a> {
         files: Vec<PathBuf>,
         budget: usize,
+        descend: &'a dyn Fn(&Path) -> bool,
+        include: &'a dyn Fn(&Path) -> bool,
     }
-    fn visit(
-        root: &Path,
-        relative: &Path,
-        include: &dyn Fn(&Path) -> bool,
-        selection: &mut Selection,
-    ) -> io::Result<()> {
+    fn visit(root: &Path, relative: &Path, selection: &mut Selection<'_>) -> io::Result<()> {
         if relative.components().count() > 64 {
-            return Err(io::Error::other(
+            return Err(io::Error::other(SelectionFailure(
                 "conversation storage is too deeply nested",
-            ));
+            )));
         }
         let entries = match fs::read_dir(root.join(relative)) {
             Ok(entries) => entries,
@@ -695,19 +705,25 @@ pub(crate) fn select_files(
             let entry = entry?;
             let name = relative.join(entry.file_name());
             let kind = entry.file_type()?;
-            // A provider store holds every session; other sessions' files are not this one's.
-            if !kind.is_dir() && !include(&name) {
+            // Prune unrelated history before visiting it or charging this conversation's budget.
+            let selected = if kind.is_dir() {
+                (selection.descend)(&name)
+            } else {
+                (selection.include)(&name)
+            };
+            if !selected {
                 continue;
             }
-            selection.budget = selection
-                .budget
-                .checked_sub(1)
-                .ok_or_else(|| io::Error::other("conversation directory is too large"))?;
+            selection.budget = selection.budget.checked_sub(1).ok_or_else(|| {
+                io::Error::other(SelectionFailure("conversation directory is too large"))
+            })?;
             if kind.is_dir() {
-                visit(root, &name, include, selection)?;
+                visit(root, &name, selection)?;
             } else {
                 if !kind.is_file() {
-                    return Err(io::Error::other("conversation contains a non-file entry"));
+                    return Err(io::Error::other(SelectionFailure(
+                        "conversation contains a non-file entry",
+                    )));
                 }
                 selection.files.push(name);
             }
@@ -717,8 +733,10 @@ pub(crate) fn select_files(
     let mut selection = Selection {
         files: Vec::new(),
         budget: MAX_FILES,
+        descend: &descend,
+        include: &include,
     };
-    visit(root, Path::new(""), &include, &mut selection)?;
+    visit(root, Path::new(""), &mut selection)?;
     selection.files.sort();
     Ok(selection.files)
 }

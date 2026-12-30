@@ -264,35 +264,35 @@ test "$(git config user.email)" = delivery@zeroshot.invalid
 }
 
 #[tokio::test]
-async fn root_target_integration_preserves_contained_writer_ownership() {
+async fn root_target_observation_preserves_contained_writer_ownership() {
     if unsafe { libc::geteuid() } != 0 {
         eprintln!("root-only delivery ownership gate skipped outside capsule identity");
         return;
     }
     let fixture = OwnershipFixture::new().await;
     let target = fixture.delivery_target();
-    let result = fixture
+    let base = fixture
         .authority
-        .reconcile_delivery_target(
-            SourceTargetReconciliation {
-                workspace: &fixture.workspace,
-                target: &target,
-                commit_message: "feat: candidate",
-            },
+        .observe_review_base(
+            &fixture.workspace,
+            &target,
             SourceDeliveryCredential::token("test-token"),
         )
         .await
         .assert_value();
-    let SourceTargetIntegration::Integrated {
-        target_revision,
-        outcome,
-    } = result
-    else {
-        panic!("ordinary target must be integrated");
-    };
-    assert_eq!(target_revision, fixture.target);
-    assert!(matches!(outcome, SourceReconciliationOutcome::NeedsWork(_)));
-    fixture.repair_and_redeliver().await;
+    assert_eq!(base.as_deref(), Some(fixture.source.as_str()));
+    assert_eq!(
+        fs::read_to_string(fixture.workspace.join("conflict.txt")).assert_value(),
+        "candidate\n",
+    );
+    assert!(!fixture.workspace.join(".git/MERGE_HEAD").exists());
+    assert_candidate_owner(
+        &fixture.workspace,
+        fixture
+            .pool
+            .identity(HostedProcessScope::Writer)
+            .assert_value(),
+    );
 }
 
 #[tokio::test]

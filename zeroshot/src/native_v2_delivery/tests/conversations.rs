@@ -6,11 +6,19 @@ use crate::source_code_provider::adapters::core::github::conversations::test_sup
 use openengine_cluster_protocol::{EnumLabel, FieldName, SessionScope};
 use super::routing::create_delivery_run;
 
+#[path = "conversations/generated_replies.rs"]
+mod generated_replies;
+use generated_replies::{GeneratedReplies, accept_worker_output};
+#[path = "conversations/profile_imports.rs"]
+mod profile_imports;
+
 struct ReviewedLane {
     delivery: Arc<NativeV2DeliveryAdapter>,
     workspace: PathBuf,
     worker_visits: AtomicUsize,
-    reviewers: AtomicUsize,
+    reviewers: [AtomicUsize; 2],
+    model_calls: AtomicUsize,
+    generated: Option<GeneratedReplies>,
     respond: bool,
     ci_repair_program: Option<PathBuf>,
     forge: Arc<FakeGitHub>,
@@ -56,9 +64,20 @@ impl NodeDriver for ReviewedLane {
                 .iter()
                 .all(|(key, _)| key.as_str() != "GH_TOKEN")
         );
-        match invocation.node.reference.node.as_str() {
+        match invocation
+            .node
+            .reference
+            .node
+            .as_str()
+            .rsplit('.')
+            .next()
+            .unwrap()
+        {
             "worker" => {
                 let visit = self.worker_visits.fetch_add(1, Ordering::SeqCst);
+                if let Some(generated) = self.generated {
+                    return generated.run(self, &invocation, &control).await;
+                }
                 let responses = if visit == 2
                     && let Some(program) = &self.ci_repair_program
                 {
@@ -111,20 +130,18 @@ impl NodeDriver for ReviewedLane {
                         json!({"threadId":item["threadId"],"version":item["version"],"disposition":"addressed","response":"Guarded empty input; regression verified."}),
                     ]
                 };
-                Ok(WorkerOutcome::Verified {
-                    output: json!({"reviewResponses":responses,"reviewContext":format!("Prepared visit {visit}")}),
-                    artifacts: Vec::new(),
-                })
+                accept_worker_output(self, &invocation, &control,
+                    json!({"reviewResponses":responses,"reviewContext":format!("Prepared visit {visit}")})).await
             }
             node @ ("acceptance" | "code") => {
-                self.reviewers.fetch_add(1, Ordering::SeqCst);
+                self.reviewers[usize::from(node == "code")].fetch_add(1, Ordering::SeqCst);
                 let visit = self.worker_visits.load(Ordering::SeqCst) - 1;
                 assert_eq!(
                     invocation.node.input["reviewContext"],
                     format!("Prepared visit {visit}")
                 );
                 let responses = invocation.node.input["reviewResponses"].as_array().unwrap();
-                if !responses.is_empty() {
+                if !responses.is_empty() && self.generated.is_none() {
                     assert_eq!(responses[0]["threadId"], "THREAD_1");
                     assert_eq!(
                         responses[0]["response"],
@@ -206,7 +223,39 @@ async fn run_conversation_loop_with_mode(
     race: Option<&str>,
     delivery_mode: TemplateDelivery,
 ) {
+    run_conversation_case(ConversationCase {
+        kind,
+        respond,
+        race,
+        delivery_mode,
+        generated: None,
+        import_depth: 0,
+    })
+    .await;
+}
+
+struct ConversationCase<'a> {
+    kind: &'a str,
+    respond: bool,
+    race: Option<&'a str>,
+    delivery_mode: TemplateDelivery,
+    generated: Option<GeneratedReplies>,
+    import_depth: usize,
+}
+
+async fn run_conversation_case(case: ConversationCase<'_>) {
+    let ConversationCase {
+        kind,
+        respond,
+        race,
+        delivery_mode,
+        generated,
+        import_depth,
+    } = case;
     let repo = TempRepo::delivery();
+    if generated == Some(GeneratedReplies::CiRepair) {
+        generated_replies::advance_target(&repo);
+    }
     let receipt = SourceReviewReceipt {
         repository: "acme/project".into(),
         review_id: "17".into(),
@@ -219,7 +268,9 @@ async fn run_conversation_loop_with_mode(
     data["move_positions"] = json!(true);
     let ci_repair = race == Some("edit_during_ci_repair");
     let mixed = race == Some("mixed_participants");
-    if mixed {
+    if generated.is_some() {
+        data["threads"] = json!([]);
+    } else if mixed {
         let mut reply = data["threads"][0]["comments"][0].clone();
         reply["id"] = json!(42);
         reply["in_reply_to_id"] = json!(41);
@@ -245,15 +296,26 @@ async fn run_conversation_loop_with_mode(
         repo.remote.clone(),
         if ci_repair {
             Script::ConversationThenCiRepair
+        } else if generated == Some(GeneratedReplies::CiRepair) {
+            Script::CiFailsThenMerges
         } else {
             Script::NoCi
         },
     );
     authority.feedback_authority = Some((tokio::sync::Mutex::new(forge), program.clone()));
     let authority = Arc::new(authority);
-    let graph = BuiltinGraphTemplate::SoftwareChange
+    let mut graph = BuiltinGraphTemplate::SoftwareChange
         .materialize(delivery_mode)
         .unwrap();
+    let mut initial_input = json!({"task":"Guard empty input"});
+    if generated.is_some() {
+        let mut value = serde_json::to_value(graph).unwrap();
+        value["initialInput"]["fields"]["codeFeedback"] =
+            json!({"type":{"kind":"string"},"required":true});
+        graph = serde_json::from_value(value).unwrap();
+        initial_input["codeFeedback"] =
+            json!("Required fixes: guard empty input (internal feedback only).");
+    }
     let mut nodes = BTreeMap::new();
     for name in ["worker", "acceptance", "code"] {
         nodes.insert(
@@ -283,6 +345,9 @@ async fn run_conversation_loop_with_mode(
             pull_request_feedback: PullRequestFeedback::Consider,
         },
     );
+    let runtime =
+        crate::native_v2_candidate::test_support::codex_runtime(run_size("medium"), nodes);
+    let (graph, runtime) = profile_imports::expand(graph, runtime, import_depth);
     let admitted = NativeV2Admission
         .admit(RunSubmission {
             profile_name: None,
@@ -292,11 +357,8 @@ async fn run_conversation_loop_with_mode(
             environment: None,
             title: RunTitle::new("Verified conversation repair").unwrap(),
             graph,
-            initial_input: json!({"task":"Guard empty input"}),
-            runtime: crate::native_v2_candidate::test_support::codex_runtime(
-                run_size("medium"),
-                nodes,
-            ),
+            initial_input,
+            runtime,
             source: source_for_revision(&repo.base),
             submission_key: IdempotencyKey::new("conversation-repair").unwrap(),
         })
@@ -321,7 +383,9 @@ async fn run_conversation_loop_with_mode(
         delivery,
         workspace: repo.workspace.clone(),
         worker_visits: AtomicUsize::new(0),
-        reviewers: AtomicUsize::new(0),
+        reviewers: [AtomicUsize::new(0), AtomicUsize::new(0)],
+        model_calls: AtomicUsize::new(0),
+        generated,
         respond,
         ci_repair_program: ci_repair.then(|| program.clone()),
         forge: authority.clone(),
@@ -335,6 +399,45 @@ async fn run_conversation_loop_with_mode(
     .await
     .expect("conversation repair graph must finish")
     .unwrap();
+    if let Some(generated) = generated {
+        generated.assert_result(&terminal, &lane, &program);
+        if generated == GeneratedReplies::AlwaysMalformed {
+            assert_eq!(git_output(&repo.remote, &["rev-parse", "main"]), repo.base);
+        }
+        let stored = ledger.get(&run_id).await.unwrap().unwrap();
+        let nodes = stored
+            .snapshot
+            .executions
+            .values()
+            .map(|execution| {
+                execution
+                    .reference
+                    .node
+                    .as_str()
+                    .rsplit('.')
+                    .next()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            nodes.iter().filter(|node| **node == "worker").count(),
+            1 + usize::from(generated == GeneratedReplies::CiRepair)
+        );
+        if generated == GeneratedReplies::CiRepair {
+            assert!(!repo.workspace.join("upstream.txt").exists());
+        }
+        for node in ["acceptance", "code", "deliver"] {
+            assert_eq!(
+                nodes.iter().filter(|name| **name == node).count(),
+                if generated == GeneratedReplies::AlwaysMalformed {
+                    0
+                } else {
+                    1 + usize::from(generated == GeneratedReplies::CiRepair)
+                }
+            );
+        }
+        return;
+    }
     let edited = race == Some("edit_after_resolve") || ci_repair;
     let untrusted_reply = race == Some("unauthorized_reply_after_resolve");
     let expected_merge = respond && !untrusted_reply;
@@ -349,9 +452,12 @@ async fn run_conversation_loop_with_mode(
         lane.worker_visits.load(Ordering::SeqCst),
         1 + expected_repairs
     );
+    for reviewer in &lane.reviewers {
+        assert_eq!(reviewer.load(Ordering::SeqCst), 1 + expected_repairs);
+    }
     assert_eq!(
-        lane.reviewers.load(Ordering::SeqCst),
-        2 * (1 + expected_repairs)
+        lane.model_calls.load(Ordering::SeqCst),
+        1 + expected_repairs
     );
     assert_eq!(
         authority.merge_requests.load(Ordering::SeqCst),

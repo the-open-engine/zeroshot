@@ -13,6 +13,7 @@ mod guidance;
 
 const MAX_RESPONSE_ERROR_BYTES: usize = 8 * 1024;
 const MAX_OUTPUT_CORRECTIONS: usize = 2;
+pub(super) const SOFTWARE_WORKER_REF: &str = "builtin.agent.software-worker@1";
 const OPENAI_OPTIONAL_NULL_OMISSION: &str = "__zeroshot_omitted_optional_null__";
 const EXPECTED_SHAPE_HEADER: &str = "Expected shape (angle-bracket placeholders are not JSON; \
      replace each with a real value; \"name\"? marks an optional field; the schema or contract above \
@@ -79,6 +80,30 @@ impl<'a> From<&'a Path> for FilepathContext<'a> {
 impl FilepathContext<'_> {
     fn resolve(self, path: &str) -> std::io::Result<std::path::PathBuf> {
         crate::native_v2_files::filepath_source(self.workspace, self.inputs, path)
+    }
+}
+
+/// Validation facts from the admitted invocation, separate from the provider's response schema.
+#[derive(Clone, Copy)]
+pub(crate) struct AgentResponseContext<'a> {
+    pub(crate) software_worker: bool,
+    pub(crate) filepaths: FilepathContext<'a>,
+}
+
+impl AgentResponseContext<'_> {
+    fn validate_review_responses(self, value: &Value) -> Result<(), NodeResponseError> {
+        if self.software_worker
+            && let Some(responses) = value.get("reviewResponses")
+        {
+            crate::native_v2_delivery::validate_review_responses(responses).map_err(|error| {
+                NodeResponseError::new(format!(
+                    "{error}. Only reply to actual external conversations using their supplied \
+                     threadId and version. If you have only internal feedback or no replies to \
+                     send, return reviewResponses: []."
+                ))
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -361,13 +386,13 @@ pub(crate) fn resolve_agent_response_with_delivery(
     contract: &NodeResponseContract,
     response: &str,
     delivery: ResponseDelivery,
-    workspace: Option<FilepathContext<'_>>,
+    context: Option<AgentResponseContext<'_>>,
 ) -> Result<AgentResponse, NodeRunnerError> {
     resolve_agent_response_rendering(
         contract,
         response,
         CorrectionRendering::Contract(delivery, ProviderSchemaDialect::Standard),
-        workspace,
+        context,
     )
 }
 
@@ -375,13 +400,13 @@ pub(crate) fn resolve_agent_response_with_dialect(
     contract: &NodeResponseContract,
     response: &str,
     dialect: ProviderSchemaDialect,
-    workspace: Option<FilepathContext<'_>>,
+    context: Option<AgentResponseContext<'_>>,
 ) -> Result<AgentResponse, NodeRunnerError> {
     resolve_agent_response_rendering(
         contract,
         response,
         CorrectionRendering::Contract(ResponseDelivery::Message, dialect),
-        workspace,
+        context,
     )
 }
 
@@ -391,13 +416,13 @@ pub(crate) fn resolve_agent_response_with_schema(
     contract: &NodeResponseContract,
     response: &str,
     dialect: ProviderSchemaDialect,
-    workspace: Option<FilepathContext<'_>>,
+    context: Option<AgentResponseContext<'_>>,
 ) -> Result<AgentResponse, NodeRunnerError> {
     resolve_agent_response_rendering(
         contract,
         response,
         CorrectionRendering::Schema(dialect),
-        workspace,
+        context,
     )
 }
 
@@ -413,7 +438,7 @@ fn resolve_agent_response_rendering(
     contract: &NodeResponseContract,
     response: &str,
     correction: CorrectionRendering,
-    workspace: Option<FilepathContext<'_>>,
+    context: Option<AgentResponseContext<'_>>,
 ) -> Result<AgentResponse, NodeRunnerError> {
     let dialect = match correction {
         CorrectionRendering::Contract(_, dialect) | CorrectionRendering::Schema(dialect) => dialect,
@@ -424,11 +449,17 @@ fn resolve_agent_response_rendering(
                 contract.normalize_openai_response(&mut envelope.response);
             }
             (
-                contract
-                    .parse_agent_value(envelope.response)
+                context
+                    .map_or(Ok(()), |context| {
+                        context.validate_review_responses(match contract {
+                            NodeResponseContract::Worker { .. } => &envelope.response,
+                            NodeResponseContract::Verifier { .. } => &envelope.response["output"],
+                        })
+                    })
+                    .and_then(|()| contract.parse_agent_value(envelope.response))
                     .and_then(|outcome| {
-                        if let Some(workspace) = workspace {
-                            contract.validate_filepaths(&outcome, workspace)?;
+                        if let Some(context) = context {
+                            contract.validate_filepaths(&outcome, context.filepaths)?;
                         }
                         Ok(outcome)
                     }),

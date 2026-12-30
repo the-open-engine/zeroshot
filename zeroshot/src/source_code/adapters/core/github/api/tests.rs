@@ -627,6 +627,8 @@ async fn native_job_log_retains_annotations_and_feedback_removes_terminal_contro
         failed_job_ids: vec![91],
         is_merge_queue_enabled: false,
         head_update: None,
+        outdated_head: None,
+        reported_behind: false,
         pull_request_ready: false,
         observed_required_checks: Default::default(),
     };

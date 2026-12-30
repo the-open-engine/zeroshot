@@ -560,7 +560,10 @@ async fn resolve_pi_response(
         &turn.invocation.response,
         &result.message,
         state.dialect,
-        Some(turn.invocation.filepaths(turn.execution.workspace())),
+        Some(
+            turn.invocation
+                .response_context(turn.execution.workspace(), turn.control),
+        ),
     )?;
     state
         .retry

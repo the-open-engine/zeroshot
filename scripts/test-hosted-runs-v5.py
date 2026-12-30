@@ -15,6 +15,8 @@ ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
+    "native_v2_runner::response::tests::review_responses::",
+    "native_v2_runner::tests::profile_identity::",
     "execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes",
     "native_v2_request::inbox::tests::",
     "native_v2_admission::tests::inbox::",
@@ -29,6 +31,8 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::execution::submission::named_source::tests::memory_export_",
     "native_v2_codex::",
     "native_v2_pi::",
+    "harnesses::adapters::core::antigravity::conversation::tests::",
+    "native_v2_runner::conversations::tests::",
     "native_v2_supervisor::tests::provider_quotas::",
     "native_v2_supervisor::checkpoints::filesystem::tests::checkpoint_git_reconstructs_administration_missing_from_staging",
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",

@@ -114,12 +114,153 @@ fn merge_rejection(message: &str) -> FixtureResponse {
     .into_response()
 }
 
+#[tokio::test]
+async fn strict_github_update_prepares_only_the_bound_local_candidate() {
+    use crate::native_v2_candidate::test_support::{
+        TestGitRepository, commit_all, git, git_output, path_text,
+    };
+
+    for (strict, moved) in [
+        (true, None),
+        (true, Some("main")),
+        (true, Some("zeroshot/v2-run")),
+        (false, None),
+    ] {
+        let repo = TestGitRepository::candidate();
+        let target_checkout = repo.root.child("target");
+        git(
+            repo.root.path(),
+            &[
+                "clone",
+                path_text(&repo.remote),
+                path_text(&target_checkout),
+            ],
+        );
+        git(&repo.workspace, &["switch", "-c", "zeroshot/v2-run"]);
+        std::fs::write(repo.workspace.join("change.txt"), "reviewed candidate\n").assert_value();
+        commit_all(&repo.workspace, "reviewed candidate");
+        git(&repo.workspace, &["push", "origin", "zeroshot/v2-run"]);
+        std::fs::write(target_checkout.join("upstream.txt"), "new upstream work\n").assert_value();
+        commit_all(&target_checkout, "advanced target");
+        git(&target_checkout, &["push", "origin", "main"]);
+        let candidate = git_output(&repo.workspace, &["rev-parse", "HEAD"]);
+        let target = git_output(&target_checkout, &["rev-parse", "HEAD"]);
+        let review = SourceReviewReceipt {
+            head_revision: candidate.clone(),
+            ..review()
+        };
+        let mut page = strict_behind_policy();
+        let pull = &mut page["data"]["repository"]["pullRequest"];
+        pull["headRefOid"] = json!(candidate);
+        pull["baseRef"]["target"]["oid"] = json!(target);
+        pull["baseRef"]["compare"]["baseTarget"]["oid"] = json!(target);
+        pull["baseRef"]["compare"]["headTarget"]["oid"] = json!(candidate);
+        pull["baseRef"]["branchProtectionRule"] = Value::Null;
+        pull["baseRef"]["refUpdateRule"]["requiredStatusCheckContexts"] =
+            json!(["target-workflow"]);
+        let provider = http_authority(repo.root.path(), {
+            let candidate = candidate.clone();
+            let target = target.clone();
+            move |request| {
+                if request.method == Method::POST {
+                    let body = graph_body(request);
+                    let query = body["query"].as_str().assert_value();
+                    assert!(query.trim_start().starts_with("query"), "{query}");
+                    return Json(page.clone()).into_response();
+                }
+                let path = request.uri.path();
+                if path == "/repos/acme/project/rules/branches/main" {
+                    return Json(json!([{
+                        "type":"required_status_checks",
+                        "parameters":{
+                            "strict_required_status_checks_policy":strict,
+                            "required_status_checks":[{"context":"target-workflow"}],
+                        },
+                    }]))
+                    .into_response();
+                }
+                let branch = path
+                    .strip_prefix("/repos/acme/project/git/ref/heads/")
+                    .assert_value();
+                let revision = match (branch, moved == Some(branch)) {
+                    ("main", false) => target.as_str(),
+                    ("zeroshot/v2-run", false) => candidate.as_str(),
+                    ("main" | "zeroshot/v2-run", true) => {
+                        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                    }
+                    _ => panic!("unexpected ref {branch}"),
+                };
+                Json(json!({
+                    "ref":format!("refs/heads/{branch}"),
+                    "object":{"sha":revision,"type":"commit"},
+                }))
+                .into_response()
+            }
+        })
+        .with_git_transport(test_transport(&repo));
+        let credential = SourceDeliveryCredential::token("test-token");
+        let observed = provider
+            .inspect_review(&review, credential)
+            .await
+            .assert_value();
+        assert_eq!(
+            observed.state,
+            SourceReviewState::Open {
+                checks: SourceChecks::Pending
+            }
+        );
+        assert_eq!(observed.head_update_required, strict);
+        let merge = provider
+            .request_merge(&review, credential, &TestReviewCheckpoint)
+            .await
+            .assert_value();
+        assert_eq!(
+            merge,
+            if strict {
+                SourceMergeRequestOutcome::HeadUpdateRequired
+            } else {
+                SourceMergeRequestOutcome::Pending
+            }
+        );
+        let outcome = provider
+            .prepare_review_head(&repo.workspace, &review, credential)
+            .await
+            .assert_value();
+        assert_eq!(
+            git_output(&repo.remote, &["rev-parse", "zeroshot/v2-run"]),
+            candidate
+        );
+        if !strict || moved.is_some() {
+            assert_eq!(outcome, SourceHeadUpdateOutcome::Pending);
+            assert_eq!(
+                git_output(&repo.workspace, &["rev-parse", "HEAD"]),
+                candidate
+            );
+            assert!(!repo.workspace.join("upstream.txt").exists());
+        } else {
+            assert!(matches!(
+                outcome,
+                SourceHeadUpdateOutcome::Reconciled(SourceConflictOutcome::Integrated {
+                    target_revision,
+                    ..
+                }) if target_revision == target
+            ));
+            assert_eq!(
+                git_output(&repo.workspace, &["rev-parse", "HEAD^1", "HEAD^2"]),
+                format!("{candidate}\n{target}")
+            );
+            assert!(git_output(&repo.workspace, &["status", "--porcelain"]).is_empty());
+        }
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn merge_requests_use_the_selected_method_and_exact_head_without_bypass() {
     for method in ["MERGE", "SQUASH", "REBASE"] {
         let root = tempfile::tempdir().assert_value();
         let mut page = policy_page_with_merge_capabilities(true, true, true);
+        base_ref(&mut page)["compare"]["behindBy"] = json!(3);
         set_rules(&mut page, vec![method_rule(json!([method]))]);
         let outcome = merge_authority(root.path(), &page, &page, merge_receipt)
             .request_merge(
@@ -183,7 +324,7 @@ async fn merge_submission_rechecks_terminal_approval_queue_and_freshness_state()
         json!("REVIEW_REQUIRED");
     base_ref(&mut review_required)["refUpdateRule"]["requiredApprovingReviewCount"] = json!(1);
     base_ref(&mut review_required)["rules"] = Value::Null;
-    let mut behind = policy_page("MERGEABLE", "BEHIND", None, (false, None));
+    let mut behind = strict_behind_policy();
     base_ref(&mut behind)["rules"] = Value::Null;
     for (page, expected) in [
         (queued, SourceMergeRequestOutcome::Pending),
@@ -207,7 +348,7 @@ async fn merge_submission_rechecks_terminal_approval_queue_and_freshness_state()
 
 #[cfg(unix)]
 #[tokio::test]
-async fn queue_removal_between_inspection_and_submission_requires_fresh_reconciliation() {
+async fn queue_removal_between_inspection_and_submission_rechecks_strict_policy() {
     let root = tempfile::tempdir().assert_value();
     let mut page = policy_page("MERGEABLE", "CLEAN", None, (false, None));
     base_ref(&mut page)["compare"]["behindBy"] = json!(2);
@@ -243,6 +384,7 @@ async fn queue_removal_between_inspection_and_submission_requires_fresh_reconcil
     assert!(!inspected.head_update_required);
 
     page["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(false);
+    require_current_base(&mut page);
     std::fs::write(&current_policy, page.to_string()).assert_value();
     // Both the existing authority and a recovered one must use current ancestry/policy.
     let recovered = GhCliDeliveryAuthority::new(authority.config.clone());
@@ -324,7 +466,7 @@ async fn permanent_merge_rejection_preserves_diagnostics_and_cannot_become_pendi
         ready.clone(),
         policy_page("UNKNOWN", "BLOCKED", None, (false, None)),
         policy_page("CONFLICTING", "DIRTY", None, (false, None)),
-        policy_page("MERGEABLE", "BEHIND", None, (false, None)),
+        strict_behind_policy(),
     ] {
         for (status, rejection) in [
             (None, "Merge commits are not allowed on this repository."),
@@ -408,7 +550,7 @@ async fn permanent_http_rejection_cannot_request_workspace_repair_or_head_update
     ] {
         for after in [
             policy_page("CONFLICTING", "DIRTY", None, (false, None)),
-            policy_page("MERGEABLE", "BEHIND", None, (false, None)),
+            strict_behind_policy(),
         ] {
             let root = tempfile::tempdir().assert_value();
             let error =
@@ -441,25 +583,49 @@ async fn merge_failure_reconciles_authoritative_success_conflict_and_freshness()
         json!({"oid": "cccccccccccccccccccccccccccccccccccccccc"});
     let transient: fn() -> FixtureResponse = || StatusCode::SERVICE_UNAVAILABLE.into_response();
     let rejected: fn() -> FixtureResponse = || merge_rejection("already merged");
+    let blocked: fn() -> FixtureResponse =
+        || merge_rejection("Required status check \"ci\" is expected.");
+    let conflicting: fn() -> FixtureResponse =
+        || merge_rejection("Pull Request has merge conflicts");
     let cases = [
         (
             merged.clone(),
             SourceMergeRequestOutcome::Accepted,
             rejected,
+            false,
         ),
-        (merged, SourceMergeRequestOutcome::Accepted, transient),
+        (
+            merged,
+            SourceMergeRequestOutcome::Accepted,
+            transient,
+            false,
+        ),
         (
             policy_page("CONFLICTING", "DIRTY", None, (false, None)),
             SourceMergeRequestOutcome::Conflict,
             transient,
+            false,
         ),
         (
-            policy_page("MERGEABLE", "BEHIND", None, (false, None)),
+            strict_behind_policy(),
             SourceMergeRequestOutcome::HeadUpdateRequired,
             transient,
+            true,
+        ),
+        (
+            strict_behind_policy(),
+            SourceMergeRequestOutcome::HeadUpdateRequired,
+            blocked,
+            false,
+        ),
+        (
+            policy_page("CONFLICTING", "DIRTY", None, (false, None)),
+            SourceMergeRequestOutcome::Conflict,
+            conflicting,
+            false,
         ),
     ];
-    for (after, expected, action) in cases {
+    for (after, expected, action, holds_update) in cases {
         let root = tempfile::tempdir().assert_value();
         let authority = merge_authority(root.path(), &ready, &after, action);
         let credential = SourceDeliveryCredential::token("test-token");
@@ -468,7 +634,7 @@ async fn merge_failure_reconciles_authoritative_success_conflict_and_freshness()
             .await
             .unwrap_or_else(|error| panic!("expected {expected:?}, got {error}"));
         assert_eq!(outcome, expected);
-        if outcome == SourceMergeRequestOutcome::HeadUpdateRequired {
+        if holds_update {
             assert_eq!(
                 authority
                     .update_review_head(root.path(), &review(), credential)
@@ -487,10 +653,6 @@ async fn review_observation_and_queue_submission_do_not_read_direct_merge_policy
         let root = tempfile::tempdir().assert_value();
         let mut page = policy_page_with_merge_capabilities(false, false, false);
         base_ref(&mut page)["rules"] = Value::Null;
-        base_ref(&mut page)
-            .as_object_mut()
-            .assert_value()
-            .remove("branchProtectionRule");
         page["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(queued);
         let response = format!(
             "printf '%s' {}",

@@ -296,14 +296,21 @@ fn qualify_worker(
 ) -> Result<(), ProfileExpansionError> {
     let reference = worker.as_str();
     if !is_builtin_worker(worker) {
-        let encoded = format!("{namespace}/{reference}");
-        *worker = WorkerRef::new(format!("profile.{:x}@1", Sha256::digest(encoded)))
+        *worker = WorkerRef::new(qualified_worker_reference(namespace, reference))
             .map_err(|error| invalid(error.to_string()))?;
     }
     for write in writes {
         write.value.node = qualified(namespace, &write.value.node)?;
     }
     Ok(())
+}
+
+/// Also used to recover semantic worker identity from an immutable expanded graph.
+pub(crate) fn qualified_worker_reference(namespace: &NodeName, reference: &str) -> String {
+    format!(
+        "profile.{:x}@1",
+        Sha256::digest(format!("{namespace}/{reference}"))
+    )
 }
 
 fn is_builtin_worker(worker: &WorkerRef) -> bool {
