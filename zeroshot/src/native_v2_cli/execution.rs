@@ -874,6 +874,7 @@ where
                         DurableFollowKind::Watch
                     },
                     initial_cursor: after,
+                    through_cursor: None,
                     execution: None,
                 },
                 detach,
@@ -885,6 +886,8 @@ where
             run,
             after,
             execution,
+            no_follow,
+            tail,
         }) => {
             follow_durable(
                 DurableFollow {
@@ -892,8 +895,9 @@ where
                     backend,
                     target: run.target.as_deref(),
                     run_id: run.run_id,
-                    kind: DurableFollowKind::Logs,
+                    kind: DurableFollowKind::Logs { no_follow, tail },
                     initial_cursor: after,
+                    through_cursor: None,
                     execution,
                 },
                 signal,
@@ -959,6 +963,7 @@ where
             run_id: receipt.run_id,
             kind: DurableFollowKind::Watch,
             initial_cursor: None,
+            through_cursor: None,
             execution: None,
         },
         detach,
@@ -1041,7 +1046,7 @@ where
 enum DurableFollowKind {
     Watch,
     ContinuousWatch,
-    Logs,
+    Logs { no_follow: bool, tail: Option<u32> },
 }
 
 struct DurableFollow<'a, B> {
@@ -1051,6 +1056,7 @@ struct DurableFollow<'a, B> {
     run_id: RunId,
     kind: DurableFollowKind,
     initial_cursor: Option<Cursor>,
+    through_cursor: Option<Cursor>,
     execution: Option<openengine_cluster_protocol::ExecutionRef>,
 }
 
@@ -1124,11 +1130,14 @@ where
                 )
                 .await
                 .map(DurableSubscription::Watch),
-            DurableFollowKind::Logs => self
+            DurableFollowKind::Logs { no_follow, tail } => self
                 .backend
                 .run_logs(
                     self.target,
                     RunLogsParams {
+                        no_follow,
+                        tail,
+                        through_cursor: self.through_cursor.clone(),
                         part_id: self.part_id.clone(),
                         run_id: self.run_id.clone(),
                         from_cursor,
@@ -1266,6 +1275,17 @@ where
             },
         };
         let mut subscription = subscription;
+        if let DurableSubscription::Logs(logs) = &subscription
+            && let Some(replay) = logs.log_replay()
+            && let DurableFollowKind::Logs { no_follow, .. } = follow.kind
+        {
+            follow.kind = DurableFollowKind::Logs {
+                no_follow,
+                tail: None,
+            };
+            follow.through_cursor = replay.through_cursor;
+            from_cursor = Some(replay.at_cursor);
+        }
         let error = loop {
             match next_or_detach(subscription.next(), detach.as_mut()).await? {
                 SubscriptionStep::Detached => return Ok(CliOutcome::Detached),

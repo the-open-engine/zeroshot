@@ -419,6 +419,9 @@ async fn every_batch_failure_survives_durable_log_replay_with_a_bounded_summary(
     assert_eq!(fixture.calls.lock().unwrap().len(), 21);
     let (_, mut logs) = NativeV2Observability::new(ledger)
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: stored.snapshot.run_id,
             from_cursor: None,

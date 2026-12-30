@@ -2029,6 +2029,12 @@ Arguments:
           Public run ID
 
 Options:
+      --no-follow
+          Print a fixed snapshot and exit, even while the run is active
+
+      --tail <N>
+          Print the latest N matching retained records (1-10000), then follow
+
       --target <NAME>
           Use this named target. If omitted, use the local controller
 

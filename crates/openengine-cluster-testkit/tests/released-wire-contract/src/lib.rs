@@ -160,3 +160,26 @@ mod world_read {
 
 #[cfg(test)]
 mod pre_request_values;
+
+#[cfg(test)]
+mod selected_logs_compatibility {
+    use openengine_cluster_protocol as current;
+    #[test]
+    fn legacy_log_readers_accept_unselected_requests_and_receipts() {
+        let params = serde_json::to_value(current::RunLogsParams::new(current::RunId::new("run-1"))).unwrap();
+        let result = serde_json::to_value(current::RunLogsResult {
+            subscription_id: current::SubscriptionId::new("logs-1"),
+            run_id: current::RunId::new("run-1"), at_cursor: current::Cursor::new("v2:0"),
+            through_cursor: None,
+        }).unwrap();
+        serde_json::from_value::<prior_protocol::RunLogsParams>(params.clone()).unwrap();
+        serde_json::from_value::<prior_protocol::RunLogsResult>(result.clone()).unwrap();
+        serde_json::from_value::<released_protocol::RunLogsParams>(params).unwrap();
+        serde_json::from_value::<released_protocol::RunLogsResult>(result).unwrap();
+        let mut discovery = current::TargetDiscoveryDocument::direct(current::TargetAuthentication::None);
+        discovery.extensions.log_selection = Some(current::TargetLogSelectionDiscovery { kind: current::LOG_SELECTION_KIND.into() });
+        let wire = serde_json::to_value(discovery).unwrap();
+        serde_json::from_value::<prior_protocol::TargetDiscoveryExtensions>(wire["extensions"].clone()).unwrap();
+        serde_json::from_value::<released_protocol::TargetDiscoveryExtensions>(wire["extensions"].clone()).unwrap();
+    }
+}

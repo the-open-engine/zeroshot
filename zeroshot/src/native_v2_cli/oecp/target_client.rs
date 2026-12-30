@@ -160,6 +160,18 @@ impl<'a, C: TargetConnector> TargetClient<'a, C> {
         &self,
         params: RunLogsParams,
     ) -> Result<BoxedSubscription<RunLogEventNotification>, NativeV2CliError> {
+        params
+            .validate()
+            .map_err(|message| NativeV2CliError::Usage(message.into()))?;
+        if params.selects_history() {
+            let transport = self
+                .connector
+                .connect_log_selection(self.target, params.run_id.clone())
+                .await?;
+            return Ok(BoxedSubscription::new(
+                spawn_logs(transport, params).established().await?,
+            ));
+        }
         if let Some(result) = self
             .connector
             .hosted_run_logs(self.target, params.clone())

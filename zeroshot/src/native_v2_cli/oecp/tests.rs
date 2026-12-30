@@ -166,6 +166,10 @@ where
 {
     type Transport = T;
 
+    async fn connect_log_selection(&self, _: &str, _: RunId) -> Result<Arc<T>, NativeV2CliError> {
+        Ok(self.transport.clone())
+    }
+
     async fn validate_request_ask(&self, _name: &str) -> Result<(), NativeV2CliError> {
         self.answer_files
             .as_ref()
@@ -791,6 +795,9 @@ async fn wave7_cli_contract_oecp_subscription_framing_and_hosted_refusals_are_ex
             .run_logs(
                 Some("prod"),
                 RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     part_id: None,
                     run_id: run_id.clone(),
                     from_cursor: Some(Cursor::new("v2:2")),
@@ -1010,4 +1017,42 @@ async fn queued_hosted_run_refuses_suspend_without_contacting_the_run() {
         matches!(error, NativeV2CliError::Remote { ref code, .. } if code == "invalid_request")
     );
     assert!(requests.lock().assert_value().is_empty());
+}
+
+#[test]
+fn log_selection_cli_accepts_combined_filters_and_rejects_invalid_counts() {
+    for n in ["0", "-1", "10001", "4294967296", "abc"] {
+        assert!(
+            crate::native_v2_cli::parse_native_v2_args(
+                ["logs", "run-1", "--tail", n,]
+                    .into_iter()
+                    .map(std::ffi::OsString::from)
+            )
+            .is_err()
+        );
+    }
+    let parsed = crate::native_v2_cli::parse_native_v2_args(
+        [
+            "logs",
+            "run-1",
+            "--tail",
+            "20",
+            "--no-follow",
+            "--after",
+            "v2:1",
+            "--execution",
+            "worker-1",
+        ]
+        .into_iter()
+        .map(std::ffi::OsString::from),
+    )
+    .assert_value();
+    assert!(matches!(
+        parsed,
+        crate::native_v2_cli::NativeV2CliCommand::Logs(crate::native_v2_cli::RunLogsCommand {
+            no_follow: true,
+            tail: Some(20),
+            ..
+        })
+    ));
 }

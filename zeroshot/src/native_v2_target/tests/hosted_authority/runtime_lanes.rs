@@ -1406,3 +1406,64 @@ async fn launch_names_profile_requests_keep_old_hosted_targets_compatible() {
 
 #[path = "runtime_lanes/recovery_v2.rs"]
 mod recovery_v2;
+
+#[tokio::test]
+async fn log_selection_requires_exact_direct_capability_before_any_stream() {
+    use openengine_cluster_protocol::{LOG_SELECTION_KIND, RunId, TargetOecpSessionRequest};
+    for hosted in [false, true] {
+        for marker in [None, Some("unknown/v1"), Some(LOG_SELECTION_KIND)] {
+            let server = RecordingTarget::spawn(move |request, origin, _| {
+                if (request.method.as_str(), request.path.as_str()) == ("POST", "/native-v2/oecp-session") {
+                    assert!(!hosted && marker == Some(LOG_SELECTION_KIND));
+                    assert_eq!(serde_json::from_str::<Value>(&request.body).assert_value(), json!({"runId":"run-1"}));
+                    return ("200 OK", json!({"endpoint":format!("{}/native-v2/oecp", origin.replacen("http:", "ws:", 1))}).to_string());
+                }
+                assert_eq!((request.method.as_str(), request.path.as_str()), DISCOVERY);
+                let mut document = if hosted {
+                    serde_json::from_str::<Value>(&hosted_discovery(origin)).assert_value()
+                } else {
+                    serde_json::to_value(TargetDiscoveryDocument::direct(
+                        TargetAuthentication::None,
+                    ))
+                    .assert_value()
+                };
+                if let Some(kind) = marker {
+                    document["extensions"]["log_selection"] = json!({"kind":kind});
+                }
+                ("200 OK", document.to_string())
+            })
+            .await;
+            let root = temp_root();
+            let authority = test_http_authority(root.path("locks"));
+            let target = if hosted {
+                hosted_target("prod", &server.origin)
+            } else {
+                direct_target(&server.origin)
+            };
+            let result = authority
+                .log_selection_session(
+                    &target,
+                    &TargetOecpSessionRequest {
+                        run_id: Some(RunId::new("run-1")),
+                    },
+                )
+                .await;
+            if !hosted && marker == Some(LOG_SELECTION_KIND) {
+                result.assert_value();
+            } else {
+                assert!(
+                    result
+                        .assert_error()
+                        .to_string()
+                        .contains("log-selection/v1")
+                );
+            }
+            let expected = if !hosted && marker == Some(LOG_SELECTION_KIND) {
+                vec![DISCOVERY, ("POST", "/native-v2/oecp-session")]
+            } else {
+                vec![DISCOVERY]
+            };
+            assert_eq!(routes(&server.stop()), expected);
+        }
+    }
+}

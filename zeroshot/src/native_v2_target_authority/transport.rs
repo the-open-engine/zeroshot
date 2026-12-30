@@ -98,6 +98,10 @@ impl TargetServerAccess {
         }
     }
 
+    const fn private_tasks(&self) -> bool {
+        matches!(self, Self::Private { .. })
+    }
+
     const fn permits_workspace_recovery(&self) -> bool {
         !matches!(self, Self::Hosted(_))
     }
@@ -292,7 +296,7 @@ impl NativeV2TargetServer {
         let binding = ConnectionBinding::new(
             Arc::new(TargetOecpBackend {
                 controller,
-                private_tasks: matches!(&self.access, TargetServerAccess::Private { .. }),
+                private_tasks: self.access.private_tasks(),
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
                 script_bindings: self.target.factory.supports_script_bindings(),
@@ -557,6 +561,12 @@ impl NativeV2TargetServer {
             .with_decision_models()
             .with_issue_references()
             .with_steering();
+        if !self.access.private_tasks() {
+            document.extensions.log_selection =
+                Some(openengine_cluster_protocol::TargetLogSelectionDiscovery {
+                    kind: openengine_cluster_protocol::LOG_SELECTION_KIND.to_owned(),
+                });
+        }
         document.extensions.memory_export = self.memory_export_discovery();
         if self.files.is_some() {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {
@@ -800,6 +810,13 @@ impl ClusterBackend for TargetOecpBackend {
         params: RunLogsParams,
     ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
         if self.private_tasks {
+            if params.selects_history() {
+                return Err(BackendError::application(
+                    "invalid_request",
+                    "private targets do not support log selection",
+                    None,
+                ));
+            }
             return self.controller.logs_private(params).await;
         }
         ClusterBackend::run_logs(self.controller.as_ref(), context, params).await

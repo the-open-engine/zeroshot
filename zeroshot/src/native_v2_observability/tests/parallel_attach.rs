@@ -14,6 +14,9 @@ async fn attach_is_live_only_read_only_and_disconnect_does_not_cancel() {
     let (_, mut historical) = fixture
         .service
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: fixture.run_id.clone(),
             from_cursor: Some(Cursor::new("v2:2")),

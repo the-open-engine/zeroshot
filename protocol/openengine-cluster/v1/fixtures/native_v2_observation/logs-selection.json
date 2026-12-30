@@ -1,0 +1,15 @@
+{
+  "params": {
+    "execution": "opaque-verifier-b",
+    "fromCursor": "v2:7",
+    "noFollow": true,
+    "runId": "run-1",
+    "tail": 20
+  },
+  "result": {
+    "atCursor": "v2:40",
+    "runId": "run-1",
+    "subscriptionId": "selected-logs",
+    "throughCursor": "v2:81"
+  }
+}

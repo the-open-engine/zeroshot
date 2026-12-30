@@ -33,6 +33,14 @@ pub trait TargetConnector: Send + Sync {
 
     type Transport: SubscriptionTransport + Send + Sync + 'static;
 
+    async fn connect_log_selection(
+        &self,
+        _name: &str,
+        _run_id: openengine_cluster_protocol::RunId,
+    ) -> Result<Arc<Self::Transport>, NativeV2CliError> {
+        Err(NativeV2CliError::Target("--no-follow and --tail require a direct target advertising openengine.log-selection/v1".into()))
+    }
+
     async fn release_staged_uploads(
         &self,
         _name: &str,

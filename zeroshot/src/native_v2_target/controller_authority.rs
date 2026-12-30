@@ -678,6 +678,9 @@ fn require_session_capability(
         TargetSessionPurpose::RequestAsk if !controller.request_ask => Err(authority_error(
             "target does not advertise openengine.request-ask/v1",
         )),
+        TargetSessionPurpose::LogSelection if !controller.log_selection => Err(authority_error(
+            "--no-follow and --tail require a direct target advertising openengine.log-selection/v1",
+        )),
         TargetSessionPurpose::RunVectors if !controller.run_vectors => Err(authority_error(
             "target does not advertise openengine.run-vectors/v1",
         )),

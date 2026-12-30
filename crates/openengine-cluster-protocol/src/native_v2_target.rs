@@ -804,9 +804,20 @@ pub struct TargetRunLaunchNamesDiscovery {
     pub kind: String,
 }
 
+/// Source-side snapshot and tail selection for direct run logs.
+pub const LOG_SELECTION_KIND: &str = "openengine.log-selection/v1";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetLogSelectionDiscovery {
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "snake_case")]
 pub struct TargetDiscoveryExtensions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_selection: Option<TargetLogSelectionDiscovery>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -941,6 +952,7 @@ impl TargetDiscoveryExtensions {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.world.is_none()
+            && self.log_selection.is_none()
             && self.memory_export.is_none()
             && self.run_launch_names.is_none()
             && self.files.is_none()
