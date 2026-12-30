@@ -980,6 +980,7 @@ fn update_bound_field(
 ) -> Result<(), ApiError> {
     let fixed_wait = schema == "input"
         && (node["worker"] == crate::native_v2_wait::WAIT_WORKER_REF
+            || node["worker"] == crate::native_v2_request::inbox::INBOX_WORKER_REF
             || (node["worker"] == crate::native_v2_request::ASK_WORKER_REF && input == "text"));
     let fields = node[schema]["fields"]
         .as_object_mut()

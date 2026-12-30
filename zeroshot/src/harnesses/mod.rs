@@ -3,6 +3,7 @@
 pub mod adapters;
 pub(crate) mod cli_version;
 mod contracts;
+pub mod mcp;
 pub use cli_version::HarnessCliVersion;
 pub(crate) mod native_config;
 mod registry;

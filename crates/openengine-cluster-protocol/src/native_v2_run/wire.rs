@@ -20,7 +20,7 @@ use super::{
 pub struct RuntimePlan {
     pub harness: HarnessId,
     pub provider: ProviderId,
-    /// Omission asks the selected target to choose its advertised default.
+    /// Overrides the environment size. If both are absent, the target chooses its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<RunSize>,
     /// Maximum owned leaf and auxiliary executions. Omission uses 64 on every placement.
@@ -106,6 +106,13 @@ impl RuntimePlan {
         self.size.as_ref()
     }
 
+    /// Apply the environment default to a run copy before target size validation.
+    pub fn inherit_environment_size(&mut self, environment: Option<&super::RuntimeEnvironment>) {
+        if self.size.is_none() {
+            self.size = environment.and_then(|definition| definition.size.clone());
+        }
+    }
+
     #[must_use]
     pub const fn nodes(&self) -> &BTreeMap<NodeName, NodeRuntimeBinding> {
         &self.nodes
@@ -140,20 +147,67 @@ impl RuntimePlan {
         }
     }
 
+    /// An independently configured agent needs resources only while its postmortem is active.
+    /// Inherited agents already participate through the graph.
+    #[must_use]
+    pub fn postmortem_runtime(&self) -> Option<&NodeRuntimeBinding> {
+        let config = &self.global_agents.postmortem;
+        config
+            .runtime
+            .as_deref()
+            .filter(|_| config.enabled && self.active_memory.enabled())
+    }
+
+    /// Bindings requiring provider, lane and connection preparation for this run.
+    pub fn execution_bindings(&self) -> impl Iterator<Item = &NodeRuntimeBinding> {
+        self.nodes.values().chain(self.postmortem_runtime())
+    }
+
+    pub fn execution_bindings_mut(&mut self) -> impl Iterator<Item = &mut NodeRuntimeBinding> {
+        let enabled = self.postmortem_runtime().is_some();
+        self.nodes.values_mut().chain(
+            self.global_agents
+                .postmortem
+                .runtime
+                .as_deref_mut()
+                .filter(move |_| enabled),
+        )
+    }
+
     /// Distinct effective lanes of the agent bindings, ordered by opaque harness/provider names.
     #[must_use]
     pub fn lanes(&self) -> BTreeSet<RuntimeLane> {
-        self.nodes()
-            .values()
+        self.execution_bindings()
             .filter_map(|binding| self.effective_lane(binding))
             .collect()
+    }
+
+    /// Whether the plan needs a host that can execute script steps or verifiers.
+    #[must_use]
+    pub fn has_scripts(&self) -> bool {
+        self.nodes()
+            .values()
+            .any(|binding| matches!(binding, NodeRuntimeBinding::Script { .. }))
+    }
+
+    /// Durable effects require a local controller journal.
+    #[must_use]
+    pub fn has_script_effects(&self) -> bool {
+        self.nodes().values().any(|binding| {
+            matches!(
+                binding,
+                NodeRuntimeBinding::Script {
+                    effect: Some(_),
+                    ..
+                }
+            )
+        })
     }
 
     /// Whether any agent binding carries its own `lane`, even one equal to the run-level lane.
     #[must_use]
     pub fn has_lane_overrides(&self) -> bool {
-        self.nodes()
-            .values()
+        self.execution_bindings()
             .any(|binding| matches!(binding, NodeRuntimeBinding::Agent { lane: Some(_), .. }))
     }
 
@@ -163,7 +217,7 @@ impl RuntimePlan {
         &self,
     ) -> BTreeMap<ConnectionKey, BTreeSet<EnvironmentVariableName>> {
         let mut requirements = BTreeMap::<ConnectionKey, BTreeSet<EnvironmentVariableName>>::new();
-        for binding in self.nodes().values() {
+        for binding in self.execution_bindings() {
             for (key, fields) in binding.declared_connections().iter() {
                 requirements
                     .entry(key.clone())

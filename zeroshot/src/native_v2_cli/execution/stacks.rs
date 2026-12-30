@@ -119,6 +119,12 @@ where
         .profile_show(Some(&command.target), manifest.profile.clone())
         .await?;
     validate_profile_and_inputs(&profile, manifest.delivery, &manifest.runs).await?;
+    if profile.runtime.global_agents().postmortem.runtime.is_some() {
+        context
+            .backend
+            .validate_runtime_capabilities(&command.target, &profile.runtime)
+            .await?;
+    }
     let mut request = prepared_request(
         command.submission_key,
         manifest,

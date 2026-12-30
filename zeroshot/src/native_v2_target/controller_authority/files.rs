@@ -29,7 +29,7 @@ impl TargetHttpControlAuthority {
         target: &TargetRecord,
         uploads: &[zeroshot_engine::native_v2_files::FilePin],
     ) -> Result<(), TargetAuthorityError> {
-        let scratch = self.refresh_lock_directory.join("file-transfers");
+        let scratch = self.local()?.refresh_lock_directory.join("file-transfers");
         let staged = new_transfer(&scratch).map_err(file_io)?;
         for upload in uploads {
             match self

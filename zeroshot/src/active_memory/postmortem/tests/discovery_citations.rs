@@ -1,5 +1,115 @@
 use super::*;
 
+async fn script_fixture() -> Fixture {
+    fixture_with_options(
+        Default::default(),
+        Vec::new(),
+        true,
+        FixtureOptions {
+            max_concurrency: 8,
+            public_root: None,
+            script_worker: true,
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn explicit_postmortem_publishes_from_script_completion_without_tool_receipts() {
+    let fixture = script_fixture().await;
+    // Even a matching execution ID cannot grant a script native agent tool receipts.
+    fixture.substantial_exploration();
+    fixture.output("repository", json!("cite-script-completion"));
+    fixture.output("graph", json!("cite-script-completion"));
+    fixture.drive().await;
+    assert_eq!(fixture.lessons().await.len(), 2);
+    assert_eq!(
+        fixture.driver.closed.load(Ordering::SeqCst),
+        fixture.driver.opened.lock().assert_value().len()
+    );
+}
+
+#[tokio::test]
+async fn script_evidence_omits_private_run_payloads_in_retained_and_inline_contexts() {
+    let fixture = fixture_with_options(
+        Default::default(),
+        vec![seed_lesson()],
+        true,
+        FixtureOptions {
+            max_concurrency: 8,
+            public_root: Some(RunId::new("public-run")),
+            script_worker: true,
+        },
+    )
+    .await;
+    fixture.drive().await;
+    let mut request = fixture.postmortem_request().await;
+    request.admitted.initial_input = json!("private-initial");
+    request.admitted.original_input = Some(json!("private-original"));
+    request.primary_terminal = TerminalResult::Succeeded {
+        output: json!("private-output"),
+    };
+    let evidence = evidence::collect(&request, Vec::new()).await.assert_value();
+    let workspace = fixture._directory.path().join("workspace");
+    let retained =
+        definition::DefinitionFile::retained(&evidence.document, &workspace).assert_value();
+    let text = std::fs::read_to_string(retained.path()).assert_value();
+    assert!(!text.contains("private-"));
+    let snapshot = fixture
+        .store
+        .lock()
+        .await
+        .snapshot(&fixture.query)
+        .assert_value();
+    let context = proposals::ProposalContext::new(
+        fixture.lesson_context(&snapshot, &workspace),
+        &request,
+        &evidence,
+        fixture.source.manifest(),
+    )
+    .with_retained_evidence(Some(retained.path()));
+    for role in [plan::Role::RepositoryMaintenance, plan::Role::Graph] {
+        let input = context.inputs(role).assert_value().remove(0);
+        assert_eq!(input["evidence"]["run_id"], "public-run");
+        assert_eq!(
+            input["evidence"]["primary_terminal"],
+            json!({"status":"succeeded"})
+        );
+        assert!(input["evidence"].get("initial_input").is_none());
+        assert!(!input.to_string().contains("private-"));
+    }
+}
+
+#[tokio::test]
+async fn agentless_hosted_and_local_preparation_require_an_active_explicit_runtime() {
+    use crate::active_memory::runtime::{MemoryPreparation, PreparedActiveMemory};
+    let fixture = script_fixture().await;
+    let workspace = fixture._directory.path().join("workspace");
+    let storage = fixture._directory.path().join("local/lessons.sqlite");
+    let backend = SqliteMemoryBackend::shared(fixture.store.clone());
+    for (explicit, enabled) in [(false, true), (true, false), (true, true)] {
+        let mut admitted = fixture.admitted.clone();
+        let config = &mut admitted.runtime.global_agents_mut().postmortem;
+        config.enabled = enabled;
+        if !explicit {
+            config.runtime = None;
+        }
+        let request = || MemoryPreparation {
+            admitted: &admitted,
+            workspace: &workspace,
+            storage: Some(&storage),
+        };
+        let local = PreparedActiveMemory::prepare(request()).assert_value();
+        let hosted =
+            PreparedActiveMemory::prepare_hosted(request(), Some(backend.clone()), &fixture.run_id)
+                .await
+                .assert_value();
+        assert_eq!(local.is_some(), explicit && enabled);
+        assert_eq!(hosted.is_some(), explicit && enabled);
+        assert_eq!(storage.exists(), explicit && enabled);
+    }
+}
+
 #[tokio::test]
 async fn discovery_citations_distinguish_recognized_context_from_own_node_evidence() {
     use crate::full_v1_reducer::StructuralOccurrence;

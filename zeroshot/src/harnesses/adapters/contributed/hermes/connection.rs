@@ -145,7 +145,7 @@ impl<'a> HermesConnection<'a> {
                 &invocation.response,
                 &message,
                 dialect,
-                Some(invocation.filepaths(self.workspace)),
+                Some(invocation.response_context(self.workspace, self.control)),
             )?;
             feedback
                 .report_correction(self.control, &answer, response.corrections_exhausted())

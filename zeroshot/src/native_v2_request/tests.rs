@@ -276,6 +276,7 @@ fn accepted_file_selection_and_actor_survive_runtime_hydration() {
     let actor = openengine_cluster_protocol::VerifiedAnswerActor {
         answered_by: openengine_cluster_protocol::AnsweredBy {
             kind: openengine_cluster_protocol::AnswererKind::Service,
+            id: None,
             display_name: openengine_cluster_protocol::RunLaunchName::new("Release service")
                 .unwrap(),
         },

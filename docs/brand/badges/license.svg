@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="26" viewBox="0 0 96 26" role="img" aria-labelledby="title desc">
+  <title id="title">License: MIT</title>
+  <desc id="desc">zeroshot is released under the MIT license.</desc>
+  <defs>
+    <clipPath id="clip-license">
+      <rect x="0.5" y="0.5" width="95" height="25" rx="5"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip-license)">
+    <rect x="0" y="0" width="96" height="26" fill="#FAF7F1"/>
+    <rect x="56" y="0" width="40" height="26" fill="#F3EFE6"/>
+  </g>
+  <rect x="0.5" y="0.5" width="95" height="25" rx="5" fill="none" stroke="#D9D2C5" stroke-width="1"/>
+  <line x1="56" y1="5" x2="56" y2="21" stroke="#E4DED3" stroke-width="1"/>
+  <text x="28" y="16.8" text-anchor="middle" fill="#6A6053" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.2" font-weight="500">license</text>
+  <text x="76" y="16.8" text-anchor="middle" fill="#171411" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="11.2" font-weight="600">MIT</text>
+</svg>

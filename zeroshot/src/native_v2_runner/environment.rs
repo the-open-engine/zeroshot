@@ -3,6 +3,7 @@ use super::*;
 /// Runtime-only environment values. Debug output exposes names, never values.
 #[derive(Clone)]
 pub struct ResolvedEnvironment {
+    pub(crate) mcp: Arc<[crate::harnesses::mcp::Server]>,
     values: Arc<BTreeMap<EnvironmentVariableName, String>>,
     refresh: Option<Arc<dyn RuntimeEnvironmentRefresh>>,
     source_git_credentials: Option<openengine_cluster_protocol::GitTransportCredentials>,
@@ -44,6 +45,7 @@ impl ResolvedEnvironment {
         }
         Ok(Self {
             values: Arc::new(values),
+            mcp: Arc::default(),
             refresh: None,
             source_git_credentials: None,
         })
@@ -84,6 +86,12 @@ impl ResolvedEnvironment {
         self.refresh.is_some()
     }
 
+    pub(crate) fn mcp_redactions(&self) -> impl Iterator<Item = &str> {
+        self.mcp.iter().flat_map(|server| {
+            std::iter::once(server.endpoint.url.as_str()).chain(server.endpoint.handle.as_deref())
+        })
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&EnvironmentVariableName, &str)> {
         self.values
             .iter()
@@ -103,7 +111,11 @@ pub(super) async fn refreshed(
     environment: &ResolvedEnvironment,
 ) -> Result<ResolvedEnvironment, EnvironmentRefreshError> {
     match &environment.refresh {
-        Some(refresh) => refresh.refresh().await,
+        Some(refresh) => {
+            let mut next = refresh.refresh().await?;
+            next.mcp = environment.mcp.clone();
+            Ok(next)
+        }
         None => Ok(environment.clone()),
     }
 }

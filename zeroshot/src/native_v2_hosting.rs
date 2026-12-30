@@ -113,6 +113,8 @@ pub struct ProductionHostingConfig {
     )>,
     /// User-facing size choices. Private capsules retain sizes already admitted by their host.
     pub run_sizes: Option<TargetRunSizesDiscovery>,
+    /// Authenticated lookup for task-scoped MCP bindings. Absent on standalone targets.
+    pub mcp_resolver: Option<Arc<dyn crate::harnesses::mcp::McpResolver>>,
     /// Optional host facts sampled for each agent execution, including resumed attempts.
     pub agent_context: Option<Arc<dyn crate::native_v2_runner::AgentContextProvider>>,
     /// A host-owned namespace. Platform embedders select their own tenant-scoped storage.
@@ -140,6 +142,9 @@ pub struct ProductionHostingConfig {
     /// forge HTTP clients of delivery and comments. Empty means direct connections; the target's
     /// own process environment is consulted only through [`process_forge_network`].
     pub forge_network: std::collections::BTreeMap<String, String>,
+    /// Public proxy and CA defaults for untrusted scripts. Never copy the host environment
+    /// or the private forge client settings here. Leave empty for direct execution.
+    pub script_transport: std::collections::BTreeMap<String, String>,
     pub storage_root: PathBuf,
     pub copilot_executable: PathBuf,
     pub codex_executable: PathBuf,
@@ -159,6 +164,14 @@ pub struct ProductionHostingConfig {
 }
 
 impl ProductionHostingConfig {
+    fn mcp_inventory(
+        &self,
+        run: &RunId,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<crate::harnesses::mcp::Inventory, String> {
+        crate::harnesses::mcp::Inventory::resolve(run, runtime, self.mcp_resolver.as_deref())
+    }
+
     pub(crate) fn harnesses(&self) -> crate::harnesses::HarnessRegistry {
         crate::harnesses::HarnessRegistry::direct(self.direct_chatgpt.is_some())
     }
@@ -303,6 +316,13 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         self.config.run_sizes.clone()
     }
 
+    fn managed_mcp(&self) -> Option<openengine_cluster_protocol::TargetMcpDiscovery> {
+        self.config
+            .mcp_resolver
+            .as_deref()
+            .map(crate::harnesses::mcp::discovery)
+    }
+
     fn runtime_harnesses(
         &self,
     ) -> Option<openengine_cluster_protocol::TargetRuntimeHarnessesDiscovery> {
@@ -318,6 +338,16 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         self.config.supports_request_ask()
     }
 
+    fn supports_request_inbox(&self) -> bool {
+        self.config.suspension.is_some()
+            && self.config.supports_request_ask()
+            && self
+                .config
+                .workspace_storage
+                .as_ref()
+                .is_some_and(|storage| storage.supports_request_inbox())
+    }
+
     fn supports_run_suspension(&self) -> bool {
         self.config.workspace_storage.is_none() || self.config.suspension.is_some()
     }
@@ -331,6 +361,14 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
 
     fn supports_comment_delivery(&self) -> bool {
         true
+    }
+
+    fn supports_script_bindings(&self) -> bool {
+        cfg!(target_os = "linux")
+    }
+
+    fn supports_postmortem_runtime(&self) -> bool {
+        self.config.memory_storage.is_some() || self.config.memory_backend.is_some()
     }
 
     fn supports_resource_delivery(&self) -> bool {
@@ -499,6 +537,13 @@ impl ProductionTargetControllerFactory {
         &self,
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
+        if crate::native_v2_request::inbox::required_by(&request.submission.graph.root)
+            && (!self.supports_request_inbox() || !request.submission.runtime.workspace_checkpoints)
+        {
+            return Err(TargetAuthorityError::invalid(
+                "inbox waits require host request-inbox support and workspaceCheckpoints: true",
+            ));
+        }
         crate::native_v2_target_authority::require_issue_records(
             request,
             self.supports_issue_delivery(),
@@ -592,8 +637,15 @@ impl ProductionTargetControllerFactory {
         ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         let (mut request, profile_digest, public_run_id) = request;
+        if request.requests.is_some() {
+            return Err(TargetAuthorityError::invalid(
+                "private request routing must be bound by the authenticated hosted launch authority",
+            ));
+        }
         self.prepare_submission_files(&mut request)?;
         let TargetRunRequest {
+            github_token_checkout_only,
+            requests: _,
             run_id,
             mut submission,
             connections,
@@ -629,6 +681,9 @@ impl ProductionTargetControllerFactory {
             .require_unused_run_id(&run_id)
             .await
             .map_err(project_platform_error)?;
+        self.config
+            .mcp_inventory(&run_id, &submission.runtime)
+            .map_err(TargetAuthorityError::invalid)?;
         let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
         let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = if let Some(workspace) = &submission.workspace {
@@ -683,7 +738,7 @@ impl ProductionTargetControllerFactory {
             }
             .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
         })();
-        let environment = match environment {
+        let mut environment = match environment {
             Ok(environment) => environment,
             Err(error) => {
                 if let Some(files) = workspace_files {
@@ -702,7 +757,7 @@ impl ProductionTargetControllerFactory {
             submission,
         };
         let credentials = crate::native_v2_platform::RunSourceCredentials {
-            github_token,
+            github_token: environment.scope_github_token(github_token, github_token_checkout_only),
             git_credentials,
             commit_identity,
             commit_co_author,
@@ -800,14 +855,9 @@ fn validate_contained_runtime(
             "this target does not support disabling workspace checkpoints",
         ));
     }
-    if runtime.nodes().values().any(|binding| {
-        matches!(
-            binding,
-            openengine_cluster_protocol::NodeRuntimeBinding::Script { .. }
-        )
-    }) {
+    if runtime.has_script_effects() {
         return Err(TargetAuthorityError::invalid(
-            "script bindings currently require local execution",
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY,
         ));
     }
     registry
@@ -823,10 +873,7 @@ pub(crate) fn prepare_contained_resume_runtime(
     let plan = match runtime {
         openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime.clone(),
         openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
-            let binding = crate::native_v2_runtime_config::agent(runtime);
-            let name =
-                openengine_cluster_protocol::NodeName::new("agent").expect("fixed node name");
-            runtime.clone().into_runtime_plan([(name, binding)].into())
+            crate::native_v2_runtime_config::uniform_access_plan(runtime)
         }
     };
     validate_contained_runtime(&plan, workspace_checkpoint_opt_out, registry)?;
@@ -961,6 +1008,7 @@ impl Default for ProductionHostingConfig {
             file_store: None,
             run_sizes: None,
             agent_context: None,
+            mcp_resolver: None,
             memory_storage: None,
             memory_backend: None,
             operator_diagnostic_output: None,
@@ -971,6 +1019,7 @@ impl Default for ProductionHostingConfig {
             request_ask: false,
             delivery_validation: None,
             forge_network: std::collections::BTreeMap::new(),
+            script_transport: std::collections::BTreeMap::new(),
             storage_root: PathBuf::from("/var/lib/zeroshot/native-v2"),
             copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
             direct_chatgpt: None,

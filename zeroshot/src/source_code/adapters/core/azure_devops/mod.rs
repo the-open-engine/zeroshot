@@ -145,15 +145,16 @@ impl SourceDeliveryAuthority for AzureDevOpsAuthority {
     ) -> Result<SourceDeliverySnapshot, SourceDeliveryError> {
         self.observe(req, cred).await
     }
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        req: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         cred: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
+    ) -> Result<Option<String>, SourceDeliveryError> {
         let sha = self
-            .target_revision(&req.target.repository, &req.target.target_branch, cred)
+            .target_revision(&target.repository, &target.target_branch, cred)
             .await?;
-        transport::reconcile_target(self.git()?, req, &sha, cred).await
+        transport::observe_review_base(self.git()?, workspace, &sha, cred).await
     }
     async fn reconcile_delivery_head(
         &self,

@@ -16,6 +16,12 @@ impl NativeV2Supervisor {
             .ok_or(NativeV2SupervisorError::InvalidState)?;
         self.publish_pending_request(pending).await?;
         let snapshot = self.snapshot().await?;
+        if crate::native_v2_request::inbox::active_holds(&snapshot)
+            .iter()
+            .any(|hold| hold.warm_until > (self.wall_clock)())
+        {
+            return Ok(false);
+        }
         let Some(hold) = Self::parked_frontier(&stored.admitted, &snapshot)? else {
             return Ok(false);
         };
@@ -142,7 +148,9 @@ impl NativeV2Supervisor {
         for dispatch in dispatches {
             if !matches!(
                 dispatch.worker.as_str(),
-                crate::native_v2_request::ASK_WORKER_REF | crate::native_v2_wait::WAIT_WORKER_REF
+                crate::native_v2_request::ASK_WORKER_REF
+                    | crate::native_v2_wait::WAIT_WORKER_REF
+                    | crate::native_v2_request::inbox::INBOX_WORKER_REF
             ) {
                 workers.push(dispatch);
                 continue;
@@ -159,6 +167,9 @@ impl NativeV2Supervisor {
                     .unwrap_or_default();
                 self.execute_request(program, &dispatch, (artifacts, question))
                     .await?;
+            } else if dispatch.worker.as_str() == crate::native_v2_request::inbox::INBOX_WORKER_REF
+            {
+                self.execute_inbox(program, &dispatch, boundary).await?;
             } else {
                 self.execute_wait(&dispatch, group).await?;
             }
@@ -173,6 +184,9 @@ impl NativeV2Supervisor {
         active: &mut ActiveDispatches,
         mut turn: tokio::sync::MutexGuard<'_, AdmittedAnswers>,
     ) -> Result<(), NativeV2SupervisorError> {
+        if self.sync_inbox_frontier(snapshot, true).await? {
+            return Ok(());
+        }
         let now = (self.wall_clock)();
         let ParkedBranches {
             timer,
@@ -310,6 +324,16 @@ impl<'a> ParkedBranches<'a> {
                     let remaining = request_grace.saturating_sub(age).min(until_due);
                     if !remaining.is_zero() {
                         keep_in_place = true;
+                        sleep = sleep.min(remaining);
+                    }
+                }
+                RunSuspension::Inbox { inbox, .. } => {
+                    request.get_or_insert(hold);
+                    let remaining =
+                        Duration::from_millis(inbox.warm_until.get().saturating_sub(now.get()));
+                    keep_in_place |= !remaining.is_zero();
+                    sleep = sleep.min(Duration::from_secs(1));
+                    if !remaining.is_zero() {
                         sleep = sleep.min(remaining);
                     }
                 }

@@ -86,18 +86,23 @@ fn agent_lane_round_trips_exactly() {
     assert_eq!(serde_json::to_string(&binding).unwrap(), wire);
 }
 
-#[test]
-fn agent_without_a_lane_serializes_without_a_lane_key() {
-    let binding = NodeRuntimeBinding::Agent {
+fn worker_with_limits(context_window: Option<u32>, max_tokens: Option<u32>) -> NodeRuntimeBinding {
+    NodeRuntimeBinding::Agent {
         lane: None,
         model: crate::ModelId::new("worker-model").unwrap(),
         effort: None,
         harness_config: None,
-        context_window: None,
-        max_tokens: None,
+        mcp: Default::default(),
+        context_window,
+        max_tokens,
         session_scope: SessionScope::Execution,
         connections: DeclaredConnections::empty(),
-    };
+    }
+}
+
+#[test]
+fn agent_without_a_lane_serializes_without_a_lane_key() {
+    let binding = worker_with_limits(None, None);
     let wire = r#"{"kind":"agent","model":"worker-model"}"#;
     assert_eq!(serde_json::to_string(&binding).unwrap(), wire);
     assert_eq!(
@@ -127,16 +132,7 @@ fn caller_model_limits_are_optional_bounded_and_round_trip() {
     );
 
     // Direct Rust construction must be inspected at admission rather than assumed valid.
-    let invalid = NodeRuntimeBinding::Agent {
-        lane: None,
-        model: crate::ModelId::new("worker-model").unwrap(),
-        effort: None,
-        harness_config: None,
-        context_window: Some(0),
-        max_tokens: Some(MAX_MODEL_MAX_TOKENS + 1),
-        session_scope: SessionScope::Execution,
-        connections: DeclaredConnections::empty(),
-    };
+    let invalid = worker_with_limits(Some(0), Some(MAX_MODEL_MAX_TOKENS + 1));
     let error = invalid.validate_model_limits().unwrap_err();
     assert!(
         error.to_string().contains("contextWindow") && error.to_string().contains("1..=10000000"),
@@ -287,16 +283,7 @@ fn caller_model_limits_reject_null_float_and_units_and_skip_other_bindings() {
         (MIN_MODEL_CONTEXT_WINDOW, MIN_MODEL_MAX_TOKENS),
         (MAX_MODEL_CONTEXT_WINDOW, MAX_MODEL_MAX_TOKENS),
     ] {
-        let binding = NodeRuntimeBinding::Agent {
-            lane: None,
-            model: crate::ModelId::new("worker-model").unwrap(),
-            effort: None,
-            harness_config: None,
-            context_window: Some(context_window),
-            max_tokens: Some(max_tokens),
-            session_scope: SessionScope::Execution,
-            connections: DeclaredConnections::empty(),
-        };
+        let binding = worker_with_limits(Some(context_window), Some(max_tokens));
         binding.validate_model_limits().unwrap();
         let round_trip: NodeRuntimeBinding =
             serde_json::from_str(&serde_json::to_string(&binding).unwrap()).unwrap();

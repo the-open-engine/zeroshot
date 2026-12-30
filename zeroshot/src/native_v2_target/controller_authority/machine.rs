@@ -46,10 +46,7 @@ impl MachineCredential {
         let api_key = value
             .into_string()
             .map_err(|_| authority_error("ZEROSHOT_API_KEY must be valid UTF-8"))?;
-        validate_secret(&api_key, "ZEROSHOT_API_KEY")?;
-        if api_key.bytes().any(|byte| byte.is_ascii_whitespace()) {
-            return Err(authority_error("ZEROSHOT_API_KEY is malformed"));
-        }
+        Self::validate_key(&api_key)?;
         let organization = environment("ZEROSHOT_ORGANIZATION")
             .map(|value| {
                 let value = value.into_string().map_err(|_| {
@@ -68,6 +65,31 @@ impl MachineCredential {
             api_key,
             organization,
         }))
+    }
+
+    fn validate_key(api_key: &str) -> Result<(), TargetAuthorityError> {
+        validate_secret(api_key, "ZEROSHOT_API_KEY")?;
+        if api_key.bytes().any(|byte| byte.is_ascii_whitespace()) {
+            return Err(authority_error("ZEROSHOT_API_KEY is malformed"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn new(
+        api_key: String,
+        organization: Option<uuid::Uuid>,
+    ) -> Result<Self, TargetAuthorityError> {
+        Self::validate_key(&api_key)?;
+        let organization = organization
+            .map(|value| {
+                HeaderValue::from_str(&value.to_string())
+                    .map_err(|_| authority_error("ZEROSHOT_ORGANIZATION is malformed"))
+            })
+            .transpose()?;
+        Ok(Self {
+            api_key,
+            organization,
+        })
     }
 }
 

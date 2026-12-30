@@ -3,9 +3,7 @@ use zeroshot_engine::native_v2_cli::{
     CliSubscription, CliSubscriptionItem, NativeV2CliBackend, RunHistoryCommand, RunSelector,
     local::{LocalCliBackend, LocalControllerMode},
 };
-use openengine_cluster_protocol::{
-    Cursor, RunCheckpointsParams, RunId, RunListParams, RunLogsParams, RunStatusParams,
-};
+use openengine_cluster_protocol::{Cursor, RunCheckpointsParams, RunId, RunLogsParams, RunStatusParams};
 use serde::Serialize;
 use serde_json::Value;
 use zeroshot_world_cli::zeroshot_world_core::{
@@ -67,7 +65,7 @@ impl RunFeed for NativeRunFeed {
     fn list(&self) -> Listing {
         match self
             .runtime
-            .block_on(self.backend.run_list(None, RunListParams::default()))
+            .block_on(self.backend.run_list(None, Default::default()))
         {
             Ok(result) => match serde_json::to_value(result)
                 .ok()

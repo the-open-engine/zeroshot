@@ -254,7 +254,7 @@ fn permission(rpc: &mut CopilotRpc<'_>, data: &Value) -> Result<(), NodeRunnerEr
         .filter(|id| !id.is_empty())
         .ok_or_else(|| failure("Copilot permission request identity is invalid"))?;
     let request = &data["permissionRequest"];
-    let allowed = permission_allowed(request);
+    let allowed = permission_allowed(request) || super::mcp::approve(&rpc.mcp_servers, data);
     rpc.send_request(
         "session.permissions.handlePendingPermissionRequest",
         json!({

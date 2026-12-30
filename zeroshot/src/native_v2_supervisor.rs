@@ -50,6 +50,7 @@ pub(crate) mod publication_test_store;
 
 #[path = "native_v2_checkpoints.rs"]
 pub mod checkpoints;
+mod inbox;
 mod publication;
 
 pub(crate) fn pending_file_publication(
@@ -160,6 +161,8 @@ pub enum NativeV2SupervisorError {
     FilePublicationUnavailable,
     #[error("file publication failed: {0}")]
     FilePublication(std::io::Error),
+    #[error(transparent)]
+    InboxSync(#[from] crate::native_v2_request::inbox::InboxWaitSyncError),
     #[error("run is suspended")]
     Suspended,
     #[error("run was not found")]
@@ -213,6 +216,7 @@ pub struct NativeV2Supervisor {
     wall_clock: crate::native_v2_wait::WallClock,
     wait_threshold: Option<Duration>,
     request_grace: Duration,
+    request_inbox: Option<Arc<dyn crate::native_v2_hosting::HostedWorkspaceStorage>>,
 }
 
 impl NativeV2Supervisor {
@@ -251,6 +255,7 @@ impl NativeV2Supervisor {
             wall_clock: Arc::new(crate::native_v2_runner::current_timestamp),
             wait_threshold: None,
             request_grace: Duration::ZERO,
+            request_inbox: None,
         }
     }
 
@@ -573,6 +578,9 @@ impl NativeV2Supervisor {
             drop(turn);
             return self.terminalize_force(&mut active.tasks).await.map(Some);
         }
+        if self.sync_inbox_frontier(snapshot, false).await? {
+            return Ok(None);
+        }
         let reduction = reduce(&program.admitted, snapshot)?;
         let voids = void_decisions(&reduction.decisions);
         if !voids.is_empty() {
@@ -854,11 +862,17 @@ impl NativeV2Supervisor {
             .map(|_| ())
     }
 
-    async fn cleanup_runtime(&self, exit: RunRuntimeExit) -> Result<(), RuntimeCleanupUnavailable> {
-        match &self.runtime_cleanup {
-            Some(cleanup) => cleanup.cleanup(exit).await,
-            None => Ok(()),
+    async fn cleanup_runtime(&self, exit: RunRuntimeExit) -> Result<(), NativeV2SupervisorError> {
+        // Failure to acknowledge retired waits must never strand a disposable runtime.
+        let retirement = if self.request_inbox.is_some() && exit != RunRuntimeExit::Suspended {
+            Box::pin(self.retire_inbox_frontier()).await
+        } else {
+            Ok(())
+        };
+        if let Some(cleanup) = &self.runtime_cleanup {
+            cleanup.cleanup(exit).await?;
         }
+        retirement
     }
 
     async fn load(&self) -> Result<StoredRun, NativeV2SupervisorError> {

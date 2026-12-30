@@ -45,6 +45,7 @@ mod checkout;
 mod delivery_validation;
 pub(super) mod fixtures;
 mod harnesses;
+mod scripts;
 
 use fixtures::*;
 
@@ -158,6 +159,75 @@ fn contained_provider_access_preserves_mixed_lanes_and_authored_oauth() {
 }
 
 #[test]
+fn uniform_resume_keeps_postmortem_provider_separate() {
+    for enabled in [true, false] {
+        let mut config = serde_json::from_value(json!({"kind":"uniform","runtime":{
+            "harness":"codex", "provider":"openai", "model":"worker",
+            "globalAgents":{"postmortem":{"enabled":enabled, "runtime":{
+                "kind":"agent","lane":{"harness":"claude","provider":"anthropic"},
+                "model":"independent","connections":{"review":["READ_TOKEN"]}
+            }}}
+        }}))
+        .assert_value();
+        prepare_contained_resume_runtime(
+            &mut config,
+            true,
+            &crate::harnesses::HarnessRegistry::core(),
+        )
+        .assert_value();
+        let materialized = serde_json::to_value(&config).assert_value();
+        assert_eq!(
+            materialized["runtime"]["connections"],
+            json!({"openai":["OPENAI_API_KEY"]})
+        );
+        let mut expected = json!({"openai":["OPENAI_API_KEY"]});
+        if enabled {
+            expected["review"] = json!(["READ_TOKEN"]);
+            expected["anthropic"] = json!(["ANTHROPIC_API_KEY"]);
+        }
+        assert_eq!(
+            serde_json::to_value(crate::native_v2_runtime_config::requirements(&config))
+                .assert_value(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn explicit_postmortem_alone_requires_its_provider_before_execution() {
+    let mut runtime: RuntimePlan = serde_json::from_value(json!({
+        "harness": "codex", "provider": "openai", "size": "medium",
+        "nodes": {"worker":{"kind":"script", "command":["true"]}},
+        "globalAgents":{"postmortem":{"runtime":{"kind":"agent","model":"independent"}}}
+    }))
+    .assert_value();
+    let nodes = runtime.nodes().clone();
+    let mut disabled = runtime.clone();
+    disabled.global_agents_mut().postmortem.enabled = false;
+    materialize_contained_provider_access(&mut disabled).assert_value();
+    assert!(disabled.connection_requirements().is_empty());
+    materialize_contained_provider_access(&mut runtime).assert_value();
+    assert_eq!(runtime.nodes(), &nodes);
+    assert_eq!(
+        serde_json::to_value(runtime.connection_requirements()).assert_value(),
+        json!({"openai":["OPENAI_API_KEY"]})
+    );
+    assert!(matches!(
+        RunEnvironment::from_available(&runtime, None, &BTreeMap::new()),
+        Err(RunEnvironmentError::MissingField(_, _))
+    ));
+    RunEnvironment::from_available(
+        &runtime,
+        None,
+        &BTreeMap::from([(
+            environment_name("OPENAI_API_KEY"),
+            "postmortem-only".to_owned(),
+        )]),
+    )
+    .assert_value();
+}
+
+#[test]
 fn run_environment_is_exact_and_request_debug_is_redacted() {
     let declared = environment_name("OPENAI_API_KEY");
     let unused = environment_name("UNUSED_SECRET");
@@ -181,6 +251,8 @@ fn run_environment_is_exact_and_request_debug_is_redacted() {
     assert!(!selected_debug.contains("unused-secret"));
 
     let request = crate::native_v2_target_authority::TargetRunRequest {
+        github_token_checkout_only: false,
+        requests: None,
         run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
         submission: submission(
             runtime,
@@ -558,19 +630,7 @@ async fn invalid_submission_fails_before_run_allocation() {
     );
 
     let error = factory
-        .submit(
-            &controller,
-            crate::native_v2_target_authority::TargetRunRequest {
-                run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
-                submission: sourceful,
-                connections: BTreeMap::new(),
-                connection_resolver: None,
-                git_credentials: None,
-                github_token: None,
-                commit_identity: None,
-                commit_co_author: None,
-            },
-        )
+        .submit(&controller, fixtures::target_request(sourceful))
         .await
         .assert_error_with("invalid runtime must fail admission");
 
@@ -616,6 +676,8 @@ async fn delivery_metadata_rejection_precedes_hosted_allocation_and_execution() 
                 .submit(
                     &controller,
                     crate::native_v2_target_authority::TargetRunRequest {
+                        github_token_checkout_only: false,
+                        requests: None,
                         run_id: RunId::new("hosted-delivery-metadata"),
                         submission: request,
                         connections: serde_json::from_value(json!({
@@ -673,6 +735,8 @@ async fn invalid_run_environment_fails_before_allocation() {
         .submit(
             &controller,
             crate::native_v2_target_authority::TargetRunRequest {
+                github_token_checkout_only: false,
+                requests: None,
                 run_id: RunId::new("018f5e78-7f96-7c22-8d98-3f15af20c991"),
                 submission: sourceful,
                 connections: BTreeMap::new(),

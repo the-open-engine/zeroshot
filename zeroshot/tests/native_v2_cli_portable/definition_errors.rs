@@ -31,9 +31,53 @@ fn paths(value: &Value) -> BTreeSet<(String, String, Option<String>)> {
         .collect()
 }
 
-#[test]
-fn validation_checks_static_target_script_placement_without_execution() {
+async fn script_target(
+    fixture: &Fixture,
+    name: &str,
+    supported: bool,
+) -> tokio::task::JoinHandle<()> {
+    use openengine_cluster_protocol::{
+        TargetAuthentication, TargetDiscoveryDocument, TARGET_DISCOVERY_PATH,
+    };
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut document = TargetDiscoveryDocument::direct(TargetAuthentication::None);
+    if supported {
+        document = document.with_script_bindings().with_postmortem_runtime();
+    }
+    let body = serde_json::to_string(&document).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        // Registration and eight validations (script/explicit, step/verifier, inline/saved).
+        for _ in 0..9 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut headers = BufReader::new(&mut stream).lines();
+            let request = headers.next_line().await.unwrap().unwrap();
+            assert_eq!(request, format!("GET {TARGET_DISCOVERY_PATH} HTTP/1.1"));
+            while !headers.next_line().await.unwrap().unwrap().is_empty() {}
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    success(
+        &fixture
+            .command(&["target", "add", name, "--url", &origin, "--direct"])
+            .output()
+            .unwrap(),
+    );
+    server
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn validation_checks_target_script_discovery_without_execution() {
     let fixture = Fixture::new();
+    let targets = [
+        script_target(&fixture, "supported", true).await,
+        script_target(&fixture, "unsupported", false).await,
+    ];
     let original_graph = read(&fixture, "graph.json");
     let original_runtime = read(&fixture, "runtime.json");
     let script_marker = fixture.root.path("script-executed");
@@ -45,7 +89,11 @@ fn validation_checks_static_target_script_placement_without_execution() {
             graph["root"]["children"][0]["signals"] = json!({});
             graph["root"]["children"][0]["diagnostic"] = json!({"kind":"null"});
         }
-        for script in [false, true] {
+        for (script, marker) in [
+            (false, None),
+            (true, Some("openengine.script-bindings/v1")),
+            (false, Some("openengine.postmortem-runtime/v1")),
+        ] {
             let mut graph = graph.clone();
             let mut runtime = original_runtime.clone();
             if script {
@@ -59,6 +107,9 @@ fn validation_checks_static_target_script_placement_without_execution() {
                         json!(script_marker)
                     )
                 ]});
+            } else if marker.is_some() {
+                runtime["globalAgents"] =
+                    json!({"postmortem":{"runtime":{"kind":"agent","model":"separate"}}});
             }
             fixture.write("graph.json", &graph);
             fixture.write("runtime.json", &runtime);
@@ -72,7 +123,7 @@ fn validation_checks_static_target_script_placement_without_execution() {
                     .unwrap(),
             );
             for saved in [false, true] {
-                for target in [None, Some("platform"), Some("unregistered")] {
+                for target in [None, Some("supported"), Some("unsupported")] {
                     let mut command = if saved {
                         let mut command = fixture.command(&[
                             "run",
@@ -108,11 +159,10 @@ fn validation_checks_static_target_script_placement_without_execution() {
                     let output = command.env_remove("OPENAI_API_KEY").output().unwrap();
                     let context =
                         format!("{kind}, script={script}, saved={saved}, target={target:?}");
-                    if script && target.is_some() {
+                    if let (Some(expected), Some("unsupported")) = (marker, target) {
                         let mismatch = output.status.code() != Some(1)
                             || !output.stdout.is_empty()
-                            || !String::from_utf8_lossy(&output.stderr)
-                                .contains("script bindings currently require local execution");
+                            || !String::from_utf8_lossy(&output.stderr).contains(expected);
                         mismatches.extend(mismatch.then(|| format!("{context}: {output:?}")));
                     } else {
                         success(&output);
@@ -138,6 +188,12 @@ fn validation_checks_static_target_script_placement_without_execution() {
                 }
             }
         }
+    }
+    for target in targets {
+        tokio::time::timeout(std::time::Duration::from_secs(5), target)
+            .await
+            .unwrap()
+            .unwrap();
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

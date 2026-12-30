@@ -26,7 +26,11 @@ fn command(program: &str, argv: Vec<&str>) -> ProcessSessionCommand {
     ProcessSessionCommand {
         program: program.to_owned(),
         argv: argv.into_iter().map(str::to_owned).collect(),
-        environment: BTreeMap::new(),
+        environment: if cfg!(unix) {
+            BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())])
+        } else {
+            BTreeMap::new()
+        },
         workspace: WorkspaceCapability {
             current_dir: std::env::temp_dir(),
             mode: WorkspaceAccessMode::ReadWrite,
@@ -74,7 +78,7 @@ async fn stdout_queue_applies_capacity_sixty_four_backpressure() {
     assert_eq!(PROCESS_STDIN_CAPACITY, 64);
     let marker = unique_temp_path("zeroshot-stream-backpressure");
     let script = format!(
-        "/usr/bin/head -c 7000000 /dev/zero; printf ready > {}; sleep 30",
+        "dd if=/dev/zero bs=1000000 count=7 2>/dev/null; printf ready > {}; sleep 30",
         shell_quote(marker.to_string_lossy().as_ref())
     );
     let (_cancel, mut session) = open("/bin/sh", vec!["-c", &script]).await;
@@ -300,8 +304,9 @@ async fn rejects_oversized_messages_and_classifies_post_launch_io() {
         ProcessLaunchEvidence::DefinitelyNotStarted
     );
 
-    let (_cancel, mut session) = open("/bin/true", vec![]).await;
-    session.wait().await.assert_value();
+    let (_cancel, mut session) = open("/bin/sh", vec!["-c", "printf exited"]).await;
+    assert_eq!(collect_stdout(&mut session).await, b"exited");
+    assert_eq!(session.wait().await.assert_value().exit_code, Some(0));
     let error = session
         .send(ProcessFrame::new(b"late".to_vec()).assert_value())
         .await

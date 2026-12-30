@@ -35,6 +35,7 @@ fn uniform(harness: &str, provider: &str) -> UniformRuntimePlan {
         model: ModelId::new("provider-owned-model").assert_value(),
         effort: None,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: None,
@@ -174,6 +175,7 @@ fn wave6_cli_contract_uniform_runtime_and_template_bindings_preserve_authority()
             model: ModelId::new("wrong-kind").assert_value(),
             effort: None,
             harness_config: None,
+            mcp: Default::default(),
             context_window: None,
             max_tokens: None,
             session_scope: SessionScope::Execution,
@@ -435,6 +437,7 @@ async fn wave8_cli_contract_validate_only_preflight_materializes_without_backend
     )
     .assert_value();
     let run = RunCommand {
+        requests: None,
         workspace: None,
         controller: Default::default(),
         cwd: None,
@@ -737,26 +740,7 @@ fn connection_selection_keeps_present_utf8_fields_and_rejects_non_utf8_values() 
 }
 
 fn intent_command(selection: RunSelection) -> RunCommand {
-    RunCommand {
-        workspace: None,
-        controller: Default::default(),
-        environment: None,
-        target: None,
-        cwd: None,
-        worktree: None,
-        source_connection: None,
-        source_forge: None,
-        title: RunTitle::new("Intent validation").assert_value(),
-        input: "input.json".into(),
-        selection,
-        repository: None,
-        branch: None,
-        revision: None,
-        detach: false,
-        validate_only: false,
-        submission_key: None,
-        forward_github_token: false,
-    }
+    RunCommand::fixture(RunTitle::new("Intent validation").assert_value(), selection)
 }
 
 fn resolved_profile(profile: GraphProfile) -> ResolvedRunProfile {
@@ -916,6 +900,7 @@ fn named_comment_request(url: &str) -> (RunCommand, PreparedRunRequest) {
         panic!("run command")
     };
     let request = PreparedRunRequest {
+        requests: None,
         context_sources: Vec::new(),
         run_id: openengine_cluster_protocol::RunId::new("source-less-comment"),
         intent: TargetRunIntent {

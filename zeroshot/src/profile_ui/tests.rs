@@ -67,7 +67,7 @@ fn profile_request() -> Value {
     })
 }
 #[tokio::test]
-async fn selected_wait_worker_connects_validates_and_saves_each_fixed_input() {
+async fn selected_wait_workers_connect_validate_and_save_each_fixed_input() {
     let server = server().await;
     let client = reqwest::Client::new();
     let bootstrap: Value = client
@@ -78,15 +78,20 @@ async fn selected_wait_worker_connects_validates_and_saves_each_fixed_input() {
         .json()
         .await
         .assert_value();
-    let wait = bootstrap["workers"]
-        .as_array()
-        .assert_value()
-        .iter()
-        .find(|worker| worker["id"] == "request_wait")
-        .assert_value();
-    for (input, kind) in [("durationMs", "integer"), ("dueAt", "string")] {
+    for (worker_id, input, kind) in [
+        ("request_wait", "durationMs", "integer"),
+        ("request_wait", "dueAt", "string"),
+        ("request_inbox", "fromRunId", "string"),
+    ] {
+        let wait = bootstrap["workers"]
+            .as_array()
+            .assert_value()
+            .iter()
+            .find(|worker| worker["id"] == worker_id)
+            .assert_value();
         let mut request = profile_request();
         request["name"] = json!(format!("wait-{input}"));
+        request["runtime"]["workspaceCheckpoints"] = json!(true);
         let mut node = wait["node"].clone();
         node["name"] = json!("worker");
         request["graph"]["root"]["children"][0] = node;
@@ -145,7 +150,12 @@ async fn selected_wait_worker_connects_validates_and_saves_each_fixed_input() {
             .assert_value();
         assert_eq!(saved, shown);
         assert_eq!(shown["profile"]["graph"], request["graph"]);
-        assert_eq!(shown["profile"]["runtime"], request["runtime"]);
+        let restored: RuntimePlan =
+            serde_json::from_value(shown["profile"]["runtime"].clone()).assert_value();
+        let authored: RuntimePlan =
+            serde_json::from_value(request["runtime"].clone()).assert_value();
+        assert!(restored.workspace_checkpoints);
+        assert_eq!(restored, authored);
     }
 }
 
@@ -623,7 +633,7 @@ async fn static_assets_and_bootstrap_are_native_and_self_contained() {
         .await
         .assert_value();
     assert_eq!(bootstrap["templates"].as_array().assert_value().len(), 12);
-    assert_eq!(bootstrap["workers"].as_array().assert_value().len(), 8);
+    assert_eq!(bootstrap["workers"].as_array().assert_value().len(), 9);
     assert!(
         bootstrap["workers"]
             .as_array()
@@ -631,6 +641,21 @@ async fn static_assets_and_bootstrap_are_native_and_self_contained() {
             .iter()
             .any(|worker| worker["id"] == "request_wait"
                 && worker["runtimeBinding"] == serde_json::json!({"kind":"request"}))
+    );
+    let inbox = bootstrap["workers"]
+        .as_array()
+        .assert_value()
+        .iter()
+        .find(|worker| worker["id"] == "request_inbox")
+        .assert_value();
+    assert_eq!(inbox["runtimeBinding"], json!({"kind":"request"}));
+    assert_eq!(
+        inbox["node"]["worker"],
+        crate::native_v2_request::inbox::INBOX_WORKER_REF
+    );
+    assert_eq!(
+        inbox["node"]["signals"],
+        json!({"inbox":["received","timeout"]})
     );
     assert!(bootstrap["runtimeSchema"]["$defs"].is_object());
 }

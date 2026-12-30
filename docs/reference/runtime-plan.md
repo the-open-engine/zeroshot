@@ -28,7 +28,7 @@ independent of a provider's context window and the selected run size.
 | ---------- | -------- | ---------------------------------------------------------------------------------- |
 | `harness`  | Yes      | Registered harness of the default lane                                             |
 | `provider` | Yes      | Provider of the default lane, supported by the selected harness                    |
-| `size`     | No       | Target-owned size identifier. Omit it to use the target's default.                 |
+| `size`     | No       | Overrides the environment size. Otherwise the target default applies if needed.    |
 | `nodes`    | Yes      | Object mapping each executable graph node name to a [node binding](#node-bindings) |
 
 Local runs offer `host`, which uses the current machine's CPU, memory and storage; local
@@ -57,7 +57,10 @@ The field is accepted in exact and uniform runtime plans and is preserved in sav
 Optional `activeMemory` controls repository and graph recall/collection independently, and
 `globalAgents.postmortem` configures the built-in after-run specialists. Both default to enabled
 on local CLI runs and direct targets. The same sections are accepted by uniform runtime files.
-See [Active Memory](../guides/active-memory.md) for budgets, provider inheritance and opt-out examples.
+Use `globalAgents.postmortem.runtime` for a standalone agent binding or `sourceNode` to reuse
+a graph agent. Specifying both is invalid. Postmortem specialists cannot declare MCP servers
+or inherit a graph agent's MCP selection. See [Active Memory](../guides/active-memory.md) for
+model selection, budgets and opt-out examples.
 
 `harness` and `provider` form the default lane. Every agent node runs on it unless its binding
 carries its own [`lane`](#per-node-lanes). `size` applies to the whole run. Model, effort, context
@@ -122,8 +125,10 @@ Fields belonging to another kind are rejected.
 ### `script`
 
 A script binding executes a caller-owned program on an existing `step` or `verifier`, using the
-node's typed input and output. The node must omit `instructions`. Script bindings are local only.
-Named targets and contained placements reject script bindings.
+node's typed input and output. The node must omit `instructions`. Scripts run locally and on
+targets that advertise `openengine.script-bindings/v1`. For a named target, `--validate-only`
+checks this capability without running the program. The executable and any dependencies must
+be available in the target environment. Durable script effects require local execution.
 
 ```json
 { "kind": "script", "command": ["python3", "retrieve.py"], "connections": {} }
@@ -132,9 +137,11 @@ Named targets and contained placements reject script bindings.
 `command` is an executable followed by literal arguments. zeroshot does not invoke a shell.
 There must be 1 to 128 entries, each at most 8,192 bytes, with no NUL characters and at most
 65,536 bytes in total. The executable must be nonblank. Paths resolve from the run workspace.
-Scripts inherit a small process environment for executable lookup, the user's home directory,
-temporary files and locale. Public run variables and explicitly declared connection fields are
-added through the existing connection resolver. Other ambient credentials are not inherited.
+Local scripts inherit a small process environment for executable lookup, the user's home
+directory, temporary files and locale. Hosted scripts run as the capsule's unprivileged workspace
+writer with a clean environment and a separate home for each execution. Steps and verifiers
+share the run's writable workspace. Both placements receive public run variables and explicitly
+declared connection fields. Other ambient credentials are not inherited.
 
 The program receives one JSON value on stdin, followed by EOF, and must exit zero with exactly
 one JSON value on stdout. For a step, that value is the plain output, validated against the
@@ -315,6 +322,7 @@ execution across runs. Import only keys the source still refuses to execute.
 | `maxTokens`     | No       | Model output limit, 1 to 10,000,000; unset when omitted            |
 | `sessionScope`  | No       | `execution` (default) or `node_instance`                           |
 | `connections`   | No       | [Connection declarations](#connections); empty when omitted        |
+| `mcp`           | No       | [MCP servers and tools](#mcp-servers-and-tools) for this agent     |
 
 Supply the provider's model ID. Each adapter formats native arguments, such as OpenCode's
 `<provider>/<model>` locator. zeroshot keeps no model catalog and does not check whether a model
@@ -386,8 +394,8 @@ the chosen label when its probability is at least `minProbability`; a tie or low
 emits `uncertainLabel`. Output preserves the original choice and distribution in both cases.
 This threshold uses the winning probability, rather than the provider's separate confidence
 statistic. Use normal graph guards on the signal to select an already authored branch.
-A decision binding cannot supply the postmortem's agent model. Graphs with no agent bindings
-skip Active Memory setup; mixed graphs inherit a postmortem model from an agent binding.
+A decision binding cannot supply the postmortem's agent model. Graphs without an agent
+skip Active Memory setup unless you supply an independent postmortem runtime.
 
 Declare exactly `DECISION_ENDPOINT` and `DECISION_API_KEY` through named connections. Local runs
 resolve these fields from saved connections or the invoking environment. Named targets use their
@@ -609,6 +617,75 @@ declaration; contained targets and non-native providers receive the canonical re
 A run's connection requirements are the union over its nodes, so a plan that mixes lanes can require
 the fields of several providers.
 
+## MCP servers and tools
+
+Use `mcp` on an agent to select named servers and the tools the agent sees. For example, the
+worker can update an issue while the reviewer can only see the lookup tool in its MCP catalog.
+
+```json
+{
+  "harness": "codex",
+  "provider": "openai",
+  "nodes": {
+    "worker": {
+      "kind": "agent",
+      "model": "MODEL_ID",
+      "mcp": { "issues": ["get_issue", "update_issue"], "docs": "*" }
+    },
+    "reviewer": {
+      "kind": "agent",
+      "model": "MODEL_ID",
+      "lane": { "harness": "claude", "provider": "anthropic" },
+      "mcp": { "issues": ["get_issue"] }
+    }
+  }
+}
+```
+
+Use the original, case-sensitive tool names reported by the server. Each key follows the
+[connection key rules](#connections). An agent can select up to 64 servers. For each server, use
+a nonempty list of up to 1,024 distinct names containing 1 to 128 ASCII letters, digits,
+underscores, periods or hyphens. The string `"*"` selects **all current and future tools**.
+Patterns in lists, duplicate names and empty lists are invalid. Omit the field or use `{}`
+to request no managed servers. Scripts and delivery workers cannot declare MCP servers.
+
+Save only keys and tool names. Provider scopes govern permitted operations. Native filtering
+controls what the model sees. A shell or shared workspace can provide other ways to reach a service.
+
+On a [target that advertises MCP support](target-runtime.md#managed-mcp), the host resolves the
+keys for the launch and checks the authenticated tool catalog. A missing grant, missing tool or
+unsupported selection blocks the launch. Check the connection and reconnect if necessary.
+
+### Local MCP logins
+
+If a server already works in the same harness under your account, you can usually reuse that
+login. Use its exact user-level server name as the key in `mcp`. For example, a worker running
+Codex and a reviewer running Claude Code both need an `issues` entry in their own configurations.
+Each harness manages its own credentials and refresh. If a grant expires and cannot refresh,
+sign in to that server in the harness before retrying.
+
+| Harness     | User configuration                                                                           | Local selection requirements                                             |
+| ----------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Codex       | `~/.codex/config.toml` or `$CODEX_HOME/config.toml`                                          | Use an enabled entry in `mcp_servers`.                                   |
+| Claude Code | `~/.claude.json` or `$CLAUDE_CONFIG_DIR/.claude.json`                                        | Use a user-level entry enabled for the working directory.                |
+| Copilot     | `~/.copilot/mcp-config.json` or `$COPILOT_HOME/mcp-config.json`                              | Use a CLI with RPC v4 and an enabled server.                             |
+| Pi          | `~/.pi/agent/mcp.json` or `$PI_CODING_AGENT_DIR/mcp.json`                                    | Use Pi 1.10.0 or later. Avoid project overrides for selected names.      |
+| Antigravity | `~/.gemini/config/mcp_config.json` or the legacy `~/.gemini/antigravity-cli/mcp_config.json` | Use Antigravity 1.6.1 or later and allow symbolic links to native state. |
+
+An explicit selection uses user-level definitions. Zeroshot rejects missing entries, conflicting
+native overrides and selections that would broaden a configured tool allowlist. The local CLI
+discovers available tools when it connects. Some CLIs can continue without a tool if the server
+is down or the grant fails.
+
+Local stdio servers still manage their own service logins. If a server needs environment
+variables, make them available to the node through [connections](#connections). A Pi node with
+a separate model credential or endpoint uses a private profile. It can link an existing
+`mcp-auth.json` where symbolic links are available, but cannot use a server that needs the
+user's model account through `auth`.
+
+Omit `mcp` to keep the harness's usual local behavior, including its own server discovery.
+An omitted or empty selection does not switch off native servers.
+
 ## Uniform runtime configuration
 
 `--uniform-runtime-config` accepts a single agent configuration and expands it into a full plan:
@@ -617,7 +694,7 @@ the fields of several providers.
 | ---------------- | -------- | ------------------------------------------------------------------------------------------------------- |
 | `harness`        | Yes      | As in `RuntimePlan`                                                                                     |
 | `provider`       | Yes      | As in `RuntimePlan`                                                                                     |
-| `size`           | No       | As in `RuntimePlan`; omit it to use the target's default                                                |
+| `size`           | No       | As in `RuntimePlan`, overrides the environment size                                                     |
 | `model`          | Yes      | As in an `agent` binding                                                                                |
 | `effort`         | No       | As in an `agent` binding                                                                                |
 | `contextWindow`  | No       | As in an `agent` binding                                                                                |
@@ -625,6 +702,7 @@ the fields of several providers.
 | `maxConcurrency` | No       | Run-wide execution limit, default 64, range 1–65,536; also supported in exact plans and saved profiles. |
 | `sessionScope`   | No       | As in an `agent` binding                                                                                |
 | `connections`    | No       | Applied to every agent node                                                                             |
+| `mcp`            | No       | [Servers and tools](#mcp-servers-and-tools) for each authored agent, including reviewers                |
 
 `contextWindow` and `maxTokens` are available in both an exact `agent` binding and a uniform
 runtime configuration. They are caller declarations and are never inferred from the model
@@ -823,3 +901,12 @@ Stack profiles exclude requests. The deadline is `timeoutMs` from request creati
 most 30 days. `answer` validates signals and output and continues the same run; late answers settle
 with the existing `timeout` error. `inbox` reads pending or historical questions from vectors.
 Named targets require `openengine.request-ask/v1`. See [Ask a person](../guides/ask-a-person.md).
+
+`{"kind":"request"}` also binds `builtin.request.inbox@1` on supporting hosted targets. Its input
+record has only optional string `fromRunId`. Declare `inbox: [received, timeout]`, the fixed
+`{message: string}` diagnostic, and an output record with optional string `runId` and `requestId`.
+A received result contains both IDs; a timeout contains `{}`. It permits one attempt, no
+instructions or artifacts, requires checkpoints, and uses a seven-day default `timeoutMs` with a
+thirty-day maximum. Uniform runtime expansion preserves this builtin. See
+[Private child requests](../guides/request-inbox.md) for parallel/map waits, explicit timeout
+routing, access and recovery.

@@ -640,6 +640,7 @@ fn build_local_candidate_config(
                 token: github_token.map(Arc::<str>::from),
                 token_file: github_token_file,
                 validator: delivery_validator,
+                hosted_scripts: None,
                 script_effects_root: storage
                     .parent()
                     .and_then(Path::parent)
@@ -753,6 +754,22 @@ pub(crate) async fn check_lane_versions(
                 executable,
             })?;
         if checked.insert(path.clone()) {
+            let mut version = *version;
+            // Only selected MCP nodes need the newer native extension API
+            // or the split Antigravity configuration and account directories.
+            if runtime.nodes().values().any(|node| {
+                !node.mcp().is_empty()
+                    && runtime
+                        .effective_lane(node)
+                        .is_some_and(|effective| effective.harness == lane.harness)
+            }) {
+                let minimum = match lane.harness_name() {
+                    "pi" => [1, 10, 0],
+                    "antigravity" => [1, 6, 1],
+                    _ => version.minimum,
+                };
+                version.minimum = version.minimum.max(minimum);
+            }
             version
                 .check_local(
                     &lane.to_string(),

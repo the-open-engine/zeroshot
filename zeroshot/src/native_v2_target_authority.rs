@@ -125,6 +125,10 @@ pub trait TargetControllerFactory: Send + Sync {
         None
     }
 
+    fn managed_mcp(&self) -> Option<openengine_cluster_protocol::TargetMcpDiscovery> {
+        None
+    }
+
     /// Host-enabled lanes; absent only for older or custom factories without a catalog.
     fn runtime_harnesses(
         &self,
@@ -137,6 +141,14 @@ pub trait TargetControllerFactory: Send + Sync {
     }
 
     fn supports_comment_delivery(&self) -> bool {
+        false
+    }
+
+    fn supports_script_bindings(&self) -> bool {
+        false
+    }
+
+    fn supports_postmortem_runtime(&self) -> bool {
         false
     }
 
@@ -174,6 +186,10 @@ pub trait TargetControllerFactory: Send + Sync {
     }
 
     /// Reports whether controllers from this factory can recover retained workspaces.
+    fn supports_request_inbox(&self) -> bool {
+        false
+    }
+
     fn supports_request_ask(&self) -> bool {
         false
     }
@@ -302,6 +318,10 @@ impl NativeV2TargetAuthority {
         }
     }
 
+    fn supports_request_inbox(&self) -> bool {
+        self.factory.supports_request_inbox()
+    }
+
     fn supports_request_ask(&self) -> bool {
         self.factory.supports_request_ask()
     }
@@ -365,6 +385,11 @@ impl NativeV2TargetAuthority {
                 "this target does not support disabling workspace checkpoints",
             ));
         }
+        require_binding_support(
+            &request.submission.runtime,
+            self.factory.supports_script_bindings(),
+            self.factory.supports_postmortem_runtime(),
+        )?;
         if !self.factory.supports_resource_delivery()
             && request
                 .submission
@@ -384,8 +409,15 @@ impl NativeV2TargetAuthority {
         let _turn = self.submission_turn.lock().await;
         let controller = self.controller().await?;
         let receipt = self.factory.submit(&controller, request).await?;
+        Self::public_receipt(&controller, &receipt.run_id).await
+    }
+
+    async fn public_receipt(
+        controller: &NativeV2PlatformController,
+        run_id: &openengine_cluster_protocol::RunId,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         let family = controller
-            .run_lineage(&receipt.run_id)
+            .run_lineage(run_id)
             .await
             .map_err(|_| TargetAuthorityError::unavailable("run lineage is unavailable"))?;
         Ok(TargetRunReceipt {
@@ -393,6 +425,36 @@ impl NativeV2TargetAuthority {
             current_part_id: family.current().clone(),
         })
     }
+}
+
+fn require_binding_support(
+    runtime: &openengine_cluster_protocol::RuntimePlan,
+    scripts: bool,
+    postmortem: bool,
+) -> Result<(), TargetAuthorityError> {
+    if runtime.has_script_effects() {
+        return Err(TargetAuthorityError::invalid(
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY,
+        ));
+    }
+    if !scripts && runtime.has_scripts() {
+        return Err(TargetAuthorityError::invalid(
+            "target does not advertise openengine.script-bindings/v1",
+        ));
+    }
+    require_postmortem_support(runtime.global_agents(), postmortem)
+}
+
+fn require_postmortem_support(
+    agents: &openengine_cluster_protocol::GlobalAgentsConfig,
+    supported: bool,
+) -> Result<(), TargetAuthorityError> {
+    if !supported && agents.postmortem.runtime.is_some() {
+        return Err(TargetAuthorityError::invalid(
+            "target does not advertise openengine.postmortem-runtime/v1",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn require_issue_records(

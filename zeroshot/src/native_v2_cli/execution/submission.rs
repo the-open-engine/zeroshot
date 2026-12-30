@@ -128,6 +128,10 @@ where
         return Ok(None);
     };
     let (graph, runtime) = materialize_profile(graph, runtime, run.target.as_deref()).await?;
+    // New runtime bindings require read-only discovery on named targets.
+    if run.target.is_some() && needs_runtime_discovery(&runtime) {
+        return Ok(None);
+    }
     prepare_validated_submission_with_environment(
         run,
         ResolvedRunProfile {
@@ -237,7 +241,7 @@ where
         ProviderAccessPlacement::Local
     };
     if run.target.as_deref() == Some("platform")
-        && resolved.runtime.nodes().values().any(|node| {
+        && resolved.runtime.execution_bindings().any(|node| {
             node.harness_config()
                 .is_some_and(crate::native_v2_codex::is_chatgpt)
         })
@@ -265,6 +269,7 @@ where
     }
     let (connections, github_token) = submission_credentials(run, &intent, &available)?;
     Ok(PreparedRunRequest {
+        requests: run.requests,
         run_id: openengine_cluster_protocol::RunId::new(uuid::Uuid::now_v7().to_string()),
         intent,
         connections,
@@ -333,27 +338,29 @@ where
         ));
     }
     if !host_expands {
+        let harnesses = crate::harnesses::HarnessRegistry::local();
+        let mut context = crate::native_v2_admission::NativeV2AdmissionContext::new(
+            &harnesses,
+            DeliveryPolicy::Optional,
+        );
+        // Pure preflight checks shape; discovery and authoritative admission prove host support.
+        context.request_inbox = run.target.is_some();
         NativeV2Admission
-            .validate_intent(&params.intent, DeliveryPolicy::Optional)
+            .validate_intent_with_context(&params.intent, context)
             .await
             .map_err(NativeV2CliError::InvalidRun)?;
     }
-    if run.target.is_some()
-        && params
-            .intent
-            .runtime
-            .nodes()
-            .values()
-            .any(|binding| matches!(binding, NodeRuntimeBinding::Script { .. }))
-    {
+    if run.target.is_some() && params.intent.runtime.has_script_effects() {
         return Err(NativeV2CliError::Usage(
-            "script bindings currently require local execution".into(),
+            openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY.into(),
         ));
     }
     if run.target.is_none() {
         // Resolve a copy: omitted and explicit sizes remain distinct idempotency inputs.
+        let mut runtime = params.intent.runtime.clone();
+        runtime.inherit_environment_size(params.intent.environment.as_ref());
         crate::native_v2_admission::resolve_runtime_size(
-            &mut params.intent.runtime.clone(),
+            &mut runtime,
             &crate::native_v2_hosting::host_run_sizes(),
         )
         .map_err(NativeV2CliError::InvalidRun)?;
@@ -561,6 +568,13 @@ where
                 input,
             )
             .await?;
+            // Inline submissions check their runtime in transport. A saved-profile request
+            // sends only its selector, and validation never submits a request.
+            if (run.validate_only || params.profile.is_some()) && needs_runtime_discovery(&params.intent.runtime)
+                && let Some(target) = run.target.as_deref()
+            {
+                context.backend.validate_runtime_capabilities(target, &params.intent.runtime).await?;
+            }
             if let Some((retry, frozen)) = retry.zip(frozen) {
                 retry.save(&frozen)?;
             }
@@ -993,6 +1007,10 @@ where
             source,
         }
     })
+}
+
+fn needs_runtime_discovery(runtime: &openengine_cluster_protocol::RuntimePlan) -> bool {
+    runtime.has_scripts() || runtime.global_agents().postmortem.runtime.is_some()
 }
 
 fn fresh_submission_key() -> Result<IdempotencyKey, NativeV2CliError> {

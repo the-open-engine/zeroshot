@@ -68,5 +68,7 @@ mod request_artifacts;
 mod target_files_artifacts;
 pub use target_files_artifacts::TargetFilesSchema;
 
+mod hosted_run_list_artifacts;
+pub use hosted_run_list_artifacts::HostedRunListPageSchema;
 mod memory_export_artifacts;
 pub use memory_export_artifacts::MemoryExportSchema;

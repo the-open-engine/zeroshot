@@ -114,7 +114,7 @@ fn software_worker(delivery: TemplateDelivery) -> Result<GraphNode, BuiltinTempl
              ci_failed, conflict, or repair_required means repair deliveryFeedback. Other feedback \
              is historical. Resolve Git/CI issues without weakening the task; preserve integrated \
              upstream changes. sourceRevision is original provenance, reviewBaseRevision the \
-             captured target. Do not restore files merely to match sourceRevision. Run relevant \
+             comparison base. Do not restore files merely to match sourceRevision. Run relevant \
              checks after repairs. Delivery owns remote publication; do not push branches or weaken \
              forge restrictions. For each delivery conversation you address, return reviewResponses with \
              its exact threadId and version, disposition addressed or declined, and a concise response \
@@ -698,8 +698,8 @@ fn instructions(value: &str) -> Result<NodeInstructions, BuiltinTemplateError> {
 fn delivery_feedback_instructions(value: &str) -> Result<NodeInstructions, BuiltinTemplateError> {
     instructions(&format!(
         "{value} Delivery feedback's sourceRevision is immutable checkout provenance. \
-         When reviewBaseRevision is provided, assess the change against that captured target \
-         revision and preserve integrated upstream changes. Never restore original-source files \
+         When reviewBaseRevision is provided, assess the change against that comparison \
+         base and preserve integrated upstream changes. Never restore original-source files \
          solely because they differ. If the review base is unavailable, do not infer that a \
          rollback is needed."
     ))

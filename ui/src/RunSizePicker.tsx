@@ -2,6 +2,16 @@ import { Field } from './Field';
 import type { MachineOption } from './machines';
 import type { RunSizeCatalog } from './run-sizes';
 
+function hardware({ vcpus, memoryMiB, diskGiB, gpu }: MachineOption) {
+  const graphics = gpu ? ` · ${gpu.name} · ${gpu.memoryMiB / 1024} GiB VRAM` : '';
+  return `${vcpus} vCPU · ${memoryMiB / 1024} GiB RAM · ${diskGiB} GiB disk${graphics}`;
+}
+
+function machineLabel(machine: MachineOption) {
+  const lanes = machine.laneUnits === 1 ? '1 lane' : `${machine.laneUnits} lanes`;
+  return `${machine.label} · ${lanes} · ${hardware(machine)}`;
+}
+
 export function RunSizePicker(p: {
   value?: string;
   runSizes?: RunSizeCatalog;
@@ -13,19 +23,14 @@ export function RunSizePicker(p: {
   const machines = p.machines?.filter((machine) => offered?.includes(machine.size));
   const choices = offered?.map((id) => {
     const machine = machines?.find(({ size }) => size === id);
-    return {
-      value: id,
-      label: machine
-        ? `${machine.label} · ${machine.laneUnits} ${machine.laneUnits === 1 ? 'lane' : 'lanes'}`
-        : id,
-    };
+    const description = p.runSizes?.sizes.find((size) => size.id === id)?.description;
+    const fallback = description ? `${id} · ${description}` : id;
+    return { value: id, label: machine ? machineLabel(machine) : fallback };
   });
   const missing = !!p.value && !choices?.some((option) => option.value === p.value);
   const unavailable = missing && offered !== undefined;
-  const selected = machines?.find((machine) => machine.size === (p.value ?? p.runSizes?.default));
-  const defaultLabel = p.runSizes?.default
-    ? `Target default (${p.runSizes.default})`
-    : 'Target default';
+  const selected = machines?.find((machine) => machine.size === p.value);
+  const defaultLabel = 'Use environment or target default';
   return (
     <Field label="Run size">
       {choices === undefined ? (
@@ -37,6 +42,7 @@ export function RunSizePicker(p: {
         />
       ) : (
         <select
+          className="run-size-select"
           value={p.value ?? ''}
           aria-invalid={p.invalid}
           onChange={(event) => p.onChange(event.target.value || undefined)}
@@ -59,6 +65,8 @@ export function RunSizePicker(p: {
       )}
       {selected && (
         <small>
+          {hardware(selected)}
+          <br />
           Starting this size with Boost uses {selected.laneUnits}{' '}
           {selected.laneUnits === 1 ? 'Boost' : 'Boosts'} for the run.
         </small>

@@ -1,6 +1,6 @@
 //! Contained delivery Git runs no program that workspace Git configuration or attributes name.
 use super::*;
-use crate::source_code_provider::{DeliveryTarget, SourceTargetIntegration, SourceTargetReconciliation};
+use crate::source_code_provider::{SourceConflictOutcome, SourceConflictRequest, SourceReviewReceipt};
 
 /// Every program the workspace configuration names records its name here when it runs.
 struct Trap {
@@ -185,21 +185,40 @@ async fn configured_programs_never_run_while_delivery_stages_commits_merges_and_
         repository.remote.as_os_str(),
     );
     let credential = SourceDeliveryCredential::token("");
-    let target = DeliveryTarget::new("acme/project", "main", base.clone()).assert_value();
-    let integration = super::super::target::reconcile_target(
+    let candidate = transport
+        .workspace_git()
+        .prepare_revision(&repository.workspace, &base, "agent work")
+        .await
+        .assert_value();
+    let observed = super::super::target::observe_review_base(
         &transport,
-        SourceTargetReconciliation {
-            workspace: &repository.workspace,
-            target: &target,
-            commit_message: "agent work",
+        &repository.workspace,
+        &target_revision,
+        credential,
+    )
+    .await
+    .assert_value();
+    assert_eq!(observed.as_deref(), Some(base.as_str()));
+    let request = SourceConflictRequest {
+        workspace: repository.workspace.clone(),
+        review: SourceReviewReceipt {
+            review_id: "1".to_owned(),
+            repository: "acme/project".to_owned(),
+            target_branch: "main".to_owned(),
+            head_branch: "zeroshot/configured".to_owned(),
+            head_revision: candidate,
         },
+    };
+    let integration = super::super::target::integrate_review_target(
+        &transport,
+        &request,
         &target_revision,
         credential,
     )
     .await
     .assert_value();
     assert!(
-        matches!(integration, SourceTargetIntegration::Integrated { .. }),
+        matches!(integration, Some(SourceConflictOutcome::Integrated { .. })),
         "{integration:?}"
     );
     let head = git(&repository.workspace, &["rev-parse", "HEAD"]);

@@ -121,6 +121,13 @@ pub struct PendingRequest {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSnapshot {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inbox_retired: bool,
+    /// Last committed change to the complete inbox frontier, even when it became empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_frontier_cut: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_acknowledged_cut: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub answer_subjects: BTreeMap<openengine_cluster_protocol::VectorId, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -246,6 +253,9 @@ impl RunSnapshot {
         size: RunSize,
     ) -> Self {
         Self {
+            inbox_retired: false,
+            inbox_frontier_cut: None,
+            inbox_acknowledged_cut: None,
             answer_subjects: BTreeMap::new(),
             public_run_id: None,
             run_id,
@@ -365,6 +375,7 @@ impl NodeSnapshot {
             NodeState::Completed { outcome, .. } => Some(outcome),
             NodeState::Active
             | NodeState::SuspendedWait { .. }
+            | NodeState::SuspendedInbox { .. }
             | NodeState::SuspendedRequest { .. }
             | NodeState::Voided { .. } => None,
         }
@@ -377,6 +388,9 @@ pub enum NodeState {
     Active,
     /// No process remains; the continuation may settle this wait only once its due time is reached.
     SuspendedWait {
+        at: Cursor,
+    },
+    SuspendedInbox {
         at: Cursor,
     },
     SuspendedRequest {
@@ -395,6 +409,14 @@ pub enum NodeState {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RunEvent {
+    InboxFrontierRetired,
+    /// A host acknowledgment is durable independently of subsequent sibling work.
+    InboxFrontierAcknowledged {
+        ledger_cut: u64,
+    },
+    /// A stale reply requires a new committed cut, never a synthetic RPC counter.
+    InboxFrontierRefresh,
+
     /// Private winner correlation, committed in the same transaction as the public answer.
     AnswerActorRecorded {
         request_id: openengine_cluster_protocol::VectorId,

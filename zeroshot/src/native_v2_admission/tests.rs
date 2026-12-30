@@ -17,6 +17,10 @@ pub(crate) mod delivery_metadata;
 #[path = "tests/workspaces.rs"]
 mod workspaces;
 
+fn items_state() -> Value {
+    json!({"kind":"record","fields":{"items":{"type":{"kind":"array","items":{"kind":"null"}},"required":true}}})
+}
+
 fn groups_with_builtin(state: Value, builtin: Value) -> [Value; 2] {
     let inner = json!({"kind":"seq","name":"inner","state":state,"children":[builtin],"promotedStatePaths":[]});
     [
@@ -77,13 +81,9 @@ fn succeed(name: &str) -> Value {
 fn graph(children: Vec<Value>) -> GraphSpec {
     serde_json::from_value(json!({
         "profile":"openengine.graph.full/v1",
-        "initialInput":{"kind":"record","fields":{
-            "items":{"type":{"kind":"array","items":{"kind":"null"}},"required":true}
-        }},
+        "initialInput":items_state(),
         "policy":{"policy":"policy.native-v2@1","default":"deny"},
-        "root":{"kind":"seq","name":"root","state":{"kind":"record","fields":{
-            "items":{"type":{"kind":"array","items":{"kind":"null"}},"required":true}
-        }},"children":children,"promotedStatePaths":[]}
+        "root":{"kind":"seq","name":"root","state":items_state(),"children":children,"promotedStatePaths":[]}
     }))
     .assert_value()
 }
@@ -94,6 +94,7 @@ fn binding(model: &str, effort: Option<ReasoningEffort>) -> NodeRuntimeBinding {
         model: crate::worker_catalog::ModelId::new(model).assert_value(),
         effort,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: SessionScope::Execution,
@@ -107,6 +108,7 @@ fn binding_with_environment(names: impl IntoIterator<Item = String>) -> NodeRunt
         model: crate::worker_catalog::ModelId::new("claude-sonnet-5").assert_value(),
         effort: None,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: SessionScope::Execution,
@@ -769,6 +771,9 @@ mod input_loop_limits;
 
 #[path = "tests/requests.rs"]
 mod requests;
+
+#[path = "tests/inbox.rs"]
+mod inbox;
 
 #[path = "tests/context.rs"]
 mod context;

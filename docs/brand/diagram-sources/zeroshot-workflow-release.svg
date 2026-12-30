@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="530" viewBox="0 0 1120 530" role="img" aria-labelledby="title desc">
+<title id="title">Full-stack feature and migration graph using zeroshot mechanisms</title>
+<desc id="desc">API and UI agents implement both sides in parallel as peers exchanging messages. A nested Compatibility profile diffs schemas and maps contract tests across web, iOS, and CLI clients. Three cross-vendor reviewers vote with a 2-of-3 quorum. Approved work runs a deterministic dry-run migration script. If schema or auth changed, a release owner must approve; otherwise it opens a PR, waits for CI, and merges. Any rejection, migration failure, revision request, or CI failure loops back to the peer agents for repair.</desc>
+<defs>
+<style>
+  svg { --paper:#faf7f1; --ink:#26221c; --muted:#70685d; --red:#c2240c; --green:#24723a; --shade:#f0eadf }
+  .paper { fill:var(--paper) }
+  .shade { fill:var(--shade) }
+  .ink { fill:var(--ink) }
+  .muted { fill:var(--muted) }
+  .red { fill:var(--red) }
+  .green { fill:var(--green) }
+  .box,.wire,.back,.ok,.vote,.peer,.divider { fill:none; stroke:var(--ink); stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round }
+  .wire { marker-end:url(#next) }
+  .back { stroke:var(--red); stroke-dasharray:8 7 }
+  .peer { stroke:var(--red); stroke-dasharray:6 5; marker-start:url(#peer-up); marker-end:url(#again) }
+  .ok { stroke:var(--green); stroke-width:2.6 }
+  .vote { stroke:var(--red); stroke-width:2.6 }
+  .divider { stroke:var(--muted); stroke-width:1.4; stroke-dasharray:4 6; opacity:0.5 }
+  @media (prefers-color-scheme:dark) {
+    svg { --paper:#171411; --ink:#faf7f1; --muted:#a99f91; --red:#ff8067; --green:#82d79b; --shade:#302a23 }
+  }
+</style>
+<marker id="next" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path class="box" d="M2 2L10 6 2 10" style="stroke-width:1.6"/></marker>
+<marker id="again" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path d="M2 2L10 6 2 10" fill="none" stroke="var(--red)" stroke-linecap="round" stroke-width="1.6"/></marker>
+<marker id="peer-up" viewBox="0 0 12 12" refX="2" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 2L2 6 10 10" fill="none" stroke="var(--red)" stroke-linecap="round" stroke-width="1.6"/></marker>
+</defs>
+<rect class="paper" width="1120" height="530" rx="14"/>
+
+<!-- ROW 1: BUILD, CHECK & VOTE -->
+<!-- Stage 1: Peers -->
+<text x="114" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">peers</text>
+<path class="box" d="M36 62 L192 61 191 124 37 123Z"/>
+<text x="114" y="101" font-size="28" text-anchor="middle" data-font="caveat" class="ink">API agent</text>
+
+<path class="peer" d="M114 130 V188"/>
+<text x="124" y="166" font-size="22" text-anchor="start" data-font="caveat" class="red">messages</text>
+
+<path class="box" d="M36 194 L192 193 191 256 37 255Z"/>
+<text x="114" y="233" font-size="28" text-anchor="middle" data-font="caveat" class="ink">UI agent</text>
+
+<!-- Wires from peers to Compatibility subgraph -->
+<path class="wire" d="M192 92 C226 92 214 156 246 156"/>
+<path class="wire" d="M192 224 C226 224 214 162 246 162"/>
+
+<!-- Stage 2: Nested profile (import) + map -->
+<text x="364" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">import + map</text>
+<path class="shade" d="M250 48 L478 47 477 272 251 271Z"/>
+<path class="box" d="M250 48 L478 47 477 272 251 271Z"/>
+<text x="266" y="76" font-size="24" text-anchor="start" data-font="caveat" class="red">Compatibility</text>
+
+<path class="box" d="M270 90 L458 89 457 132 271 131Z"/>
+<text x="364" y="119" font-size="25" text-anchor="middle" data-font="caveat" class="ink">diff schemas</text>
+
+<path class="wire" d="M364 132 V154"/>
+<path class="box" d="M286 158 L442 157 441 188 287 187Z"/>
+<text x="364" y="181" font-size="23" text-anchor="middle" data-font="caveat" class="ink">test web</text>
+<path class="box" d="M286 194 L442 193 441 224 287 223Z"/>
+<text x="364" y="217" font-size="23" text-anchor="middle" data-font="caveat" class="ink">test iOS</text>
+<path class="box" d="M286 230 L442 229 441 260 287 259Z"/>
+<text x="364" y="253" font-size="23" text-anchor="middle" data-font="caveat" class="ink">test CLI</text>
+<path class="box" d="M278 166 Q271 166 271 178 V240 Q271 251 278 251 M450 166 Q457 166 457 178 V240 Q457 251 450 251"/>
+
+<!-- Fan-out to 3 parallel reviewers -->
+<path class="wire" d="M478 159 C512 159 498 86 534 86"/>
+<path class="wire" d="M478 159 H534"/>
+<path class="wire" d="M478 159 C512 159 498 232 534 232"/>
+
+<!-- Stage 3: Parallel cross-vendor reviewers -->
+<text x="626" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">par (cross-vendor)</text>
+<path class="box" d="M538 56 L714 55 713 116 539 115Z"/>
+<text x="626" y="94" font-size="26" text-anchor="middle" data-font="caveat" class="ink">security</text>
+
+<path class="box" d="M538 129 L714 128 713 189 539 188Z"/>
+<text x="626" y="167" font-size="26" text-anchor="middle" data-font="caveat" class="ink">architecture</text>
+
+<path class="box" d="M538 202 L714 201 713 262 539 261Z"/>
+<text x="626" y="240" font-size="26" text-anchor="middle" data-font="caveat" class="ink">acceptance</text>
+
+<!-- Fan-in to quorum vote -->
+<path class="wire" d="M714 86 C748 86 734 152 768 154"/>
+<path class="wire" d="M714 159 H768"/>
+<path class="wire" d="M714 232 C748 232 734 166 768 164"/>
+
+<!-- Stage 4: Quorum vote -->
+<text x="838" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">votes</text>
+<path class="shade" d="M772 159 L804 116 H872 L904 159 L872 202 H804 Z"/>
+<path class="vote" d="M772 159 L804 116 H872 L904 159 L872 202 H804 Z"/>
+<text x="838" y="168" font-size="28" text-anchor="middle" data-font="caveat" class="ink">2 of 3?</text>
+
+<!-- Quorum yes -> dry-run script -->
+<path class="wire" d="M904 159 H950"/>
+<text x="927" y="146" font-size="24" text-anchor="middle" data-font="caveat" class="green">yes</text>
+
+<!-- Stage 5: Deterministic script -->
+<text x="1020" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">script</text>
+<path class="box" d="M954 116 L1086 115 1085 203 955 202Z"/>
+<text x="1020" y="152" font-size="27" text-anchor="middle" data-font="caveat" class="ink">dry-run</text>
+<text x="1020" y="184" font-size="27" text-anchor="middle" data-font="caveat" class="ink">migration</text>
+
+<!-- LOOP RAIL: rejections and failures return to peer agents -->
+<path class="back" d="M838 202 V304"/>
+<text x="816" y="246" font-size="24" text-anchor="middle" data-font="caveat" class="red">no</text>
+<path class="back" d="M1020 203 V304 H114 Q102 304 102 292 V261" marker-end="url(#again)"/>
+<text x="992" y="246" font-size="24" text-anchor="middle" data-font="caveat" class="red">fail</text>
+<text x="480" y="294" font-size="24" text-anchor="middle" data-font="caveat" class="red">loop: repair with structured feedback</text>
+
+<!-- Divider between build/verify and gate/deliver -->
+<path class="divider" d="M36 330 H1084"/>
+
+<!-- Connector from dry-run pass into Row 2 choice diamond -->
+<path class="wire" d="M1086 159 H1100 Q1108 159 1108 168 V344 Q1108 352 1096 352 H164 Q154 352 154 362 V384"/>
+<text x="1064" y="344" font-size="22" text-anchor="end" data-font="caveat" class="green">pass</text>
+
+<!-- ROW 2: GATE & DELIVER -->
+<!-- Stage 6: Choice diamond -->
+<text x="202" y="376" font-size="14" text-anchor="middle" data-font="body" class="muted">choice</text>
+<path class="shade" d="M62 430 L154 388 L246 430 L154 472 Z"/>
+<path class="box" d="M62 430 L154 388 L246 430 L154 472 Z"/>
+<text x="154" y="427" font-size="23" text-anchor="middle" data-font="caveat" class="ink">schema or</text>
+<text x="154" y="451" font-size="23" text-anchor="middle" data-font="caveat" class="ink">auth?</text>
+
+<!-- Yes -> Ask release owner -->
+<path class="wire" d="M246 430 H322"/>
+<text x="284" y="418" font-size="23" text-anchor="middle" data-font="caveat" class="ink">yes</text>
+
+<!-- Stage 7: Human approval (ask) -->
+<text x="434" y="376" font-size="14" text-anchor="middle" data-font="body" class="muted">ask</text>
+<path class="box" d="M326 394 L542 393 541 466 327 465Z"/>
+<path class="box" d="M6 6a5 5 0 1 0 10 0a5 5 0 1 0 -10 0M1 22C1 10 21 10 21 22Z" transform="translate(342 418)"/>
+<text x="448" y="438" font-size="27" text-anchor="middle" data-font="caveat" class="ink">ask release owner</text>
+
+<!-- No bypasses human approval straight to Open PR -->
+<path class="wire" d="M154 472 V490 Q154 498 164 498 H684 Q694 498 694 488 V470"/>
+<text x="180" y="490" font-size="22" text-anchor="start" data-font="caveat" class="green">no (skip approval)</text>
+
+<!-- Approved -> Open PR -->
+<path class="wire" d="M542 430 H620"/>
+<text x="581" y="418" font-size="23" text-anchor="middle" data-font="caveat" class="green">approved</text>
+
+<!-- Stage 8: Delivery (Open PR) -->
+<text x="694" y="376" font-size="14" text-anchor="middle" data-font="body" class="muted">delivery</text>
+<path class="box" d="M624 394 L764 393 763 466 625 465Z"/>
+<text x="694" y="438" font-size="28" text-anchor="middle" data-font="caveat" class="ink">open PR</text>
+
+<!-- Wire to CI -->
+<path class="wire" d="M764 430 H822"/>
+
+<!-- Stage 9: CI -->
+<text x="866" y="376" font-size="14" text-anchor="middle" data-font="body" class="muted">CI</text>
+<path class="box" d="M826 394 L906 393 905 466 827 465Z"/>
+<text x="866" y="439" font-size="28" text-anchor="middle" data-font="caveat" class="ink">CI</text>
+
+<!-- Pass -> Merge -->
+<path class="wire" d="M906 430 H966"/>
+<text x="936" y="418" font-size="23" text-anchor="middle" data-font="caveat" class="green">pass</text>
+
+<!-- Stage 10: Merge -->
+<path class="box ok" d="M970 394 L1086 393 1085 466 971 465Z"/>
+<text x="1028" y="438" font-size="29" text-anchor="middle" data-font="caveat" class="green">merge</text>
+
+<!-- Revise & CI fail loop back to peer agents -->
+<path class="back" d="M434 466 V514"/>
+<text x="466" y="486" font-size="22" text-anchor="middle" data-font="caveat" class="red">revise</text>
+<path class="back" d="M866 466 V514 H24 Q14 514 14 502 V224 H32" marker-end="url(#again)"/>
+<text x="842" y="492" font-size="22" text-anchor="end" data-font="caveat" class="red">fail</text>
+</svg>

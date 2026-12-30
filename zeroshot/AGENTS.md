@@ -13,6 +13,8 @@ Node.js commands, state migrations and compatibility aliases out of the product.
   the expanded graph for execution and recovery. Keep references in the saved profile. Put changes
   to wire types and static proofs in the [protocol crates](../crates/AGENTS.md). For worker
   selection and required fields, use the [node binding reference](../docs/reference/runtime-plan.md#node-bindings).
+- Allow reusable host-only profiles in both CLI validation and [workspace authoring](src/workspace.rs).
+  Enforce the selected host's capabilities separately at execution admission.
 - The [reducer](src/full_v1_reducer/) decides from observed history. Preserve unknown outcomes
   until a guard can decide. A loop starts each round with fresh control facts. Map `maxItems`
   limits concurrent bodies. Promote a collection only when every item wrote the field. Check

@@ -12,7 +12,7 @@ printf '%s%s%s%s%s\n' \
   '"cache_read_input_tokens":17,"cache_creation_input_tokens":5},' \
   '"model_usage_since_last_result":{"model":{"inputTokens":23,"outputTokens":9,"cacheReadInputTokens":17,"cacheCreationInputTokens":5}}}'
 exec 0<&-
-/usr/bin/sleep 30
+sleep 30
 "#;
 
 const OUTPUT_FAILURE_FIRST: &str = r#"
@@ -28,9 +28,9 @@ if [ ! -e duplex.state ]; then
     '"cache_read_input_tokens":17,"cache_creation_input_tokens":5},' \
     '"model_usage_since_last_result":{"model":{"inputTokens":23,"outputTokens":9,"cacheReadInputTokens":17,"cacheCreationInputTokens":5}}}'
   exec 1>&-
-  /usr/bin/sleep 1
+  sleep 1
   exec 0<&-
-  /usr/bin/sleep 30
+  sleep 30
 fi
 head -n 1 > retry.prompt
 for argument in "$@"; do printf '%s\n' "$argument" >> retry.args; done
@@ -39,6 +39,30 @@ printf '%s%s\n' \
   '{"type":"result","subtype":"success","is_error":false,"session_id":"duplex-session",' \
   '"structured_output":{"response":"done"},"usage":{},"modelUsage":null}'
 "#;
+
+#[test]
+fn duplex_fixtures_resolve_sleep_from_path() {
+    for (script, arguments) in [
+        (INPUT_FAILURE_FIRST, "30\n"),
+        (OUTPUT_FAILURE_FIRST, "1\n30\n"),
+    ] {
+        let workspace = TestDirectory::new("claude-duplex-utility-path");
+        workspace.write_executable(
+            "sleep",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> sleep.args\nif [ \"$1\" = 30 ]; then exit 19; fi\nexit 0\n",
+        );
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", script])
+            .env_clear()
+            .env("PATH", workspace.path())
+            .current_dir(workspace.path())
+            .output()
+            .assert_value();
+        assert_eq!(output.status.code(), Some(19));
+        assert_eq!(workspace.read("sleep.args"), arguments);
+        assert!(String::from_utf8_lossy(&output.stdout).contains("\"type\":\"result\""));
+    }
+}
 
 #[tokio::test]
 async fn input_failure_wins_while_the_unfinished_transcript_is_drained() {

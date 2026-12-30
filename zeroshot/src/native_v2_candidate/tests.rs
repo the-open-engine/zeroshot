@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use openengine_cluster_protocol::{
     IdempotencyKey, NodeName, RunAttachEventNotification, RunAttachParams, RunForceParams, RunId,
-    RunListParams, RunLogEventNotification, RunLogsParams, RunStatus, RunStatusParams,
+    HostedRunListPageParams, RunLogEventNotification, RunLogsParams, RunStatus, RunStatusParams,
     RunSubmitParams, RunSubmitResult, RunWatchParams, TerminalResult, WorkerOutcome,
 };
 use openengine_cluster_server::{ClusterBackend, ConnectionContext};
@@ -44,9 +44,8 @@ use crate::native_v2_contract::{
 };
 use crate::native_v2_delivery::{
     SourceDeliveryRead, SourceDeliverySnapshot, SourceHeadReconciliation,
-    SourceReconciliationOutcome, SourceTargetIntegration, SourceTargetReconciliation,
-    DeliveryPollPolicy, DeliveryTarget, SourceDeliveryError, SourceChecks,
-    SourceDeliveryCredential, SourceMergeRequestOutcome, SourcePushRequest,
+    SourceReconciliationOutcome, DeliveryPollPolicy, DeliveryTarget, SourceDeliveryError,
+    SourceChecks, SourceDeliveryCredential, SourceMergeRequestOutcome, SourcePushRequest,
     SourceReviewObservation, SourceReviewReceipt, SourceReviewRequest, SourceReviewState,
     GITHUB_TOKEN_ENV,
 };
@@ -89,17 +88,15 @@ impl SourceDeliveryAuthority for ScriptedGitHub {
         Some(GITHUB_TOKEN_ENV)
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
-        crate::native_v2_candidate::test_support::local_delivery_authority(
-            request.workspace,
-            &self.remote,
-        )
-        .reconcile_delivery_target(request, credential)
-        .await
+    ) -> Result<Option<String>, SourceDeliveryError> {
+        crate::native_v2_candidate::test_support::local_delivery_authority(workspace, &self.remote)
+            .observe_review_base(workspace, target, credential)
+            .await
     }
 
     async fn observe_delivery(
@@ -715,6 +712,7 @@ async fn submit_through_cli(
     let mut output = Vec::new();
     let outcome = execute_native_v2_cli_with_context(
         NativeV2CliCommand::Run(Box::new(RunCommand {
+            requests: None,
             workspace: None,
             controller: Default::default(),
             cwd: None,

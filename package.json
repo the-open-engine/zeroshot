@@ -9,6 +9,7 @@
     "lint:fix": "npm run lint -- --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "test:mcp": "bash tests/mcp/probe.sh",
     "protocol:check": "cargo run -p openengine-cluster-testkit --bin generate-cluster-protocol -- --check",
     "distribution:check": "node scripts/distribution.js check-repository",
     "plugins:generate": "node scripts/plugins.js generate",

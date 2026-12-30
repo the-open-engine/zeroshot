@@ -33,16 +33,7 @@ async fn forced_contributed_harness_requests_fail_before_connections_or_allocati
             sourceful.runtime.harness = opencode.harness;
             sourceful.runtime.provider = opencode.provider;
         }
-        let request = crate::native_v2_target_authority::TargetRunRequest {
-            run_id: RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
-            submission: sourceful,
-            connections: BTreeMap::new(),
-            connection_resolver: None,
-            git_credentials: None,
-            github_token: None,
-            commit_identity: None,
-            commit_co_author: None,
-        };
+        let request = fixtures::target_request(sourceful);
         let error = factory.submit(&controller, request).await.assert_error();
         assert_eq!(error.kind(), TargetAuthorityErrorKind::Invalid);
         assert!(error.message().contains("opencode") && error.message().contains("not enabled"));

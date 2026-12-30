@@ -163,3 +163,6 @@ used for merge or stacked pull-request delivery. These nodes need a retained int
 and interactive answers, while stacks keep static inputs. Use a standalone graph and `answer`/`inbox`
 when a person must decide. Request deadlines default to 7 days and are bounded to 30 days; named
 targets must advertise `openengine.request-ask/v1`. See [Ask a person](ask-a-person.md).
+
+Stack profiles also exclude `builtin.request.inbox@1`. Private request routing is available only
+on ordinary hosted run launches, with the explicit `--requests invoker` option.

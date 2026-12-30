@@ -38,6 +38,13 @@ impl NativeV2Supervisor {
                 input: dispatch.input.clone(),
             })
             .collect();
+        self.append_dispatch_events(events).await
+    }
+
+    pub(super) async fn append_dispatch_events(
+        &self,
+        events: Vec<RunEvent>,
+    ) -> Result<bool, NativeV2SupervisorError> {
         if let Err(error) = self.ledger.append(&self.run_id, events).await {
             if let Ok(snapshot) = self.snapshot().await
                 && (snapshot.force_stop_requested || snapshot.terminal.is_some())
@@ -127,6 +134,11 @@ impl NativeV2Supervisor {
                     vec![RunEvent::ExecutionVoided { reference, reason }],
                 )
                 .await?;
+        }
+        // Retire parked waits before cancellation cleanup can block. A receipt can
+        // change the frontier again, so acknowledge every resulting cut first.
+        if snapshot.inbox_frontier_cut.is_some() {
+            while self.publish_inbox_frontier().await? {}
         }
         let targets = voids
             .into_iter()

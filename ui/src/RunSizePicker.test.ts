@@ -46,10 +46,12 @@ function render(value?: string, machines?: readonly MachineOption[], runSizes?: 
 test('host machine choices annotate arbitrary target size IDs with lane and Boost cost', () => {
   const html = render('large', [large, gpu], catalog);
   assert.match(html, /Large · 2 lanes/);
-  assert.doesNotMatch(html, /vCPU|GiB|VRAM/);
+  assert.match(html, /<small>4 vCPU · 16 GiB RAM · 128 GiB disk<br/);
   assert.match(html, /Starting this size with Boost uses 2 Boosts for the run/);
   const gpuHtml = render('future-gpu/2027', [large, gpu], catalog);
   assert.match(gpuHtml, /Future GPU · 6 lanes/);
+  assert.match(gpuHtml, /64 GiB disk · NVIDIA T4 · 16 GiB VRAM/);
+  assert.match(gpuHtml, /<small>.*NVIDIA T4 · 16 GiB VRAM/);
   assert.match(gpuHtml, /Starting this size with Boost uses 6 Boosts for the run/);
 });
 
@@ -66,7 +68,8 @@ test('unavailable authored sizes remain selected without replacing the runtime',
 test('target catalog supplies choices without a global schema or billing facts', () => {
   const html = render('future-gpu/2027', undefined, catalog);
   for (const { id } of catalog.sizes) assert.ok(html.includes(`value="${id}"`));
-  assert.match(html, /Target default \(large\)/);
+  assert.match(html, /Use environment or target default/);
+  assert.match(html, /large · 4 vCPU and 16 GiB RAM/);
   assert.doesNotMatch(html, /Boost|lanes|unavailable/);
 });
 
@@ -79,9 +82,10 @@ test('target catalog controls offered IDs independently of machine presentation 
   assert.doesNotMatch(saved, /Starting this size with Boost/);
 });
 
-test('omitted size stays the target default without choosing an explicit size', () => {
-  const html = render(undefined, undefined, catalog);
-  assert.match(html, /<option value="" selected="">Target default \(large\)/);
+test('omitted size inherits without claiming a specific machine or Boost cost', () => {
+  const html = render(undefined, [large], catalog);
+  assert.doesNotMatch(html, /Boost uses/);
+  assert.match(html, /<option value="" selected="">Use environment or target default/);
   assert.doesNotMatch(html, /<option value="large" selected/);
 });
 
@@ -90,6 +94,6 @@ test('without host catalogs size is an opaque freeform input, with no global fal
   assert.match(html, /<input[^>]*value="custom\/GPU-42"/);
   assert.doesNotMatch(html, /<select|<option|unavailable|Boost/);
   const omitted = render();
-  assert.match(omitted, /placeholder="Target default"/);
+  assert.match(omitted, /placeholder="Use environment or target default"/);
   assert.match(omitted, /value=""/);
 });

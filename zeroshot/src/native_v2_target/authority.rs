@@ -9,8 +9,8 @@ use openengine_cluster_protocol::{
 };
 use openengine_cluster_protocol::{Stack, StackId, StackSubmitRequest};
 use openengine_cluster_protocol::{
-    RunForceParams, RunListParams, RunLogEventNotification, RunLogsParams, RunStatusParams,
-    RunSubmitResult, RunWatchParams, TargetOecpSessionRequest, TargetRunRequest,
+    RunForceParams, HostedRunListPageParams, RunLogEventNotification, RunLogsParams,
+    RunStatusParams, RunSubmitResult, RunWatchParams, TargetOecpSessionRequest, TargetRunRequest,
 };
 use openengine_cluster_protocol::{
     RunProfile, RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
@@ -157,6 +157,15 @@ pub trait TargetControlAuthority: Send + Sync {
         ))
     }
 
+    async fn validate_request_inbox(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<(), TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.request-inbox/v1",
+        ))
+    }
+
     async fn steering_session(
         &self,
         _target: &TargetRecord,
@@ -228,6 +237,20 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<RunProfileListResult, TargetAuthorityError> {
         profile_unavailable()
     }
+    async fn validate_runtime_capabilities(
+        &self,
+        _target: &TargetRecord,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<(), TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            if runtime.global_agents().postmortem.runtime.is_some() {
+                "target does not advertise openengine.postmortem-runtime/v1"
+            } else {
+                "target does not advertise openengine.script-bindings/v1"
+            },
+        ))
+    }
+
     async fn validate_profile_imports(
         &self,
         _target: &TargetRecord,
@@ -416,7 +439,7 @@ pub trait TargetControlAuthority: Send + Sync {
     async fn hosted_run_list(
         &self,
         target: &TargetRecord,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, TargetAuthorityError>;
     async fn hosted_run_status(
         &self,

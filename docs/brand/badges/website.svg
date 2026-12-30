@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="114" height="26" viewBox="0 0 114 26" role="img" aria-labelledby="title desc">
+  <title id="title">zeroshot.sh</title>
+  <desc id="desc">Visit the zeroshot website at zeroshot.sh.</desc>
+  <rect x="0.5" y="0.5" width="113" height="25" rx="5" fill="#FAF7F1" stroke="#D9D2C5" stroke-width="1"/>
+  <g transform="translate(9, 0)"><g fill="none" stroke="#C2240C" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="13" r="5.25"/><ellipse cx="6.5" cy="13" rx="2.35" ry="5.25"/><line x1="1.5" y1="13" x2="11.5" y2="13"/></g></g>
+  <text x="59.5" y="16.9" text-anchor="middle" fill="#171411" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">zeroshot.sh</text>
+  <path d="M98.5 15.6L103.5 10.6M99.7 10.6h3.8v3.8" fill="none" stroke="#6A6053" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -5,10 +5,13 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "native_v2_hosted/list_page.rs"]
+mod list_page;
 #[path = "native_v2_hosted/recovery.rs"]
 mod recovery;
 #[path = "native_v2_hosted/stack.rs"]
 mod stack;
+pub use list_page::*;
 pub use recovery::*;
 pub use stack::*;
 
@@ -23,14 +26,14 @@ use crate::{
 };
 
 /// Lifecycle exposed by a hosted target.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum HostedRunStatus {
     Queued(HostedQueuedRunStatus),
     Target(RunStatus),
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, tag = "phase", rename_all = "snake_case")]
 pub enum HostedQueuedRunStatus {
     Queued {},
@@ -62,7 +65,7 @@ impl From<RunStatus> for HostedRunStatus {
     }
 }
 
-#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HostedRunStatusResult {
     pub run_id: RunId,

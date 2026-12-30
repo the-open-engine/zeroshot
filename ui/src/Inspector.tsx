@@ -7,7 +7,7 @@ import { InspectorPanel } from './InspectorPanel';
 import { InspectorHeader } from './InspectorHeader';
 import { NodeTrail } from './NodeTrail';
 import { NumberField } from './NumberField';
-import { useNumericDrafts } from './numeric-drafts';
+import { useInspectorDrafts } from './inspector-drafts';
 export { Field } from './Field';
 import { ArrowDown, ArrowUp, Braces, ChevronRight, Trash2 } from 'lucide-react';
 import {
@@ -87,7 +87,7 @@ function inspectorTitle(doc: Document, node: GraphNode | undefined, bindingKind?
 }
 
 export function Inspector(p: InspectorProps) {
-  const numericDrafts = useNumericDrafts();
+  const drafts = useInspectorDrafts();
   const { document: doc, node } = p;
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -131,7 +131,7 @@ export function Inspector(p: InspectorProps) {
               name={node.name}
               onChange={(value) => {
                 p.updateNode({ ...node, name: value });
-                numericDrafts.rename(node.name, value);
+                drafts.rename(node.name, value);
               }}
             />
             <BranchCondition p={p} node={node} />
@@ -198,7 +198,7 @@ export function Inspector(p: InspectorProps) {
             {agentStep && (
               <SettingsSection
                 key={`${node.name}-settings`}
-                open={!binding?.model}
+                open={!binding?.model || drafts.pendingMcp}
                 summary={settingsSummary(node, binding)}
               >
                 <WorkerSettings p={p} node={node} binding={binding} />

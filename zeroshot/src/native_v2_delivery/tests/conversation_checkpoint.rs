@@ -59,13 +59,14 @@ impl SourceDeliveryAuthority for PendingCiAuthority {
     ) -> Result<SourceDeliverySnapshot, SourceDeliveryError> {
         self.publication.observe_delivery(request, credential).await
     }
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        request: SourceTargetReconciliation<'_>,
+        workspace: &std::path::Path,
+        target: &DeliveryTarget,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
+    ) -> Result<Option<String>, SourceDeliveryError> {
         self.publication
-            .reconcile_delivery_target(request, credential)
+            .observe_review_base(workspace, target, credential)
             .await
     }
     async fn reconcile_delivery_head(

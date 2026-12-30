@@ -3,7 +3,7 @@ use openengine_cluster_testkit::fixture::run_size;
 use std::os::unix::fs::PermissionsExt as _;
 
 use openengine_cluster_protocol::{
-    DeclaredConnections, DeclaredEnvironment, ModelId, NodeName, NodeRuntimeBinding, SessionScope,
+    DeclaredConnections, DeclaredEnvironment, ModelId, NodeName, SessionScope,
 };
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 
@@ -49,16 +49,12 @@ fn runtime(fields: &[&str]) -> RuntimePlan {
         run_size("host"),
         BTreeMap::from([(
             NodeName::new("worker").assert_value(),
-            NodeRuntimeBinding::Agent {
-                lane: None,
-                model: ModelId::new("gpt-5.6").assert_value(),
-                effort: None,
-                harness_config: None,
-                context_window: None,
-                max_tokens: None,
-                session_scope: SessionScope::Execution,
+            crate::native_v2_candidate::test_support::test_agent(
+                ModelId::new("gpt-5.6").assert_value(),
+                None,
+                SessionScope::Execution,
                 connections,
-            },
+            ),
         )]),
     )
 }

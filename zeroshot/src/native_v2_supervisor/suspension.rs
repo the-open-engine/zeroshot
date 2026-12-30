@@ -18,9 +18,13 @@ impl NativeV2Supervisor {
         &self,
         suspension: RunSuspension,
     ) -> Result<(), NativeV2SupervisorError> {
-        if self.force_requested.load(Ordering::Acquire)
-            || self.snapshot().await?.force_stop_requested
-        {
+        let snapshot = self.snapshot().await?;
+        if self.force_requested.load(Ordering::Acquire) || snapshot.force_stop_requested {
+            return Ok(());
+        }
+        // Recovery can reach this path before the drive loop has published its restored frontier.
+        // Teardown requires an acknowledged cut; a ready result returns to ordinary reduction.
+        if self.sync_inbox_frontier(&snapshot, false).await? {
             return Ok(());
         }
         self.runner.close_run(&self.run_id).await;
@@ -28,7 +32,9 @@ impl NativeV2Supervisor {
             crate::v2_run_ledger::vector_event(
                 &self.run_id,
                 RunVectorContent::Suspension {
-                    reason: if matches!(suspension, RunSuspension::Request { .. }) {
+                    reason: if matches!(suspension, RunSuspension::Inbox { .. }) {
+                        openengine_cluster_protocol::VectorSuspensionReason::Inbox
+                    } else if matches!(suspension, RunSuspension::Request { .. }) {
                         openengine_cluster_protocol::VectorSuspensionReason::Request
                     } else if suspension.due_at().is_some() {
                         openengine_cluster_protocol::VectorSuspensionReason::Wait
@@ -97,7 +103,13 @@ impl NativeV2Supervisor {
             // Fence new requests through disposal and the durable end of the attempt, so the
             // acknowledged host record remains complete. Force-stop stays independent.
             let _turn = self.suspend_turn.lock().await;
-            if self.snapshot().await?.suspend_requested != snapshot.suspend_requested {
+            let current = self.snapshot().await?;
+            if current.force_stop_requested
+                || current.inbox_frontier_cut != snapshot.inbox_frontier_cut
+            {
+                return Ok(());
+            }
+            if current.suspend_requested != snapshot.suspend_requested {
                 continue;
             }
             self.cleanup_runtime(RunRuntimeExit::Suspended).await?;

@@ -45,9 +45,15 @@ per-node runtimes and unavailable saved selections.
 For hosts without a `harnesses` catalog, use the legacy runtime schema. An explicit empty catalog
 offers no adapters.
 
+In Run settings, **Auto** uses the first agent worker or verifier for the Active Memory
+postmortem and skips it when the graph has no agents. **From agent** follows a named node
+through renames. **Explicit** runs a separate agent, even on a script-only graph. **Off**
+disables the postmortem. Model edits preserve advanced runtime settings and the timeout.
+
 `runSizes` (`openengine.run-sizes/v2`) lists the host's size IDs and default. Optional `machines` entries provide display labels,
 resources and Boost lane counts. With only machine metadata, the picker offers those sizes. With
-neither catalog, the user can enter a size. Choosing _Target default_ removes the explicit size.
+neither catalog, the user can enter a size. Choosing _Use environment or target default_ removes the runtime override.
+The picker shows the supplied CPU, memory, disk and GPU specs for each machine.
 Machine metadata stays out of the saved runtime. [Size catalog](src/run-sizes.ts)
 
 `POST authoring` and `POST data` return drafts. `POST profile-outputs` resolves saved-profile calls
@@ -63,6 +69,11 @@ Build `ui/dist` from the host's pinned Zeroshot revision. Mount `embed.html` on 
 permit its same-origin frame, bundled assets and ELK worker in CSP. `index.html` includes the
 standalone toolbar. A Rust host can enable Cargo's `workspace` feature to use the authoring and
 validation APIs without embedding the UI assets. [Native API](../zeroshot/src/workspace.rs)
+
+In run history, a private answer links to its supervising run. Hosts may supply a same-origin
+`runsPath` such as `/orgs/org-id/runs` in the init message. The viewer appends the encoded
+logical run ID. Embedded hosts that omit the path show the run label as plain text.
+Unfamiliar answerer kinds also display as plain text.
 
 ### Bridge version 1
 
@@ -139,6 +150,19 @@ have an 8 MiB limit. When reading a target, the native server requires the v5 ti
 and owns target credentials. For recorded `profileName` and `environmentName`,
 discover `openengine.run-launch-names/v1` before sending that value in `x-zeroshot-run-launch-names`
 on definition reads. [Reader contract](src/run-history-source.ts)
+
+### MCP server selection
+
+The host may add `mcpServers` to bootstrap. Provide one entry per resolved key. An entry such as
+`{"key":"issues","source":"org","account":"user","tools":["get_issue","list_issues"]}`
+shows the definition owner and the account used to connect. Omit `source` or `account` when the
+launch context is unknown. The other values are `personal` and `shared`, respectively.
+
+The agent inspector uses this catalog only for display. Only server keys and chosen tool names
+or `"*"` enter the runtime. Omit the catalog for manual entry. An empty catalog means that no
+servers are available. Existing selections stay visible and editable when a server or tool
+disappears. Choosing a subset requires at least one tool before saving. The native setup service
+returns per-node `mcpRequirements` separately from environment requirements when present.
 
 ## File capabilities
 

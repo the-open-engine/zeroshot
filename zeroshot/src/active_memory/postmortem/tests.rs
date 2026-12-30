@@ -180,6 +180,20 @@ impl NodeDriver for Driver {
         let context: Value =
             serde_json::from_str(invocation.node.input["context"].as_str().assert_value())
                 .assert_value();
+        if output == "cite-script-completion" {
+            assert!(invocation.auxiliary);
+            assert_eq!(json!(invocation.node.binding)["model"], "memory-only");
+            let evidence = &context["evidence"];
+            assert_eq!(evidence["tool_observations"], json!([]));
+            let execution = &evidence["executions"][0];
+            assert_eq!(execution["node"], "worker");
+            assert!(execution.get("state").is_none() && execution.get("input").is_none());
+            assert!(!evidence["records"].to_string().contains("node_completed"));
+            let cursor = &evidence["impact_episodes"]["worker"]["completion_references"][0];
+            let mut lesson = candidate("worker");
+            lesson["references"] = json!([cursor, "graph:worker", "repository:src/provider.rs"]);
+            output = json!({"lessons":[lesson]});
+        }
         let batch = context["maintenance_batch"]["index"].as_u64().unwrap_or(1);
         let attempt = invocation
             .node
@@ -372,6 +386,19 @@ impl Fixture {
         ));
     }
 
+    fn lesson_context<'a>(
+        &'a self,
+        snapshot: &'a MemorySnapshot,
+        workspace: &'a std::path::Path,
+    ) -> proposals::LessonContext<'a> {
+        proposals::LessonContext {
+            snapshot,
+            repository: &self.query.repository,
+            graph_hash: self.query.graph_hash.as_deref().assert_value(),
+            workspace,
+        }
+    }
+
     async fn postmortem_request(&self) -> PostmortemRequest {
         let stored = self
             .ledger
@@ -427,6 +454,7 @@ async fn fixture_with_limit(
         FixtureOptions {
             max_concurrency,
             public_root: None,
+            script_worker: false,
         },
     )
     .await
@@ -435,6 +463,7 @@ async fn fixture_with_limit(
 struct FixtureOptions {
     max_concurrency: u64,
     public_root: Option<RunId>,
+    script_worker: bool,
 }
 
 async fn fixture_with_options(
@@ -446,6 +475,7 @@ async fn fixture_with_options(
     let FixtureOptions {
         max_concurrency,
         public_root,
+        script_worker,
     } = options;
     let directory =
         tempfile::tempdir_in(std::env::temp_dir().canonicalize().assert_value()).assert_value();
@@ -456,7 +486,7 @@ async fn fixture_with_options(
         "fn reject_provider_controls() {}\n",
     )
     .assert_value();
-    let submission:RunSubmission=serde_json::from_value(json!({
+    let mut submission = json!({
         "title":"Active Memory test", "submissionKey":"active-memory-test", "initialInput":null,
         "graph":{"profile":"openengine.graph.full/v1","initialInput":{"kind":"null"},
             "policy":{"policy":"policy.native-v2@1","default":"deny"},
@@ -467,7 +497,18 @@ async fn fixture_with_options(
             ]}},
         "runtime":{"harness":"codex","provider":"openai","size":"small","activeMemory":settings,"maxConcurrency":max_concurrency,
             "nodes":{"worker":{"kind":"agent","model":"opaque-test-model","connections":{},"sessionScope":"node_instance"}}}
-    })).assert_value();
+    });
+    if script_worker {
+        submission["graph"]["root"]["children"][0]
+            .as_object_mut()
+            .assert_value()
+            .remove("instructions");
+        submission["runtime"]["nodes"]["worker"] = json!({"kind":"script","command":["true"]});
+        submission["runtime"]["globalAgents"] = json!({
+            "postmortem":{"runtime":{"kind":"agent","model":"memory-only"}}
+        });
+    }
+    let submission: RunSubmission = serde_json::from_value(submission).assert_value();
     let mut admitted = NativeV2Admission.admit(submission).await.assert_value();
     admitted.public_run_id = public_root;
     let run_id = RunId::new("active-memory-run");
@@ -913,6 +954,19 @@ async fn collection_respects_independent_scope_opt_outs_and_total_opt_out() {
 }
 
 #[tokio::test]
+async fn mcp_is_never_inherited_by_postmortem_specialists() {
+    let mut fixture = self::fixture(Default::default(), None, true).await;
+    for binding in fixture.admitted.runtime.nodes_mut().values_mut() {
+        if let openengine_cluster_protocol::NodeRuntimeBinding::Agent { mcp, .. } = binding {
+            *mcp = serde_json::from_value(json!({"private":["read"]})).assert_value();
+        }
+    }
+    assert_eq!(fixture.admitted.runtime.mcp_requirements().len(), 1);
+    let plan = plan::build(&fixture.admitted).await.assert_value();
+    assert!(plan.runtime.mcp_requirements().is_empty());
+}
+
+#[tokio::test]
 async fn auxiliary_factory_rejects_forks_after_close() {
     let fixture = self::fixture(Default::default(), None, true).await;
     fixture.factory.close_run(&fixture.run_id).await;
@@ -1069,12 +1123,7 @@ async fn discovery_rejects_valid_main_run_references_owned_only_by_another_node(
         .assert_value();
     let workspace = fixture._directory.path().join("workspace");
     let context = empty_proposal_context(
-        proposals::LessonContext {
-            snapshot: &snapshot,
-            repository: &fixture.query.repository,
-            graph_hash: fixture.query.graph_hash.as_deref().assert_value(),
-            workspace: &workspace,
-        },
+        fixture.lesson_context(&snapshot, &workspace),
         &request,
         &evidence,
     );

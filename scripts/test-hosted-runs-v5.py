@@ -15,12 +15,24 @@ ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
+    "native_v2_runner::response::tests::review_responses::",
+    "native_v2_runner::tests::profile_identity::",
     "execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes",
+    "native_v2_request::inbox::tests::",
+    "native_v2_admission::tests::inbox::",
+    "native_v2_admission::profile_expansion::wire_contract::inbox_",
+    "native_v2_supervisor::tests::inbox_tests::",
+    "native_v2_cli::tests::parser_tests::inbox_",
+    "profile_ui::tests::static_assets_and_bootstrap_are_native_and_self_contained",
+    "profile_ui::tests::selected_wait_workers_connect_validate_and_save_each_fixed_input",
     "active_memory::tests::export_tests::",
     "active_memory::store::export::tests::",
     "native_v2_target_authority::tests::memory_export::",
     "native_v2_cli::execution::submission::named_source::tests::memory_export_",
     "native_v2_codex::",
+    "native_v2_pi::",
+    "harnesses::adapters::core::antigravity::conversation::tests::",
+    "native_v2_runner::conversations::tests::",
     "native_v2_supervisor::tests::provider_quotas::",
     "native_v2_supervisor::checkpoints::filesystem::tests::checkpoint_git_reconstructs_administration_missing_from_staging",
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",
@@ -33,12 +45,17 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::execution::resume_due::tests::",
     "native_v2_cli::local::inspection::tests::request_tests::force_uses_the_first_connection_without_a_status_read_or_reconnect",
     "native_v2_portable_controller::availability::tests::",
+    "native_v2_portable_controller::tests::token_file_bootstrap_keeps_credentials_out_of_submission_and_consumes_private_path",
     "native_v2_cli::local::local_contract_tests::stream_tests::",
     "native_v2_cli::local::backend::discard_tests::",
+    "native_v2_cli::local::backend::tests::pagination_",
     "native_v2_cli::local::backend::tests::logical_vector_pages_seek_the_owning_range_and_reject_discarded_ids",
     "native_v2_cli::oecp::tests::",
     "native_v2_cli::update::tests::",
+    "native_v2_target_authority::tests::history::",
+    "native_v2_target_authority::tests::http_fixture::",
     "native_v2_cli::tests::checkpoint_tests::",
+    "native_v2_cli::tests::parser_tests::hosted_list_",
     "native_v2_observability::history::contract::tests::canonical_projections::",
     "native_v2_observability::lineage::tests::",
     "native_v2_observability::history::timeline::tests::",
@@ -61,9 +78,15 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_target_authority::tests::obsolete_http_write_refuses_a_stalled_body_before_controller_or_submission",
 )
 
-ZEROSHOT_BIN_SELECTIONS = (
+NAMED_TARGET_SELECTIONS = (
+    "native_v2_target::tests::hosted_authority::machine::explicit_endpoint_",
+    "native_v2_target::tests::hosted_authority::lost_submission_reply::explicit_submission_",
+    "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::inbox_",
+    "native_v2_target::tests::contracts::inbox_",
     "native_v2_target::tests::hosted_authority::memory_export::",
     "native_v2_target::controller_authority::hosted_runs::stream_tests::",
+    "native_v2_target::tests::hosted_authority::pagination::",
+    "native_v2_target::controller_authority::hosted_runs::list_tests::",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::hosted_inbox_details_are_bound_to_the_requested_run_and_question",
     "native_v2_target::tests::contracts::runtime_recovery_",
     "native_v2_target::tests::integration::resume_runtime_tests::",
@@ -178,27 +201,21 @@ def run_cluster_and_lib() -> None:
         run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
     if os.name != "nt":
         # Allocation tests are Linux-gated; portable hosting checks still run on macOS.
-        run_compiled(
-            zeroshot_lib_tests,
+        for selection in (
             "native_v2_hosting::tests::",
-            "--test-threads=2",
-        )
-        run_compiled(
-            zeroshot_lib_tests,
             "native_v2_delivery::tests::queue_conflict::",
-            "--test-threads=2",
-        )
-        run_compiled(
-            zeroshot_lib_tests,
+            "native_v2_local::token_file::tests::delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable",
             "native_v2_cli::local::inspection::tests::",
-            "--test-threads=2",
-        )
+            "native_v2_claude::tests::failure::",
+            "source_code_provider::adapters::core::github::target::tests::",
+            "native_v2_hosting::repository::tests::",
+            "native_v2_cli::local::local_contract_tests::",
+            "native_v2_delivery::transport::chaos_tests::cancelled_git_",
+        ):
+            run_compiled(zeroshot_lib_tests, selection, "--test-threads=2")
 
-    zeroshot_bin_tests = build_test_executable(
-        "-p", "zeroshot", "--features", "ui", "--bin", "zeroshot"
-    )
-    for selection in ZEROSHOT_BIN_SELECTIONS:
-        run_compiled(zeroshot_bin_tests, selection)
+    for selection in NAMED_TARGET_SELECTIONS:
+        run_compiled(zeroshot_lib_tests, selection)
 
 
 def run_integration_portable() -> None:
@@ -240,6 +257,8 @@ def run_integration_local() -> None:
         "local_workspaces_chaos",
         "--test",
         "native_v2_acp",
+        "--test",
+        "streaming_process_runner",
         "--",
         "--test-threads=2",
     )

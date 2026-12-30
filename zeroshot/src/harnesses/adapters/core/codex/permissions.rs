@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::NativeV2CodexAdapter;
+use super::{CodexTurn, NativeV2CodexAdapter};
 use crate::execution::process::ProcessSessionCommand;
 use crate::native_v2_capsule::provider_process::{
     ConfigurationRequest, PermissionPolicy, ProviderExecutionFiles, inspect_configuration,
-    redaction_values, report_unavailable_inspection,
+    provider_redactions, redaction_values, report_unavailable_inspection,
 };
 use crate::native_v2_contract::{CodexProvider, EnvironmentVariableName};
 use crate::native_v2_runner::{DriverControl, NodeRunnerError};
@@ -21,14 +21,15 @@ struct CodexConfigurationInspection {
     /// `Err` carries why native inspection is unavailable.
     permission_policy: Result<PermissionPolicy, String>,
     provider_environment: Vec<String>,
+    disabled_mcp_args: Option<Vec<String>>,
 }
 
 impl NativeV2CodexAdapter {
     pub(super) async fn apply_permission_default(
         &self,
-        input: crate::harnesses::native_config::PermissionInput<'_>,
+        turn: &CodexTurn<'_>,
+        files: Arc<ProviderExecutionFiles>,
         command: &mut ProcessSessionCommand,
-        control: &DriverControl,
     ) -> Result<Vec<String>, NodeRunnerError> {
         if self.runners.is_hosted() {
             command.argv.extend(super::command::app_server_args(vec![
@@ -36,10 +37,18 @@ impl NativeV2CodexAdapter {
             ]));
             return Ok(Vec::new());
         }
-        let has_overrides = input.has_overrides();
         let inspection = self
-            .inspect_configuration(input.files, command.clone(), control)
+            .inspect_configuration(files, command.clone(), turn.control)
             .await?;
+        if turn.invocation.auxiliary {
+            command
+                .argv
+                .extend(inspection.disabled_mcp_args.ok_or_else(|| {
+                    NodeRunnerError::DriverDetail(
+                        "Codex cannot isolate postmortem MCP settings".into(),
+                    )
+                })?);
+        }
         let redactions =
             if self.config.local_user.is_some() && self.config.provider == CodexProvider::OpenAi {
                 let declared_auth = command.environment.contains_key("CODEX_API_KEY")
@@ -58,7 +67,9 @@ impl NativeV2CodexAdapter {
                 Vec::new()
             };
         // Native overrides never receive the bypass, so their inspection is not a fallback.
-        if !has_overrides {
+        if !crate::harnesses::native_config::has_overrides(
+            turn.invocation.node.binding.harness_config(),
+        ) {
             match inspection.permission_policy {
                 Ok(PermissionPolicy::Unset) => {
                     command.argv.extend(super::command::app_server_args(vec![
@@ -67,8 +78,9 @@ impl NativeV2CodexAdapter {
                 }
                 Ok(_) => {}
                 Err(cause) => {
-                    report_unavailable_inspection(control, "Codex", &cause, input.redactions)
-                        .await?;
+                    let secrets =
+                        provider_redactions(&turn.invocation.environment, &self.local_environment);
+                    report_unavailable_inspection(turn.control, "Codex", &cause, &secrets).await?;
                 }
             }
         }
@@ -86,6 +98,7 @@ impl NativeV2CodexAdapter {
         if let Some(default) = self.test_permission_policy {
             return Ok(CodexConfigurationInspection {
                 permission_policy: Ok(default),
+                disabled_mcp_args: Some(Vec::new()),
                 provider_environment: Vec::new(),
             });
         }
@@ -120,11 +133,14 @@ impl NativeV2CodexAdapter {
             Err(cause) => {
                 return Ok(CodexConfigurationInspection {
                     permission_policy: Err(cause),
+                    disabled_mcp_args: None,
                     provider_environment: Vec::new(),
                 });
             }
         };
         Ok(CodexConfigurationInspection {
+            disabled_mcp_args: configuration_payloads(&responses)
+                .and_then(|(config, _, _)| super::mcp::disabled_args(config)),
             permission_policy: match permission_policy(&responses, &cwd) {
                 PermissionPolicy::Unavailable => Err(unavailable_configuration(&responses)),
                 policy => Ok(policy),

@@ -45,6 +45,37 @@ fn lane_free() -> RuntimePlan {
 }
 
 #[test]
+fn mcp_discovery_rejects_older_targets_and_unqualified_subsets() {
+    let agent = |mcp| runtime(json!({"kind":"agent","model":"opaque","mcp":{"issues":mcp}}));
+    let subset = agent(json!(["read"]));
+    let all = agent(json!("*"));
+    assert!(require_runtime_capabilities(&without_marker(), &all).is_err());
+    let mut document = TargetDiscoveryDocument::direct(TargetAuthentication::None);
+    for (kind, filtering, accepted) in [
+        ("unknown", true, false),
+        (openengine_cluster_protocol::MANAGED_MCP_KIND, false, false),
+        (openengine_cluster_protocol::MANAGED_MCP_KIND, true, true),
+    ] {
+        document.extensions.managed_mcp = Some(
+            serde_json::from_value(json!({
+                "kind":kind, "harnesses":{"codex":{"toolFiltering":filtering}}
+            }))
+            .assert_value(),
+        );
+        let target = descriptor(document.clone());
+        assert_eq!(
+            require_runtime_capabilities(&target, &subset).is_ok(),
+            accepted
+        );
+        assert_eq!(
+            require_runtime_capabilities(&target, &all).is_ok(),
+            kind != "unknown"
+        );
+        require_runtime_capabilities(&target, &lane_free()).assert_value();
+    }
+}
+
+#[test]
 fn unsupported_targets_refuse_checkpoint_opt_out_before_submission() {
     let mut plan = lane_free();
     plan.workspace_checkpoints = false;
@@ -232,14 +263,62 @@ fn requested_size_is_not_a_client_capability_gate() {
 }
 
 #[test]
-fn script_bindings_are_refused_before_remote_submission() {
-    let plan = runtime(json!({"kind":"script", "command":["python3", "retrieve.py"]}));
+fn script_bindings_require_the_exact_marker_and_refuse_durable_effects() {
+    let mut script = json!({"kind":"script", "command":["python3", "retrieve.py"]});
+    let plan = runtime(script.clone());
+    let mut document =
+        TargetDiscoveryDocument::direct(TargetAuthentication::None).with_script_bindings();
+    let supported = descriptor(document.clone());
+    require_runtime_capabilities(&supported, &plan).assert_value();
+    document
+        .extensions
+        .script_bindings
+        .as_mut()
+        .assert_value()
+        .kind = "openengine.script-bindings/v2".to_owned();
+    for controller in [without_marker(), descriptor(document)] {
+        assert!(require_runtime_capabilities(&controller, &plan).is_err());
+    }
+    script["effect"] = json!({"namespace":"orders", "keyField":"id"});
+    let plan = runtime(script);
+    require_profile_capabilities(&without_marker(), &plan).assert_value();
     assert_eq!(
-        require_runtime_capabilities(&with_marker(), &plan)
+        require_runtime_capabilities(&supported, &plan)
             .assert_error()
             .to_string(),
-        "script bindings currently require local execution"
+        openengine_cluster_protocol::SCRIPT_EFFECTS_LOCAL_ONLY
     );
+}
+
+#[test]
+fn explicit_postmortem_requires_the_exact_marker_even_if_disabled() {
+    let binding = json!({"kind":"agent","model":"independent"});
+    let mut plan = runtime(binding.clone());
+    require_runtime_capabilities(&without_marker(), &plan).assert_value();
+    let mut document =
+        TargetDiscoveryDocument::direct(TargetAuthentication::None).with_postmortem_runtime();
+    let supported = descriptor(document.clone());
+    document
+        .extensions
+        .postmortem_runtime
+        .as_mut()
+        .assert_value()
+        .kind = "openengine.postmortem-runtime/v2".to_owned();
+    for enabled in [true, false] {
+        plan.global_agents_mut().postmortem =
+            serde_json::from_value(json!({"runtime":binding,"enabled":enabled})).assert_value();
+        require_runtime_capabilities(&supported, &plan).assert_value();
+        for controller in [without_marker(), descriptor(document.clone())] {
+            require_profile_capabilities(&controller, &plan).assert_value();
+            let error = require_runtime_capabilities(&controller, &plan).assert_error();
+            assert!(
+                error
+                    .to_string()
+                    .contains(openengine_cluster_protocol::POSTMORTEM_RUNTIME_KIND),
+                "{error}"
+            );
+        }
+    }
 }
 
 #[test]

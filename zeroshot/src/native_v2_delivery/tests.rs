@@ -62,8 +62,6 @@ mod review_sync;
 mod routing;
 #[path = "tests/target_base.rs"]
 mod target_base;
-#[path = "tests/target_retry.rs"]
-mod target_retry;
 #[path = "tests/token_file.rs"]
 mod token_file;
 #[path = "tests/trusted_validation.rs"]
@@ -1003,7 +1001,7 @@ async fn rewritten_history_is_rejected_before_push() {
     let outcome = run_delivery(&repo, authority.clone(), 2, DeliveryMode::Merge).await;
 
     assert_delivery_signal(&outcome, DELIVERY_REPAIR_REQUIRED_LABEL);
-    assert!(outcome_diagnostic(&outcome).contains("rev-parse"));
+    assert!(outcome_diagnostic(&outcome).contains("merge-base"));
     assert!(!authority.pushed.load(Ordering::SeqCst));
     assert!(authority.review_requests().is_empty());
 }
@@ -1474,3 +1472,6 @@ fn source_for_revision(revision: &str) -> Option<ResolvedSource> {
         revision: SourceRevisionId::new(revision).assert_value(),
     })
 }
+
+#[path = "tests/live_forges.rs"]
+mod live_forges;

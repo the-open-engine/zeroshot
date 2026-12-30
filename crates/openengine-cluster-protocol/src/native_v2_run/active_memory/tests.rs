@@ -85,3 +85,61 @@ fn injection_token_limits_are_independent_and_round_trip_at_the_safety_bound() {
     };
     assert!(invalid.validate().is_err());
 }
+
+#[test]
+fn postmortem_runtime_is_an_isolated_agent_or_a_source_reference() {
+    let schema = schemars::schema_for!(PostmortemConfig);
+    let validator = jsonschema::validator_for(schema.as_value()).unwrap();
+    let agent = json!({"kind":"agent","model":"critic"});
+    for config in [
+        json!({}),
+        json!({"sourceNode":"worker"}),
+        json!({"runtime":agent}),
+    ] {
+        assert!(validator.is_valid(&config));
+        serde_json::from_value::<PostmortemConfig>(config)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+    for config in [
+        json!({"runtime":agent,"sourceNode":"worker"}),
+        json!({"runtime":{"kind":"request"}}),
+        json!({"runtime":{"kind":"agent","model":"critic","mcp":{"issues":["read"]}}}),
+        json!({"runtime":{"kind":"agent","model":"critic","sessionScope":"node_instance"}}),
+    ] {
+        assert!(!validator.is_valid(&config));
+        assert!(
+            serde_json::from_value::<PostmortemConfig>(config)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn only_active_postmortems_add_lanes_and_connections() {
+    let mut runtime: crate::RuntimePlan = serde_json::from_value(json!({
+        "harness":"codex","provider":"openai","nodes":{"wait":{"kind":"request"}},
+        "globalAgents":{"postmortem":{"runtime":{"kind":"agent","model":"critic",
+            "lane":{"harness":"claude","provider":"anthropic"},
+            "connections":{"review":["ANTHROPIC_API_KEY"]}}}}
+    }))
+    .unwrap();
+    assert_eq!(runtime.lanes().len(), 1);
+    assert!(runtime.has_lane_overrides());
+    assert_eq!(runtime.connection_requirements().len(), 1);
+    assert_eq!(runtime.nodes().len(), 1);
+    assert_eq!(runtime.execution_bindings_mut().count(), 2);
+    for enabled in [false, true] {
+        runtime.global_agents.postmortem.enabled = enabled;
+        runtime.active_memory.repository = !enabled;
+        runtime.active_memory.graph = !enabled;
+        assert!(runtime.lanes().is_empty());
+        assert!(!runtime.has_lane_overrides());
+        assert!(runtime.connection_requirements().is_empty());
+        assert_eq!(runtime.execution_bindings_mut().count(), 1);
+        assert!(runtime.global_agents.postmortem.runtime.is_some());
+    }
+}

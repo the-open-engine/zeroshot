@@ -12,7 +12,7 @@ Graph success publishes the resulting folder through a typed state binding, inde
 
 The `produce` and `edit` nodes need agent runtime bindings; `approval` needs `{ "kind": "request" }`.
 For example, save this as `runtime.json`, replacing `PROVIDER_MODEL_ID` with a model available to
-your configured provider. Omit `size` to use the selected target's default:
+your configured provider. Omit `size` to inherit the environment size or the target default.
 
 ```json title="runtime.json"
 {

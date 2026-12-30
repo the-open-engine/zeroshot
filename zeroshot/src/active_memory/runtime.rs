@@ -52,7 +52,7 @@ pub struct PreparedActiveMemory {
 impl PreparedActiveMemory {
     pub fn prepare(request: MemoryPreparation<'_>) -> Result<Option<Self>, ActiveMemoryError> {
         let config = request.admitted.runtime.active_memory();
-        let Some(storage) = enabled_storage(&request) else {
+        let Some(storage) = request.storage.filter(|_| enabled(request.admitted)) else {
             return Ok(None);
         };
         config
@@ -95,7 +95,7 @@ impl PreparedActiveMemory {
             return Self::prepare(request);
         };
         let config = request.admitted.runtime.active_memory();
-        if !config.enabled() {
+        if !enabled(request.admitted) {
             return Ok(None);
         }
         config
@@ -190,16 +190,14 @@ impl PreparedActiveMemory {
     }
 }
 
-fn enabled_storage<'a>(request: &MemoryPreparation<'a>) -> Option<&'a Path> {
-    request.storage.filter(|_| {
-        request.admitted.runtime.active_memory().enabled()
-            && request.admitted.runtime.nodes().values().any(|binding| {
-                matches!(
-                    binding,
-                    crate::native_v2_contract::NodeRuntimeBinding::Agent { .. }
-                )
-            })
-    })
+fn enabled(admitted: &AdmittedRun) -> bool {
+    admitted.runtime.active_memory().enabled()
+        && admitted.runtime.execution_bindings().any(|binding| {
+            matches!(
+                binding,
+                crate::native_v2_contract::NodeRuntimeBinding::Agent { .. }
+            )
+        })
 }
 
 struct MemoryNodeRunner {

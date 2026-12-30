@@ -27,8 +27,9 @@ pub(crate) fn materialize_provider_access_with_registry(
     placement: ProviderAccessPlacement,
     registry: &HarnessRegistry,
 ) -> Result<(), crate::harnesses::HarnessError> {
+    runtime.global_agents().postmortem.validate()?;
     let default_lane = runtime.lane();
-    for binding in runtime.nodes_mut().values_mut() {
+    for binding in runtime.execution_bindings_mut() {
         materialize_binding(binding, default_lane.clone(), placement, registry)?;
     }
     Ok(())
@@ -135,11 +136,3 @@ fn fallback_fields(
 #[cfg(test)]
 #[path = "provider_access/tests.rs"]
 mod tests;
-
-pub(crate) fn materialize_provider_binding(
-    binding: &mut NodeRuntimeBinding,
-    lane: RuntimeLane,
-    placement: ProviderAccessPlacement,
-) -> Result<(), crate::harnesses::HarnessError> {
-    materialize_binding(binding, lane, placement, &HarnessRegistry::local())
-}

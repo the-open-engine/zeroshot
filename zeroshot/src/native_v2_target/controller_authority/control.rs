@@ -5,7 +5,7 @@ use openengine_cluster_protocol::{
 };
 use openengine_cluster_protocol::{
     RunCheckpointsParams, RunCheckpointsResult, RunDiscardWorkspaceParams,
-    RunDiscardWorkspaceResult, RunForceParams, RunListParams, RunLogEventNotification,
+    RunDiscardWorkspaceResult, RunForceParams, HostedRunListPageParams, RunLogEventNotification,
     RunLogsParams, RunResumeParams, RunResumeResult, RunStatusParams, RunSubmitResult,
     RunWatchParams,
 };
@@ -189,7 +189,7 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         }
         let mut cached = self.hosted_access.lock().await;
         let _refresh_guard = self.lock_refresh_family(&target.id).await?;
-        self.credentials.remove(&target.id).await?;
+        self.local()?.credentials.remove(&target.id).await?;
         *cached = None;
         Ok(())
     }
@@ -290,12 +290,7 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         &self,
         target: &TargetRecord,
     ) -> Result<(), TargetAuthorityError> {
-        let (origin, wire) = self.discovery(target).await?;
-        let descriptor = super::contract::build_controller_descriptor(
-            &origin,
-            wire,
-            target.access.authentication(),
-        )?;
+        let descriptor = self.controller_descriptor(target).await?;
         super::require_session_capability(&descriptor, super::TargetSessionPurpose::RunSuspension)
     }
 
@@ -325,7 +320,11 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         let runtime = match runtime {
             openengine_cluster_protocol::RunResumeRuntime::Exact { runtime } => runtime.clone(),
             openengine_cluster_protocol::RunResumeRuntime::Uniform { runtime } => {
-                runtime.clone().into_runtime_plan(Default::default())
+                let node =
+                    openengine_cluster_protocol::NodeName::new("agent").expect("fixed agent name");
+                runtime
+                    .clone()
+                    .into_runtime_plan([(node, runtime.agent_binding())].into())
             }
         };
         super::require_runtime_capabilities(&descriptor, &runtime)
@@ -335,13 +334,22 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         &self,
         target: &TargetRecord,
     ) -> Result<(), TargetAuthorityError> {
-        let (origin, wire) = self.discovery(target).await?;
-        let descriptor = super::contract::build_controller_descriptor(
-            &origin,
-            wire,
-            target.access.authentication(),
-        )?;
+        let descriptor = self.controller_descriptor(target).await?;
         super::require_session_capability(&descriptor, super::TargetSessionPurpose::RequestAsk)
+    }
+
+    async fn validate_request_inbox(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<(), TargetAuthorityError> {
+        let descriptor = self.controller_descriptor(target).await?;
+        super::require_request_capabilities(
+            &descriptor,
+            super::RequestCapabilities {
+                request_inbox: true,
+                ..Default::default()
+            },
+        )
     }
 
     async fn steering_session(
@@ -452,6 +460,14 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         request: RunProfileListRequest,
     ) -> Result<RunProfileListResult, TargetAuthorityError> {
         TargetHttpControlAuthority::profile_list(self, target, request).await
+    }
+
+    async fn validate_runtime_capabilities(
+        &self,
+        target: &TargetRecord,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<(), TargetAuthorityError> {
+        super::require_runtime_capabilities(&self.controller_descriptor(target).await?, runtime)
     }
 
     async fn validate_profile_imports(
@@ -627,7 +643,7 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
     async fn hosted_run_list(
         &self,
         target: &TargetRecord,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, TargetAuthorityError> {
         TargetHttpControlAuthority::hosted_run_list(self, target, params).await
     }

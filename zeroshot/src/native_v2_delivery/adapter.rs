@@ -39,6 +39,10 @@ pub(crate) fn validate_delivery_input(input: &Value) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+pub(crate) fn validate_review_responses(input: &Value) -> Result<(), String> {
+    input::review_responses(input).map_err(|error| error.to_string())
+}
+
 #[derive(Clone)]
 pub struct NativeV2DeliveryAdapter {
     config: Arc<NativeV2DeliveryConfig>,

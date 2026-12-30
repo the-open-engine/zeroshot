@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use openengine_cluster_protocol::{
     DeclaredConnections, GraphSpec, NodeName, NodeRuntimeBinding, PullRequestFeedback,
-    RunResumeRuntime, RuntimePlan, SessionScope, UniformRuntimePlan,
+    RunResumeRuntime, RuntimePlan, UniformRuntimePlan,
 };
 
 pub(crate) fn resolve(config: RunResumeRuntime, graph: &GraphSpec) -> RuntimePlan {
@@ -11,22 +11,6 @@ pub(crate) fn resolve(config: RunResumeRuntime, graph: &GraphSpec) -> RuntimePla
         RunResumeRuntime::Uniform { runtime } => {
             expand_uniform(runtime, graph, PullRequestFeedback::Consider)
         }
-    }
-}
-
-pub(crate) fn agent(uniform: &UniformRuntimePlan) -> NodeRuntimeBinding {
-    NodeRuntimeBinding::Agent {
-        lane: None,
-        model: uniform.model.clone(),
-        effort: uniform.effort,
-        harness_config: uniform.harness_config.clone(),
-        context_window: uniform.context_window,
-        max_tokens: uniform.max_tokens,
-        session_scope: uniform.session_scope.unwrap_or(SessionScope::Execution),
-        connections: uniform
-            .connections
-            .clone()
-            .unwrap_or_else(DeclaredConnections::empty),
     }
 }
 
@@ -55,7 +39,7 @@ pub(crate) fn expand_uniform(
                 pull_request_feedback: feedback,
             }
         } else {
-            agent(&uniform)
+            uniform.agent_binding()
         };
         nodes.insert(name, binding);
     }
@@ -69,6 +53,7 @@ fn is_wait_node(root: &openengine_cluster_protocol::GraphNode, name: &NodeName) 
         return [
             crate::native_v2_wait::WAIT_WORKER_REF,
             crate::native_v2_request::ASK_WORKER_REF,
+            crate::native_v2_request::inbox::INBOX_WORKER_REF,
         ]
         .contains(&node.worker.as_str());
     }
@@ -91,6 +76,14 @@ fn is_comment_node(root: &openengine_cluster_protocol::GraphNode, name: &NodeNam
     false
 }
 
+/// Represent the shared agent once when the retained graph is not available on the caller.
+pub(crate) fn uniform_access_plan(runtime: &UniformRuntimePlan) -> RuntimePlan {
+    let name = NodeName::new("agent").expect("fixed node name");
+    runtime
+        .clone()
+        .into_runtime_plan([(name, runtime.agent_binding())].into())
+}
+
 /// Materialize ordinary provider defaults before selecting fresh caller credentials.
 pub(crate) fn materialize_access(
     config: &mut RunResumeRuntime,
@@ -101,18 +94,14 @@ pub(crate) fn materialize_access(
             crate::native_v2_candidate::materialize_provider_access(runtime, placement)
         }
         RunResumeRuntime::Uniform { runtime } => {
-            let mut binding = agent(runtime);
-            crate::native_v2_candidate::materialize_provider_binding(
-                &mut binding,
-                openengine_cluster_protocol::RuntimeLane {
-                    harness: runtime.harness.clone(),
-                    provider: runtime.provider.clone(),
-                },
-                placement,
-            )?;
-            if let NodeRuntimeBinding::Agent { connections, .. } = binding {
-                runtime.connections = Some(connections);
-            }
+            let mut plan = uniform_access_plan(runtime);
+            crate::native_v2_candidate::materialize_provider_access(&mut plan, placement)?;
+            runtime.connections = plan
+                .nodes
+                .into_values()
+                .next()
+                .map(|binding| binding.declared_connections().clone());
+            runtime.global_agents = plan.global_agents;
             Ok(())
         }
     }
@@ -123,13 +112,9 @@ pub(crate) fn requirements(
 ) -> openengine_cluster_protocol::RunConnectionRequirements {
     let requirements = match config {
         RunResumeRuntime::Exact { runtime } => runtime.connection_requirements(),
-        RunResumeRuntime::Uniform { runtime } => runtime
-            .connections
-            .clone()
-            .unwrap_or_else(DeclaredConnections::empty)
-            .iter()
-            .map(|(key, fields)| (key.clone(), fields.iter().cloned().collect()))
-            .collect(),
+        RunResumeRuntime::Uniform { runtime } => {
+            uniform_access_plan(runtime).connection_requirements()
+        }
     };
     requirements
         .into_iter()

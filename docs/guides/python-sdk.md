@@ -69,7 +69,32 @@ as the CLI: 2 MiB for the stored submission and 1 MiB for each node's serialized
 including its input and bookkeeping. A local early size refusal raises `InvalidRequestError` with
 code `submission.too_large`. A node-input overflow fails the admitted run with a size diagnostic.
 
+## Select MCP tools
+
+On a [compatible target](../reference/target-runtime.md#managed-mcp), pass server keys and
+tuples of exact tool names. A uniform runtime gives the selection to every authored agent.
+Use a [per-node runtime plan](../reference/runtime-plan.md#mcp-servers-and-tools) to give
+reviewers a smaller selection. The string `"*"` includes tools added later.
+
+```python
+from zeroshot import UniformRuntime
+
+runtime = UniformRuntime(
+    harness="codex",
+    provider="openai",
+    model="PROVIDER_MODEL_ID",
+    mcp={"issues": ("get_issue", "list_issues"), "docs": "*"},
+)
+```
+
 ## Manage named targets
+
+`Client.list_runs()` returns a tuple of retained run summaries. For hosted targets it follows
+inventory cursors on the same target, up to 10,000 entries and 1,024 requests. An invalid or refused
+page raises an error without returning a partial inventory. Local and direct listings use one call.
+The CLI's hosted `list` prints one newest-first page; use `--limit` (1–50, default 20) and pass
+`nextCursor` back with `--cursor` to read older runs. Hosted listing requires a host advertising
+pagination support.
 
 `Client.list_targets()` returns a tuple of typed `NamedTarget` records with `name`, `origin` and
 `kind` (`hosted` or `direct`), including the built-in `platform` target. It shares the local
@@ -296,7 +321,9 @@ across handoffs. `Run.wait()` raises `RunSuspendedError` with the original handl
 Read a question with `question = await run.request(request_id=q)` and answer with
 `await run.answer(answer, request_id=question.request.id)`. After acceptance, read the same Q:
 `detail.answer` preserves the accepted JSON and `detail.answered_by.display_name` gives the
-answer-time person or service label. An identical retry returns the original success; a conflicting
+answer-time label. Use `answered_by.kind` and `answered_by.id` together to identify a responder.
+For a private child request, `kind == "run"` identifies the direct supervisor by its logical run ID.
+Other kinds may omit the ID. Display `answered_by.display_name` for unfamiliar kinds. An identical retry returns the original success; a conflicting
 answer fails without changing the winner. Existing answers with no identity evidence show
 “Answerer unknown”. Local callers without a verified identity show “Unidentified local caller”.
 

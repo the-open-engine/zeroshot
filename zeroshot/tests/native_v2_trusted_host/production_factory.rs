@@ -44,6 +44,7 @@ fn factory(root: &Path) -> (ProductionTargetControllerFactory, WorkspaceFiles) {
     // process isolation requires a privileged Linux host and remains an integration gate.
     let unavailable = root.join("unavailable-executable");
     let factory = ProductionTargetControllerFactory::new(ProductionHostingConfig {
+        mcp_resolver: None,
         subscription_wait: false,
         direct_chatgpt: None,
         file_store: None,
@@ -59,6 +60,7 @@ fn factory(root: &Path) -> (ProductionTargetControllerFactory, WorkspaceFiles) {
         request_ask: false,
         delivery_validation: None,
         forge_network: Default::default(),
+        script_transport: Default::default(),
         storage_root: root.join("host"),
         copilot_executable: unavailable.clone(),
         codex_executable: unavailable.clone(),

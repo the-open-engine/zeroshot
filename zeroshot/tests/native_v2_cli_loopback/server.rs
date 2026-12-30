@@ -3,6 +3,7 @@ use super::*;
 mod hosted_runs;
 
 use hosted_runs::{HostedRunState, serve_hosted_run};
+use openengine_cluster_protocol::{HOSTED_RUN_LIST_PAGE_KIND, HOSTED_RUN_LIST_PAGE_ROUTE};
 
 struct TestSessions;
 
@@ -95,7 +96,9 @@ impl LoopbackHost {
                             serve_hosted_auth(stream, &hosted_origin)
                                 .await
                                 .assert_value();
-                        } else if path.starts_with("/native-v2/runs") {
+                        } else if endpoint.starts_with("/native-v2/runs")
+                            || endpoint == HOSTED_RUN_LIST_PAGE_ROUTE
+                        {
                             if let Err(error) =
                                 serve_hosted_run(stream, authority, hosted_runs).await
                             {
@@ -256,6 +259,10 @@ async fn serve_hosted_auth(mut stream: TcpStream, origin: &str) -> io::Result<()
                 "cachePolicy":"no-store"
             },
             "extensions":{
+                "hosted_run_list_page":{
+                    "kind":HOSTED_RUN_LIST_PAGE_KIND,
+                    "route":HOSTED_RUN_LIST_PAGE_ROUTE
+                },
                 "hosted_runs":{
                     "kind":"zeroshot.hosted-runs/v6",
                     "base_url":origin,

@@ -68,13 +68,23 @@ function fixture(): Document {
 async function inspector(t: TestContext) {
   const server = await createViteTestServer(t);
   const { Inspector } = await server.ssrLoadModule('/src/Inspector.tsx');
+  const { McpDraftProvider } = await server.ssrLoadModule('/src/inspector-drafts.tsx');
+  const { McpCatalog } = await server.ssrLoadModule('/src/McpEditor.tsx');
   const { createNumericDrafts, NumericDraftProvider } =
     await server.ssrLoadModule('/src/numeric-drafts.ts');
   return (props: any) =>
     createElement(
       NumericDraftProvider,
       { value: createNumericDrafts() },
-      createElement(Inspector, props)
+      createElement(
+        McpCatalog.Provider,
+        { value: props.mcpServers },
+        createElement(
+          McpDraftProvider,
+          { document: props.document, node: props.node?.name },
+          createElement(Inspector, props)
+        )
+      )
     );
 }
 function props(document: Document, name: string) {
@@ -329,4 +339,28 @@ test('request verifier heading and timeout distinguish asking from waiting', asy
   const wait = renderToStaticMarkup(createElement(Inspector, props(doc, 'reviewer')));
   assert.match(wait, /<h2>Wait<\/h2>/);
   assert.match(wait, /placeholder="No limit"/);
+});
+
+test('MCP tools stay on their agent and keep unavailable saved names', async (t) => {
+  const { withMcp, validMcpCatalog } = await import('./mcp');
+  const Inspector = await inspector(t);
+  const original = fixture();
+  const doc = withMcp(original, 'reviewer', { linear: ['read', 'retired'], logs: '*' });
+  assert.equal(original.runtime.nodes.reviewer.mcp, undefined);
+  assert.equal(doc.runtime.nodes.planner.mcp, undefined);
+  const mcpServers = [{ key: 'linear', source: 'org', account: 'user', tools: ['read', 'write'] }];
+  assert.ok(validMcpCatalog(mcpServers));
+  assert.ok(!validMcpCatalog(mcpServers.concat(mcpServers)));
+  const html = renderToStaticMarkup(
+    createElement(Inspector, { ...props(doc, 'reviewer'), mcpServers })
+  );
+  assert.match(html, /retired \(unavailable\)/);
+  assert.match(html, /logs \(unavailable\)/);
+  assert.match(html, /Your account/);
+  assert.match(html, /Includes tools added in the future/);
+  assert.deepEqual(JSON.parse(JSON.stringify(doc.runtime.nodes.reviewer.mcp)), {
+    linear: ['read', 'retired'],
+    logs: '*',
+  });
+  assert.equal(withMcp(doc, 'reviewer', {}).runtime.nodes.reviewer.mcp, undefined);
 });

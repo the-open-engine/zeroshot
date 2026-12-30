@@ -6,9 +6,7 @@ use openengine_cluster_protocol::TargetHttpProblem;
 use super::{read_json, read_json_with_limit, require_response_route};
 use crate::native_v2_target::TargetAuthorityError;
 
-pub(in crate::native_v2_target::controller_authority) async fn read_success_json<
-    T: DeserializeOwned,
->(
+pub(in super::super) async fn read_success_json<T: DeserializeOwned>(
     response: reqwest::Response,
     expected: &Url,
     operation: &'static str,
@@ -16,9 +14,7 @@ pub(in crate::native_v2_target::controller_authority) async fn read_success_json
     read_success_json_with_limit(response, expected, operation, super::MAX_RESPONSE_BYTES).await
 }
 
-pub(in crate::native_v2_target::controller_authority) async fn read_success_json_with_limit<
-    T: DeserializeOwned,
->(
+pub(in super::super) async fn read_success_json_with_limit<T: DeserializeOwned>(
     response: reqwest::Response,
     expected: &Url,
     operation: &'static str,
@@ -31,7 +27,7 @@ pub(in crate::native_v2_target::controller_authority) async fn read_success_json
     read_json_with_limit(response, operation, maximum_bytes).await
 }
 
-pub(in crate::native_v2_target::controller_authority) async fn http_error(
+pub(in super::super) async fn http_error(
     response: reqwest::Response,
     operation: &'static str,
 ) -> TargetAuthorityError {

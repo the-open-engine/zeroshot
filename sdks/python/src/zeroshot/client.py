@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import tempfile
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
@@ -100,6 +101,7 @@ class _Submission:
     workspace_placement: Literal["in-place", "managed"] | None
     workspace_seeds: tuple[str, ...]
     copy_workspace: bool
+    requests: Literal["invoker"] | None
 
 
 class _SubmitOptions(TypedDict, total=False):
@@ -118,6 +120,7 @@ class _SubmitOptions(TypedDict, total=False):
     workspace_placement: Literal["in-place", "managed"] | None
     workspace_seeds: tuple[str, ...]
     copy_workspace: bool
+    requests: Literal["invoker"] | None
 
 
 class _RunOptions(_SubmitOptions, total=False):
@@ -228,7 +231,7 @@ class Client:
             task: Task text for a built-in preset, or a complete RunRequest.
             options: Typed keyword options. title, preset, runtime, cwd, worktree, worktree_base,
                 repository, source_connection, branch, revision, submission_key, workspace,
-                workspace_placement, workspace_seeds, and copy_workspace apply to
+                workspace_placement, workspace_seeds, copy_workspace, and requests apply to
                 string submissions. worktree defaults to False; worktree_base accepts local or
                 remote. See RunRequest for local-only worktree and cleanup semantics.
                 wait_timeout is a non-negative observation deadline in seconds; omit it to wait
@@ -272,8 +275,10 @@ class Client:
             options: Typed keyword options for string submissions: title, preset, runtime,
                 cwd, worktree, worktree_base, repository, source_connection, branch, revision,
                 submission_key, workspace, workspace_placement, workspace_seeds, and
-                copy_workspace. worktree defaults to False; worktree_base accepts local or
-                remote. See RunRequest for local-only worktree and cleanup semantics.
+                copy_workspace, and requests. requests="invoker" requires HostedTarget and routes
+                questions exclusively to the authenticated calling run. worktree defaults to False;
+                worktree_base accepts local or remote. See RunRequest for local-only worktree and
+                cleanup semantics.
 
         Returns:
             A durable run handle bound to this client's target.
@@ -371,12 +376,48 @@ class Client:
         return Run(self, run_id)
 
     async def list_runs(self) -> tuple[RunSummary, ...]:
-        """Return summaries for runs retained by this client's target."""
+        """Return retained run summaries, following hosted inventory pages.
+
+        Paginated inventories are limited to 10,000 entries and 1,024 requests. Invalid
+        continuation or a refused page raises ProtocolError or TargetError without returning
+        a partial inventory. Local and direct inventories retain their one-call behavior.
+        """
         await self._ready()
-        value = await self._native().json(["list", *self._route_arguments()])
+        route = self._route_arguments()
+        value = await self._native().json(["list", *route])
         if not isinstance(value, dict) or not isinstance(value.get("runs"), list):
             raise ProtocolError("Zeroshot returned a malformed run inventory")
-        return tuple(_summary(_status(item)) for item in value["runs"])
+        if "nextCursor" not in value:
+            return tuple(_summary(_status(item)) for item in value["runs"])
+
+        summaries: list[RunSummary] = []
+        ids: set[str] = set()
+        cursors: set[str] = set()
+        requests = 1
+        while True:
+            if not isinstance(value, dict) or not isinstance(value.get("runs"), list):
+                raise ProtocolError("Zeroshot returned a malformed run inventory page")
+            entries = value["runs"]
+            if len(entries) > 50 or len(summaries) + len(entries) > 10_000:
+                raise ProtocolError("Zeroshot paginated inventory exceeds its entry limit")
+            for item in entries:
+                summary = _summary(_status(item))
+                if summary.run_id in ids:
+                    raise ProtocolError("Zeroshot paginated inventory repeated a run ID")
+                ids.add(summary.run_id)
+                summaries.append(summary)
+            if "nextCursor" not in value:
+                return tuple(summaries)
+            cursor = value["nextCursor"]
+            if not isinstance(cursor, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", cursor):
+                raise ProtocolError("Zeroshot returned an invalid inventory cursor")
+            if not entries or cursor in cursors:
+                raise ProtocolError("Zeroshot paginated inventory cursor did not advance")
+            cursors.add(cursor)
+            if requests >= 1_024:
+                raise ProtocolError("Zeroshot paginated inventory exceeds 1,024 requests")
+            value = await self._native().json(["list", *route, "--cursor", cursor])
+            requests += 1
 
     async def stage_file(
         self,
@@ -631,6 +672,7 @@ class Client:
             workspace_placement=overrides.get("workspace_placement"),
             workspace_seeds=overrides.get("workspace_seeds", ()),
             copy_workspace=overrides.get("copy_workspace", False),
+            requests=overrides.get("requests"),
         )
 
     def _submission_arguments(self, submission: _Submission, root: Path) -> list[str]:
@@ -638,6 +680,11 @@ class Client:
         arguments = ["run", "--title", submission.title, "--input", str(input_path)]
         self._append_graph(arguments, submission.graph, root)
         self._append_runtime(arguments, submission.runtime, root)
+        if submission.requests is not None:
+            if submission.requests != "invoker":
+                raise InvalidRequestError("requests must be invoker", code="requests.invalid")
+            self._require_hosted_target()
+            arguments.append(f"--requests={submission.requests}")
         if submission.cwd is not None:
             arguments.extend(["--cwd", str(submission.cwd)])
         if submission.workspace:
@@ -660,7 +707,7 @@ class Client:
             arguments.extend(["--branch", submission.branch])
         if submission.revision is not None:
             arguments.extend(["--revision", submission.revision])
-        arguments.extend(["--submission-key", submission.submission_key])
+        arguments.append(f"--submission-key={submission.submission_key}")
         return [
             *arguments,
             *self._route_arguments(),
@@ -844,7 +891,7 @@ class Client:
         await self._ready()
         arguments = ["inbox", "list", "--limit", str(limit)]
         if after is not None:
-            arguments.extend(["--after", after])
+            arguments.append(f"--after={after}")
         return _inbox(await self._native().json([*arguments, *self._route_arguments()]))
 
     async def _status(self, run_id: str) -> RunStatus:
@@ -1407,6 +1454,7 @@ def _exact_submission(request: RunRequest, overrides: _SubmitOptions) -> _Submis
             overrides.get("workspace_placement"),
             overrides.get("workspace_seeds"),
             overrides.get("copy_workspace"),
+            overrides.get("requests"),
         )
     ):
         raise TypeError("RunRequest cannot be combined with string-submission overrides")
@@ -1426,6 +1474,7 @@ def _exact_submission(request: RunRequest, overrides: _SubmitOptions) -> _Submis
         workspace_placement=request.workspace_placement,
         workspace_seeds=request.workspace_seeds,
         copy_workspace=request.copy_workspace,
+        requests=request.requests,
         submission_key=(
             request.submission_key if request.submission_key is not None else _submission_key()
         ),

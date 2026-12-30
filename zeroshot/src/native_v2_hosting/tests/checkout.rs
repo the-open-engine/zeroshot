@@ -341,6 +341,23 @@ esac"#
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn github_authentication_failure_names_repository_access() {
+    let fixture = CheckoutFixture::new(
+        r#"case " $* " in
+  *" fetch "*)
+    echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2
+    exit 128 ;;
+esac"#,
+    )
+    .await;
+    assert!(matches!(
+        fixture.allocate().await,
+        Err(CapsuleAllocationUnavailable::GitHubAccess)
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn wrong_checkout_revision_never_exposes_a_runner() {
     let fixture = CheckoutFixture::new(
         r#"case " $* " in

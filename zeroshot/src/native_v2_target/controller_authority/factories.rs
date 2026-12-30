@@ -171,7 +171,7 @@ impl TargetHttpControlAuthority {
         )?;
         let envelope: FactoryListEnvelope = self
             .hosted_get_json(
-                (url, endpoint.access),
+                (self.client.get(url), endpoint.access),
                 "hosted factory list",
                 MAX_FACTORIES_RESPONSE_BYTES,
             )
@@ -201,7 +201,7 @@ impl TargetHttpControlAuthority {
         )?;
         let envelope: ExecutionListEnvelope = self
             .hosted_get_json(
-                (url, endpoint.access),
+                (self.client.get(url), endpoint.access),
                 "hosted factory executions",
                 MAX_EXECUTIONS_RESPONSE_BYTES,
             )

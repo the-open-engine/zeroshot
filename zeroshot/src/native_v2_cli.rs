@@ -16,8 +16,8 @@ use openengine_cluster_protocol::{
     ConnectionScope, ConnectionSetRequest, Cursor, EnvironmentVariableName, ExecutionRef,
     IdempotencyKey, Stack, StackDelivery, StackId, StackRunRequest, StackSource,
     RunAttachEventNotification, RunAttachParams, RunConnectionRequirements, RunConnectionValues,
-    RunForceParams, RunId, RunListParams, RunLogEventNotification, RunLogsParams, RunProfile,
-    RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
+    RunForceParams, RunId, HostedRunListPageParams, RunLogEventNotification, RunLogsParams,
+    RunProfile, RunProfileDefaultRequest, RunProfileDefaultResult, RunProfileDeleteResult,
     RunProfileListRequest, RunProfileListResult, RunProfileMutationResult, RunProfileName,
     RunProfileSelector, RunProfileSetRequest, RunStatusParams, RunTitle, RunWatchParams,
     ResolvedSource, SourceBranchId, SourceForgeBaseUrl, SourceForgeProviderId, SourceRepositoryId,
@@ -35,6 +35,12 @@ use crate::native_v2_supervisor::RunEnvironmentError;
 #[path = "native_v2_templates.rs"]
 mod templates;
 pub use templates::{BuiltinGraphTemplate, TemplateDelivery};
+
+#[path = "process.rs"]
+mod process;
+pub(crate) use process::native_v2_target;
+#[doc(hidden)]
+pub use process::run_process;
 
 #[path = "native_v2_cli/oecp.rs"]
 pub mod oecp;
@@ -166,6 +172,7 @@ pub enum LocalWorktreeBase {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunCommand {
+    pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub controller: local::LocalControllerMode,
     pub target: Option<String>,
     pub cwd: Option<PathBuf>,
@@ -257,6 +264,7 @@ pub enum RunRuntime {
 /// [`openengine_cluster_protocol::TargetRunRequest`]; local runs snapshot the current workspace.
 #[derive(Clone, PartialEq)]
 pub struct PreparedRunRequest {
+    pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub run_id: RunId,
     pub intent: TargetRunIntent,
     pub connections: RunConnectionValues,
@@ -536,6 +544,7 @@ pub enum NativeV2CliCommand {
     Run(Box<RunCommand>),
     List {
         target: Option<String>,
+        params: HostedRunListPageParams,
     },
     Status(RunSelector),
     History(RunHistoryCommand),
@@ -936,6 +945,14 @@ pub trait NativeV2CliBackend: Send + Sync {
         self.profile_list(target, request).await.map(Into::into)
     }
 
+    async fn validate_runtime_capabilities(
+        &self,
+        _target: &str,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<(), NativeV2CliError> {
+        Err(unsupported_runtime(runtime))
+    }
+
     async fn validate_profile_imports(&self, _target: &str) -> Result<(), NativeV2CliError> {
         Err(NativeV2CliError::Usage("profile imports require a local run or a target advertising openengine.saved-profile-imports/v1".into()))
     }
@@ -1018,7 +1035,7 @@ pub trait NativeV2CliBackend: Send + Sync {
     async fn run_list(
         &self,
         target: Option<&str>,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError>;
     async fn run_status(
         &self,
@@ -1258,6 +1275,15 @@ pub trait NativeV2CliBackend: Send + Sync {
     }
 }
 
+fn unsupported_runtime(runtime: &openengine_cluster_protocol::RuntimePlan) -> NativeV2CliError {
+    let kind = if runtime.global_agents().postmortem.runtime.is_some() {
+        openengine_cluster_protocol::POSTMORTEM_RUNTIME_KIND
+    } else {
+        openengine_cluster_protocol::SCRIPT_BINDINGS_KIND
+    };
+    NativeV2CliError::Target(format!("target does not advertise {kind}"))
+}
+
 impl NativeV2CliError {
     pub(crate) fn is_disconnected(&self) -> bool {
         matches!(self, Self::Disconnected | Self::TargetTransport { .. })
@@ -1273,4 +1299,51 @@ pub fn merge_resume_requirements(
     runtime: &openengine_cluster_protocol::RunResumeRuntime,
 ) -> RunConnectionRequirements {
     crate::native_v2_runtime_config::merge_requirements(base, runtime)
+}
+
+#[cfg(test)]
+impl RunCommand {
+    fn fixture(title: RunTitle, selection: RunSelection) -> RunCommand {
+        RunCommand {
+            requests: None,
+            workspace: None,
+            controller: Default::default(),
+            environment: None,
+            target: None,
+            cwd: None,
+            worktree: None,
+            source_connection: None,
+            source_forge: None,
+            title,
+            input: "input.json".into(),
+            selection,
+            repository: None,
+            branch: None,
+            revision: None,
+            detach: false,
+            validate_only: false,
+            submission_key: None,
+            forward_github_token: false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl PreparedRunRequest {
+    fn fixture(run_id: RunId, intent: TargetRunIntent) -> Self {
+        Self {
+            run_id,
+            intent,
+            requests: None,
+            connections: Default::default(),
+            github_token: None,
+            git_credentials: None,
+            cwd: None,
+            worktree: None,
+            source_connection: None,
+            source: None,
+            context_sources: Vec::new(),
+            profile: None,
+        }
+    }
 }

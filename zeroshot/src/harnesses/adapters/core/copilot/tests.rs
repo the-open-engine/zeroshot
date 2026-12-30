@@ -47,6 +47,7 @@ fn binding_for_model(names: impl Iterator<Item = String>, model: &str) -> NodeRu
         model: crate::worker_catalog::ModelId::new(model).assert_value(),
         effort: None,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: SessionScope::NodeInstance,

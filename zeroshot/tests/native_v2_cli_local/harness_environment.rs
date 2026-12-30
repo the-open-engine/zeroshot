@@ -465,13 +465,14 @@ test -z "${UNDECLARED_SECRET+x}"
 test -z "${OPENAI_API_KEY+x}"
 cat "$CLAUDE_CONFIG_DIR/settings.json" >> config-capture
 printf '%s\n' "$@" >> harness-args
-head -n 1 > prompt-capture
+IFS= read -r prompt
+printf '%s\n' "$prompt" > prompt-capture
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"local-session"}'
 if test -f first-turn; then
   printf '%s%s\n' '{"type":"result","subtype":"success","is_error":false,' \
     '"result":"{\"response\":null}","session_id":"local-session"}'
 else
-  touch first-turn
+  : > first-turn
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"invalid","session_id":"local-session"}'
 fi
 "#;
@@ -487,7 +488,13 @@ async fn assert_succeeded(fixture: &LocalFixture, run_id: &str) {
             );
             return;
         }
-        assert!(Instant::now() < deadline, "run did not finish: {status}");
+        assert!(
+            Instant::now() < deadline,
+            "run did not finish (controller alive={}, prompt captured={}, correction requested={}): {status}",
+            process_exists(fixture.ready_pid(run_id)),
+            fixture.repository.join("prompt-capture").exists(),
+            fixture.repository.join("first-turn").exists(),
+        );
         sleep(Duration::from_millis(30)).await;
     }
 }

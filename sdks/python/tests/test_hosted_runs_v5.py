@@ -56,6 +56,20 @@ def test_named_receipt_preserves_json_and_answer_time_identity(output: object) -
     assert not hasattr(detail, "successor_part_id")
 
 
+@pytest.mark.parametrize("kind", ["run", "person", "service", "future"])
+def test_answerer_identity_is_scoped_to_its_kind(kind: str) -> None:
+    value = receipt(False)
+    actor = {"kind": kind, "displayName": "Review", "id": "supervisor"}
+    value["answeredBy"] = actor
+    assert _inbox_request(value).answered_by == AnsweredBy(
+        kind=kind, display_name="Review", id="supervisor"
+    )
+    if kind == "run":
+        del actor["id"]
+        with pytest.raises(ProtocolError, match="answerer identity"):
+            _inbox_request(value)
+
+
 @pytest.mark.parametrize("field", ["answer", "answeredBy"])
 def test_v5_answered_receipts_cannot_silently_drop_winner_facts(field: str) -> None:
     value = receipt(False)

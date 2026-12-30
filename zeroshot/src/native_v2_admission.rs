@@ -151,6 +151,8 @@ pub struct NativeV2AdmissionContext<'a> {
     pub run_sizes: Option<&'a openengine_cluster_protocol::TargetRunSizesDiscovery>,
     /// Host-owned continuation history permits requests after workspace snapshots are disabled.
     pub checkpointless_requests: bool,
+    /// Authenticated host inbox matching and continuation support.
+    pub request_inbox: bool,
     /// None preserves local policy. Hosted admission requires explicit opt-out support and
     /// refuses checkpoint-dependent graph paths even when the host supports opt-out.
     pub hosted_workspace_checkpoint_opt_out: Option<bool>,
@@ -168,6 +170,7 @@ impl<'a> NativeV2AdmissionContext<'a> {
             delivery_policy,
             run_sizes: None,
             checkpointless_requests: false,
+            request_inbox: false,
             hosted_workspace_checkpoint_opt_out: None,
         }
     }
@@ -200,12 +203,12 @@ impl NativeV2Admission {
         delivery_policy: DeliveryPolicy,
     ) -> Result<(), NativeV2AdmissionError> {
         let harnesses = crate::harnesses::HarnessRegistry::local();
-        self.validate_profile_with_context(
-            graph,
-            runtime,
-            NativeV2AdmissionContext::new(&harnesses, delivery_policy),
-        )
-        .await
+        let mut context = NativeV2AdmissionContext::new(&harnesses, delivery_policy);
+        // Reusable definitions can describe host-only nodes. Execution admission separately
+        // requires an explicit authenticated host capability.
+        context.request_inbox = true;
+        self.validate_profile_with_context(graph, runtime, context)
+            .await
     }
 
     /// Validates against the host's enabled implementations without runtime effects.
@@ -240,6 +243,7 @@ impl NativeV2Admission {
         if let Some(node) = executable_declarations(&graph.root).iter().find(|node| {
             [
                 crate::native_v2_wait::WAIT_WORKER_REF,
+                crate::native_v2_request::inbox::INBOX_WORKER_REF,
                 crate::native_v2_request::ASK_WORKER_REF,
             ]
             .contains(&node.worker.as_str())
@@ -263,6 +267,16 @@ impl NativeV2Admission {
             .any(|declaration| workers.contains(&declaration.worker.as_str()))
         {
             return Err(NativeV2AdmissionError::StackDeliveryRequired { delivery });
+        }
+        if runtime.postmortem_runtime().is_some_and(|binding| {
+            binding
+                .declared_connections()
+                .environment_names()
+                .any(|name| name.as_str() == GITHUB_TOKEN_ENV)
+        }) {
+            return Err(NativeV2AdmissionError::InvalidRuntime(
+                "stack postmortem cannot declare GH_TOKEN".into(),
+            ));
         }
         if let Some(node) = runtime.nodes().iter().find_map(|(node, binding)| {
             let NodeRuntimeBinding::Agent { connections, .. } = binding else {
@@ -320,6 +334,9 @@ impl NativeV2Admission {
         context: NativeV2AdmissionContext<'_>,
     ) -> Result<AdmittedRun, NativeV2AdmissionError> {
         if let Some(catalog) = context.run_sizes {
+            submission
+                .runtime
+                .inherit_environment_size(submission.environment.as_ref());
             resolve_runtime_size(&mut submission.runtime, catalog)?;
         } else if submission.runtime.size.is_none() {
             return Err(NativeV2AdmissionError::InvalidRuntime(
@@ -570,7 +587,7 @@ pub(crate) fn validate_run_environment(
             .variables
             .keys()
             .any(|key| crate::native_v2_codex::auth_conflict(key.as_str()))
-            && runtime.nodes().values().any(|node| {
+            && runtime.execution_bindings().any(|node| {
                 node.harness_config()
                     .is_some_and(crate::native_v2_codex::is_chatgpt)
             })
@@ -582,8 +599,7 @@ pub(crate) fn validate_run_environment(
         environment
             .validate_context_git_environment(
                 runtime
-                    .nodes()
-                    .values()
+                    .execution_bindings()
                     .flat_map(|binding| binding.declared_connections().environment_names()),
             )
             .map_err(|error| NativeV2AdmissionError::InvalidEnvironment(error.to_string()))?;

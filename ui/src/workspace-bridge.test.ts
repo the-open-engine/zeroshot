@@ -107,6 +107,11 @@ test('init requires the exact parent, origin and ready identity', () => {
   assert.ok(state.origins.every((value) => value === 'https://cloud.example'));
 });
 test('foreign service paths and incomplete authority scopes fail init', () => {
+  for (const runsPath of ['//foreign.example/runs', 'javascript:alert(1)', '/runs?other']) {
+    const state = setup();
+    state.emit({ ...state.init, runsPath });
+    assert.equal(state.configurations.length, 0);
+  }
   for (const apiBase of [
     '//foreign.example/api/',
     '/api/?token=secret',

@@ -590,6 +590,12 @@ run_id: #[doc = "Public identity of the run whose force request was recorded."],
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "reason", rename_all = "snake_case")]
 pub enum RunSuspension {
+    Inbox {
+        node: NodeName,
+        #[serde(rename = "createdAt")]
+        created_at: UnixTimestampMillis,
+        inbox: Box<RunInboxWait>,
+    },
     Request {
         node: NodeName,
         #[serde(rename = "createdAt")]
@@ -613,9 +619,10 @@ impl RunSuspension {
     #[must_use]
     pub const fn node(&self) -> &NodeName {
         match self {
-            Self::Command { node, .. } | Self::Wait { node, .. } | Self::Request { node, .. } => {
-                node
-            }
+            Self::Command { node, .. }
+            | Self::Wait { node, .. }
+            | Self::Request { node, .. }
+            | Self::Inbox { node, .. } => node,
         }
     }
     #[must_use]
@@ -623,6 +630,7 @@ impl RunSuspension {
         match self {
             Self::Command { .. } | Self::Request { .. } => None,
             Self::Wait { wait, .. } => Some(wait.due_at),
+            Self::Inbox { inbox, .. } => Some(inbox.due_at),
         }
     }
 }
@@ -631,6 +639,17 @@ impl RunSuspension {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunWait {
+    pub due_at: UnixTimestampMillis,
+}
+
+/// A host-owned inbox occurrence. Restore preserves its identity and original absolute dates.
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RunInboxWait {
+    pub occurrence_id: crate::IdempotencyKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_run_id: Option<RunId>,
+    pub warm_until: UnixTimestampMillis,
     pub due_at: UnixTimestampMillis,
 }
 
@@ -669,6 +688,8 @@ impl<'de> Deserialize<'de> for RunStatus {
                 wait: Option<RunWait>,
                 #[serde(default)]
                 request: Option<Box<crate::RunRequest>>,
+                #[serde(default)]
+                inbox: Option<Box<RunInboxWait>>,
                 #[serde(default)]
                 metadata: RunMetadata,
             },
@@ -710,29 +731,37 @@ impl<'de> Deserialize<'de> for RunStatus {
                 created_at,
                 wait,
                 request,
+                inbox,
                 metadata,
             } => {
-                let suspension = match (reason, wait, request) {
-                    (crate::VectorSuspensionReason::Command, None, None) => {
+                let suspension = match (reason, wait, request, inbox) {
+                    (crate::VectorSuspensionReason::Command, None, None, None) => {
                         RunSuspension::Command { node, created_at }
                     }
-                    (crate::VectorSuspensionReason::Wait, Some(wait), None) => {
+                    (crate::VectorSuspensionReason::Wait, Some(wait), None, None) => {
                         RunSuspension::Wait {
                             node,
                             created_at,
                             wait,
                         }
                     }
-                    (crate::VectorSuspensionReason::Request, None, Some(request)) => {
+                    (crate::VectorSuspensionReason::Request, None, Some(request), None) => {
                         RunSuspension::Request {
                             node,
                             created_at,
                             request,
                         }
                     }
+                    (crate::VectorSuspensionReason::Inbox, None, None, Some(inbox)) => {
+                        RunSuspension::Inbox {
+                            node,
+                            created_at,
+                            inbox,
+                        }
+                    }
                     _ => {
                         return Err(serde::de::Error::custom(
-                            "suspension reason requires its matching wait or request member",
+                            "suspension reason requires its matching wait, request or inbox member",
                         ));
                     }
                 };

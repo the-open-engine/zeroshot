@@ -9,7 +9,7 @@ use super::super::super::controller_authority::credentials::test_support::{
 };
 use super::super::super::TargetHttpControlAuthority;
 
-pub(in crate::native_v2_target::tests) fn test_authority(
+pub(in super::super) fn test_authority(
     root: &TempRoot,
 ) -> (Arc<MemoryCredentialStore>, TargetHttpControlAuthority) {
     let credentials = Arc::new(MemoryCredentialStore::default());

@@ -35,22 +35,45 @@ pub struct RequestAnswer {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AnsweredBy {
+    /// Open identifier. Readers display unfamiliar kinds using the supplied label.
+    #[schemars(with = "String")]
     pub kind: AnswererKind,
+    /// Stable identity within this kind. A run uses its original logical run ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub display_name: crate::RunLaunchName,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnswererKind {
     Person,
     Service,
+    Run,
     Unknown,
+    #[serde(untagged)]
+    Other(String),
 }
 
 impl AnsweredBy {
+    pub(super) fn validate(&self) -> Result<(), &'static str> {
+        if self.id.as_ref().is_some_and(|id| id.trim().is_empty())
+            || match &self.kind {
+                AnswererKind::Run => self.id.is_none(),
+                AnswererKind::Unknown => self.id.is_some(),
+                AnswererKind::Other(kind) => kind.trim().is_empty(),
+                _ => false,
+            }
+        {
+            return Err("invalid answerer identity");
+        }
+        Ok(())
+    }
+
     pub fn unknown() -> Self {
         Self {
             kind: AnswererKind::Unknown,
+            id: None,
             display_name: crate::RunLaunchName::new("Answerer unknown").expect("static label"),
         }
     }
@@ -58,6 +81,7 @@ impl AnsweredBy {
     pub fn local() -> Self {
         Self {
             kind: AnswererKind::Unknown,
+            id: None,
             display_name: crate::RunLaunchName::new("Unidentified local caller")
                 .expect("static label"),
         }
@@ -278,6 +302,7 @@ impl InboxShowResult {
             let Some(actor) = &self.answered_by else {
                 return Err("answered request omitted the accepted answer receipt");
             };
+            actor.validate()?;
             if (self.answer.is_none() != self.answer_unavailable)
                 || (self.answer_unavailable && actor.kind != AnswererKind::Unknown)
                 || (actor.kind != AnswererKind::Unknown && self.answered_at.is_none())

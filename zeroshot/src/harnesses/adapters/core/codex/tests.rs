@@ -247,6 +247,7 @@ fn binding_with_model(
         model: worker_catalog::ModelId::new(model).assert_value(),
         effort: Some(ReasoningEffort::Max),
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: scope,

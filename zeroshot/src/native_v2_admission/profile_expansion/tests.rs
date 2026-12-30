@@ -4,6 +4,45 @@ use serde_json::{Value, json};
 
 type Catalog = BTreeMap<RunProfileName, (GraphSpec, RuntimePlan)>;
 
+#[tokio::test]
+async fn inbox_import_preserves_builtin_reference_and_requires_host_support_after_resolution() {
+    let mut leaf = definition(
+        json!({"kind":"seq","name":"root","state":{"kind":"null"},"promotedStatePaths":[],"children":[
+            {"kind":"verifier","name":"receive","worker":crate::native_v2_request::inbox::INBOX_WORKER_REF,
+                "input":crate::native_v2_request::inbox::input_schema().assert_value(),
+                "output":crate::native_v2_request::inbox::output_schema().assert_value(),
+                "signals":crate::native_v2_request::inbox::signal_labels().assert_value(),
+                "diagnostic":crate::native_v2_wait::diagnostic_schema().assert_value(),
+                "inputBindings":[],"writeBindings":[],"attempts":1},done("done")
+        ]}),
+    );
+    leaf.1 = serde_json::from_value(json!({"harness":"codex","provider":"openai","size":"host",
+        "nodes":{"receive":{"kind":"request"}}}))
+    .assert_value();
+    let catalog = Catalog::from([(RunProfileName::new("child").assert_value(), leaf)]);
+    let (graph, runtime) = expand(definition(import("call", "child")), &catalog).assert_value();
+    let executable = super::super::validation::executable_declarations(&graph.root);
+    assert_eq!(
+        executable[0].worker.as_str(),
+        crate::native_v2_request::inbox::INBOX_WORKER_REF
+    );
+    let harnesses = crate::harnesses::HarnessRegistry::local();
+    let context = super::super::NativeV2AdmissionContext::new(
+        &harnesses,
+        super::super::DeliveryPolicy::Optional,
+    );
+    assert!(
+        super::super::NativeV2Admission
+            .validate_profile_with_context(&graph, &runtime, context)
+            .await
+            .is_err()
+    );
+    super::super::NativeV2Admission
+        .validate_profile(&graph, &runtime, super::super::DeliveryPolicy::Optional)
+        .await
+        .assert_value();
+}
+
 fn definition(root: Value) -> (GraphSpec, RuntimePlan) {
     let root = if root["kind"] == "profile" {
         json!({"kind":"seq","name":"scope","state":{"kind":"null"},"promotedStatePaths":[],"children":[root, done("complete")]})

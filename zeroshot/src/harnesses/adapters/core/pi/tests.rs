@@ -3,6 +3,9 @@
 #[path = "tests/output.rs"]
 mod output;
 
+#[path = "tests/output_limit.rs"]
+mod output_limit;
+
 use crate::native_v2_capsule::provider_process::turn::ProviderTranscript;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -76,6 +79,7 @@ fn agent_binding(
         model: ModelId::new(model).assert_value(),
         effort,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: scope,

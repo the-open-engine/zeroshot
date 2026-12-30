@@ -1,16 +1,28 @@
 <div align="center">
 
-<a href="https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
+<a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
   <img src="docs/brand/zeroshot-lockup.png" alt="zeroshot" width="840" />
 </a>
 
 **Prompts are suggestions. Graphs are enforced.**
 
-Your software factory as a typed JSON directed cyclic graph. Wrap Claude Code, Codex, Copilot CLI, and other coding agents in a deterministic engine.
+zeroshot is an open-source engine for building autonomous software factories. We make zero assumptions about what your SDLC should look like.
 
-[zeroshot.sh](https://zeroshot.sh/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Docs](https://zeroshot.sh/docs/) · [Graph mechanisms](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms) · [World](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Research blog](https://zeroshot.sh/blog/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Platform](https://app.zeroshot.sh/docs) · [Discord](https://theopenengine.com/discord?from=readme)
+You define it as a typed directed cyclic graph. Agents exercise judgment, and the engine deterministically enforces what happens next.
 
-[![GitHub stars](https://img.shields.io/github/stars/the-open-engine/zeroshot?style=flat&color=c2240c&labelColor=26221c)](https://github.com/the-open-engine/zeroshot/stargazers) [![npm](https://img.shields.io/npm/v/@the-open-engine-company/zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://www.npmjs.com/package/@the-open-engine-company/zeroshot) [![PyPI](https://img.shields.io/pypi/v/the-open-engine-zeroshot?style=flat&color=4a433a&labelColor=26221c)](https://pypi.org/project/the-open-engine-zeroshot/) [![license](https://img.shields.io/badge/license-MIT-4a433a?style=flat&labelColor=26221c)](LICENSE) [![discord](https://img.shields.io/discord/1435269500634140884?style=flat&label=discord&color=4a433a&labelColor=26221c)](https://theopenengine.com/discord?from=readme)
+<p>
+  <a href="https://github.com/the-open-engine/zeroshot/stargazers"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/stars.svg" alt="GitHub stars" height="38" /></a>
+  &nbsp;
+  <a href="https://theopenengine.com/discord?from=readme"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/discord.svg" alt="Join the zeroshot Discord community" height="38" /></a>
+</p>
+
+<p>
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot"><img src="docs/brand/badges/website.svg" alt="zeroshot.sh" height="26" /></a>
+  <a href="https://zeroshot.sh/docs/"><img src="docs/brand/badges/docs.svg" alt="Docs" height="26" /></a>
+  <a href="https://www.npmjs.com/package/@the-open-engine-company/zeroshot"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/npm.svg" alt="npm version" height="26" /></a>
+  <a href="https://pypi.org/project/the-open-engine-zeroshot/"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/pypi.svg" alt="PyPI version" height="26" /></a>
+  <a href="LICENSE"><img src="docs/brand/badges/license.svg" alt="License: MIT" height="26" /></a>
+</p>
 
 </div>
 
@@ -50,7 +62,31 @@ run again.
 
 </details>
 
-[See a custom graph for a potentially breaking API change ↓](#design-your-own-graph-and-plan-work)
+[Graph JSON](docs/assets/example-graph/example-graph.graph.json) · [Runtime plan](docs/assets/example-graph/runtime.json)
+
+### Or compose a full release graph
+
+The same engine scales to arbitrary topologies: peer agents implementing API and UI in parallel,
+a nested `Compatibility` profile fanning out across clients, a 2-of-3 cross-vendor review vote,
+a zero-token migration dry-run, and conditional human approval when schema or auth changes.
+
+<p align="center">
+  <img src="docs/assets/zeroshot-workflow-release.svg" alt="Full-stack release graph: API and UI peer agents exchange messages, a nested Compatibility profile diffs schemas and maps contract tests across web, iOS, and CLI, three cross-vendor reviewers vote 2-of-3, a dry-run migration script checks safety, a choice gate asks a release owner only if schema or auth changed, and delivery opens a PR, waits for CI, and merges. Any failure loops back to repair." width="840" />
+</p>
+
+<details>
+<summary>Read the same graph as text</summary>
+
+API and UI agents implement both sides in parallel and exchange peer messages. A nested
+Compatibility profile diffs schemas and maps contract tests across web, iOS, and CLI clients.
+Three independent cross-vendor reviewers vote with a 2-of-3 quorum, followed by a deterministic
+dry-run migration script. If schema or auth changed, a release owner approves or requests
+revisions; otherwise delivery opens a PR, waits for CI, and merges. Any rejection, migration
+failure, revision request, or CI failure loops back to the peer agents for repair.
+
+</details>
+
+[Graph JSON](docs/assets/release-factory/release-factory.graph.json) · [Runtime plan](docs/assets/release-factory/runtime.json)
 
 ### Benchmarks
 
@@ -59,19 +95,31 @@ run again.
 | **[ReviewBench](https://zeroshot.sh/blog/multi-harness-review/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (219 PRs) | Parallel Claude Code + Codex reviews | **70.7% grounded F1** (highest published entry; runners-up are closed source) in **2m 42s** per PR                                                                                     |
 | **[ProgramBench](https://zeroshot.sh/blog/review-loop/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot)** (20 tasks)        | Two-node build-and-check loop        | Matched the larger model's score at a **median 58% of its cost** and beat it on **15 of 20** tasks at equal cost; **100 of 100** self-checking single sessions stopped after one build |
 
-Zeroshot also builds itself: see [recent merged PRs](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app) opened and verified by zeroshot runs on this repository.
+zeroshot runs have [opened and verified PRs in this repository](https://github.com/the-open-engine/zeroshot/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fzeroshot-app).
 
 ### See it work
 
-The same arctic flight game built in one Codex session versus a three-reviewer (`functionality`, `visual`, `integrity`) zeroshot repair loop. [Play both versions and explore more demos](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after).
+These are just two examples where we used custom UI and design topologies to enforce quality that single agents are otherwise not capable of.
+
+Same README, three runs on Claude Code (Opus 5.5) · [try it live](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#design-reviewer)
 
 <p align="center">
-  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after">
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#design-reviewer">
+    <img src="docs/assets/landing-page-before-after.webp" alt="Three-way comparison of a landing page built from the same README by Claude Code on Opus 5.5: Claude Code alone (one session, dense copy, truncated install command and stacked buttons), Claude Code with the design rules in the prompt (cleaner layout, demo still below the fold), and with zeroshot's design reviewer repair loop (editorial typography, complete install command, and the illustrative run trace above the fold)." width="840" />
+  </a>
+</p>
+
+Same arctic flight game on Codex (`functionality`, `visual`, `integrity` reviewers) · [play both](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo)
+
+<p align="center">
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#flight-demo">
     <img src="docs/assets/boreal-before-after.webp" alt="Side-by-side comparison of the Boreal arctic flight game: without zeroshot (single Codex session, low-poly terrain and simple plane) versus with zeroshot (three-reviewer repair loop, glacial terrain, floatplane and full flight HUD)." width="840" />
   </a>
 </p>
 
-## Your factory is a JSON file
+<a id="your-factory-is-a-json-file"></a>
+
+## Flexibility at design time. Determinism at runtime.
 
 A zeroshot factory is a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md)
 committed alongside your code, separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes)
@@ -93,8 +141,6 @@ in CI, or on managed targets.
   steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
 
 ### Graph mechanisms
-
-Compose the control flow your codebase actually needs. [Explore all 19 mechanisms interactively](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms).
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms">
@@ -176,21 +222,18 @@ zeroshot it
 
 For a hand-written graph, follow the [review loop guide](docs/guides/review-loop.md).
 
-Want feedback on your graph? Post it in [Discord](https://theopenengine.com/discord?from=readme).
-If setup or a run fails, tell us in [Discord](https://theopenengine.com/discord?from=readme).
-
 ## Built-in graphs
 
 Run any built-in graph as is, or export its JSON as the start of your own with `zeroshot template show <name> --json`.
 
-| Graph                                       | What it does                                                                                                                                                                                                                     |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `software-change`                           | Implements a task, runs acceptance and code review in parallel, repairs rejections, and delivers a PR                                                                                                                            |
-| [`code-review`](docs/guides/code-review.md) | Runs parallel specialist reviewers across model families and posts verified findings in one comment                                                                                                                              |
-| `pr-review`                                 | Checks how an existing pull request behaves and posts a concise review comment                                                                                                                                                   |
-| `issue-review`                              | Reviews a GitHub issue proposal and posts the report as a comment by default                                                                                                                                                     |
-| `auto-research`                             | Runs ten iterative experiment rounds by default, keeping a result only when the progress judge accepts it ([21.1× CPU demo](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#before-after)) |
-| `single-worker`                             | Runs one coding agent with no review loop                                                                                                                                                                                        |
+| Graph                                       | What it does                                                                                                                                                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `software-change`                           | Implements a task, runs acceptance and code review in parallel, repairs rejections, and delivers a PR                                                                                                                               |
+| [`code-review`](docs/guides/code-review.md) | Runs parallel specialist reviewers across model families and posts verified findings in one comment                                                                                                                                 |
+| `pr-review`                                 | Checks how an existing pull request behaves and posts a concise review comment                                                                                                                                                      |
+| `issue-review`                              | Reviews a GitHub issue proposal and posts the report as a comment by default                                                                                                                                                        |
+| `auto-research`                             | Runs ten iterative experiment rounds by default, keeping a result only when the progress judge accepts it ([21.1× CPU demo](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#not-just-coding)) |
+| `single-worker`                             | Runs one coding agent with no review loop                                                                                                                                                                                           |
 
 ## Integrate and deploy
 
@@ -207,33 +250,22 @@ Run any built-in graph as is, or export its JSON as the start of your own with `
 The local CLI keeps run history on your machine and sends no telemetry. Agents and scripts use
 their own tools and network settings. [Network access](docs/reference/installation.md#network-access)
 
-## World (beta)
+## Contributors
 
-Instead of supervising individual agents, watch autonomous software factories work across all your
-projects on one open-source map where each repo is a town.
-[Explore our live map on zeroshot.sh/world](https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot).
+<a href="https://github.com/the-open-engine/zeroshot/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=the-open-engine/zeroshot" alt="zeroshot contributors" />
+</a>
 
 <p align="center">
   <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
-    <img src="docs/assets/zeroshot-world-preview.webp" alt="Open-source Blueprint map on zeroshot.sh/world showing The Open Engine's 10 repositories as connected towns." width="840" />
+    <picture>
+      <source media="(prefers-reduced-motion: no-preference)" type="image/avif" srcset="docs/assets/zeroshot-world-replay.avif" />
+      <img src="docs/assets/zeroshot-world-replay.webp" alt="Blueprint replay of the zeroshot repository history rendered with zeroshot world." width="100%" />
+    </picture>
   </a>
+  <br />
+  <sub>Rendered with <a href="docs/world/index.md"><code>zeroshot world</code></a></sub>
 </p>
-
-Run it locally on your own repositories with no account or API keys, or save a 15-second MP4 with
-`zeroshot world render`.
-
-```bash
-zeroshot world
-zeroshot world --all
-```
-
-See the [World documentation](docs/world/index.md) for [MP4 export](docs/world/render.md) and
-options, and [Factory feeds](docs/world/factory-feeds.md) to stream live Platform or custom
-factories onto the map.
-
-## Community
-
-[The Open Engine](https://theopenengine.com/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot) · [Discord](https://theopenengine.com/discord?from=readme) · [X](https://x.com/OpenEngineHQ) · [LinkedIn](https://www.linkedin.com/company/the-open-engine-company/) · [Instagram](https://www.instagram.com/theopenengine/)
 
 ## Contributing
 

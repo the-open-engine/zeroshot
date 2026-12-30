@@ -170,6 +170,43 @@ its tool calls nor its token usage, so the totals of a turn that used one are
 incomplete. Every launch turns off Antigravity's self-update, so no turn replaces the release its
 run checked.
 
+## Managed MCP tests
+
+Run `npm run test:mcp -- IMAGE` with the local target image containing the tested versions above.
+The test renders settings through the Rust adapters, starts all five real CLIs in a network-disabled
+container and uses a loopback proxy, two Streamable HTTP servers and scripted model responses.
+It checks the effective tool catalog, an allowed call on each server, a forced call to an excluded
+tool, and a narrower selection on resume after the server adds a tool. Each CLI runs with
+host-provided bindings and again with a synthetic [local profile](../reference/runtime-plan.md#local-mcp-logins).
+The local cases also check that omitted user servers receive no discovery requests and the
+original server definitions survive resume.
+
+| Harness     | Hosted configuration                                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex       | A private `config.toml` sets `required`, `enabled_tools` and a bearer environment reference. Approval is configured per managed server.                                 |
+| Claude Code | A strict MCP file and a main agent with an explicit tool list preserve structured output and ToolSearch. Permission flags alone do not filter discovery.                |
+| Copilot     | RPC v4 sends `mcpServers` on create and resume. Approve once only when the prompt and dispatch identities agree, the node selected the pair and host policy permits it. |
+| Pi          | Enable `builtin:mcp` explicitly. Combine hidden exposure and direct tool overrides with the qualified names in `--tools`.                                               |
+| Antigravity | A private `mcp_config.json` sets `enabledTools` for eager and deferred calls. The tested version omits dotted names, so those selections are rejected.                  |
+
+For local selections, Codex uses process overrides. Claude Code receives a strict file containing
+only the selected definitions. Copilot merges user configuration into RPC sessions, so omitted
+entries get disabled placeholders without credentials. Pi disables automatic MCP loading and
+registers the selected definitions through its native extension. The fixture checks refresh of a
+synthetic expired grant and preserves the user's built-in tool permissions. Antigravity reads a
+private configuration with migration disabled and links the original account directory. Local
+selection keeps native server names so the CLI can locate an existing login.
+
+The fixture also returns HTTP 401 and 503 during initialization. Codex stops before sending
+a model request. The other four clients can continue without the unavailable tools. Hosts need
+authenticated discovery at admission and a way to report proxy failures after admission.
+A successful harness exit does not prove the server connected.
+
+Before enabling support in a deployment, retest discovery, calls and resume with live models,
+the production proxy and its CA. Test an expired grant and a failed server startup. Retain
+sanitized evidence for each pinned version. The offline fixture cannot establish those results.
+Prior turns can mention a removed tool after resume even when dispatch rejects new calls.
+
 ## Execution environment
 
 Every per-node harness child process receives these public, nonsecret execution labels, including

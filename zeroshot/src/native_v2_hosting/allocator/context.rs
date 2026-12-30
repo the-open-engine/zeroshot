@@ -23,6 +23,18 @@ pub(super) fn process_environment(run_root: &Path) -> [(String, String); 2] {
     ]
 }
 
+impl CapsuleBuildRequest<'_> {
+    /// Only primary checkout can use an implicit credential. Context repositories and
+    /// delivery retain the caller's original authority.
+    pub(super) fn checkout_token(&self) -> Option<&str> {
+        self.preparation
+            .environment
+            .github_checkout_token
+            .as_deref()
+            .or(self.github_token)
+    }
+}
+
 impl ProductionCapsuleAllocator {
     pub(super) async fn install_context_sources(
         &self,

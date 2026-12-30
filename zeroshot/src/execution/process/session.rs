@@ -336,7 +336,7 @@ impl LocalProcessRunner {
         self.open_session(command, cancellation, None).await
     }
 
-    /// Opts local scripts into bounded stderr delivery while retaining ordinary diagnostics.
+    /// Opts scripts into bounded stderr delivery while retaining ordinary diagnostics.
     /// A `None` item marks normal EOF; channel closure alone does not prove complete output.
     pub(crate) async fn open_with_stderr(
         &self,

@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use openengine_cluster_protocol::{
     ConnectionScope, EnvironmentVariableName, ExecutionRef, StackId, RunAttachParams,
-    RunDiscardWorkspaceParams, RunForceParams, RunListParams, RunLogsParams, RunProfileName,
-    RunProfileScope, RunResumeParams, RunStatusParams, RunTitle, RunWatchParams, RuntimePlan,
-    SourceBranchId, SourceRevisionId, StaticConnectionValues,
+    RunDiscardWorkspaceParams, RunForceParams, HostedRunListPageParams, RunLogsParams,
+    RunProfileName, RunProfileScope, RunResumeParams, RunStatusParams, RunTitle, RunWatchParams,
+    RuntimePlan, SourceBranchId, SourceRevisionId, StaticConnectionValues,
 };
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use serde_json::{json, Value};
@@ -254,7 +254,7 @@ impl NativeV2CliBackend for DefaultContractBackend {
     async fn run_list(
         &self,
         _: Option<&str>,
-        _: RunListParams,
+        _: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError> {
         unreachable!("default-contract test does not route run operations")
     }
@@ -482,16 +482,9 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
             .is_err()
     );
 
-    let request = PreparedRunRequest {
-        context_sources: Vec::new(),
-        git_credentials: None,
-
-        cwd: None,
-        worktree: None,
-        source_connection: None,
-
+    let mut request = PreparedRunRequest::fixture(
         run_id,
-        intent: TargetRunIntent {
+        TargetRunIntent {
             profile_name: None,
             environment_name: None,
             workspace: None,
@@ -503,11 +496,10 @@ async fn wave5_cli_contract_default_backend_bounds_recovery_and_redacts_requests
             branch: None,
             submission_key: IdempotencyKey::new("redacted-request").assert_value(),
         },
-        connections: BTreeMap::from([(key, values)]),
-        github_token: Some("github-secret".to_owned()),
-        source: None,
-        profile: None,
-    };
+    );
+    request.requests = Some(openengine_cluster_protocol::RunRequests::Invoker);
+    request.connections = BTreeMap::from([(key, values)]);
+    request.github_token = Some("github-secret".to_owned());
     let debug = format!("{request:?}");
     assert!(debug.contains("[REDACTED]"));
     assert!(!debug.contains("connection-secret"));

@@ -1,0 +1,14 @@
+{
+  "task": "Include tax breakdown in GET /orders and display it in the checkout summary",
+  "clients": [
+    {
+      "name": "web"
+    },
+    {
+      "name": "iOS"
+    },
+    {
+      "name": "CLI"
+    }
+  ]
+}

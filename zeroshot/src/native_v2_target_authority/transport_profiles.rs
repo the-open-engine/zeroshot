@@ -226,6 +226,11 @@ impl super::NativeV2TargetAuthority {
         request: RunProfileRunRequest,
         store: LocalRunProfileStore,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        if request.requests.is_some() {
+            return Err(TargetAuthorityError::invalid(
+                "private request routing requires an authenticated hosted invoker",
+            ));
+        }
         if !is_canonical_uuid_v7(&request.run_id) {
             return Err(TargetAuthorityError::invalid(
                 "target run ID must be a canonical UUIDv7",
@@ -246,6 +251,11 @@ impl super::NativeV2TargetAuthority {
         } else {
             let selector = request.profile.clone();
             let profile = blocking(move || store.show(selector)).await?;
+            super::super::require_binding_support(
+                &profile.runtime,
+                self.factory.supports_script_bindings(),
+                self.factory.supports_postmortem_runtime(),
+            )?;
             let submission = RunSubmission {
                 profile_name: request.profile_name,
                 environment_name: request.environment_name,
@@ -263,6 +273,8 @@ impl super::NativeV2TargetAuthority {
                 .submit_profile(
                     &controller,
                     TargetRunRequest {
+                        github_token_checkout_only: false,
+                        requests: None,
                         run_id: request.run_id,
                         submission,
                         connections: request.connections,
@@ -276,14 +288,7 @@ impl super::NativeV2TargetAuthority {
                 )
                 .await?
         };
-        let family = controller
-            .run_lineage(&receipt.run_id)
-            .await
-            .map_err(|_| TargetAuthorityError::unavailable("run lineage is unavailable"))?;
-        Ok(TargetRunReceipt {
-            run_id: family.root().clone(),
-            current_part_id: family.current().clone(),
-        })
+        Self::public_receipt(&controller, &receipt.run_id).await
     }
 }
 

@@ -324,7 +324,12 @@ fn project_event(event: &mut Value) {
                 fields.remove("historyThrough");
             }
         }
-        Some("answer_actor_recorded") => {
+        Some(
+            "answer_actor_recorded"
+            | "inbox_frontier_acknowledged"
+            | "inbox_frontier_refresh"
+            | "inbox_frontier_retired",
+        ) => {
             *event = serde_json::json!({"kind": "private_record"});
         }
         // Keep the cursor position, but never expose an uncommitted request or its selected paths.

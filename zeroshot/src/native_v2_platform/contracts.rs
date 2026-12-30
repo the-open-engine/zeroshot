@@ -20,6 +20,10 @@ pub enum CapsuleAllocationUnavailable {
     Runtime,
     #[error("source checkout failed: repository access, branch, or revision is unavailable")]
     SourceCheckout,
+    #[error(
+        "GitHub repository access unavailable. Check the repository name and grant the target access to private repositories."
+    )]
+    GitHubAccess,
     #[error("context repository checkout failed; inspect the operator diagnostic")]
     ContextCheckout,
     #[error("environment setup failed; inspect the preparation log")]
@@ -34,6 +38,7 @@ impl CapsuleAllocationUnavailable {
         match self {
             Self::Runtime => "runtime_unavailable",
             Self::SourceCheckout => "source_checkout_unavailable",
+            Self::GitHubAccess => "github_repository_access_unavailable",
             Self::ContextCheckout => "context_checkout_unavailable",
             Self::EnvironmentSetup => "environment_setup_failed",
             Self::EnvironmentStartup => "environment_startup_failed",
@@ -302,6 +307,13 @@ pub trait CapsuleAllocator: Send + Sync {
         None
     }
 
+    /// Authenticated, unsupported-by-default inbox matching port for this allocation.
+    fn request_inbox_storage(
+        &self,
+    ) -> Option<Arc<dyn crate::native_v2_hosting::HostedWorkspaceStorage>> {
+        None
+    }
+
     /// How long a newly issued human request can keep an otherwise idle capsule running.
     fn request_grace(&self) -> std::time::Duration {
         std::time::Duration::ZERO
@@ -353,6 +365,16 @@ pub trait CapsuleAllocator: Send + Sync {
         _request: &crate::native_v2_files::publication::FilePublication,
     ) -> Result<Option<RecoveredFilePublication>, CapsuleAllocationUnavailable> {
         Ok(None)
+    }
+
+    /// Check host-managed MCP bindings before admitting a successor or moving its workspace.
+    /// Local harnesses manage their own logins. Errors must be safe to show to the caller.
+    fn preflight_resume_mcp(
+        &self,
+        _successor: &RunId,
+        _admitted: &AdmittedRun,
+    ) -> Result<(), String> {
+        Ok(())
     }
 
     /// Durably reserves the retained workspace for one successor before resume is acknowledged.

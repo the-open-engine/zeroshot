@@ -19,7 +19,7 @@ use crate::native_v2_capsule::CapsuleFilesystem;
 use crate::native_v2_claude::ClaudeProcessEnvironment;
 use crate::native_v2_pi::PiProcessEnvironment;
 use crate::native_v2_platform::CapsuleAllocationUnavailable;
-use crate::native_v2_contract::{EnvironmentVariableName, NodeRuntimeBinding, RunSubmission};
+use crate::native_v2_contract::{EnvironmentVariableName, RunSubmission};
 #[cfg(target_os = "linux")]
 use crate::native_v2_contract::ClaudeProvider;
 use crate::worker_catalog;
@@ -99,6 +99,7 @@ impl RepositoryFixture {
 
 pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
     ProductionHostingConfig {
+        mcp_resolver: None,
         subscription_wait: false,
         direct_chatgpt: None,
         workspace_files: None,
@@ -114,6 +115,7 @@ pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
         workspace_checkpoint_opt_out: false,
         delivery_validation: None,
         forge_network: Default::default(),
+        script_transport: Default::default(),
         storage_root,
         copilot_executable: PathBuf::from("/usr/bin/false"),
         codex_executable: PathBuf::from("/usr/bin/false"),
@@ -146,6 +148,23 @@ pub(in crate::native_v2_hosting) fn capsule_allocator(
         config.operator_diagnostic_output.clone(),
     ));
     ProductionCapsuleAllocator::new(Arc::new(config), diagnostics)
+}
+
+pub(super) fn target_request(
+    submission: RunSubmission,
+) -> crate::native_v2_target_authority::TargetRunRequest {
+    crate::native_v2_target_authority::TargetRunRequest {
+        github_token_checkout_only: false,
+        requests: None,
+        run_id: openengine_cluster_protocol::RunId::new("018f5e78-7f95-7c22-8d98-3f15af20c991"),
+        submission,
+        connections: BTreeMap::new(),
+        connection_resolver: None,
+        git_credentials: None,
+        github_token: None,
+        commit_identity: None,
+        commit_co_author: None,
+    }
 }
 
 pub(super) fn submission(runtime: RuntimePlan, revision: &str, key: &str) -> RunSubmission {
@@ -184,16 +203,12 @@ pub(super) fn runtime(environment: BTreeSet<EnvironmentVariableName>) -> Runtime
         run_size("small"),
         BTreeMap::from([(
             NodeName::new("work").assert_value_with("node"),
-            NodeRuntimeBinding::Agent {
-                lane: None,
-                model: worker_catalog::ModelId::new("gpt-5.6").assert_value_with("model"),
-                effort: None,
-                harness_config: None,
-                context_window: None,
-                max_tokens: None,
-                session_scope: SessionScope::Execution,
+            crate::native_v2_candidate::test_support::test_agent(
+                worker_catalog::ModelId::new("gpt-5.6").assert_value_with("model"),
+                None,
+                SessionScope::Execution,
                 connections,
-            },
+            ),
         )]),
     )
 }
@@ -206,16 +221,12 @@ pub(super) fn claude_runtime() -> RuntimePlan {
         run_size("small"),
         BTreeMap::from([(
             NodeName::new("work").assert_value_with("node"),
-            NodeRuntimeBinding::Agent {
-                lane: None,
-                model: worker_catalog::ModelId::new("claude-sonnet-5").assert_value_with("model"),
-                effort: Some(ReasoningEffort::Max),
-                harness_config: None,
-                context_window: None,
-                max_tokens: None,
-                session_scope: SessionScope::Execution,
-                connections: DeclaredConnections::empty(),
-            },
+            crate::native_v2_candidate::test_support::test_agent(
+                worker_catalog::ModelId::new("claude-sonnet-5").assert_value_with("model"),
+                Some(ReasoningEffort::Max),
+                SessionScope::Execution,
+                DeclaredConnections::empty(),
+            ),
         )]),
     )
 }

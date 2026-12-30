@@ -44,6 +44,7 @@ async fn project_identity_cache_is_bounded_and_refreshes_existing_scopes() {
 async fn git_effects_require_the_admitted_transport_before_mutating_a_workspace() {
     let fixture = Fixture::new().await;
     fixture.open_review();
+    fixture.change_review("detailed_merge_status", json!("conflict"));
     let workspace = tempfile::tempdir().unwrap();
     let request = request();
     let review = receipt();
@@ -56,11 +57,6 @@ async fn git_effects_require_the_admitted_transport_before_mutating_a_workspace(
     let conflict = SourceConflictRequest {
         workspace: workspace.path().to_owned(),
         review: review.clone(),
-    };
-    let target = SourceTargetReconciliation {
-        workspace: workspace.path(),
-        target: &request.target,
-        commit_message: "Integrate target",
     };
     let head = SourceHeadReconciliation {
         require_fast_forward: false,
@@ -75,7 +71,7 @@ async fn git_effects_require_the_admitted_transport_before_mutating_a_workspace(
         fixture.authority.push_branch(&push, credential()).await,
         fixture
             .authority
-            .reconcile_delivery_target(target, credential())
+            .observe_review_base(workspace.path(), &request.target, credential())
             .await
             .map(|_| ()),
         fixture
@@ -114,7 +110,7 @@ async fn git_effects_require_the_admitted_transport_before_mutating_a_workspace(
     assert!(
         fixture
             .authority
-            .reconcile_delivery_target(target, credential())
+            .observe_review_base(workspace.path(), &request.target, credential())
             .await
             .unwrap_err()
             .to_string()
@@ -138,6 +134,71 @@ async fn git_effects_require_the_admitted_transport_before_mutating_a_workspace(
             .iter()
             .all(|(method, _, _)| method == "GET")
     );
+}
+
+#[tokio::test]
+async fn definite_merge_rejection_recovers_a_fresh_target_integration_requirement() {
+    for status in ["conflict", "need_rebase"] {
+        let fixture = Fixture::new().await;
+        let ready = merge_request();
+        let mut blocked = ready.clone();
+        blocked["detailed_merge_status"] = json!(status);
+        fixture.state.lock().unwrap().review_sequence = vec![ready, blocked];
+        fixture.response(
+            "PUT",
+            "/merge",
+            (
+                StatusCode::METHOD_NOT_ALLOWED,
+                json!({"message":"Method Not Allowed"}),
+            ),
+        );
+        assert_eq!(
+            fixture
+                .authority
+                .request_merge(&receipt(), credential(), &TestReviewCheckpoint)
+                .await
+                .unwrap(),
+            SourceMergeRequestOutcome::Conflict
+        );
+        assert_eq!(fixture.writes("/merge"), 1);
+        assert_eq!(
+            fixture
+                .authority
+                .withdraw_merge_request(&receipt(), credential())
+                .await
+                .unwrap(),
+            SourceMergeWithdrawal::Withdrawn
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_changed_conflict_observation_does_not_touch_the_target_or_workspace() {
+    let fixture = Fixture::new().await;
+    fixture.open_review();
+    let workspace = tempfile::tempdir().unwrap();
+    let request = SourceConflictRequest {
+        workspace: workspace.path().to_owned(),
+        review: receipt(),
+    };
+    assert_eq!(
+        fixture
+            .authority
+            .materialize_merge_conflict(&request, credential())
+            .await
+            .unwrap(),
+        SourceConflictOutcome::ObservationChanged
+    );
+    assert!(
+        !fixture
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(_, path, _)| path.contains("/repository/branches/"))
+    );
+    assert_eq!(std::fs::read_dir(workspace.path()).unwrap().count(), 0);
 }
 
 #[tokio::test]

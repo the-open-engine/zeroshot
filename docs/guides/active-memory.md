@@ -42,12 +42,45 @@ Add these optional fields to your runtime JSON alongside `harness`, `provider`, 
   accepts 1–64000. One approximate token permits four UTF-8 bytes, including formatting. There is
   no cumulative conversation or run budget.
 - `sourceNode` selects the agent whose model, provider and connections the postmortem uses.
-  Omit it to use the first worker, or the first agent verifier if there is no worker.
+  With neither `sourceNode` nor `runtime`, Zeroshot selects the first agent worker in graph order,
+  then the first agent verifier. If neither exists, it skips the postmortem without a warning.
 - `timeoutMs` defaults to ten minutes and accepts 1–600000 milliseconds. Startup, investigation and
   all batches and retries share that deadline. Completed specialist work can publish after another
   specialist times out; an incomplete maintenance specialist publishes none of its decisions.
 
 `budgetBytes` is replaced by the two injection limits; remove it from saved runtime JSON when upgrading.
+
+### Use an independent model
+
+For a script-only graph, or to review a run with a different model, set
+`globalAgents.postmortem.runtime` and omit `sourceNode`. For example, use this fragment in
+the runtime file to send all postmortem specialists to Codex.
+
+```json
+{
+  "globalAgents": {
+    "postmortem": {
+      "runtime": {
+        "kind": "agent",
+        "lane": { "harness": "codex", "provider": "openai" },
+        "model": "gpt-6.1-sol",
+        "effort": "medium"
+      }
+    }
+  }
+}
+```
+
+Omit `lane` to use the run's default harness and provider. Standard agent model limits,
+`harnessConfig` and `connections` apply. Each specialist starts a separate session. Leave
+`sessionScope` unset or choose `execution`. A named target must advertise
+[`openengine.postmortem-runtime/v1`](../reference/target-runtime.md#discovery-and-sizes).
+
+The run checks the agent's connection requirements before starting. Missing credentials
+fail admission without falling back to another model. Disabling the postmortem or both memory
+scopes keeps these settings dormant. Script evidence includes observed completion positions,
+execution metadata and redacted logs. Raw script records are excluded. An agent that receives a
+script result can still include it in its own evidence.
 
 These settings apply per run, so saved profiles can use different policies. Postmortem model usage
 counts toward the run total. An ordinary postmortem failure appears in the logs and does not change

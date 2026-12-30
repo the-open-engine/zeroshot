@@ -345,24 +345,12 @@ async fn named_remote_tip_rejects_filesystem_and_missing_remotes() {
 
 fn test_run_command() -> RunCommand {
     RunCommand {
-        workspace: None,
-        controller: Default::default(),
-        environment: None,
-        target: None,
-        cwd: None,
-        worktree: None,
-        source_connection: None,
-        source_forge: None,
-        title: RunTitle::new("Source selection").assert_value(),
         input: "unused.json".into(),
-        selection: RunSelection::Profile(None),
-        repository: None,
-        branch: None,
-        revision: None,
         detach: true,
-        validate_only: false,
-        submission_key: None,
-        forward_github_token: false,
+        ..RunCommand::fixture(
+            RunTitle::new("Source selection").assert_value(),
+            RunSelection::Profile(None),
+        )
     }
 }
 
@@ -1325,6 +1313,7 @@ async fn context_sources_pin_explicit_and_default_branches_and_name_missing_repo
         .materialize(TemplateDelivery::None)
         .assert_value();
     let mut request = PreparedRunRequest {
+        requests: None,
         run_id: openengine_cluster_protocol::RunId::new("context-cli"),
         intent: crate::native_v2_contract::RunSubmissionIntent {
     profile_name: None,

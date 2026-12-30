@@ -24,8 +24,10 @@ positions are opaque and run-scoped; pass them back unchanged. A removed replay 
 reset, while a retained position continues strictly after its event.
 
 Named answered requests return the exact accepted `{signals, output}`, `answeredBy` and
-`answeredAt`. The answer-time display label comes from the trusted ingress, independently of the
-submitter or current viewer. Local callers without person identity display “Unidentified local
+`answeredAt`. The host supplies `answeredBy` with a nonempty `kind`, a `displayName` and an
+optional opaque `id` scoped to that kind. A `run` requires its logical run ID. A `person` or
+`service` can omit the ID, and `unknown` has none. Readers preserve unfamiliar kinds and
+display their label. Identity references grant no access. Local callers without person identity display “Unidentified local
 caller”; legacy unknown attribution displays “Answerer unknown.” Identical authorized retries by
 the same question ID return the original success; conflicting answers fail without new work.
 Caller-supplied attribution and retired physical selectors are invalid.
@@ -41,6 +43,17 @@ Targets advertise their enabled harness/provider pairs through the
 requesting an access token or submitting a run or profile, and the target enforces its catalog
 again during admission. Older targets without this extension accept only the established core
 harnesses through client preflight.
+
+A target that can run [script steps and verifiers](runtime-plan.md#script) advertises
+`extensions.script_bindings` as `{"kind":"openengine.script-bindings/v1"}`. The CLI checks this
+marker for named script runs, including `--validate-only`. A script with `effect` remains local.
+
+Targets that can run an [independent postmortem](../guides/active-memory.md#use-an-independent-model)
+advertise `extensions.postmortem_runtime` as `{"kind":"openengine.postmortem-runtime/v1"}`.
+The CLI requires this exact marker when a runtime supplies `globalAgents.postmortem.runtime`,
+including profile runs, validation and runtime replacement on resume. Saving a reusable profile
+does not require the host to execute its scripts or independent postmortem. Automatic selection
+and `sourceNode` still work with earlier targets.
 
 Sizes are target-owned identifiers of 1–128 non-control Unicode characters. A target advertises
 its catalog through `extensions.run_size_catalog`:
@@ -62,8 +75,9 @@ Hosted targets may return the current organization's enabled catalog through aut
 
 The CLI and SDK forward an explicitly requested identifier unchanged. They do not maintain size
 names or reject a request because a discovery list is missing, empty, or stale. The target decides
-availability and rejects unsupported or disabled sizes. An omitted or null size selects the target's
-default at admission; the accepted run stores that concrete size. Requests retain their original
+availability and rejects unsupported or disabled sizes. The target uses the first non-null size from
+the runtime, the selected environment, and its own default. It validates that choice and stores
+the concrete size in the accepted runtime. Requests retain their original
 identity, so an exact retry still returns the accepted run after a catalog/default change.
 
 An empty catalog offers no sizes and has no default. Local execution and `target serve` offer `host`,
@@ -75,6 +89,37 @@ independently of their harness/provider lanes; zeroshot defines no AWS shapes or
 Official local builds include contributed adapters; Platform and the default target image enable
 only core adapters. See [Harness adapters](../project/harness-adapters.md) for availability and
 provider support.
+
+## Managed MCP
+
+A target that supports remote Streamable HTTP servers advertises `extensions.managed_mcp`.
+For example, a target qualified for filtered tool lists on Codex can advertise the following
+extension.
+
+```json
+{
+  "kind": "zeroshot.managed-mcp/v1",
+  "harnesses": {
+    "codex": { "toolFiltering": true }
+  }
+}
+```
+
+A missing marker or harness rejects [managed selections](runtime-plan.md#mcp-servers-and-tools).
+A harness with `toolFiltering` set to false accepts only the explicit `"*"` selection. The same
+checks apply to replacement runtimes. Checking the marker does not authorize an account.
+
+Embedded hosts opt in through `ProductionHostingConfig.mcp_resolver`. Resolve the expanded
+`RuntimePlan::mcp_requirements()` against preauthorized task data, including each node's tool
+selection. Supply one `McpEndpoint` per requested key with the HTTPS proxy URL, an optional
+run-scoped bearer handle and the tool names from authenticated discovery. Reject stale or
+unavailable grants. Lookups must be idempotent and fast because admission and allocation can
+both request a snapshot. A restored task needs its own current bindings.
+
+The host owns consent, token refresh, revocation and upstream authentication. Keep upstream
+credentials out of profiles, bindings and command lines. The standalone target has no managed
+resolver by default. See the [adapter checks](../project/harness-adapters.md#managed-mcp-tests)
+before enabling a new harness version.
 
 ## File workspaces
 

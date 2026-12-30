@@ -21,7 +21,7 @@ pub(in super::super) struct HostedRunsDescriptor {
     base_url: Url,
     pub(in super::super) recovery_version:
         Option<openengine_cluster_protocol::HostedRecoveryVersion>,
-    list: HostedRunRoute,
+    list_page: Option<Url>,
     status: HostedRunRoute,
     watch: HostedRunRoute,
     logs: HostedRunRoute,
@@ -187,8 +187,20 @@ impl HostedRunsDescriptor {
             )
     }
 
-    pub(in super::super) fn list_url(&self) -> Result<Url, TargetAuthorityError> {
-        self.list.expand(&self.base_url, RouteValues::default())
+    pub(in super::super) fn list_page_url(
+        &self,
+        params: &openengine_cluster_protocol::HostedRunListPageParams,
+    ) -> Result<Url, TargetAuthorityError> {
+        let mut url = self.list_page.clone().ok_or_else(|| authority_error(
+            "hosted run list pagination is incompatible (requires zeroshot.hosted-run-list-page/v1 at /native-v2/run-list-page); upgrade the Zeroshot client and target together",
+        ))?;
+        params.validate().map_err(authority_error)?;
+        url.query_pairs_mut()
+            .append_pair("limit", &params.effective_limit().to_string());
+        if let Some(cursor) = &params.cursor {
+            url.query_pairs_mut().append_pair("cursor", cursor);
+        }
+        Ok(url)
     }
 
     pub(in super::super) fn status_url(&self, run_id: &RunId) -> Result<Url, TargetAuthorityError> {
@@ -304,6 +316,19 @@ pub(super) fn build_hosted_runs_descriptor(
     }
     let base_url = capability_base_url(origin, &wire.base_url)?;
     let mut descriptor = compile_hosted_run_routes(base_url, &wire.route_templates)?;
+    if let Some(page) = &extensions.hosted_run_list_page {
+        // Compare the wire literals before URL normalization: even the legacy route is unsafe.
+        if page.kind == openengine_cluster_protocol::HOSTED_RUN_LIST_PAGE_KIND
+            && page.route == openengine_cluster_protocol::HOSTED_RUN_LIST_PAGE_ROUTE
+        {
+            descriptor.list_page = Some(
+                descriptor
+                    .base_url
+                    .join(&page.route)
+                    .map_err(|_| authority_error("hosted run list page route is invalid"))?,
+            );
+        }
+    }
     if let Some(controls) = extensions.hosted_run_controls.as_ref() {
         if controls.kind != openengine_cluster_protocol::HOSTED_RUN_CONTROLS_KIND {
             return Err(authority_error(
@@ -357,10 +382,12 @@ fn compile_hosted_run_routes(
     base_url: Url,
     routes: &TargetHostedRunRoutes,
 ) -> Result<HostedRunsDescriptor, TargetAuthorityError> {
+    // Keep validating the legacy list route, although paged listing never fetches it.
+    compile_hosted_run_route(&routes.list, false, &[])?;
     Ok(HostedRunsDescriptor {
         base_url,
         recovery_version: None,
-        list: compile_hosted_run_route(&routes.list, false, &[])?,
+        list_page: None,
         status: compile_hosted_run_route(&routes.status, true, &[])?,
         watch: compile_hosted_run_route(&routes.watch, true, &[HostedRunQuery::FromCursor])?,
         logs: compile_hosted_run_route(

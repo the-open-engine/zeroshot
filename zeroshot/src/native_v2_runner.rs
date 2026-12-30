@@ -259,6 +259,18 @@ pub struct DriverInvocation {
 }
 
 impl DriverInvocation {
+    pub(crate) fn response_context<'a>(
+        &'a self,
+        workspace: &'a std::path::Path,
+        control: &DriverControl,
+    ) -> response::AgentResponseContext<'a> {
+        response::AgentResponseContext {
+            software_worker: control.software_worker
+                || self.node.worker.as_str() == response::SOFTWARE_WORKER_REF,
+            filepaths: self.filepaths(workspace),
+        }
+    }
+
     pub(crate) fn filepaths<'a>(
         &'a self,
         workspace: &'a std::path::Path,
@@ -331,6 +343,8 @@ struct DeliveryPublication {
 
 #[derive(Clone)]
 pub struct DriverControl {
+    /// Derived from the frozen graph, including saved-profile worker qualification.
+    software_worker: bool,
     recovery: retry::Recovery,
     /// Explicitly admitted forge for a review node, including third-party registry bindings.
     pub(crate) delivery_forge: Option<Arc<openengine_cluster_protocol::SourceForgeIdentity>>,
@@ -617,6 +631,7 @@ pub(crate) const AUXILIARY_EXECUTION_OFFSET: u64 =
 impl AuxiliaryRunnerFactory for NativeAuxiliaryRunnerFactory {
     fn fork(&self, admitted: &AdmittedRun) -> Result<Arc<dyn NodeRunner>, NodeRunnerError> {
         let runner: Arc<dyn NodeRunner> = Arc::new(NativeNodeRunner {
+            mcp: None,
             file_roots: self.file_roots.clone(),
             agent_context: self.agent_context.clone(),
             driver: self.driver.clone(),
@@ -656,6 +671,7 @@ impl AuxiliaryRunnerFactory for NativeAuxiliaryRunnerFactory {
 
 #[derive(Clone)]
 pub struct NativeNodeRunner {
+    mcp: Option<Arc<crate::harnesses::mcp::Inventory>>,
     file_roots: watch::Sender<Vec<std::path::PathBuf>>,
     agent_context: Option<Arc<dyn AgentContextProvider>>,
     driver: Arc<dyn NodeDriver>,
@@ -669,6 +685,11 @@ pub struct NativeNodeRunner {
 }
 
 impl NativeNodeRunner {
+    pub(crate) fn with_mcp(mut self, inventory: crate::harnesses::mcp::Inventory) -> Self {
+        self.mcp = Some(Arc::new(inventory));
+        self
+    }
+
     pub(crate) fn with_subscription_wait(mut self, enabled: bool) -> Self {
         self.subscription_wait = enabled;
         self
@@ -726,6 +747,7 @@ impl NativeNodeRunner {
         Ok(Self {
             file_roots: watch::Sender::new(Vec::new()),
             agent_context: None,
+            mcp: None,
             driver,
             sessions,
             roles: NodeRolePlan::from_admitted(admitted)?,
@@ -811,6 +833,15 @@ impl NodeRunner for NativeNodeRunner {
 
     async fn start(&self, request: NodeRunRequest) -> Result<NodeHandle, NodeRunnerError> {
         let plan = self.roles.resolve(&request.invocation)?;
+        let mut request = request;
+        if let Some(inventory) = &self.mcp {
+            request.environment.mcp = inventory.select(
+                &request.invocation.reference.node,
+                request.invocation.binding.mcp(),
+            )?;
+        } else if self.auxiliary && !request.invocation.binding.mcp().is_empty() {
+            return Err(NodeRunnerError::InvalidRole);
+        }
         let permit = if self.auxiliary {
             let mut stop = self.auxiliary_stop.subscribe();
             tokio::select! {
@@ -857,6 +888,7 @@ impl NodeRunner for NativeNodeRunner {
         let capacity = self.capacity.clone();
         tokio::spawn(async move {
             let task = RunnerTask {
+                software_worker: plan.software_worker,
                 request,
                 role: plan.role,
                 response: plan.response,
@@ -914,6 +946,7 @@ struct RunnerTaskRuntime {
 }
 
 struct RunnerTask<'a> {
+    software_worker: bool,
     request: NodeRunRequest,
     role: NodeRole,
     response: NodeResponseContract,
@@ -975,6 +1008,7 @@ async fn execute(
         auxiliary: task.auxiliary,
     };
     let control = DriverControl {
+        software_worker: task.software_worker,
         recovery: retry::Recovery::new(RetrySettings::from_env(task.subscription_wait)),
         delivery_forge: runtime.delivery_forge,
         token_usage_observation: Default::default(),

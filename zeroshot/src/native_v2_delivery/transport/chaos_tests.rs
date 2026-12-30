@@ -294,7 +294,7 @@ async fn cancelled_git_cleans_up_descendants_and_private_ssh_material() {
         r#"#!/bin/sh
 printf '%s' "$$" > "$HOME/git-pid.tmp"
 /bin/mv "$HOME/git-pid.tmp" "$HOME/git-pid"
-/usr/bin/sleep 120
+sleep 120
 "#,
         "ssh://deploy@forge.invalid/team/project.git",
     );

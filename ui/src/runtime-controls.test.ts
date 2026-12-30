@@ -4,6 +4,8 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ModelPicker } from './ModelPicker';
 import { RuntimeEditor } from './RuntimeEditor';
+import { PostmortemControls } from './PostmortemControls';
+import { missingRuntimeSetting } from './runtime-readiness';
 import { NumericDraftProvider, createNumericDrafts } from './numeric-drafts';
 import { assertDocument, type Document } from './domain';
 
@@ -260,4 +262,64 @@ test('changing the harness retains native configuration for review without trans
   assert.equal(edits[0].runtime.harness, 'copilot');
   assert.deepEqual(edits[0].runtime.nodes.worker.harnessConfig, before);
   assert.equal(doc.runtime.harness, 'claude');
+});
+
+test('postmortem choices stay independent of node models and keep advanced settings', () => {
+  let doc = document('codex', 'openai');
+  const saved = structuredClone(doc.runtime.nodes.worker);
+  doc.runtime.globalAgents = { postmortem: { runtime: saved, timeoutMs: 4000 } };
+  const current = () => doc.runtime.globalAgents?.postmortem;
+  function field(label: string) {
+    let control: ReactElement<any> | undefined;
+    within(
+      () =>
+        RuntimeEditor({
+          document: doc,
+          schema: {},
+          harnesses: [{ id: 'alt', label: 'Alt', providers: ['host'] }],
+          edit: (next) => (doc = next),
+        }),
+      (tree) => {
+        const editor = tree.find((el) => el.type === PostmortemControls)!;
+        control = elements(PostmortemControls(editor.props)).find((el) => el.props.label === label);
+      }
+    );
+    assert.ok(control, label);
+    return control.props;
+  }
+  function select(label: string, value: string) {
+    field(label).children.props.onChange({ target: { value } });
+  }
+  const mode = (value: string) => select('Active Memory postmortem', value);
+  select('Postmortem harness and provider', '0');
+  assert.equal(field('Postmortem model').provider, 'host');
+  field('Postmortem model').onChange('new');
+  mode('off');
+  assert.equal(current()?.enabled, false);
+  mode('explicit');
+  assert.deepEqual(current(), {
+    timeoutMs: 4000,
+    runtime: { ...saved, model: 'new', lane: { harness: 'alt', provider: 'host' } },
+  });
+  assert.deepEqual(doc.runtime.nodes.worker, saved);
+  mode('source');
+  select('Source agent', 'reviewer');
+  assert.deepEqual(current(), { timeoutMs: 4000, sourceNode: 'reviewer' });
+  mode('off');
+  assert.equal(current()?.sourceNode, undefined);
+  mode('source');
+  select('Source agent', 'reviewer');
+  delete doc.runtime.nodes.reviewer;
+  assert.equal(field('Source agent').children.props.value, 'reviewer');
+  mode('off');
+  assert.deepEqual(current(), { timeoutMs: 4000, enabled: false });
+  mode('auto');
+  assert.deepEqual(current(), { timeoutMs: 4000 });
+  doc.runtime.nodes = { worker: { kind: 'script' }, reviewer: { kind: 'request' } };
+  assert.equal(field('Active Memory postmortem').children.props.children[1].props.disabled, true);
+  mode('explicit');
+  assert.equal(missingRuntimeSetting(doc)?.field, 'runtime.globalAgents.postmortem.runtime.model');
+  field('Postmortem model').onChange('solo');
+  assert.deepEqual(current(), { timeoutMs: 4000, runtime: { kind: 'agent', model: 'solo' } });
+  assert.equal(missingRuntimeSetting(doc), undefined);
 });

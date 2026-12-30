@@ -87,7 +87,7 @@ impl NativeV2CliBackend for RequestBackend {
     async fn run_list(
         &self,
         _: Option<&str>,
-        _: RunListParams,
+        _: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError> {
         unreachable!()
     }

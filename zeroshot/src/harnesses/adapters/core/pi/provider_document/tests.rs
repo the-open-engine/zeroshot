@@ -34,6 +34,7 @@ fn resolved(fields: &[&str], values: &[(&str, &str)]) -> ResolvedEnvironment {
         model: crate::worker_catalog::ModelId::new("provider-model").unwrap(),
         effort: None,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: crate::execution::SessionScope::Execution,

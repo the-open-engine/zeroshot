@@ -7,23 +7,18 @@ pub(super) fn runtime() -> RuntimePlan {
         BTreeMap::from([
             (
                 NodeName::new("worker").assert_value_with("node"),
-                NodeRuntimeBinding::Agent {
-                    lane: None,
-                    model: crate::worker_catalog::ModelId::new("gpt-5.6")
-                        .assert_value_with("model"),
-                    effort: Some(ReasoningEffort::Max),
-                    harness_config: None,
-                    context_window: None,
-                    max_tokens: None,
-                    session_scope: SessionScope::Execution,
-                    connections: DeclaredConnections::single(
+                crate::native_v2_candidate::test_support::test_agent(
+                    crate::worker_catalog::ModelId::new("gpt-5.6").assert_value_with("model"),
+                    Some(ReasoningEffort::Max),
+                    SessionScope::Execution,
+                    DeclaredConnections::single(
                         "test",
                         DeclaredEnvironment::new([EnvironmentVariableName::new("NODE_TOKEN")
                             .assert_value_with("environment name")])
                         .assert_value_with("declared environment"),
                     )
                     .assert_value_with("declared connection"),
-                },
+                ),
             ),
             (
                 NodeName::new("deliver").assert_value_with("node"),
@@ -211,15 +206,13 @@ fn graph_with_nodes(mut children: Vec<Value>) -> GraphSpec {
 }
 
 pub(super) fn complex_runtime() -> RuntimePlan {
-    let binding = |session_scope| NodeRuntimeBinding::Agent {
-        lane: None,
-        model: crate::worker_catalog::ModelId::new("gpt-5.6").assert_value_with("model"),
-        effort: Some(ReasoningEffort::Max),
-        harness_config: None,
-        context_window: None,
-        max_tokens: None,
-        session_scope,
-        connections: DeclaredConnections::empty(),
+    let binding = |session_scope| {
+        crate::native_v2_candidate::test_support::test_agent(
+            crate::worker_catalog::ModelId::new("gpt-5.6").assert_value_with("model"),
+            Some(ReasoningEffort::Max),
+            session_scope,
+            DeclaredConnections::empty(),
+        )
     };
     crate::native_v2_candidate::test_support::codex_runtime(
         run_size("small"),

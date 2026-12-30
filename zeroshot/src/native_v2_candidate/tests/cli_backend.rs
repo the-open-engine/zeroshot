@@ -55,6 +55,7 @@ impl NativeV2CliBackend for InProcessCliBackend {
     ) -> Result<RunSubmitResult, NativeV2CliError> {
         self.target(target)?;
         let PreparedRunRequest {
+            requests: _,
             run_id,
             intent,
             connections,
@@ -104,13 +105,17 @@ impl NativeV2CliBackend for InProcessCliBackend {
     async fn run_list(
         &self,
         target: Option<&str>,
-        params: RunListParams,
+        _params: HostedRunListPageParams,
     ) -> Result<CliRunListResult, NativeV2CliError> {
         self.target(target)?;
-        ClusterBackend::run_list(&*self.controller, &ConnectionContext::default(), params)
-            .await
-            .map(Into::into)
-            .map_err(cli_protocol_error)
+        ClusterBackend::run_list(
+            &*self.controller,
+            &ConnectionContext::default(),
+            openengine_cluster_protocol::RunListParams::default(),
+        )
+        .await
+        .map(Into::into)
+        .map_err(cli_protocol_error)
     }
 
     async fn run_status(

@@ -45,7 +45,7 @@ def runtime() -> UniformRuntime:
 
 
 def test_uniform_runtime_preserves_memory_controls_without_aliasing() -> None:
-    settings = {"postmortem": {"enabled": False}}
+    settings = {"postmortem": {"runtime": {"kind": "agent", "model": "reviewer"}}}
     selected = UniformRuntime(
         harness="pi",
         provider="bedrock",
@@ -68,8 +68,10 @@ def test_uniform_runtime_preserves_memory_controls_without_aliasing() -> None:
     }
     assert encoded["workspaceCheckpoints"] is False
     assert encoded["globalAgents"] == settings
-    settings["postmortem"]["enabled"] = True
-    assert encoded["globalAgents"] == {"postmortem": {"enabled": False}}
+    settings["postmortem"]["runtime"]["model"] = "other"
+    assert encoded["globalAgents"] == {
+        "postmortem": {"runtime": {"kind": "agent", "model": "reviewer"}}
+    }
     assert "workspaceCheckpoints" not in runtime().to_dict()
     assert "activeMemory" not in runtime().to_dict()
     assert "globalAgents" not in runtime().to_dict()
@@ -239,7 +241,7 @@ def test_worktree_options_reach_preflight_and_submission(
             assert "--worktree-base" not in args
         assert args[args.index("--cwd") + 1] == "../selected-folder"
         assert args[args.index("--source-connection") + 1] == "source-private"
-        assert args[args.index("--submission-key") + 1] == "worktree-request"
+        assert "--submission-key=worktree-request" in args
         assert item["--input"] == {"task": "inspect it"}
 
 
@@ -384,7 +386,9 @@ def test_run_waits_for_terminal_result(fake_native: Path, tmp_path: Path) -> Non
         }
         for item in runs
     )
-    keys = [item["args"][item["args"].index("--submission-key") + 1] for item in runs]
+    keys = [
+        next(arg for arg in item["args"] if arg.startswith("--submission-key=")) for item in runs
+    ]
     assert keys[0] == keys[1]
     assert "--validate-only" in runs[0]["args"]
     assert "--detach" in runs[1]["args"]
@@ -1112,8 +1116,7 @@ def test_request_inbox_and_answer_keep_client_target_arguments(fake_native: Path
         "list",
         "--limit",
         "2",
-        "--after",
-        "before",
+        "--after=before",
         "--target",
         "prod",
     ]

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { bindingFor, type Document, type GraphNode } from './domain';
+import { McpEditor } from './McpEditor';
+import { withMcp } from './mcp';
 import { Field } from './Field';
 import { applyWorker, scriptCommandLabel, workerOption, type WorkerOption } from './workers';
 
@@ -46,6 +48,13 @@ export function WorkerControl({
           ))}
         </select>
       </Field>
+      {binding?.kind === 'agent' && (
+        <McpEditor
+          key={node.name}
+          value={binding.mcp ?? {}}
+          onChange={(value) => onChange(withMcp(document, node.name, value))}
+        />
+      )}
       {script && <code aria-label="Script command">{scriptCommandLabel(binding.command)}</code>}
       {replacement && (
         <div className="control-confirm" role="alert">

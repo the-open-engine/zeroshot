@@ -1,4 +1,5 @@
-//! Host-owned human requests. No provider, session, timer or separate inbox storage.
+//! Host-owned requests and private inbox waits.
+pub mod inbox;
 use openengine_cluster_protocol::{
     ContractValueError, FieldName, PayloadType, RecordField, RequestAnswer, RequestResolution,
     RunId, RunRequest, RunResumeFrom, RunSuspension, UnixTimestampMillis, WorkerErrorCode,

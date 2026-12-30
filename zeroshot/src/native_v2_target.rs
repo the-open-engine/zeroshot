@@ -22,7 +22,7 @@ use openengine_cluster_protocol::{
     ConnectionMutationResult, ConnectionSetRequest, Stack, StackId, StackSubmitRequest,
 };
 use openengine_cluster_protocol::{
-    IdempotencyKey, RunConnectionRequirements, RunForceParams, RunListParams,
+    IdempotencyKey, RunConnectionRequirements, RunForceParams, HostedRunListPageParams,
     RunLogEventNotification, RunLogsParams, RunResumeParams, RunStatusParams, RunSubmission,
     RunSubmitResult, RunWatchParams,
 };
@@ -37,6 +37,8 @@ mod authority;
 mod authority_error;
 mod contract;
 mod controller_authority;
+mod endpoint;
+pub use endpoint::TargetEndpoint;
 pub mod files;
 mod oecp;
 mod registry;
@@ -427,6 +429,18 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn validate_runtime_capabilities(
+        &self,
+        name: &str,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+    ) -> Result<(), NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .validate_runtime_capabilities(&target, runtime)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn validate_profile_imports(&self, name: &str) -> Result<(), NativeV2CliError> {
         let target = self.target(name)?;
         self.authority
@@ -530,6 +544,25 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn submit_once(
+        &self,
+        name: &str,
+        request: &TargetRunRequest,
+    ) -> Result<RunSubmitResult, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .submit(&target, request)
+            .await
+            .map_err(|error| {
+                let error = self.authority.redact_error(error);
+                if error.is_unconfirmed_submission() {
+                    error.into_unconfirmed_submission(&target, &request.submission.submission_key)
+                } else {
+                    error.into_cli(&target)
+                }
+            })
+    }
+
     async fn submit(
         &self,
         name: &str,
@@ -546,10 +579,22 @@ where
                 "named target submission requires a resolved worktree source".into(),
             ));
         }
+        if request.profile.is_some()
+            && controller_authority::graph_has_worker(
+                &request.intent.graph.root,
+                zeroshot_engine::native_v2_request::inbox::INBOX_WORKER_REF,
+            )
+        {
+            self.authority
+                .validate_request_inbox(&target)
+                .await
+                .map_err(|error| self.authority.redact_error(error).into_cli(&target))?;
+        }
         let recovery_requirements =
             self.record_initial_recovery_authorization(&target, &request)?;
         let receipt = if let Some(profile) = request.profile {
             let request = RunProfileRunRequest {
+                requests: request.requests,
                 profile_name: request.intent.profile_name,
                 environment_name: request.intent.environment_name,
                 run_id: request.run_id,
@@ -571,6 +616,8 @@ where
             .await?
         } else {
             let request = TargetRunRequest {
+                github_token_checkout_only: false,
+                requests: request.requests,
                 run_id: request.run_id,
                 submission: RunSubmission {
                     profile_name: request.intent.profile_name.clone(),
@@ -1063,7 +1110,7 @@ where
     async fn hosted_run_list(
         &self,
         name: &str,
-        params: RunListParams,
+        params: HostedRunListPageParams,
     ) -> Result<Option<CliRunListResult>, NativeV2CliError> {
         let target = self.target(name)?;
         if matches!(target.access, TargetAccess::Direct) {

@@ -525,3 +525,9 @@ can use settled aggregates from before their race. Pending map bodies and queued
 potential contributors until actual outcomes settle the join.
 
 Authored node `instructions` accept up to 262,144 UTF-8 bytes. Steering uses the same bound.
+
+The hosted `builtin.request.inbox@1` verifier waits for one existing private child request. It
+works in sequences, choices, loops, parallel branches and map items, with one durable occurrence
+per execution visit. It emits `inbox.received` with both originating IDs or `inbox.timeout` with
+an empty output record. A child terminal result alone emits neither. See
+[Private child requests](../../guides/request-inbox.md) for its exact contract and campaign example.

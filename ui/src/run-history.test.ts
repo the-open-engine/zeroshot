@@ -619,6 +619,43 @@ test('one node projection preserves structural details and authoritative leaf ou
   assert.equal(projection.nodes.peer.state, 'idle');
 });
 
+test('inbox suspension keeps its occurrence pending until an actual receipt completes it', () => {
+  const doc = document();
+  const suspension = {
+    reason: 'inbox' as const,
+    node: 'worker',
+    createdAt: 1000,
+    inbox: { occurrenceId: 'inbox-visit', warmUntil: 1500, dueAt: 2000 },
+  };
+  const history = events(
+    start(),
+    { kind: 'branch_parked', execution: '1' },
+    {
+      kind: 'suspended',
+      suspension,
+    }
+  );
+  const held = projectHistory(doc, history, history.length - 1);
+  assert.equal(held.invocations[0].state, 'suspended');
+  assert.equal(held.invocations[0].outcome, undefined);
+  assert.equal(
+    suspensionStatus(suspension),
+    'Suspended (inbox) at worker until 1970-01-01T00:00:02.000Z'
+  );
+  history.push(
+    ...events(
+      complete(ref(), {
+        status: 'verified',
+        output: { runId: 'child', requestId: 'request' },
+        signals: { inbox: 'received' },
+      })
+    ).map((record) => ({ ...record, cursor: 'v2:4' }))
+  );
+  const received = projectHistory(doc, history, history.length - 1);
+  assert.equal(received.invocations.length, 1);
+  assert.equal(received.invocations[0].outcome?.signals?.inbox, 'received');
+});
+
 test('request suspension retains the question and pending execution without a completion', () => {
   const doc = document();
   const history = events(

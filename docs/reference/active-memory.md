@@ -9,13 +9,14 @@ description: 'Lesson discovery, matching, maintenance, history initialization an
 ## Lesson discovery and maintenance
 
 Workers do not write lessons. After the main graph settles, the built-in postmortem runs inside
-the same run, using an existing node's model, provider and connections. It has four specialists:
+the same run with either a dedicated runtime or an existing agent's settings. It has four specialists:
 
 - Graph maintenance reconciles every supplied graph lesson against its authored node instructions,
   output contract and procedural operation, including graph lessons qualified by a repository.
 - Repository maintenance reconciles every supplied repository lesson against current authoritative
   files. Neither maintenance specialist receives or can modify lessons from the other scope.
-- Graph discovery proposes procedural guidance for agent nodes that executed.
+- Graph discovery proposes procedural guidance for executed agents and, with an explicit
+  postmortem runtime, scripts with observed completion evidence.
 - Repository discovery proposes lessons about recurring work in the repository.
 
 Each maintenance specialist keeps, adapts, retires or defers every lesson in its scope. Large
@@ -58,8 +59,8 @@ identities visible; shared node names alone do not establish causal attribution.
 The specialist assesses significance, novelty, attribution and expected reuse. A quick discovery
 or single meaningful failure may justify a lesson; generic advice, waiting time and routine
 response-format corrections alone do not.
-Every proposal must cite an observed main-run completion or tool receipt for its actual agent
-node. Related reviewer evidence may support a worker lesson. Repository discoveries also need a
+Every proposal must cite an observed main-run completion or native agent tool receipt for
+its own node. Related reviewer evidence may support a worker lesson. Repository discoveries also need a
 current file citation and a matching file, folder or verified identifier association. Imported
 history and auxiliary agents never supply fabricated current-run evidence. Maintenance can update
 supplied lessons independently of discovery. Once a discovery response passes whole-response shape
@@ -75,9 +76,12 @@ allows. Truncation remains explicit.
 
 ## Configuration limits
 
-`sourceNode` must identify an agent binding in the authored graph. Omit it to inherit the first
-worker in graph order, then the first agent verifier. All four specialists inherit that node's exact
-model, effective harness/provider lane, effort and declared connections. They use separate sessions. Each scope's opt-out disables both its maintenance and discovery.
+Choose either an [explicit agent runtime](../guides/active-memory.md#use-an-independent-model)
+or `sourceNode` naming a graph agent. With neither field, the first agent worker in graph order
+supplies the runtime, followed by the first agent verifier if needed. With no eligible agent,
+the postmortem is skipped. All four specialists share the selected model, harness/provider lane,
+effort and declared connections. They use separate sessions. Each scope's opt-out disables both
+its maintenance and discovery.
 A maintenance specialist cannot change the other scope even if its model returns a foreign ID.
 Only built-in global agents are accepted initially.
 

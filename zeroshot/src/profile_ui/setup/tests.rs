@@ -5,7 +5,8 @@ use openengine_cluster_testkit::assertions::AssertValue;
 fn requirements_cover_effective_lanes_and_custom_worker_access() {
     let runtime = json!({
         "harness":"claude", "provider":"anthropic", "nodes":{
-            "inspect":{"kind":"agent", "model":"caller-model", "effort":"high"},
+            "inspect":{"kind":"agent", "model":"caller-model", "effort":"high",
+                "mcp":{"linear":["read"],"logs":"*"}},
             "verify":{"kind":"agent", "model":"other-model",
                 "lane":{"harness":"codex", "provider":"openai"}},
             "classify":{"kind":"decision", "api":"systemone", "model":"choice-model",
@@ -15,6 +16,10 @@ fn requirements_cover_effective_lanes_and_custom_worker_access() {
         }
     });
     let result = crate::workspace::profile_setup(json!({"runtime":runtime})).assert_value();
+    assert_eq!(
+        result["mcpRequirements"],
+        json!({"inspect":{"linear":["read"],"logs":"*"}})
+    );
     assert_eq!(
         result["requirements"],
         json!({

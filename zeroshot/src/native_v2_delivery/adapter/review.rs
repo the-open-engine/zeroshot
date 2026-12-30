@@ -54,8 +54,9 @@ impl ReviewProgress {
     fn from_open(checks: SourceChecks, ready: bool, behind: bool) -> Self {
         match checks {
             SourceChecks::Failed { diagnostic } => Self::CiFailed(diagnostic),
+            // A required check can depend on a workflow the old head does not contain.
+            _ if behind => Self::Behind,
             SourceChecks::Pending => Self::Pending,
-            SourceChecks::NotRequired | SourceChecks::Passed if behind => Self::Behind,
             SourceChecks::NotRequired | SourceChecks::Passed if ready => Self::PullRequestReady,
             SourceChecks::NotRequired | SourceChecks::Passed => Self::Mergeable,
         }

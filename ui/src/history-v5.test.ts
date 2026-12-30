@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { PersonRequestView } from './PersonRequestView';
+import { Answerer, PersonRequestView, RunsPath } from './PersonRequestView';
 import { RecordedValue } from './RecordedValue';
 import { RECORDED_TEXT_PAGE_SIZE } from './recorded-value';
 import { readV5Detail, readV5Page, appendV5History } from './history-v5';
@@ -65,6 +65,10 @@ test('v5 answer history requires the receipt while explicit legacy attribution r
       'original-run'
     );
   assert.doesNotThrow(() => read(vector));
+  const supervisor = { kind: 'run', id: 'parent', displayName: 'Review' };
+  assert.doesNotThrow(() => read({ ...vector, answeredBy: supervisor }));
+  assert.doesNotThrow(() => read({ ...vector, answeredBy: { ...supervisor, kind: 'future' } }));
+  assert.throws(() => read({ ...vector, answeredBy: { ...supervisor, id: undefined } }));
   for (const field of ['answer', 'answeredBy', 'answeredAt']) {
     const missing = { ...vector } as Record<string, unknown>;
     delete missing[field];
@@ -79,6 +83,20 @@ test('v5 answer history requires the receipt while explicit legacy attribution r
       answeredAt: undefined,
     })
   );
+});
+
+test('run answers link to the logical supervisor and other kinds stay text', () => {
+  const actor = (kind: string) =>
+    createElement(Answerer, { actor: { kind, id: 'parent', displayName: 'Review' } });
+  const embedded = (value?: string) =>
+    renderToStaticMarkup(createElement(RunsPath.Provider, { value }, actor('run')));
+  assert.equal(
+    embedded('/orgs/org/runs'),
+    '<a href="/orgs/org/runs/parent" target="_top">Review</a>'
+  );
+  assert.equal(embedded(), 'Review');
+  assert.equal(renderToStaticMarkup(actor('run')), '<a href="#runs/local/parent">Review</a>');
+  assert.equal(renderToStaticMarkup(actor('future')), 'Review');
 });
 
 test('legacy file history explicitly omits the unavailable original value', () => {

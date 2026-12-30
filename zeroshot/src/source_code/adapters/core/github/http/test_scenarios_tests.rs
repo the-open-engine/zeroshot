@@ -110,6 +110,15 @@ impl Scenario {
             .kill_on_drop(true)
             .env_clear()
             .env("HOME", &self.home)
+            .env(
+                "PATH",
+                std::env::join_paths([
+                    self.home.as_path(),
+                    std::path::Path::new("/usr/bin"),
+                    std::path::Path::new("/bin"),
+                ])
+                .ok()?,
+            )
             .env("GH_HOST", &self.host)
             .env("GH_NO_UPDATE_NOTIFIER", "1")
             .env("GH_PROMPT_DISABLED", "1")

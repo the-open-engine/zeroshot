@@ -12,8 +12,8 @@ A graph is a typed program that zeroshot enforces. The built-in templates (`soft
 | Part                                                   | What it does                                                            |
 | ------------------------------------------------------ | ----------------------------------------------------------------------- |
 | [Agent step](../reference/cluster/graph.md)            | An agent does work with a typed input and output                        |
-| [Script step](../reference/runtime-plan.md#script)     | Runs your executable with JSON in and out during a local run            |
-| [Script verifier](../reference/runtime-plan.md#script) | Runs your executable locally and routes on its result                   |
+| [Script step](../reference/runtime-plan.md#script)     | Runs your executable with JSON in and out                               |
+| [Script verifier](../reference/runtime-plan.md#script) | Runs your executable and routes on its result                           |
 | [Issue node](../guides/forge-delivery.md#issue-nodes)  | Files issues, posts comments, changes labels and closes issues          |
 | [Ask a person](../guides/ask-a-person.md)              | The run suspends until a person answers                                 |
 | [Wait](../guides/wait.md)                              | The run pauses until a time or for a duration                           |

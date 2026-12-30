@@ -4,10 +4,12 @@ Keep Git transport independent of forge APIs. Use the [source adapter registry](
 for PRs, issues and comments. Preserve the caller's checkout, source revision, branch and remote
 identity. [Adapter responsibilities](../../../docs/project/source-code-adapters.md)
 
-Before publication, check the complete candidate against the captured base, including new files and
-unresolved index entries. A changed candidate goes back through the graph's reviewers. Preserve
-the approved revision and its review metadata through repair and retry. Host-owned validation runs
-at the candidate boundary. [Validation contract](../../../docs/concepts/delivery-validation.md)
+Before publication, capture the authenticated target's comparison base without integrating it.
+Check the complete candidate, including new files and unresolved index entries. Only an observed
+conflict or a mandatory forge rule requires a target update. Send the changed candidate through
+the graph's reviewers before delivery can complete. Preserve the approved revision and its review
+metadata through repair and retry. Host-owned validation runs at the candidate boundary.
+[Validation contract](../../../docs/concepts/delivery-validation.md)
 
 Reconcile an uncertain write against the exact remote identity before retrying. Keep required
 checks, review feedback and queue admission tied to the current head. Confirm the merged result

@@ -580,6 +580,7 @@ pub(super) fn durable_execution(
     let state = match &node.state {
         NodeState::Active
         | NodeState::SuspendedWait { .. }
+        | NodeState::SuspendedInbox { .. }
         | NodeState::SuspendedRequest { .. } => DurableExecutionState::Active,
         NodeState::Completed { at, outcome } => DurableExecutionState::Settled {
             position: history_position(at)?,

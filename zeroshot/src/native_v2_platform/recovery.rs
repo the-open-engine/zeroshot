@@ -253,6 +253,9 @@ impl NativeV2PlatformController {
                 .unwrap_or_else(|| family.root().clone()),
         );
         admitted.original_input = source.admitted.original_input.clone();
+        self.allocator
+            .preflight_resume_mcp(&successor_run_id, &admitted)
+            .map_err(NativeV2PlatformError::InvalidRequest)?;
         let secrets = resume_secret_envelope(ResumeSecretRequest {
             admitted: &admitted,
             successor_run_id: &successor_run_id,

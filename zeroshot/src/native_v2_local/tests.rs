@@ -30,6 +30,7 @@ fn local_request(run_id: RunId) -> PreparedRunRequest {
     }))
     .assert_value();
     PreparedRunRequest {
+        requests: None,
         context_sources: Vec::new(),
         run_id,
         intent,

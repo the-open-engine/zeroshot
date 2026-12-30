@@ -82,16 +82,12 @@ pub(super) fn runtime_for(
 }
 
 fn agent_binding() -> NodeRuntimeBinding {
-    NodeRuntimeBinding::Agent {
-        lane: None,
-        model: ModelId::new("gpt-5.6").assert_value(),
-        effort: Some(ReasoningEffort::Max),
-        harness_config: None,
-        context_window: None,
-        max_tokens: None,
-        session_scope: SessionScope::Execution,
-        connections: DeclaredConnections::empty(),
-    }
+    crate::native_v2_candidate::test_support::test_agent(
+        ModelId::new("gpt-5.6").assert_value(),
+        Some(ReasoningEffort::Max),
+        SessionScope::Execution,
+        DeclaredConnections::empty(),
+    )
 }
 
 pub(super) fn resolved_source() -> ResolvedSource {

@@ -90,6 +90,26 @@ fn local_preflight_rejects_unoffered_sizes_for_exact_and_uniform_runtimes() {
 }
 
 #[test]
+fn local_preflight_validates_the_effective_environment_size_before_execution() {
+    let fixture = Fixture::new();
+    fixture.write("environment.json", &json!({"size":"custom-big-box"}));
+    let check = || {
+        fixture
+            .run_command_with("finish", false, &["--validate-only"])
+            .arg("--environment")
+            .arg(fixture.root.path("environment.json"))
+            .env("ZEROSHOT_ERROR_FORMAT", "json")
+            .output()
+            .unwrap()
+    };
+    write_runtime(&fixture, false, None);
+    assert_unoffered(&check(), "custom-big-box");
+    write_runtime(&fixture, false, Some("host"));
+    success(&check());
+    assert_no_execution(&fixture);
+}
+
+#[test]
 fn local_preflight_accepts_host_and_default_without_execution() {
     let fixture = Fixture::new();
     for uniform in [false, true] {

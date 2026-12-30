@@ -61,6 +61,29 @@ pub(crate) fn artifacts() -> Vec<Artifact> {
             suspension_fixture(true),
         ),
         json_artifact(
+            format!("{ROOT}/fixtures/native_v2_observation/suspended-inbox.json"),
+            {
+                let mut status = status();
+                status.status = RunStatus::Suspended {
+                    suspension: openengine_cluster_protocol::RunSuspension::Inbox {
+                        node: NodeName::new("receive").assert_value(),
+                        created_at: UnixTimestampMillis::new(1_762_905_600_000).assert_value(),
+                        inbox: Box::new(openengine_cluster_protocol::RunInboxWait {
+                            occurrence_id: openengine_cluster_protocol::IdempotencyKey::new(
+                                "inbox-occurrence",
+                            )
+                            .assert_value(),
+                            from_run_id: None,
+                            warm_until: UnixTimestampMillis::new(1_762_906_500_000).assert_value(),
+                            due_at: UnixTimestampMillis::new(1_763_510_400_000).assert_value(),
+                        }),
+                    },
+                    metadata: RunMetadata::default(),
+                };
+                serde_json::to_value(status).assert_value()
+            },
+        ),
+        json_artifact(
             format!("{ROOT}/fixtures/native_v2_observation/suspend-requested.json"),
             {
                 let mut status = status();

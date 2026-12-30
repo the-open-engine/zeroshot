@@ -561,60 +561,71 @@ fn token_file_bootstrap_keeps_credentials_out_of_submission_and_consumes_private
     let root = TestDirectory::new("token-file-bootstrap");
     let workspace = root.child("checkout");
     std::fs::create_dir(&workspace).unwrap();
-    let storage = root.child("state");
-    let mut prepared = bootstrap(
-        RunId::new("token-file-bootstrap"),
-        submission("token-file-bootstrap"),
-        workspace.clone(),
-        storage,
-    );
-    let token_path = root.0.canonicalize().unwrap().join("private-token");
-    prepared.github_token_file = Some(
-        crate::native_v2_delivery::TrustedGitHubTokenFile::new(token_path.clone(), &workspace)
-            .unwrap(),
-    );
+    let directories = [root.0.canonicalize().unwrap()];
     #[cfg(unix)]
-    let validator_path = {
-        let executable = root.child("private-validator");
-        openengine_cluster_testkit::fixture::write_executable(
-            &executable,
-            "#!/bin/sh\nexit 0\n",
-            0o700,
-        )
-        .unwrap();
-        prepared.delivery_validator = Some(
-            crate::native_v2_delivery::validation::TrustedDeliveryValidator::new(
-                executable.clone(),
+    let directories = {
+        let alias = root.child("alias");
+        std::os::unix::fs::symlink(&directories[0], &alias).unwrap();
+        [directories[0].clone(), alias]
+    };
+    for directory in directories {
+        let mut prepared = bootstrap(
+            RunId::new("token-file-bootstrap"),
+            submission("token-file-bootstrap"),
+            workspace.clone(),
+            root.child("state"),
+        );
+        let token_path = directory.canonicalize().unwrap().join("private-token");
+        prepared.github_token_file = Some(
+            crate::native_v2_delivery::TrustedGitHubTokenFile::new(
+                directory.join("private-token"),
                 &workspace,
             )
             .unwrap(),
         );
-        executable
-    };
-    let path = root.child("bootstrap.json");
-    write_bootstrap_file(&path, &prepared).unwrap();
-    let document: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(document["githubTokenFile"], token_path.to_str().unwrap());
-    let submission = serde_json::to_string(&document["submission"]).unwrap();
-    assert!(!submission.contains("githubTokenFile"));
-    assert!(!submission.contains(token_path.to_str().unwrap()));
-    assert!(!format!("{prepared:?}").contains(token_path.to_str().unwrap()));
-    #[cfg(unix)]
-    {
-        assert_eq!(
-            document["deliveryValidator"],
-            validator_path.to_str().unwrap()
-        );
-        assert!(!submission.contains(validator_path.to_str().unwrap()));
-        assert!(!format!("{prepared:?}").contains(validator_path.to_str().unwrap()));
+        #[cfg(unix)]
+        let validator_path = {
+            let executable = directory.join("private-validator");
+            openengine_cluster_testkit::fixture::write_executable(
+                &executable,
+                "#!/bin/sh\nexit 0\n",
+                0o700,
+            )
+            .unwrap();
+            prepared.delivery_validator = Some(
+                crate::native_v2_delivery::validation::TrustedDeliveryValidator::new(
+                    executable.clone(),
+                    &workspace,
+                )
+                .unwrap(),
+            );
+            executable.canonicalize().unwrap()
+        };
+        let path = root.child("bootstrap.json");
+        write_bootstrap_file(&path, &prepared).unwrap();
+        let document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(document["githubTokenFile"], token_path.to_str().unwrap());
+        let submission = serde_json::to_string(&document["submission"]).unwrap();
+        assert!(!submission.contains("githubTokenFile"));
+        assert!(!submission.contains(token_path.to_str().unwrap()));
+        assert!(!format!("{prepared:?}").contains(token_path.to_str().unwrap()));
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                document["deliveryValidator"],
+                validator_path.to_str().unwrap()
+            );
+            assert!(!submission.contains(validator_path.to_str().unwrap()));
+            assert!(!format!("{prepared:?}").contains(validator_path.to_str().unwrap()));
+        }
+        let restored = load_bootstrap_file(&path).unwrap();
+        assert_eq!(restored.github_token_file.unwrap().path(), token_path);
+        #[cfg(unix)]
+        assert_eq!(restored.delivery_validator.unwrap().path(), validator_path);
+        assert!(restored.native_environment.is_empty());
+        assert!(!path.exists());
     }
-    let restored = load_bootstrap_file(&path).unwrap();
-    assert_eq!(restored.github_token_file.unwrap().path(), token_path);
-    #[cfg(unix)]
-    assert_eq!(restored.delivery_validator.unwrap().path(), validator_path);
-    assert!(restored.native_environment.is_empty());
-    assert!(!path.exists());
 }
 
 #[tokio::test]

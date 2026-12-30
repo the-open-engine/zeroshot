@@ -32,11 +32,12 @@ impl SourceDeliveryAuthority for GitDeliveryAuthority {
                 .await?,
         })
     }
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        _request: SourceTargetReconciliation<'_>,
+        _workspace: &std::path::Path,
+        _target: &DeliveryTarget,
         _credential: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
+    ) -> Result<Option<String>, SourceDeliveryError> {
         Err(SourceDeliveryError::Rejected)
     }
     async fn reconcile_delivery_head(

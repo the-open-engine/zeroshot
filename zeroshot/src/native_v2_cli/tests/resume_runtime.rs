@@ -143,6 +143,9 @@ fn resume_runtime_requirement_union_preserves_source_grants_and_deduplicates_fie
             &mut replacement["nodes"]["worker"]
         };
         binding["connections"]["replacement"] = json!(["OPENAI_API_KEY", "NEW_API_KEY"]);
+        replacement["globalAgents"] = json!({"postmortem":{"runtime":{
+            "kind":"agent", "model":"reviewer", "connections":{"review":["REVIEW_KEY"]}
+        }}});
         let runtime: RunResumeRuntime = serde_json::from_value(json!({
             "kind":if uniform {"uniform"} else {"exact"}, "runtime":replacement
         }))
@@ -152,7 +155,8 @@ fn resume_runtime_requirement_union_preserves_source_grants_and_deduplicates_fie
             serde_json::to_value(merged).assert_value(),
             json!({
                 "source":["GITLAB_TOKEN"],
-                "replacement":["NEW_API_KEY", "OPENAI_API_KEY", "SHARED"]
+                "replacement":["NEW_API_KEY", "OPENAI_API_KEY", "SHARED"],
+                "review":["REVIEW_KEY"]
             })
         );
         assert_eq!(base, original);

@@ -69,11 +69,15 @@ pub(super) struct ControllerDescriptor {
     pub(super) node_runtime_lanes: bool,
     pub(super) saved_profile_imports: bool,
     pub(super) run_launch_names: bool,
+    pub(super) managed_mcp: Option<openengine_cluster_protocol::TargetMcpDiscovery>,
     pub(super) runtime_harnesses: Option<Vec<openengine_cluster_protocol::RuntimeLane>>,
     pub(super) run_sizes: Option<openengine_cluster_protocol::TargetRunSizesDiscovery>,
+    pub(super) request_inbox: bool,
     pub(super) request_wait: bool,
     pub(super) request_ask: bool,
     pub(super) request_ids: bool,
+    pub(super) script_bindings: bool,
+    pub(super) postmortem_runtime: bool,
     pub(super) decision_models: bool,
     pub(super) issue_references: bool,
     pub(super) git_transport: bool,
@@ -198,8 +202,14 @@ pub(super) fn build_controller_descriptor(
         saved_profile_imports: wire.extensions.saved_profile_imports.as_ref().is_some_and(
             |marker| marker.kind == openengine_cluster_protocol::SAVED_PROFILE_IMPORTS_KIND,
         ),
+        managed_mcp: wire.extensions.managed_mcp.clone(),
         runtime_harnesses,
         run_sizes,
+        request_inbox: wire
+            .extensions
+            .request_inbox
+            .as_ref()
+            .is_some_and(|marker| marker.kind == openengine_cluster_protocol::REQUEST_INBOX_KIND),
         request_ids: wire
             .extensions
             .request_ids
@@ -215,6 +225,18 @@ pub(super) fn build_controller_descriptor(
             .request_wait
             .as_ref()
             .is_some_and(|marker| marker.kind == openengine_cluster_protocol::REQUEST_WAIT_KIND),
+        script_bindings: wire
+            .extensions
+            .script_bindings
+            .as_ref()
+            .is_some_and(|marker| marker.kind == openengine_cluster_protocol::SCRIPT_BINDINGS_KIND),
+        postmortem_runtime: wire
+            .extensions
+            .postmortem_runtime
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::POSTMORTEM_RUNTIME_KIND
+            }),
         decision_models,
         issue_references,
         git_transport,

@@ -386,3 +386,20 @@ async fn hosted_unrecovered_reply_reports_an_unknown_outcome_with_the_key() {
 async fn hosted_profile_unrecovered_reply_reports_an_unknown_outcome_with_the_key() {
     assert_unknown_outcome_names_the_retry_key(Submission::HostedProfile).await;
 }
+
+#[tokio::test]
+async fn explicit_submission_reports_lost_receipt_without_cli_replays() {
+    let stub = LossyTarget::spawn(Submission::Direct, 1, Answer::Receipt).await;
+    let endpoint = crate::target_client::TargetEndpoint::direct(stub.origin()).assert_value();
+    let request = super::super::fixtures::exact_run_request();
+    let result = endpoint.client().submit(&request).await;
+    let state = stub.stop();
+    assert!(matches!(
+        result,
+        Err(crate::native_v2_cli::NativeV2CliError::SubmissionOutcomeUnknown {submission_key,..})
+            if submission_key == SUBMISSION_KEY
+    ));
+    assert_eq!(state.submissions, 1);
+    assert_eq!(state.admissions.len(), 1);
+    assert!(state.unexpected.is_empty());
+}

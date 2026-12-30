@@ -341,7 +341,7 @@ jobs:
           npm --prefix world/web run build
 
       - name: Setup Rust 1.97.0 target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.97.0
           targets: ${{ matrix.target }}

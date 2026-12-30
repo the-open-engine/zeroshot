@@ -4,6 +4,35 @@ use serde_json::{Value, json};
 use super::*;
 
 #[test]
+fn page_route_is_exact_before_resolving_against_the_validated_authority() {
+    use openengine_cluster_protocol::{
+        HOSTED_RUN_LIST_PAGE_KIND, HOSTED_RUN_LIST_PAGE_ROUTE, HostedRunListPageParams,
+    };
+    let origin = Url::parse("https://target.example").unwrap();
+    for route in [
+        HOSTED_RUN_LIST_PAGE_ROUTE,
+        "/native-v2/runs",
+        "/native-v2/./run-list-page",
+        "https://target.example/native-v2/run-list-page",
+    ] {
+        let extensions: TargetDiscoveryExtensions = serde_json::from_value(json!({
+            "hosted_runs":{"kind":HOSTED_RUNS_KIND,"base_url":"https://target.example/api/","route_templates":routes()},
+            "hosted_run_list_page":{"kind":HOSTED_RUN_LIST_PAGE_KIND,"route":route}
+        })).unwrap();
+        let descriptor = build_hosted_runs_descriptor(&origin, &extensions).unwrap();
+        let url = descriptor.list_page_url(&HostedRunListPageParams::default());
+        if route == HOSTED_RUN_LIST_PAGE_ROUTE {
+            assert_eq!(
+                url.unwrap().as_str(),
+                "https://target.example/native-v2/run-list-page?limit=20"
+            );
+        } else {
+            assert!(url.is_err());
+        }
+    }
+}
+
+#[test]
 fn recovery_routes_are_optional_and_escape_the_run_identity() {
     let origin = Url::parse("https://target.example").assert_value();
     let run_id = RunId::new("run/1");
@@ -83,10 +112,7 @@ fn hosted_routes_expand_opaque_values_under_the_advertised_base_path() {
     )
     .assert_value();
 
-    assert_eq!(
-        descriptor.list_url().assert_value().as_str(),
-        "https://target.example/api/native-v2/runs"
-    );
+    assert!(descriptor.list_page_url(&Default::default()).is_err());
     assert_eq!(
         descriptor
             .watch_url(&RunId::new("run/1"), Some(&Cursor::new("cloud:7")))

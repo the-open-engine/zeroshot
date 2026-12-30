@@ -304,6 +304,7 @@ impl NativeRunHistory {
             let previous = self.part_summary(previous).await?;
             match previous.suspension {
                 Some(openengine_cluster_protocol::RunSuspension::Wait { .. }) => "wait",
+                Some(openengine_cluster_protocol::RunSuspension::Inbox { .. }) => "inbox",
                 Some(openengine_cluster_protocol::RunSuspension::Request { .. }) => "request",
                 Some(openengine_cluster_protocol::RunSuspension::Command { .. }) => "command",
                 None if previous.phase == RunHistoryPhase::Finished => "retry",

@@ -293,11 +293,12 @@ enum UtilityCommand {
     /// updating the executable.
     Update,
 
-    /// List runs as JSON. Local reads never change run state.
+    /// List runs as JSON. Hosted targets return one newest-first page (20 runs by default).
     ///
     /// An unfinished local run whose controller does not answer includes optional controller
     /// metadata: state (lost or unknown) and observedAt (Unix epoch milliseconds). Exit status is 0.
-    List(TargetRouteArgs),
+    /// Hosted pages include nextCursor when older runs remain; pass it with --cursor to continue.
+    List(RunListArgs),
 
     /// Read a run's current status as JSON. While finalizing, graphResult carries the recorded graph outcome; finished runs use terminalResult and separate native delivery evidence.
     ///
@@ -769,7 +770,7 @@ struct TemplateShowArgs {
     <provider>/<model> locator. Zeroshot does not maintain or validate provider model catalogs.
 
     Size identifiers are target-owned strings. List offered sizes with `zeroshot target sizes NAME`.
-    Omit size to use the target default; the target decides whether a requested size is available.
+    Runtime size overrides environment size. If both are omitted, the target uses its default.
 
     Every executable graph node needs a same-named binding. Agent bindings require kind and model.
     Optional fields are effort (low, medium, high, xhigh, or max when supported), sessionScope
@@ -829,6 +830,9 @@ EXIT STATUS
     1  The run finished failed, or the command failed. A failed run's summary is printed on
        stderr. `zeroshot watch RUN_ID` waits for a detached run and exits the same way."#)]
 struct RunArgs {
+    /// Deliver this ordinary hosted run's requests exclusively to the authenticated calling run.
+    #[arg(long, value_parser = ["invoker"], requires = "target")]
+    requests: Option<String>,
     #[command(flatten)]
     controller: ControllerArgs,
     /// Human-readable title recorded with the run.
@@ -948,9 +952,10 @@ struct RunArgs {
 
     /// Validate and materialize the run without submitting it or running preparation scripts.
     ///
-    /// Checks structure and known static target restrictions. Remote profiles still require target
-    /// access. This does not check dependency installation or connection availability, and success
-    /// does not guarantee authentication or final admission.
+    /// Checks structure and known static target restrictions. Remote profiles, script bindings
+    /// and explicit postmortem runtimes on named targets require target access. This does not
+    /// check installed dependencies or connections. Success does not guarantee authentication
+    /// or final admission.
     #[arg(long)]
     validate_only: bool,
 
@@ -1013,6 +1018,18 @@ struct TargetRouteArgs {
     /// Use this named target. If omitted, use the local controller.
     #[arg(long, value_name = "NAME")]
     target: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct RunListArgs {
+    #[command(flatten)]
+    route: TargetRouteArgs,
+    /// Maximum hosted runs in this page (1–50; default 20). Hosted targets only.
+    #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=50))]
+    limit: Option<u32>,
+    /// Continue a hosted listing using its opaque nextCursor. Hosted targets only.
+    #[arg(long, value_name = "CURSOR", allow_hyphen_values = true)]
+    cursor: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -1273,7 +1290,7 @@ pub use convert::parse_native_v2_args;
 #[derive(Debug, Args)]
 struct RunAnswerArgs {
     /// Select the question by its request ID. Reuse that ID to retry the same answer safely.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", allow_hyphen_values = true)]
     request_id: Option<String>,
     #[command(flatten)]
     run: LocalLaunchArgs,
@@ -1305,7 +1322,7 @@ enum InboxCommand {
         #[command(flatten)]
         run: RunSelectorArgs,
         /// Read a particular question by its stable request ID.
-        #[arg(long, value_name = "ID")]
+        #[arg(long, value_name = "ID", allow_hyphen_values = true)]
         request_id: Option<String>,
     },
 }

@@ -707,6 +707,8 @@ pub enum SessionScope {
     NodeInstance,
 }
 
+mod mcp;
+pub use mcp::{DeclaredMcp, McpTools, McpRequirements};
 mod runtime;
 pub use runtime::{
     DeclaredConnections, DeclaredEnvironment, MAX_MODEL_CONTEXT_WINDOW, MAX_MODEL_MAX_TOKENS,

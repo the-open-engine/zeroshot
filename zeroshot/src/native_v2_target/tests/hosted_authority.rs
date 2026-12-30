@@ -227,7 +227,9 @@ fn hosted_run_response(request: &CapturedHttpRequest) -> Option<String> {
         })
     };
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/native-v2/runs") => Some(json!({"runs": [queued()]}).to_string()),
+        ("GET", "/native-v2/run-list-page?limit=20") => {
+            Some(json!({"runs": [queued()]}).to_string())
+        }
         ("GET", "/native-v2/runs/run-hosted") => Some(queued().to_string()),
         ("GET", "/native-v2/runs/run-hosted/watch") => Some(
             json!({
@@ -369,6 +371,10 @@ fn hosted_discovery(origin: &str) -> String {
                 "kind": "zeroshot.hosted-runs/v6",
                 "base_url": origin,
                 "route_templates": hosted_run_routes()
+            },
+            "hosted_run_list_page": {
+                "kind": "zeroshot.hosted-run-list-page/v1",
+                "route": "/native-v2/run-list-page"
             },
             "hosted_run_controls": {
                 "kind": "openengine.hosted-run-controls/v1",
@@ -666,5 +672,7 @@ impl TargetCredentialStore for RotatingCredentialStore {
 
 use openengine_cluster_testkit::assertions::{AssertValue};
 
+#[path = "hosted_authority/pagination.rs"]
+mod pagination;
 #[path = "hosted_authority/wire_contract.rs"]
 mod wire_contract;

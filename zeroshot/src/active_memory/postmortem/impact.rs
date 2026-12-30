@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use super::MainRunFacts;
 use crate::active_memory::ToolObservation;
-use crate::native_v2_contract::{ExecutionId, NodeRuntimeBinding};
+use crate::native_v2_contract::{AdmittedRun, ExecutionId, NodeRuntimeBinding};
 use crate::v2_run_ledger::{NodeSnapshot, NodeState};
 
 #[derive(Default, Serialize)]
@@ -81,6 +81,17 @@ impl ImpactEvidence {
     }
 }
 
+pub(super) fn evidence_node(
+    admitted: &AdmittedRun,
+    node: &openengine_cluster_protocol::NodeName,
+) -> bool {
+    match admitted.runtime.nodes().get(node) {
+        Some(NodeRuntimeBinding::Agent { .. }) => true,
+        Some(NodeRuntimeBinding::Script { .. }) => admitted.runtime.postmortem_runtime().is_some(),
+        _ => false,
+    }
+}
+
 pub(super) fn main_execution(request: &MainRunFacts<'_>, execution: ExecutionId) -> bool {
     request
         .snapshot
@@ -88,23 +99,30 @@ pub(super) fn main_execution(request: &MainRunFacts<'_>, execution: ExecutionId)
         .get(&execution)
         .is_some_and(|node| {
             node.reference.run_id == *request.run_id
-                && matches!(
-                    request.admitted.runtime.nodes().get(&node.reference.node),
-                    Some(NodeRuntimeBinding::Agent { .. })
-                )
+                && evidence_node(request.admitted, &node.reference.node)
         })
+}
+
+// A script completion provides an observed position, never raw payloads or native tool receipts.
+pub(super) fn main_agent_execution<'a>(
+    request: &MainRunFacts<'a>,
+    execution: ExecutionId,
+) -> Option<&'a NodeSnapshot> {
+    request.snapshot.executions.get(&execution).filter(|node| {
+        node.reference.run_id == *request.run_id
+            && matches!(
+                request.admitted.runtime.nodes().get(&node.reference.node),
+                Some(NodeRuntimeBinding::Agent { .. })
+            )
+    })
 }
 
 fn valid_observation(request: &MainRunFacts<'_>, observation: &ToolObservation) -> bool {
     let Ok(execution) = ExecutionId::new(observation.execution_id) else {
         return false;
     };
-    main_execution(request, execution)
-        && request
-            .snapshot
-            .executions
-            .get(&execution)
-            .is_some_and(|node| node.reference.node.as_str() == observation.node_id)
+    main_agent_execution(request, execution)
+        .is_some_and(|node| node.reference.node.as_str() == observation.node_id)
         && observation.seq > 0
         && observation.timestamp_ms > 0
         && observation.tool_name.len() <= 128

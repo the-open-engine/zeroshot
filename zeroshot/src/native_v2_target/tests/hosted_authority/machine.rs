@@ -1,4 +1,6 @@
-use openengine_cluster_protocol::{ConnectionScope, RunId, RunListParams, TargetOecpSessionRequest};
+use openengine_cluster_protocol::{
+    ConnectionScope, RunId, HostedRunListPageParams, TargetOecpSessionRequest,
+};
 use openengine_cluster_testkit::assertions::{AssertError, AssertValue};
 use zeroshot_engine::native_v2_cli::DelegationAction;
 use super::*;
@@ -20,7 +22,7 @@ async fn machine_http_problem_echoes_are_redacted_before_cli_diagnostics() {
                 let body = hosted_discovery(&server_origin);
                 write_http_response(&mut stream, &body).await;
             } else {
-                assert_eq!(request.path, "/native-v2/runs");
+                assert_eq!(request.path, "/native-v2/run-list-page?limit=20");
                 assert_eq!(
                     request.authorization.as_deref(),
                     Some(format!("Bearer {API_KEY}").as_str())
@@ -50,7 +52,7 @@ async fn machine_http_problem_echoes_are_redacted_before_cli_diagnostics() {
         super::super::fixtures::FakeDialer::default(),
     ));
     let error = backend
-        .run_list(Some("prod"), RunListParams {})
+        .run_list(Some("prod"), HostedRunListPageParams::default())
         .await
         .assert_error();
     assert!(!format!("{error:?}").contains(API_KEY));
@@ -97,7 +99,7 @@ async fn machine_auth_uses_key_for_all_target_transports_without_oauth_or_keyrin
         .await
         .assert_value();
     authority
-        .hosted_run_list(&target, RunListParams {})
+        .hosted_run_list(&target, HostedRunListPageParams::default())
         .await
         .assert_value();
     authority
@@ -359,4 +361,37 @@ fn delegation_read_response(
     } else {
         delegation
     }
+}
+
+#[tokio::test]
+async fn explicit_endpoint_reads_queued_status_with_only_the_supplied_key() {
+    let (origin, server) = spawn_target_authority(2).await;
+    let endpoint = crate::target_client::TargetEndpoint::hosted(
+        &origin,
+        API_KEY.to_owned(),
+        Some(ORGANIZATION.parse().assert_value()),
+    )
+    .assert_value();
+    let run_id = RunId::new("run-hosted");
+    let status = endpoint
+        .client()
+        .status(RunStatusParams::new(run_id.clone()))
+        .await
+        .assert_value();
+    assert_eq!(status.run_id, run_id);
+    assert!(matches!(
+        status.status,
+        crate::native_v2_cli::CliRunStatus::Queued(_)
+    ));
+    let requests = server.await.assert_value();
+    assert_eq!(requests[0].path, "/.well-known/zeroshot-native-v2");
+    assert!(requests[0].authorization.is_none());
+    assert!(requests[0].organization.is_none());
+    assert_eq!(requests[1].path, "/native-v2/runs/run-hosted");
+    assert_eq!(
+        requests[1].authorization.as_deref(),
+        Some(format!("Bearer {API_KEY}").as_str())
+    );
+    assert_eq!(requests[1].organization.as_deref(), Some(ORGANIZATION));
+    assert!(requests[1].provider_retries);
 }

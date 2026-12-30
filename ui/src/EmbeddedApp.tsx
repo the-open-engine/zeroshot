@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { workspaceStorageKeys } from './workspace-storage';
+import { RunsPath } from './PersonRequestView';
 import { RunHistoryView } from './RunHistoryView';
 import { RunHistoryBoundary } from './RunHistoryBoundary';
 import { createEmbeddedFetch } from './embedded-fetch';
@@ -57,22 +58,24 @@ export function EmbeddedApp() {
       bootstrap={loaded.bootstrap}
       host={host}
       renderRun={(runId) => (
-        <RunHistoryBoundary workspace={loaded.bootstrap.workspace} embedded>
-          <RunHistoryView
-            key={runId}
-            runId={runId}
-            viewKey={
-              runId &&
-              workspaceStorageKeys(loaded.services.mount, loaded.bootstrap.workspace).runView(
-                'history',
-                runId
-              )
-            }
-            source={loaded.services.history}
-            workers={loaded.bootstrap.workers ?? []}
-            embedded
-          />
-        </RunHistoryBoundary>
+        <RunsPath.Provider value={configuration?.runsPath}>
+          <RunHistoryBoundary workspace={loaded.bootstrap.workspace} embedded>
+            <RunHistoryView
+              key={runId}
+              runId={runId}
+              viewKey={
+                runId &&
+                workspaceStorageKeys(loaded.services.mount, loaded.bootstrap.workspace).runView(
+                  'history',
+                  runId
+                )
+              }
+              source={loaded.services.history}
+              workers={loaded.bootstrap.workers ?? []}
+              embedded
+            />
+          </RunHistoryBoundary>
+        </RunsPath.Provider>
       )}
     />
   );

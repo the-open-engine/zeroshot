@@ -387,6 +387,7 @@ pub(crate) fn live_hosting_config(root: &TempRoot, lane: LiveLane) -> Production
         )
     };
     ProductionHostingConfig {
+        mcp_resolver: None,
         subscription_wait: false,
         direct_chatgpt: None,
         workspace_files: None,
@@ -403,6 +404,7 @@ pub(crate) fn live_hosting_config(root: &TempRoot, lane: LiveLane) -> Production
         workspace_checkpoint_opt_out: false,
         delivery_validation: None,
         forge_network: Default::default(),
+        script_transport: Default::default(),
         copilot_executable: PathBuf::from("/usr/local/bin/copilot"),
         codex_executable,
         claude_executable,

@@ -10,6 +10,7 @@ mod command;
 mod conversation;
 mod events;
 mod framing;
+pub(crate) mod mcp;
 mod native_config;
 mod provider;
 mod recovery;
@@ -256,6 +257,16 @@ impl CopilotAdapter {
             {
                 *turn.session.id.lock().await = Some(metadata.id);
             }
+            let mcp_servers = mcp::session(
+                invocation,
+                self.config
+                    .local_user
+                    .as_ref()
+                    .map(|user| user.copilot_home.as_path()),
+            )?;
+            if let Some(servers) = mcp_servers.as_object() {
+                redactions.extend(crate::harnesses::mcp::local::redactions(servers));
+            }
             let mut command =
                 command::command(&self.config, invocation, &files, local_provider.as_ref())?;
             if let Some(memory) = &self.active_memory {
@@ -273,6 +284,7 @@ impl CopilotAdapter {
                 invocation,
                 control,
                 rpc::CopilotRpcNative {
+                    mcp_servers,
                     authentication,
                     provider: local_provider.as_ref(),
                     redactions: redactions.clone(),

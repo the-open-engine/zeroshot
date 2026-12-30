@@ -117,6 +117,7 @@ async fn hosted_case(harness: &str, verifier: bool, policy: &str, native: Option
         model: ModelId::new("opaque-model").assert_value(),
         effort: None,
         harness_config: None,
+        mcp: Default::default(),
         context_window: None,
         max_tokens: None,
         session_scope: SessionScope::Execution,

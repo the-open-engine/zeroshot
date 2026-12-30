@@ -10,7 +10,7 @@ use openengine_cluster_protocol::SourceForgeBaseUrl;
 
 use crate::source_code_provider::{
     DeliveryTarget, SourceDeliveryAuthority, SourceDeliveryCredential, SourceHeadReconciliation,
-    SourcePushRequest, SourceReviewReceipt, SourceTargetReconciliation,
+    SourcePushRequest, SourceReviewReceipt,
 };
 
 use super::api::{Api, ApiRequest, PAGE_SIZE};
@@ -302,14 +302,7 @@ async fn c8_branch_reads_keep_each_name_part_as_one_path_segment() {
     fixture.queue(Response::status(StatusCode::NOT_FOUND));
     let target = DeliveryTarget::new(REPOSITORY, "main", REVISION).assert_value();
     let error = authority
-        .reconcile_delivery_target(
-            SourceTargetReconciliation {
-                workspace: Path::new("."),
-                target: &target,
-                commit_message: "Delivery",
-            },
-            credential(),
-        )
+        .observe_review_base(Path::new("."), &target, credential())
         .await
         .assert_error();
     assert_eq!(

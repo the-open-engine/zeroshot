@@ -129,7 +129,7 @@ async fn steer_local_list_omits_direction_while_status_keeps_bounded_summaries()
         assert_eq!(status.steering.omitted_steers, 1);
         let listed = serde_json::to_value(
             backend
-                .run_list(None, RunListParams::default())
+                .run_list(None, HostedRunListPageParams::default())
                 .await
                 .assert_value(),
         )

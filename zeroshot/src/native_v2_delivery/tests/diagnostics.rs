@@ -314,7 +314,7 @@ async fn resumed_github_refusal_cause_is_persisted_without_republishing() {
         assert!(!text.contains("invalid test"));
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         assert_eq!(authority.delivery_reads.load(Ordering::SeqCst), 1);
-        assert_eq!(authority.target_reconciliations.load(Ordering::SeqCst), 0);
+        assert_eq!(authority.base_observations.load(Ordering::SeqCst), 0);
         assert_eq!(authority.head_updates.load(Ordering::SeqCst), 0);
         assert_eq!(authority.merge_requests.load(Ordering::SeqCst), 0);
         assert!(!authority.pushed.load(Ordering::SeqCst));
@@ -394,7 +394,7 @@ async fn resumed_delivery_reports_saved_publication_when_the_first_forge_read_fa
             WorkerOutcome::declared_failure(WorkerErrorCode::Timeout)
         );
         assert_eq!(authority.delivery_reads.load(Ordering::SeqCst), 1);
-        assert_eq!(authority.target_reconciliations.load(Ordering::SeqCst), 0);
+        assert_eq!(authority.base_observations.load(Ordering::SeqCst), 0);
         assert_eq!(authority.head_updates.load(Ordering::SeqCst), 0);
         let diagnostic = failed
             .output
@@ -422,7 +422,7 @@ async fn resumed_delivery_reports_saved_publication_when_the_first_forge_read_fa
         let resumed = run_with_adapter(request(), adapter).await;
         assert_delivery_signal(&resumed.outcome, DELIVERY_READY_LABEL);
         assert_eq!(
-            authority.target_reconciliations.load(Ordering::SeqCst),
+            authority.base_observations.load(Ordering::SeqCst),
             usize::from(!published),
             "restored diagnostics must not promote an observed review to completed publication",
         );

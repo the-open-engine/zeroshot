@@ -21,6 +21,55 @@ mod submission_scan_tests;
 use fixture::{Fixture, success};
 
 #[test]
+fn python_opaque_submission_keys_and_inbox_cursors_reach_target_resolution() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .sdk_command(
+            r#"import asyncio, json, sys
+from pathlib import Path
+from zeroshot import Client, GraphSpec, HostedTarget, InvalidRequestError, RunRequest, RuntimePlan
+
+async def exercise():
+    target = "opaque-boundary-absent-target"
+    results = []
+    root = Path(sys.argv[1])
+    graph = GraphSpec.from_dict(json.loads((root / "graph.json").read_text()))
+    runtime = RuntimePlan.from_dict(json.loads((root / "runtime.json").read_text()))
+    async with Client(target=HostedTarget(target)) as client:
+        for operation in ("submit", "inbox"):
+            control = None
+            for value in (None, "ordinary-value", "-opaque=é value"):
+                try:
+                    if operation == "submit":
+                        await client.submit(RunRequest(title="Opaque argument", graph=graph,
+                            initial_input=None, runtime=runtime, submission_key=value,
+                            requests="invoker", workspace=True))
+                    else:
+                        await client.inbox(**({} if value is None else {"after": value}))
+                except InvalidRequestError as error:
+                    message = str(error)
+                    assert target in message, message
+                    assert "unexpected argument" not in message, message
+                    if value is None:
+                        control = (type(error).__name__, error.code, message)
+                    assert (type(error).__name__, error.code, message) == control
+                    results.append({"operation": operation, "value": value, "code": error.code})
+                else:
+                    raise AssertionError("unregistered target was accepted")
+    print(json.dumps(results))
+
+asyncio.run(exercise())
+"#,
+        )
+        .arg(fixture.root.path(""))
+        .output()
+        .unwrap();
+    success(&output);
+    let results: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(results.as_array().unwrap().len(), 6);
+}
+
+#[test]
 fn connection_store_errors_name_file_and_location_without_secret_values() {
     use std::io::Write as _;
     use std::process::Stdio;

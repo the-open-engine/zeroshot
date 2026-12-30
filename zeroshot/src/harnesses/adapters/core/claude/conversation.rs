@@ -51,7 +51,11 @@ fn project_directory(cwd: &str) -> String {
 }
 fn select(root: &Path, id: &str) -> io::Result<Vec<PathBuf>> {
     let transcript = PathBuf::from(format!("{id}.jsonl"));
-    select_files(root, |name| name == transcript || name.starts_with(id))
+    select_files(
+        root,
+        |_| true,
+        |name| name == transcript || name.starts_with(id),
+    )
 }
 
 #[cfg(test)]

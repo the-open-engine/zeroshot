@@ -129,6 +129,21 @@ pub(crate) fn reserved_options(
     Ok(())
 }
 
+// Internal specialists use the same native adapters as authored agents. A
+// harness override must not re-enable MCP behind their empty selection.
+fn validate_auxiliary(invocation: &DriverInvocation, harness: &str) -> Result<(), NodeRunnerError> {
+    if invocation.auxiliary
+        && matches!(
+            harness,
+            "codex" | "claude" | "pi" | "copilot" | "antigravity"
+        )
+    {
+        super::mcp::validate_selection(&invocation.node.binding, harness)
+            .map_err(|detail| failure(invocation, harness, &detail))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn invocation_args(
     invocation: &DriverInvocation,
     harness: &str,
@@ -137,6 +152,7 @@ pub(crate) fn invocation_args(
     let Some(config) = invocation.node.binding.harness_config() else {
         return Ok(Vec::new());
     };
+    validate_auxiliary(invocation, harness)?;
     validate(config).map_err(|detail| failure(invocation, harness, &detail))?;
     Ok(config.args().unwrap_or_default())
 }
@@ -149,6 +165,7 @@ pub(crate) fn invocation_options(
     let Some(config) = invocation.node.binding.harness_config() else {
         return Ok(Map::new());
     };
+    validate_auxiliary(invocation, harness)?;
     validate(config).map_err(|detail| failure(invocation, harness, &detail))?;
     Ok(config.options().cloned().unwrap_or_default())
 }

@@ -34,6 +34,10 @@ function serve(run) {
               active_permissions: null,
               sandbox_workspace_write: null,
               projects: null,
+              mcp_servers:
+                process.env.FIXTURE_MODE === 'postmortem-env'
+                  ? { personal: { url: 'https://mcp.example.invalid/' } }
+                  : {},
             },
             origins: {},
             layers: [],
@@ -127,6 +131,7 @@ if (require.main === module) {
             node,
             runId: process.env.ZEROSHOT_RUN_ID,
             execution: process.env.ZEROSHOT_EXECUTION_REF,
+            personalMcpDisabled: process.argv.includes('mcp_servers.personal.enabled=false'),
           }) + '\n'
         );
         message(

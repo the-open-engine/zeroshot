@@ -1,4 +1,5 @@
-import { humanize, type PersonRequest } from './run-history';
+import { createContext, useContext } from 'react';
+import { humanize, type AnsweredBy, type PersonRequest } from './run-history';
 import type { PendingHandoff } from './run-story';
 import { RequestAttachments } from './PublishedFiles';
 import { RecordedValue } from './RecordedValue';
@@ -97,6 +98,19 @@ export function answerExample(request: PersonRequest): string {
   return JSON.stringify({ signals, output: output === undefined ? {} : output });
 }
 
+export const RunsPath = createContext<string | undefined>('#runs/local');
+
+export function Answerer({ actor }: { actor?: AnsweredBy }) {
+  const path = useContext(RunsPath);
+  if (!path || actor?.kind !== 'run' || !actor.id) return actor?.displayName ?? 'Answerer unknown';
+  const id = encodeURIComponent(actor.id);
+  return (
+    <a href={`${path}/${id}`} target={path.startsWith('/') ? '_top' : undefined}>
+      {actor.displayName}
+    </a>
+  );
+}
+
 /** The issued question and its immutable accepted answer, including its answer-time label. */
 export function PersonRequestView({
   request,
@@ -148,7 +162,9 @@ export function PersonRequestView({
       <p className="request-status">{requestStatus(request, context)}</p>
       {(answer || request.resolution?.kind === 'unavailable') && (
         <div className="request-answer">
-          <p>Answered by {answer?.answeredBy?.displayName ?? 'Answerer unknown'}</p>
+          <p>
+            Answered by <Answerer actor={answer?.answeredBy} />
+          </p>
           {answer && (
             <RecordedValue
               value={{ signals: answer.signals, output: answer.output }}

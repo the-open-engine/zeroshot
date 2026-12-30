@@ -299,7 +299,7 @@ async fn review_submission_reuses_environment_captured_before_metadata_resolutio
     let Call::Submit { environment, .. } = &calls[1] else {
         panic!("expected prepared submission");
     };
-    assert_eq!(environment, &Some(expected));
+    assert_eq!(environment.as_deref(), Some(&expected));
 }
 
 #[tokio::test]

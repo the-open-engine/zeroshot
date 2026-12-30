@@ -572,14 +572,7 @@ async fn observation(
             merge_revision: integrated_revision(authority, value, receipt, credential).await?,
         },
         "closed" => SourceReviewState::Closed,
-        "opened"
-            if matches!(
-                value.detailed_merge_status.as_str(),
-                "conflict" | "need_rebase"
-            ) =>
-        {
-            SourceReviewState::Conflict
-        }
+        "opened" if target_integration_required(value) => SourceReviewState::Conflict,
         "opened" | "locked" => SourceReviewState::Open {
             checks: checks(value, project)?,
         },
@@ -587,6 +580,14 @@ async fn observation(
     };
     let handoff = approval_handoff(value, project);
     Ok(receipt.observation_with_readiness(state, handoff, false))
+}
+
+pub(super) fn target_integration_required(value: &MergeRequest) -> bool {
+    value.state == "opened"
+        && matches!(
+            value.detailed_merge_status.as_str(),
+            "conflict" | "need_rebase"
+        )
 }
 
 fn pipeline_checks(
@@ -670,10 +671,7 @@ pub(super) async fn merge(
         integrated_revision(authority, &current, receipt, credential).await?;
         return Ok(SourceMergeRequestOutcome::Accepted);
     }
-    if matches!(
-        current.detailed_merge_status.as_str(),
-        "conflict" | "need_rebase"
-    ) {
+    if target_integration_required(&current) {
         return Ok(SourceMergeRequestOutcome::Conflict);
     }
     if current.detailed_merge_status != "mergeable"
@@ -743,6 +741,9 @@ pub(super) async fn merge(
         .is_some_and(|error| matches!(error.api_status(), Some(405 | 409 | 422)))
     {
         let refreshed = authority.merge_request(receipt, credential).await?;
+        if target_integration_required(&refreshed) {
+            return Ok(SourceMergeRequestOutcome::Conflict);
+        }
         if refreshed.detailed_merge_status == "discussions_not_resolved"
             && !feedback(authority, receipt, credential, checkpoint)
                 .await?
@@ -1019,29 +1020,19 @@ pub(super) async fn integrate_rebase(
     let project = authority
         .project(&request.review.repository, credential)
         .await?;
-    let outcome =
-        transport::integrate_review_target(git, request, target_revision, credential).await?;
-    match outcome {
-        SourceReconciliationOutcome::NeedsWork(diagnostic) => {
-            Err(SourceDeliveryError::repairable(diagnostic))
-        }
-        SourceReconciliationOutcome::Unchanged | SourceReconciliationOutcome::Adopted => {
-            Err(super::api::identity_error(
-                format!(
-                    "{}: GitLab merge method {} requires rebasing onto {} revision {target_revision}, \
+    transport::integrate_review_target(git, request, target_revision, credential)
+        .await?
+        .ok_or_else(|| super::api::identity_error(
+            format!(
+                "{}: GitLab merge method {} requires rebasing onto {} revision {target_revision}, \
                  but the candidate already contains that revision; the merge request requires \
                  manual resolution",
-                    merge_request_identity(&request.review),
-                    project.merge_method,
-                    request.review.target_branch,
-                ),
-                credential,
-            ))
-        }
-        SourceReconciliationOutcome::Refused(diagnostic) => {
-            Err(SourceDeliveryError::identity(diagnostic))
-        }
-    }
+                merge_request_identity(&request.review),
+                project.merge_method,
+                request.review.target_branch,
+            ),
+            credential,
+        ))
 }
 
 fn synchronous_merge_allowed(value: &MergeRequest, project: &Project) -> bool {

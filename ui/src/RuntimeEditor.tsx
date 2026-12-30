@@ -13,6 +13,7 @@ import {
 import { Field } from './Field';
 import { NumberField } from './NumberField';
 import { ModelPicker } from './ModelPicker';
+import { PostmortemControls } from './PostmortemControls';
 import { modelGroups } from './models';
 import { effectiveLane } from './runtime-readiness';
 import type { HarnessOption } from './api';
@@ -209,6 +210,8 @@ export function RuntimeEditor(p: {
           )}
         </div>
       ))}
+      <div className="section-rule" />
+      <PostmortemControls {...p} agents={agents} harnesses={harnesses} />
     </>
   );
 }
