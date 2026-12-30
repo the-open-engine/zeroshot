@@ -463,15 +463,21 @@ async fn direct_logs_select_snapshot_tail_and_follow_on_the_public_transport() {
     let ledger = Arc::new(FakeRunLedger::new());
     let allocator = Arc::new(RequestAllocator::default());
     let root = run_id();
-    let (_, endpoint, server) = direct_test_server(Arc::new(RequestFactory {
+    let (address, endpoint, server) = direct_test_server(Arc::new(RequestFactory {
         ledger: ledger.clone(),
         allocator,
     }))
     .await;
-    let (socket, _) = tokio_tungstenite::connect_async(&endpoint)
-        .await
-        .assert_value();
-    let transport = WebSocketTransport::new(socket);
+    assert_eq!(
+        target_discovery(address)
+            .await
+            .extensions
+            .log_selection
+            .assert_value()
+            .kind,
+        openengine_cluster_protocol::LOG_SELECTION_KIND
+    );
+    let transport = connect_transport(&endpoint, None).await;
     let subscriptions = RunSubscriptionClient::new(&transport);
     let mut submission = request().submission;
     submission.graph = full_graph(vec![success_node_named("worker")]);
