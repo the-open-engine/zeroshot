@@ -2,6 +2,27 @@
 use super::*;
 use super::history::timeline::{RunHistoryTimeline, SurvivingLedgerRange};
 
+impl NativeV2Observability {
+    /// Private credentials address one physical task, never its recovery lineage.
+    pub(crate) async fn logs_single_ledger(
+        &self,
+        mut params: RunLogsParams,
+    ) -> Result<(RunLogsResult, RunLogsSubscription), NativeV2ObservationError> {
+        if params.selects_history() {
+            // Host-only public routing must not redirect selection away from this task.
+            params.part_id = None;
+            let selected = select::<NativeV2ObservationError, _>(&params, None, false, |_| {
+                Ok(self.ledger.clone())
+            })
+            .await?;
+            params.tail = None;
+            params.from_cursor = Some(selected.at_cursor);
+            params.through_cursor = selected.through_cursor;
+        }
+        self.logs_part(params, None).await
+    }
+}
+
 pub(crate) async fn select<E, F>(
     params: &RunLogsParams,
     timeline: Option<&RunHistoryTimeline>,

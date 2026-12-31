@@ -20,6 +20,7 @@ const PAGE: &str = "/native-v2/history/page";
 struct HistoryFactory {
     ledger: Arc<FakeRunLedger>,
     creates: AtomicUsize,
+    allocator: Option<Arc<dyn CapsuleAllocator>>,
 }
 
 #[async_trait]
@@ -30,10 +31,15 @@ impl TargetControllerFactory for HistoryFactory {
 
     async fn create(&self) -> Result<Arc<NativeV2PlatformController>, TargetAuthorityError> {
         self.creates.fetch_add(1, Ordering::SeqCst);
-        NativeV2PlatformController::new(self.ledger.clone(), Arc::new(NoAllocation))
-            .await
-            .map(Arc::new)
-            .map_err(|error| TargetAuthorityError::unavailable(error.to_string()))
+        NativeV2PlatformController::new(
+            self.ledger.clone(),
+            self.allocator
+                .clone()
+                .unwrap_or_else(|| Arc::new(NoAllocation)),
+        )
+        .await
+        .map(Arc::new)
+        .map_err(|error| TargetAuthorityError::unavailable(error.to_string()))
     }
 
     async fn submit(
@@ -63,7 +69,10 @@ impl Drop for HistoryServer {
 
 impl HistoryServer {
     async fn new() -> Self {
-        let factory = Arc::new(HistoryFactory::default());
+        Self::with_factory(Arc::new(HistoryFactory::default())).await
+    }
+
+    async fn with_factory(factory: Arc<HistoryFactory>) -> Self {
         let target = Arc::new(NativeV2TargetAuthority::new(factory.clone()));
         let directory =
             std::env::temp_dir().join(format!("zeroshot-history-key-{}", uuid::Uuid::now_v7()));
@@ -303,45 +312,8 @@ async fn populate_history(fixture: &HistoryServer) {
         .assert_value();
 }
 
-#[tokio::test]
-async fn private_logs_reject_selection_and_preserve_plain_replay() {
-    use openengine_cluster_client::{RunSubscriptionClient, RunSubscriptionEvent};
-    use openengine_cluster_protocol::RunLogsParams;
-
-    let fixture = HistoryServer::new().await;
-    fixture.create_run().await;
-    populate_history(&fixture).await;
-    let endpoint = format!("ws://{}{OECP_PATH}", fixture.address);
-    let transport = connect_transport(&endpoint, Some(&fixture.token)).await;
-    let subscriptions = RunSubscriptionClient::new(&transport);
-
-    for (tail, no_follow) in [(Some(1), false), (None, true), (Some(1), true)] {
-        let mut params = RunLogsParams::new(run_id());
-        params.tail = tail;
-        params.no_follow = no_follow;
-        let Err(ClientError::Rpc(error)) = subscriptions.run_logs(params).await else {
-            panic!("private targets must reject log selection before streaming");
-        };
-        assert_eq!(error.data.assert_value().code, "invalid_request");
-        assert!(error.message.contains("log selection"));
-    }
-
-    let (_, mut logs) = subscriptions
-        .run_logs(RunLogsParams::new(run_id()))
-        .await
-        .assert_value();
-    let RunSubscriptionEvent::Event(first) = logs.next().await.assert_value().assert_value() else {
-        panic!("expected ordinary log replay");
-    };
-    assert_eq!(first.record.message.as_str(), "safe output 0");
-    assert!(
-        target_discovery(fixture.address)
-            .await
-            .extensions
-            .log_selection
-            .is_none()
-    );
-}
+#[path = "log_selection_tests.rs"]
+mod log_selection_tests;
 
 #[tokio::test]
 async fn launch_names_private_history_exports_legacy_definitions_and_bounded_pages() {
