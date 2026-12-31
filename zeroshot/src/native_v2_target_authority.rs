@@ -280,7 +280,7 @@ struct AuthorityState {
 pub struct NativeV2TargetAuthority {
     factory: Arc<dyn TargetControllerFactory>,
     state: Mutex<AuthorityState>,
-    submission_turn: Mutex<()>,
+    submission_turn: Arc<Mutex<()>>,
 }
 
 impl NativeV2TargetAuthority {
@@ -319,7 +319,7 @@ impl NativeV2TargetAuthority {
         Self {
             factory,
             state: Mutex::new(AuthorityState { controller: None }),
-            submission_turn: Mutex::new(()),
+            submission_turn: Arc::default(),
         }
     }
 
@@ -386,6 +386,20 @@ impl NativeV2TargetAuthority {
         &self,
         request: TargetRunRequest,
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
+        self.submit_in_turn(request, self.submission_turn().await)
+            .await
+    }
+
+    // Serialize staging cleanup with the entire admission, including any pending proxy setup.
+    pub(crate) async fn submission_turn(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.submission_turn.clone().lock_owned().await
+    }
+
+    async fn submit_in_turn(
+        &self,
+        request: TargetRunRequest,
+        _turn: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         if !request.submission.runtime.workspace_checkpoints
             && !self.factory.supports_workspace_checkpoint_opt_out()
         {
@@ -414,7 +428,6 @@ impl NativeV2TargetAuthority {
         // The target factory's durable retry preflight, mutable source resolution, and ledger
         // create must be one host turn. Otherwise two identical retries can resolve different
         // branch heads and turn the losing retry into a false submission conflict.
-        let _turn = self.submission_turn.lock().await;
         let controller = self.controller().await?;
         let receipt = self.factory.submit(&controller, request).await?;
         Self::public_receipt(&controller, &receipt.run_id).await

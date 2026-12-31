@@ -269,9 +269,7 @@ pub(super) async fn serve(
     let mut delay = 1;
     loop {
         if let Some(files) = staging.clone() {
-            tokio::task::spawn_blocking(move || clear_staging(&files, None))
-                .await
-                .map_err(std::io::Error::other)??;
+            reset_staging(&target, files).await?;
         }
         let hello = greeting(reverse)?;
         if let Ok(socket) = connect(&client, &identity).await {
@@ -289,6 +287,17 @@ pub(super) async fn serve(
 }
 
 type Socket = WebSocketStream<reqwest::Upgraded>;
+
+async fn reset_staging(
+    target: &NativeV2TargetAuthority,
+    files: WorkspaceFiles,
+) -> Result<(), Error> {
+    let _turn = target.submission_turn().await;
+    tokio::task::spawn_blocking(move || clear_staging(&files, None))
+        .await
+        .map_err(std::io::Error::other)??;
+    Ok(())
+}
 
 async fn connect(client: &Client, identity: &Identity) -> Result<Socket, Error> {
     let endpoint = identity.origin.replacen("http", "ws", 1);

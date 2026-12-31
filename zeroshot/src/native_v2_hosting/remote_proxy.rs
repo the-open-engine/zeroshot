@@ -24,6 +24,14 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest as _, protocol::Role},
 };
 
+const CA_SETTINGS: [&str; 5] = [
+    "SSL_CERT_FILE",
+    "GIT_SSL_CAINFO",
+    "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+];
+
 struct Upstream {
     origin: String,
     token: String,
@@ -127,13 +135,7 @@ pub(super) async fn prepare(
     for key in ["https_proxy", "HTTPS_PROXY"] {
         values.insert(key.into(), proxy.clone());
     }
-    for key in [
-        "SSL_CERT_FILE",
-        "GIT_SSL_CAINFO",
-        "NODE_EXTRA_CA_CERTS",
-        "REQUESTS_CA_BUNDLE",
-        "CURL_CA_BUNDLE",
-    ] {
+    for key in CA_SETTINGS {
         values.insert(key.into(), file.clone());
     }
     for key in ["NO_PROXY", "no_proxy"] {
@@ -174,7 +176,10 @@ impl Attempt {
     }
 }
 
-fn trust_bundle(ca: &[u8]) -> io::Result<tempfile::NamedTempFile> {
+fn trust_bundle(
+    ca: &[u8],
+    configured: impl IntoIterator<Item = std::path::PathBuf>,
+) -> io::Result<tempfile::NamedTempFile> {
     let mut file = tempfile::NamedTempFile::new()?;
     // The public CA must also be readable by a contained writer under a different uid.
     for path in [
@@ -188,6 +193,17 @@ fn trust_bundle(ca: &[u8]) -> io::Result<tempfile::NamedTempFile> {
             break;
         }
     }
+    // A configured PEM can also contain private keys. Only publish certificates.
+    let mut seen = std::collections::BTreeSet::new();
+    for path in configured {
+        if path.as_os_str().is_empty() || !seen.insert(path.clone()) {
+            continue;
+        }
+        let blocks = pem::parse_many(std::fs::read(path)?).map_err(io::Error::other)?;
+        for certificate in blocks.iter().filter(|block| block.tag() == "CERTIFICATE") {
+            file.write_all(pem::encode(certificate).as_bytes())?;
+        }
+    }
     file.write_all(ca)?;
     #[cfg(unix)]
     {
@@ -198,24 +214,33 @@ fn trust_bundle(ca: &[u8]) -> io::Result<tempfile::NamedTempFile> {
     Ok(file)
 }
 
-fn destination(headers: &str, password: &str) -> Option<String> {
+fn destination(headers: &str, password: &str) -> Option<(String, u16)> {
     let mut lines = headers.split("\r\n");
     let mut method = lines.next()?.split_ascii_whitespace();
     if method.next()? != "CONNECT" {
         return None;
     }
-    let host = method
-        .next()?
-        .strip_suffix(":443")?
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    if host.is_empty()
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-    {
+    let (host, port) = method.next()?.rsplit_once(':')?;
+    if !port.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    let port = port.parse::<u16>().ok().filter(|p| *p != 0)?;
+    let host = if let Some(ip) = host.strip_prefix('[') {
+        format!(
+            "[{}]",
+            ip.strip_suffix(']')?.parse::<std::net::Ipv6Addr>().ok()?
+        )
+    } else {
+        let host = host.trim_end_matches('.');
+        if host.is_empty()
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        {
+            return None;
+        }
+        host.to_ascii_lowercase()
+    };
     let expected = format!(
         "Basic {}",
         crate::native_v2_delivery::git_auth::encode_user_password("run", password)
@@ -226,7 +251,7 @@ fn destination(headers: &str, password: &str) -> Option<String> {
                 k.eq_ignore_ascii_case("proxy-authorization") && v.trim() == expected
             })
         })
-        .then_some(host)
+        .then_some((host, port))
 }
 
 impl Bridge<'_> {
@@ -260,7 +285,11 @@ impl Bridge<'_> {
             .await
             .map_err(|_| ())?;
         reqwest::Certificate::from_pem(&ca).map_err(|_| ())?;
-        trust_bundle(&ca).map_err(|_| ())
+        let configured = CA_SETTINGS
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(Into::into);
+        trust_bundle(&ca, configured).map_err(|_| ())
     }
 
     async fn serve(&self, stream: TcpStream) -> Result<(), ()> {
@@ -277,18 +306,19 @@ impl Bridge<'_> {
         })
         .await
         .map_err(|_| ())??;
-        let Some(host) = destination(&headers, &self.password) else {
+        let Some((host, port)) = destination(&headers, &self.password) else {
             client.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"run\"\r\nConnection: close\r\n\r\n").await.map_err(|_|())?;
             return Ok(());
         };
-        if !self
-            .scope
-            .hosts
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(&host))
+        if port != 443
+            || !self
+                .scope
+                .hosts
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&host))
         {
             // Only the runner's original network settings apply outside the grant.
-            let destination = format!("https://{host}:443/").parse().map_err(|_| ())?;
+            let destination = format!("https://{host}:{port}/").parse().map_err(|_| ())?;
             let mut direct = tokio::time::timeout(
                 Duration::from_secs(30),
                 network::connect(&self.upstream.network, destination),

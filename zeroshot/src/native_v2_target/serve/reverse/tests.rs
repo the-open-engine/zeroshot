@@ -147,6 +147,16 @@ async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_o
         .dispatch(wire(2, 1, b"http://127.0.0.1:8100"))
         .await
         .assert_value();
+    service.stall(3);
+    service.dispatch(wire(3, 2, b"full")).await.assert_value();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        service.dispatch(wire(3, 2, b"blocked")),
+    )
+    .await
+    .assert_value()
+    .assert_value();
+    assert_eq!(output.recv().await.assert_value(), wire(3, 3, b""));
     let request = b"GET /.well-known/zeroshot-native-v2 HTTP/1.1\r\nHost: 127.0.0.1:8100\r\n\r\n";
     for part in request.chunks(16) {
         service.dispatch(wire(2, 2, part)).await.assert_value();

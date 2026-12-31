@@ -64,7 +64,7 @@ async fn registered_transfer_is_write_only_and_drops_stale_names_without_losing_
     let (target, _) = prepare_target(&options, None, Some(files.clone()))
         .await
         .assert_value();
-    let (mut service, mut output) = streams::Streams::new(target, Some(files.clone()));
+    let (mut service, mut output) = streams::Streams::new(target.clone(), Some(files.clone()));
     let run = Uuid::now_v7().to_string();
     let path = address(&format!(".zeroshot-staging/{run}/0/report.txt"));
     let mut input = Vec::new();
@@ -120,6 +120,14 @@ async fn registered_transfer_is_write_only_and_drops_stale_names_without_losing_
         run_id: openengine_cluster_protocol::RunId::new(run),
         operation: IdempotencyKey::new("pin").assert_value(),
     };
+    let turn = target.submission_turn().await;
+    let cleanup = reset_staging(&target, files.clone());
+    tokio::pin!(cleanup);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), &mut cleanup)
+            .await
+            .is_err()
+    );
     files
         .host
         .pin(
@@ -133,7 +141,8 @@ async fn registered_transfer_is_write_only_and_drops_stale_names_without_losing_
     let other = openengine_cluster_protocol::RunId::new(Uuid::now_v7().to_string());
     clear_staging(&files, Some(&other)).assert_value();
     files.host.list_members(&access, &selection).assert_value();
-    clear_staging(&files, Some(&pin.run_id)).assert_value();
+    drop(turn);
+    cleanup.await.assert_value();
     assert!(files.host.list_members(&access, &selection).is_err());
     assert!(files.host.pin_exists(&access, &pin).assert_value());
     let catalog: serde_json::Value =

@@ -487,7 +487,8 @@ impl NativeV2TargetServer {
             // A dropped relay may lose the receipt. Complete the admission turn independently
             // so replay of the submitted key always sees its durable result.
             let target = self.target.clone();
-            tokio::spawn(async move { target.submit(submission).await })
+            let turn = target.submission_turn().await;
+            tokio::spawn(async move { target.submit_in_turn(submission, turn).await })
                 .await
                 .unwrap_or_else(|_| Err(TargetAuthorityError::unavailable("admission interrupted")))
         } else {

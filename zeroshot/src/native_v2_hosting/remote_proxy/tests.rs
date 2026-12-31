@@ -7,14 +7,56 @@ fn requires_attempt_password_and_https() {
     let headers =
         format!("CONNECT Api.Example:443 HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\n\r\n");
     assert_eq!(
-        destination(&headers, "test").as_deref(),
-        Some("api.example")
+        destination(&headers, "test"),
+        Some(("api.example".into(), 443))
     );
     assert_eq!(destination(&headers, "other"), None);
-    assert_eq!(destination(&headers.replace(":443", ":80"), "test"), None);
+    assert_eq!(
+        destination(&headers.replace("Api.Example:443", "[::1]:8443"), "test"),
+        Some(("[::1]".into(), 8443))
+    );
+    for bad in [
+        "localhost:0",
+        "localhost:65536",
+        "localhost:+80",
+        "user@host:443",
+        "[bad]:443",
+        "localhost",
+    ] {
+        assert_eq!(
+            destination(&headers.replace("Api.Example:443", bad), "test"),
+            None
+        );
+    }
     assert_eq!(
         destination(&headers.replace("CONNECT", "GET"), "test"),
         None
+    );
+}
+
+#[test]
+fn bundle_includes_runner_cas_once_and_never_copies_private_keys() {
+    let cert = rcgen::generate_simple_self_signed(vec!["internal.invalid".into()]).assert_value();
+    let mut configured = tempfile::NamedTempFile::new().assert_value();
+    write!(
+        configured,
+        "{}{}",
+        cert.cert.pem(),
+        cert.key_pair.serialize_pem()
+    )
+    .assert_value();
+    let path = configured.path().to_owned();
+    let bundle = trust_bundle(b"managed-ca", [path.clone(), path]).assert_value();
+    let bytes = std::fs::read(bundle.path()).assert_value();
+    assert!(bytes.ends_with(b"managed-ca"));
+    assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE KEY"));
+    assert_eq!(
+        pem::parse_many(bytes)
+            .assert_value()
+            .iter()
+            .filter(|pem| pem.contents() == cert.cert.der().as_ref())
+            .count(),
+        1
     );
 }
 
@@ -142,7 +184,7 @@ async fn unrelated_https_uses_the_runners_proxy_without_forwarding_grants() {
         while !head.ends_with("\r\n\r\n") {
             assert!(socket.read_line(&mut head).await.assert_value() > 0);
         }
-        assert!(head.starts_with("CONNECT login.invalid:443 HTTP/1.1\r\n"));
+        assert!(head.starts_with("CONNECT login.invalid:8443 HTTP/1.1\r\n"));
         let corporate = crate::native_v2_delivery::git_auth::encode_user_password("corp", "pass");
         let auth = format!("proxy-authorization: Basic {corporate}");
         assert!(head.lines().skip(1).all(|line| line.is_empty()
@@ -160,7 +202,7 @@ async fn unrelated_https_uses_the_runners_proxy_without_forwarding_grants() {
     let workload = async move {
         let auth = crate::native_v2_delivery::git_auth::encode_user_password("run", "local");
         let head = format!(
-            "CONNECT login.invalid:443 HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\nX-Other: private\r\n\r\n"
+            "CONNECT login.invalid:8443 HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\nX-Other: private\r\n\r\n"
         );
         client.write_all(head.as_bytes()).await.assert_value();
         let mut reply = [0; 12];

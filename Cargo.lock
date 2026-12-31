@@ -4827,6 +4827,7 @@ dependencies = [
  "openengine-cluster-protocol",
  "openengine-cluster-server",
  "openengine-cluster-testkit",
+ "pem",
  "percent-encoding",
  "rcgen",
  "reqwest",

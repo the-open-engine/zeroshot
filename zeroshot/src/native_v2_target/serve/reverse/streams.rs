@@ -22,10 +22,15 @@ const OPEN: u8 = 1;
 const DATA: u8 = 2;
 const CLOSE: u8 = 3;
 
+struct Stream {
+    sender: mpsc::Sender<Vec<u8>>,
+    task: tokio::task::AbortHandle,
+}
+
 pub(super) struct Streams {
     target: Arc<NativeV2TargetAuthority>,
     staging: Option<WorkspaceFiles>,
-    incoming: HashMap<u32, mpsc::Sender<Vec<u8>>>,
+    incoming: HashMap<u32, Stream>,
     outgoing: mpsc::Sender<Message>,
     tasks: JoinSet<()>,
 }
@@ -77,9 +82,20 @@ impl Streams {
                     .await
             }
             DATA => {
-                if let Some(sender) = self.incoming.get(&id) {
-                    // Bound buffering without dropping bytes from a slow reader.
-                    let _ = sender.send(payload.to_vec()).await;
+                if let Some(stream) = self.incoming.get(&id) {
+                    // Allow a short burst, but never let one stalled upload time out the relay.
+                    let grace = std::time::Duration::from_millis(100);
+                    if tokio::time::timeout(grace, stream.sender.send(payload.to_vec()))
+                        .await
+                        .is_err()
+                    {
+                        stream.task.abort();
+                        self.incoming.remove(&id);
+                        self.outgoing
+                            .send(frame(id, CLOSE, &[]))
+                            .await
+                            .map_err(|_| ())?;
+                    }
                 }
                 Ok(())
             }
@@ -91,10 +107,20 @@ impl Streams {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn stall(&mut self, id: u32) {
+        let (sender, receiver) = mpsc::channel(1);
+        let task = self.tasks.spawn(async move {
+            let _receiver = receiver;
+            std::future::pending::<()>().await;
+        });
+        self.incoming.insert(id, Stream { sender, task });
+    }
+
     async fn open(&mut self, id: u32, origin: &str) -> Result<(), ()> {
         validate_relay_origin(origin).map_err(|_| ())?;
         while self.tasks.try_join_next().is_some() {}
-        self.incoming.retain(|_, sender| !sender.is_closed());
+        self.incoming.retain(|_, stream| !stream.sender.is_closed());
         if self.incoming.contains_key(&id) {
             return Err(());
         }
@@ -113,9 +139,8 @@ impl Streams {
         )
         .map_err(|_| ())?;
         let (sender, incoming) = mpsc::channel(16);
-        self.incoming.insert(id, sender);
         let outgoing = self.outgoing.clone();
-        self.tasks.spawn(async move {
+        let task = self.tasks.spawn(async move {
             if let Ok((client, socket)) = socket_pair().await {
                 tokio::join!(
                     async {
@@ -126,6 +151,7 @@ impl Streams {
             }
             let _ = outgoing.send(frame(id, CLOSE, &[])).await;
         });
+        self.incoming.insert(id, Stream { sender, task });
         Ok(())
     }
 }
