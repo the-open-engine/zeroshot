@@ -16,6 +16,11 @@ fn requirements_cover_effective_lanes_and_custom_worker_access() {
         }
     });
     let result = crate::workspace::profile_setup(json!({"runtime":runtime})).assert_value();
+    assert!(
+        result["runtime"]["nodes"]["inspect"]
+            .get("connections")
+            .is_none()
+    );
     assert_eq!(
         result["mcpRequirements"],
         json!({"inspect":{"linear":["read"],"logs":"*"}})

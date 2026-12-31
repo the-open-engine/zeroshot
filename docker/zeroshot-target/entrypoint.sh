@@ -6,6 +6,18 @@ set -eu
 if [ "${1:-}" = target ] && [ "${2:-}" = serve ] && [ -z "${ZEROSHOT_TARGET_BOOTSTRAP_KEY:-}" ]; then
   [ "$(stat -c %u /var/lib/zeroshot)" = 0 ] || exit 1
   chmod 0711 /var/lib/zeroshot
+  # A registration must never run tasks under the image's root account.
+  outbound=false
+  contained=false
+  for option in "$@"; do
+    case "$option" in
+      --connect|--connect=*) outbound=true ;;
+      --contained) contained=true ;;
+    esac
+  done
+  if [ "$outbound" = true ] && [ "$contained" = false ]; then
+    set -- "$@" --contained
+  fi
 fi
 
 if [ -n "${ZEROSHOT_TARGET_BOOTSTRAP_KEY:-}" ]; then

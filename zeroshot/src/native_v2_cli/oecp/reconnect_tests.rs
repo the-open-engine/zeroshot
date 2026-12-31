@@ -106,11 +106,18 @@ fn outage_backend(
             result =
                 json!({"subscriptionId":"first","runId":"run-contract","execution":"worker-1"});
         }
+        if command == "logs" && request["params"]["noFollow"] == true {
+            result["throughCursor"] = json!("v2:9");
+        }
         let response = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
         write
             .write_all(format!("{response}\n").as_bytes())
             .await
             .assert_value();
+        if request["params"]["tail"] == 2 {
+            write.shutdown().await.assert_value();
+            return;
+        }
         let mut event = match command.as_str() {
             "watch" => serde_json::to_value(status("admitted")).assert_value(),
             "logs" => json!({
@@ -237,6 +244,51 @@ async fn named_target_recovery_waits_for_acknowledgement_and_aborts_pending_setu
                 }
                 assert_eq!(String::from_utf8(output).assert_value().lines().count(), 1);
             }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn selected_logs_keep_snapshot_on_reconnect_before_and_after_output() {
+    for tail in ["1", "2"] {
+        let (backend, transport) = outage_backend("logs", false);
+        let command = parse_native_v2_args(
+            [
+                "logs",
+                "run-contract",
+                "--target",
+                "prod",
+                "--tail",
+                tail,
+                "--no-follow",
+            ]
+            .into_iter()
+            .map(std::ffi::OsString::from),
+        )
+        .assert_value();
+        let mut output = Vec::new();
+        let result = execute_native_v2_cli(
+            command,
+            &backend,
+            &mut DetachAfter(Duration::from_secs(1)),
+            &mut output,
+        )
+        .await;
+        assert!(matches!(result, Ok(CliOutcome::Detached)));
+        let requests = transport.requests.lock().assert_value();
+        assert!(requests.len() > 1);
+        assert_eq!(
+            requests[0].1["params"]["tail"],
+            tail.parse::<u32>().unwrap()
+        );
+        for (_, request) in requests.iter().skip(1) {
+            assert_eq!(request["params"]["noFollow"], true);
+            assert!(request["params"].get("tail").is_none());
+            assert_eq!(request["params"]["throughCursor"], "v2:9");
+            assert_eq!(
+                request["params"]["fromCursor"],
+                if tail == "1" { "v2:1" } else { "v2:0" }
+            );
         }
     }
 }

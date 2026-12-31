@@ -15,6 +15,7 @@ pub(super) fn prepare_target(request: TargetAdd) -> Result<TargetRecord, TargetC
         }
     };
     Ok(TargetRecord {
+        allow_offline: request.allow_offline,
         id: fresh_uuid()?,
         name: request.name,
         origin: normalize_origin(&request.url)?,

@@ -38,6 +38,21 @@ impl TargetOecpDialer for TargetOecpWebSocketDialer {
         target: &TargetRecord,
         session: TargetOecpAccess,
     ) -> Result<Arc<Self::Transport>, TargetConnectorError> {
+        EndpointDialer(None).dial(target, session).await
+    }
+}
+
+pub(super) struct EndpointDialer(pub Option<HeaderValue>);
+
+#[async_trait]
+impl TargetOecpDialer for EndpointDialer {
+    type Transport = WebSocketTransport<reqwest::Upgraded>;
+
+    async fn dial(
+        &self,
+        target: &TargetRecord,
+        session: TargetOecpAccess,
+    ) -> Result<Arc<Self::Transport>, TargetConnectorError> {
         validate_oecp_endpoint(&target.origin, session.endpoint())?;
         let mut request = session
             .endpoint()
@@ -55,7 +70,14 @@ impl TargetOecpDialer for TargetOecpWebSocketDialer {
             .max_message_size(Some(MAX_WIRE_RESPONSE_BYTES));
         // Use the same system proxy, bypass rules and TLS roots as hosted HTTP requests.
         // A target's same-origin bearer must never follow an HTTP redirect.
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder();
+        if let Some(relay) = &self.0 {
+            builder = builder.no_proxy();
+            request
+                .headers_mut()
+                .insert("x-zeroshot-relay", relay.clone());
+        }
+        let client = builder
             .http1_only()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -66,7 +88,7 @@ impl TargetOecpDialer for TargetOecpWebSocketDialer {
     }
 }
 
-async fn upgrade(
+pub(crate) async fn upgrade(
     client: &reqwest::Client,
     origin: &str,
     request: tokio_tungstenite::tungstenite::handshake::client::Request,

@@ -92,6 +92,7 @@ pub(in crate::native_v2_delivery) struct FakeGitHub {
     pub(super) head_sync_attempts: AtomicUsize,
     pub(super) inspections: AtomicUsize,
     pub(super) feedback_reads: AtomicUsize,
+    pub(super) feedback_wait_reads: usize,
     pub(super) delivery_reads: AtomicUsize,
     pub(super) delivery_read_branches: Mutex<Vec<String>>,
     pub(super) delivery_read_reviews: Mutex<Vec<Option<String>>>,
@@ -127,6 +128,7 @@ impl FakeGitHub {
             head_sync_attempts: AtomicUsize::new(0),
             inspections: AtomicUsize::new(0),
             feedback_reads: AtomicUsize::new(0),
+            feedback_wait_reads: 0,
             delivery_reads: AtomicUsize::new(0),
             delivery_read_branches: Mutex::new(Vec::new()),
             delivery_read_reviews: Mutex::new(Vec::new()),
@@ -139,6 +141,9 @@ impl FakeGitHub {
     }
 
     fn review_state(&self, inspection: usize) -> SourceReviewState {
+        if self.feedback_reads.load(Ordering::SeqCst) < self.feedback_wait_reads {
+            return open_review(SourceChecks::Pending);
+        }
         match self.script {
             Script::NoCi
             | Script::Queued

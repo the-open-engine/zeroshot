@@ -43,6 +43,78 @@ pub(crate) fn read_named(
         .ok_or_else(|| local_message(format!("unknown resource connection {key}")))
 }
 
+/// A registered native process exports only connection and field names. Values stay here.
+pub(crate) fn registered_keys()
+-> Result<BTreeMap<String, Vec<EnvironmentVariableName>>, NativeV2CliError> {
+    let store = LocalConnectionStore::new(super::default_local_state_root()?);
+    let lock = store.lock()?;
+    FileExt::lock_shared(&lock).map_err(local_io)?;
+    Ok(store
+        .read()?
+        .into_iter()
+        .map(|(key, values)| {
+            let names = values.as_map().keys().cloned().collect();
+            (key.as_str().to_owned(), names)
+        })
+        .collect())
+}
+
+/// A missing binding must never fall back to an anonymous checkout or another account.
+pub(crate) fn registered_github_token(
+    request: &openengine_cluster_protocol::TargetRunRequest,
+) -> Result<Option<String>, NativeV2CliError> {
+    let Some(key) = &request.checkout_connection else {
+        return Ok(None);
+    };
+    let source = request
+        .submission
+        .source
+        .as_ref()
+        .ok_or_else(|| local_message("checkout connection requires a source"))?;
+    if key.as_str() != "github"
+        || request.github_token.is_some()
+        || request.git_credentials.is_some()
+        || request.connection_resolver.is_some()
+        || request
+            .upstream_proxy
+            .as_ref()
+            .is_some_and(|proxy| proxy.hosts.iter().any(|host| host == "github.com"))
+        || source
+            .remote
+            .as_ref()
+            .is_some_and(|remote| remote.connection.is_some())
+        || !crate::source_code_provider::adapters::core::source_remote(source)
+            .starts_with("https://github.com/")
+    {
+        return Err(local_message("incompatible checkout connection"));
+    }
+    let values = read_named(&super::default_local_state_root()?, key)?;
+    values
+        .as_map()
+        .iter()
+        .find(|(name, value)| name.as_str() == "GH_TOKEN" && !value.is_empty())
+        .map(|(_, token)| Some(token.clone()))
+        .ok_or_else(|| {
+            local_message("checkout requires GH_TOKEN on the runner's github connection")
+        })
+}
+
+pub(crate) fn resolve_registered(
+    submission: &openengine_cluster_protocol::RunSubmission,
+    explicit: &RunConnectionValues,
+) -> Result<RunEnvironment, NativeV2CliError> {
+    if submission
+        .connection_requirements()
+        .keys()
+        .all(|key| explicit.contains_key(key))
+    {
+        return RunEnvironment::exact_for_submission(submission, explicit.clone())
+            .map_err(Into::into);
+    }
+    LocalConnectionStore::new(super::default_local_state_root()?)
+        .resolve_submission(submission, explicit)
+}
+
 impl LocalConnectionStore {
     pub(super) fn new(root: PathBuf) -> Self {
         Self { root }

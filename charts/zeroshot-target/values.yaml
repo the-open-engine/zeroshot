@@ -4,6 +4,19 @@ image:
 
 publicOrigin: http://127.0.0.1:8080
 
+# Outbound-only mode. Mount an existing Secret with key "code" on first install.
+runner:
+  connect: ''
+  enrollmentSecret: ''
+  # Enable for one upgrade with a fresh enrollment code, then reset.
+  rotate: false
+  # Optional features to withhold on connection. See the chart README.
+  disableCapabilities: []
+  hideProviders: []
+  # Public scheduling metadata. Declare only devices accessible inside the pod.
+  labels: {}
+  gpuCount: null
+
 storage:
   size: 20Gi
   storageClassName: null # Uses the cluster default.

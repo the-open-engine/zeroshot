@@ -179,6 +179,9 @@ async fn generated_delivery_metadata_diagnostics_survive_review_and_observation(
             );
             let (_, mut logs) = observer
                 .logs(RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     run_id,
                     part_id: None,
                     from_cursor: None,

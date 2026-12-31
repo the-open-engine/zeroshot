@@ -41,10 +41,12 @@ mod endpoint;
 pub use endpoint::TargetEndpoint;
 pub mod files;
 mod oecp;
+pub(crate) mod queue;
 mod registry;
 mod serve;
 
 use contract::{prepare_target, validate_bearer_token, validate_target_name};
+pub(crate) use oecp::upgrade as upgrade_websocket;
 pub use oecp::{TargetOecpDialer, TargetOecpWebSocketDialer};
 pub use registry::{
     FileTargetRegistry, TargetRegistry, RecoveryConnectionAuthorization,
@@ -77,6 +79,8 @@ mod tests;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TargetRecord {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_offline: bool,
     pub id: String,
     pub name: String,
     pub origin: String,
@@ -91,6 +95,8 @@ impl<'de> Deserialize<'de> for TargetRecord {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields, rename_all = "camelCase")]
         struct StoredTarget {
+            #[serde(default)]
+            allow_offline: bool,
             id: String,
             name: String,
             origin: String,
@@ -103,6 +109,7 @@ impl<'de> Deserialize<'de> for TargetRecord {
         let stored = StoredTarget::deserialize(deserializer)?;
         let _ = (stored.repository, stored.default_branch);
         Ok(Self {
+            allow_offline: stored.allow_offline,
             id: stored.id,
             name: stored.name,
             origin: stored.origin,
@@ -125,6 +132,10 @@ pub enum TargetConnectorError {
     RegistrationChanged,
     #[error("built-in target \"platform\" cannot be removed")]
     BuiltinTarget,
+    #[error(
+        "check the local queue with `zeroshot target queue list` and resolve its entries before removing this target"
+    )]
+    PendingQueue,
     #[error("target registry path cannot be resolved: {0}")]
     RegistryPath(&'static str),
     #[error("target registry I/O failed: {0}")]
@@ -156,6 +167,7 @@ impl TargetConnectorError {
         match self {
             Self::NotFound(_)
             | Self::RegistrationChanged
+            | Self::PendingQueue
             | Self::BuiltinTarget
             | Self::RecoveryAuthorizationUnavailable
             | Self::RecoveryAuthorizationMismatch
@@ -185,6 +197,7 @@ enum TargetSessionPurpose {
     RunSuspension,
     RequestAsk,
     RunVectors,
+    LogSelection,
     WorkspaceCheckpoints,
 }
 
@@ -355,6 +368,18 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn management(
+        &self,
+        name: &str,
+        request: zeroshot_engine::native_v2_cli::ManagementRequest,
+    ) -> Result<zeroshot_engine::native_v2_cli::ManagementResponse, NativeV2CliError> {
+        let target = self.target(name)?;
+        self.authority
+            .management(&target, request)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
     async fn delegation(
         &self,
         command: zeroshot_engine::native_v2_cli::DelegationCommand,
@@ -425,6 +450,17 @@ where
         let target = self.target(name)?;
         self.authority
             .profile_list(&target, request)
+            .await
+            .map_err(|error| self.authority.redact_error(error).into_cli(&target))
+    }
+
+    async fn defers_provider_access(&self, name: &str) -> Result<bool, NativeV2CliError> {
+        let target = self.target(name)?;
+        if matches!(target.access, TargetAccess::Direct) {
+            return Ok(false);
+        }
+        self.authority
+            .defers_provider_access(&target)
             .await
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
@@ -592,6 +628,12 @@ where
         }
         let recovery_requirements =
             self.record_initial_recovery_authorization(&target, &request)?;
+        let scoped = request
+            .environment_ref
+            .map(|environment| self.authority.with_saved_environment(environment))
+            .transpose()
+            .map_err(|error| error.into_cli(&target))?;
+        let authority = scoped.as_ref().unwrap_or(&self.authority);
         let receipt = if let Some(profile) = request.profile {
             let request = RunProfileRunRequest {
                 requests: request.requests,
@@ -611,11 +653,13 @@ where
                 git_credentials: request.git_credentials,
             };
             self.submit_with_replays(&target, &request.submission_key, || {
-                self.authority.profile_run(&target, &request)
+                authority.profile_run(&target, &request)
             })
             .await?
         } else {
             let request = TargetRunRequest {
+                checkout_connection: None,
+                upstream_proxy: None,
                 github_token_checkout_only: false,
                 requests: request.requests,
                 run_id: request.run_id,
@@ -639,10 +683,22 @@ where
                 commit_co_author: None,
                 git_credentials: request.git_credentials,
             };
-            self.submit_with_replays(&target, &request.submission.submission_key, || {
-                self.authority.submit(&target, &request)
-            })
-            .await?
+            let result = self
+                .submit_with_replays(&target, &request.submission.submission_key, || {
+                    authority.submit(&target, &request)
+                })
+                .await;
+            match result {
+                Ok(receipt) => receipt,
+                Err(error)
+                    if scoped.is_none()
+                        && self.registry.local_queue_enabled()
+                        && matches!(target.access, TargetAccess::Direct) =>
+                {
+                    return Err(queue::after_failure(&target, request, error));
+                }
+                Err(error) => return Err(error),
+            }
         };
         self.record_receipt_recovery_authorization(
             &target,
@@ -710,6 +766,15 @@ where
         run_id: Option<openengine_cluster_protocol::RunId>,
     ) -> Result<Arc<Self::Transport>, NativeV2CliError> {
         self.connect_session(name, run_id, TargetSessionPurpose::RequestAsk)
+            .await
+    }
+
+    async fn connect_log_selection(
+        &self,
+        name: &str,
+        run_id: openengine_cluster_protocol::RunId,
+    ) -> Result<Arc<Self::Transport>, NativeV2CliError> {
+        self.connect_session(name, Some(run_id), TargetSessionPurpose::LogSelection)
             .await
     }
 
@@ -1220,6 +1285,11 @@ where
             }
             TargetSessionPurpose::RequestAsk => {
                 self.authority.request_ask_session(&target, &request).await
+            }
+            TargetSessionPurpose::LogSelection => {
+                self.authority
+                    .log_selection_session(&target, &request)
+                    .await
             }
             TargetSessionPurpose::RunVectors => {
                 self.authority.run_vectors_session(&target, &request).await

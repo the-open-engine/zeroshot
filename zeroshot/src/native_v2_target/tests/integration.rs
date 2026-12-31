@@ -72,6 +72,7 @@ fn file_registry_round_trips_direct_access_without_a_device_credential() {
     let path = root.path("config/targets.json");
     let registry = FileTargetRegistry::new(path.clone());
     let direct = TargetRecord {
+        allow_offline: false,
         id: "33333333-3333-4333-8333-333333333333".to_owned(),
         name: "vm".to_owned(),
         origin: "http://127.0.0.1:8080".to_owned(),
@@ -334,6 +335,7 @@ async fn connector_preserves_add_login_and_target_scoped_connect() {
 
     connector
         .add(TargetAdd {
+            allow_offline: false,
             name: "prod".to_owned(),
             url: "https://target.example".to_owned(),
             direct: false,

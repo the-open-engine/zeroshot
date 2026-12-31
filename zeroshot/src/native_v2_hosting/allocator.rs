@@ -7,6 +7,7 @@ mod identity_leases;
 mod lanes;
 mod lifecycle;
 mod workspace;
+pub(super) use workspace::NativeAllocator;
 use workspace::{
     CapsuleBuildPaths, HostedPendingRestore, PreparedCapsule, WorkspacePreparation,
     transfer_retained_workspace_to_writer,
@@ -574,6 +575,7 @@ impl ProductionCapsuleAllocator {
         let references = crate::native_v2_review::checkout_references(request.admitted)
             .map_err(|_| CapsuleAllocationUnavailable::SourceCheckout)?;
         install_repository(RepositoryInstall {
+            proxy: crate::native_v2_hosting::remote_proxy::environment(request.run_id),
             checkout_references: &references,
             git_program: &self.config.git_program,
             source: &source,
@@ -722,7 +724,11 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         run_id: &RunId,
         exit: RunRuntimeExit,
     ) -> Result<CapsuleDestroyed, CapsuleCleanupUnavailable> {
-        self.destroy_capsule(run_id, exit.into()).await
+        let result = self.destroy_capsule(run_id, exit.into()).await;
+        if result.is_ok() {
+            crate::native_v2_hosting::remote_proxy::finish(run_id);
+        }
+        result
     }
 
     async fn recover_parked_checkpoints(
@@ -1448,41 +1454,8 @@ pub(crate) fn test_workspace_paths(root: &Path, run_id: &RunId) -> (PathBuf, Pat
     )
 }
 
-fn storage_key(domain: &str, run_id: &RunId) -> String {
-    let data = format!("zeroshot/native-v2/{domain}/v1\0{}", run_id.as_str());
-    format!("{:x}", Sha256::digest(data))
-}
-
-fn run_directory(root: &Path, run_id: &RunId) -> PathBuf {
-    root.join("runs").join(storage_key("workspace", run_id))
-}
-
-pub(super) fn checkpoint_directory(root: &Path, run_id: &RunId) -> PathBuf {
-    root.join("checkpoints")
-        .join(storage_key("workspace-checkpoints", run_id))
-}
-
-pub(super) fn checkpoint_repository(root: &Path, delivery_run_id: &RunId) -> PathBuf {
-    let key = storage_key("workspace-checkpoint-repository", delivery_run_id);
-    root.join("checkpoint-repositories").join(key)
-}
-
-fn controller_lock_path(root: &Path, run_id: &RunId) -> PathBuf {
-    let key = storage_key("controller-lease", run_id);
-    root.join(format!("controller-{key}.lock"))
-}
-
-fn remove_run_directory(path: &Path) -> Result<(), CapsuleCleanupUnavailable> {
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(CapsuleCleanupUnavailable),
-    };
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(CapsuleCleanupUnavailable);
-    }
-    std::fs::remove_dir_all(path).map_err(|_| CapsuleCleanupUnavailable)
-}
+pub(super) use workspace::{checkpoint_directory, checkpoint_repository};
+use workspace::{controller_lock_path, remove_run_directory, run_directory, storage_key};
 
 #[cfg(all(test, target_os = "linux"))]
 mod allocation_tests;

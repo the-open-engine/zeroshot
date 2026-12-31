@@ -10,6 +10,7 @@ use crate::native_v2_target::controller_authority::credentials::test_support::{
 
 fn target() -> TargetRecord {
     TargetRecord {
+        allow_offline: false,
         id: uuid::Uuid::now_v7().to_string(),
         name: "cloud".to_owned(),
         origin: "https://cloud.example".to_owned(),

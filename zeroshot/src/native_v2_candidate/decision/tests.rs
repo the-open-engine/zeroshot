@@ -191,6 +191,74 @@ async fn server_bytes(
 }
 
 #[tokio::test]
+async fn decision_uses_attempt_connect_credentials_and_private_ca() {
+    use crate::source_code_provider::adapters::core::http_fixture;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    async fn headers(stream: impl tokio::io::AsyncRead + Unpin) -> String {
+        let mut head = String::new();
+        let mut reader = BufReader::new(stream);
+        while !head.ends_with("\r\n\r\n") {
+            assert!(reader.read_line(&mut head).await.unwrap() > 0);
+        }
+        head
+    }
+    let ca = tempfile::NamedTempFile::new().unwrap();
+    let tls = http_fixture::tls_with_names(ca.path(), vec!["decision.example".into()]);
+    let (proxy, _) = http_fixture::loopback().await;
+    let transport = BTreeMap::from([
+        (
+            "HTTPS_PROXY".into(),
+            format!("http://run:local@{}", proxy.local_addr().unwrap()),
+        ),
+        (
+            "SSL_CERT_FILE".into(),
+            ca.path().to_string_lossy().into_owned(),
+        ),
+    ]);
+    let bridge = async {
+        let (mut stream, _) = proxy.accept().await.unwrap();
+        let connect = headers(&mut stream).await;
+        assert!(connect.starts_with("CONNECT decision.example:443 HTTP/1.1"));
+        assert!(
+            connect
+                .to_lowercase()
+                .contains("proxy-authorization: basic ")
+        );
+        assert!(!connect.contains("opaque-handle"));
+        stream
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .unwrap();
+        let mut stream = tls.accept(stream).await.unwrap();
+        let request = headers(&mut stream).await;
+        assert!(request.starts_with("POST /classify HTTP/1.1"));
+        assert!(
+            request
+                .to_lowercase()
+                .contains("authorization: bearer opaque-handle")
+        );
+        assert!(!request.to_lowercase().contains("proxy-authorization"));
+        let body = answer(0.9).to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+        stream.shutdown().await.unwrap();
+    };
+    let adapter = DecisionAdapter::with_network(&transport).unwrap();
+    let invocation = invocation("https://decision.example/classify", "opaque-handle").await;
+    let (_cancel, control, _durable) =
+        crate::native_v2_runner::test_support::control_with_capacity(16);
+    let (outcome, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(adapter.run(invocation, control), bridge)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(outcome.unwrap(), WorkerOutcome::Verifier { .. }));
+}
+
+#[tokio::test]
 async fn http_adapter_preserves_auth_path_state_and_usage() {
     let (endpoint, server) = server(200, answer(0.9)).await;
     let invocation = invocation(&endpoint, "private-test-key").await;

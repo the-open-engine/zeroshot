@@ -41,6 +41,7 @@ pub struct RunLogsSubscription {
     pub(super) subscription_id: SubscriptionId,
     pub(super) run_id: RunId,
     pub(super) execution: Option<ExecutionId>,
+    pub(super) through: Option<Cursor>,
     pub(super) scanned_through: Cursor,
     pub(super) pending: VecDeque<RunLogEventNotification>,
 }
@@ -53,6 +54,16 @@ impl RunLogsSubscription {
             .await?;
         let mut tail = tail;
         clip_tail(self.follow.as_ref(), &self.run_id, &mut tail)?;
+        let through = self.through.as_ref().or_else(|| {
+            self.follow
+                .as_ref()
+                .and_then(|scope| scope.through(&self.run_id))
+        });
+        if let Some(through) = through {
+            let upper = cursor_sequence(through)?;
+            tail.events
+                .retain(|event| cursor_sequence(&event.cursor).is_ok_and(|at| at <= upper));
+        }
         for stored in &tail.events {
             if let Some(notification) = log_notification(
                 &self.subscription_id,
@@ -63,14 +74,7 @@ impl RunLogsSubscription {
                 self.pending.push_back(notification);
             }
         }
-        replay_progress(
-            &self.runtime,
-            &tail,
-            &mut self.scanned_through,
-            self.follow
-                .as_ref()
-                .and_then(|scope| scope.through(&self.run_id)),
-        )
+        replay_progress(&self.runtime, &tail, &mut self.scanned_through, through)
     }
 }
 

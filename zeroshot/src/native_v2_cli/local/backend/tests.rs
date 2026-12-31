@@ -61,6 +61,7 @@ fn prepared_request(run_id: RunId) -> PreparedRunRequest {
     }))
     .assert_value();
     PreparedRunRequest {
+        environment_ref: None,
         requests: None,
         context_sources: Vec::new(),
         git_credentials: None,
@@ -182,6 +183,9 @@ async fn exercise_named_run_rejections(backend: &LocalCliBackend) {
             .run_logs(
                 Some("prod"),
                 RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     part_id: None,
                     run_id: run_id.clone(),
                     from_cursor: None,
@@ -292,6 +296,9 @@ async fn exercise_absent_local_run_failures(backend: &LocalCliBackend) {
             .run_logs(
                 None,
                 RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     part_id: None,
                     run_id: run_id.clone(),
                     from_cursor: None,
@@ -436,6 +443,7 @@ async fn local_backend_contract_delegates_storage_and_rejects_remote_routes() {
     assert!(
         backend
             .target_add(TargetAdd {
+                allow_offline: false,
                 name: "prod".to_owned(),
                 url: "https://target.example".to_owned(),
                 direct: false,

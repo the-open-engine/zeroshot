@@ -12,6 +12,7 @@ pub(crate) struct RunFollow {
     through_parts: bool,
     pub(super) qualify: bool,
     wait_at_suspension: bool,
+    stop: Option<(RunId, Cursor)>,
 }
 
 fn lineage_error(error: LineageError<NativeV2ObservationError>) -> NativeV2ObservationError {
@@ -64,6 +65,7 @@ impl NativeV2Observability {
             chain.stream_position(id, selected, cursor)?
         };
         let follow = RunFollow {
+            stop: None,
             delivered: local
                 .as_ref()
                 .filter(|_| timeline.is_some())
@@ -138,6 +140,31 @@ impl NativeV2Observability {
         &self,
         mut params: RunLogsParams,
     ) -> Result<(RunLogsResult, RunLogsSubscription), NativeV2ObservationError> {
+        let selection = if params.selects_history() {
+            let timeline = if self.recovery.is_some() && params.part_id.is_none() {
+                let chain =
+                    RunLineage::resolve(&params.run_id, |part| self.recovery_for_part(part))
+                        .await
+                        .map_err(lineage_error)?;
+                Some(self.history_timeline(&chain, UnrecordedCut::Refuse).await?)
+            } else {
+                None
+            };
+            let selected = log_selection::select::<NativeV2ObservationError, _>(
+                &params,
+                timeline.as_ref(),
+                timeline.is_some(),
+                |_| Ok(self.ledger.clone()),
+            )
+            .await?;
+            params.tail = None;
+            params.from_cursor = Some(selected.at_cursor.clone());
+            params.through_cursor = selected.through_cursor.clone();
+            Some(selected)
+        } else {
+            None
+        };
+        let stop = params.through_cursor.clone();
         let (part, cursor, mut follow) = self
             .stream_start(
                 &params.run_id,
@@ -178,6 +205,19 @@ impl NativeV2Observability {
             };
         params.run_id = part.clone();
         params.from_cursor = cursor;
+        if let (Some(through), Some(scope)) = (&stop, &mut follow)
+            && scope.timeline.is_some()
+        {
+            let timeline = scope
+                .timeline
+                .as_ref()
+                .ok_or(NativeV2ObservationError::InvalidState)?;
+            let (at, local) = timeline
+                .position(&scope.root, Some(through.clone()))
+                .ok_or(RunLedgerError::InvalidCursor)?;
+            scope.stop = Some((timeline.ranges[at].part_id.clone(), local));
+            params.through_cursor = scope.through(&part).cloned();
+        }
         if let Some(scope) = &mut follow {
             scope.delivered(
                 &part,
@@ -195,6 +235,10 @@ impl NativeV2Observability {
             }
         }
         stream.follow = follow;
+        if let Some(selection) = selection {
+            receipt.at_cursor = selection.at_cursor;
+            receipt.through_cursor = selection.through_cursor;
+        }
         Ok((receipt, stream))
     }
 }
@@ -227,6 +271,13 @@ impl RunFollow {
         } else {
             None
         };
+        if let Some((part, cursor)) = &self.stop
+            && current
+                .position(&self.root, Some(run_position(&self.root, part, cursor)))
+                .is_none()
+        {
+            return Err(NativeV2ObservationError::HistoryReset);
+        }
         self.timeline = Some(current);
         Ok(restart)
     }
@@ -238,7 +289,7 @@ impl RunFollow {
     }
 
     pub(super) fn advance(&self, part: &RunId) -> Result<Option<RunId>, NativeV2ObservationError> {
-        if !self.through_parts {
+        if self.stop.as_ref().is_some_and(|(stop, _)| stop == part) || !self.through_parts {
             return Ok(None);
         }
         let Some(timeline) = &self.timeline else {
@@ -255,6 +306,11 @@ impl RunFollow {
             .map(|range| range.part_id.clone()))
     }
     pub(super) fn through(&self, part: &RunId) -> Option<&Cursor> {
+        if let Some((stop, cursor)) = &self.stop
+            && stop == part
+        {
+            return Some(cursor);
+        }
         let timeline = self.timeline.as_ref()?;
         timeline
             .ranges
@@ -317,6 +373,7 @@ impl RunLogsSubscription {
     }
 
     pub(super) async fn enter_part(&mut self, part: RunId) -> Result<(), NativeV2ObservationError> {
+        self.through = None;
         self.scanned_through = initial_cursor();
         self.run_id = part;
         Ok(())

@@ -1,4 +1,4 @@
-//! Public process labels owned by one dispatch, never credentials or controller state.
+//! Dispatch-owned process labels and attempt-scoped workload transport.
 use std::collections::BTreeMap;
 
 use crate::native_v2_runner::{DriverInvocation, NodeRole, NodeRunnerError};
@@ -31,13 +31,19 @@ pub(crate) fn apply_execution_environment(
     environment: &mut BTreeMap<String, String>,
     invocation: &DriverInvocation,
 ) -> Result<(), NodeRunnerError> {
-    apply_for_platform(environment, invocation, cfg!(windows))
+    apply_for_platform(
+        environment,
+        invocation,
+        cfg!(windows),
+        crate::native_v2_hosting::remote_proxy::environment,
+    )
 }
 
 fn apply_for_platform(
     environment: &mut BTreeMap<String, String>,
     invocation: &DriverInvocation,
     windows: bool,
+    transport: impl FnOnce(&openengine_cluster_protocol::RunId) -> BTreeMap<String, String>,
 ) -> Result<(), NodeRunnerError> {
     environment.retain(|name, _| {
         if windows {
@@ -84,6 +90,9 @@ fn apply_for_platform(
             .zip(values)
             .map(|(name, value)| (name.to_owned(), value)),
     );
+    // Proxy settings belong to the launched process. Keep them out of the
+    // minimal harness configuration, which may never contain credentials.
+    environment.extend(transport(&reference.run_id));
     Ok(())
 }
 

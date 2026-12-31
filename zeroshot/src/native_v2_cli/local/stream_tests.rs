@@ -136,6 +136,9 @@ fn watch(run: &RunId, part: Option<&RunId>, after: Option<&Cursor>) -> RunWatchP
 
 fn logs(run: &RunId, part: Option<&RunId>, after: Option<&Cursor>) -> RunLogsParams {
     RunLogsParams {
+        no_follow: false,
+        tail: None,
+        through_cursor: None,
         run_id: run.clone(),
         part_id: part.cloned(),
         from_cursor: after.cloned(),
@@ -280,6 +283,9 @@ async fn logs_resume_across_parts_and_execution_filters_stay_on_the_owning_part(
             .run_logs(
                 None,
                 RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     execution: filter.execution.clone(),
                     ..logs(&first, part, cursor)
                 },
@@ -297,6 +303,9 @@ async fn logs_resume_across_parts_and_execution_filters_stay_on_the_owning_part(
         .run_logs(
             None,
             RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 execution: old.execution.clone(),
                 ..logs(&first, None, None)
             },
@@ -691,4 +700,110 @@ async fn streams_reject_a_private_record_without_recovery_sidecars() {
         .await
         .assert_value();
     assert!(!done(&mut original).await.is_empty());
+}
+
+#[tokio::test]
+async fn selected_local_logs_bound_active_snapshots_and_tail_retained_parts() {
+    let root = TestDirectory::new("selected-local-logs");
+    let backend = contract_backend(root.path());
+    let first = record(&backend, "before", None, Some(suspended())).await;
+    let last = record(&backend, "after", Some(&first), None).await;
+    link(&backend, &first, &last);
+    for tail in [None, Some(1), Some(3)] {
+        let mut params = logs(&first, None, None);
+        params.no_follow = true;
+        params.tail = tail;
+        let mut stream = backend
+            .run_logs(None, params)
+            .await
+            .unwrap_or_else(|error| panic!("selected logs failed: {error:?}"));
+        let receipt = stream.log_replay().unwrap();
+        assert!(receipt.through_cursor.is_some());
+        let events = done(&mut stream).await;
+        assert_eq!(events.len(), tail.unwrap_or(4) as usize);
+        assert_eq!(events.last().unwrap().record.message.as_str(), "after");
+        let mut reconnect = logs(&first, None, Some(&events.last().unwrap().cursor));
+        reconnect.no_follow = true;
+        reconnect.through_cursor = receipt.through_cursor;
+        let mut empty = backend.run_logs(None, reconnect).await.assert_value();
+        assert!(done(&mut empty).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn local_filtered_tail_pages_and_finite_snapshot_ignore_appends() {
+    let root = TestDirectory::new("local-filtered-tail");
+    let backend = contract_backend(root.path());
+    let run = record(&backend, "initial", None, None).await;
+    let (paths, _guard) = backend.recorded_storage(&run).assert_value();
+    let ledger = SqliteRunLedger::open(paths.ledger()).assert_value();
+    let worker = request(run.as_str(), "worker", (1, 1)).invocation.reference;
+    let other = request(run.as_str(), "verify", (2, 2)).invocation.reference;
+    ledger
+        .append(&run, vec![node_started(&other, json!(null))])
+        .await
+        .assert_value();
+    let count = crate::v2_run_ledger::MAX_REPLAY_EVENTS * 2 + 7;
+    let make_log =
+        |reference: &crate::native_v2_contract::ExecutionRef, index: usize| RunEvent::SafeLog {
+            execution: Some(reference.execution),
+            timestamp: UnixTimestampMillis::MIN,
+            stream: SafeLogStream::Output,
+            diagnostic: None,
+            line: SafeLogLine::new(format!("{}-{index}", reference.node)).assert_value(),
+        };
+    for start in (0..count).step_by(100) {
+        let mut events = Vec::new();
+        for i in start..(start + 100).min(count) {
+            events.push(make_log(&worker, i));
+            events.push(make_log(&other, i));
+        }
+        ledger.append(&run, events).await.assert_value();
+    }
+    ledger
+        .append(&run, vec![RunEvent::RunTokenUsageObserved { usage: None }])
+        .await
+        .assert_value();
+    let mut params = logs(&run, None, None);
+    params.no_follow = true;
+    params.tail = Some(20);
+    params.execution = Some(worker.public_execution().assert_value());
+    let mut stream = backend.run_logs(None, params.clone()).await.assert_value();
+    ledger
+        .append(&run, vec![make_log(&worker, count)])
+        .await
+        .assert_value();
+    let events = done(&mut stream).await;
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| e.record.message.as_str())
+            .collect::<Vec<_>>(),
+        (count - 20..count)
+            .map(|i| format!("worker-{i}"))
+            .collect::<Vec<_>>()
+    );
+    params.from_cursor = Some(events[18].cursor.clone());
+    let mut stream = backend
+        .run_logs(None, params)
+        .await
+        .unwrap_or_else(|error| panic!("selected logs failed: {error:?}"));
+    assert_eq!(done(&mut stream).await.len(), 2);
+    let mut params = logs(&run, None, None);
+    params.no_follow = true;
+    let mut snapshot = backend
+        .run_logs(None, params)
+        .await
+        .unwrap_or_else(|error| panic!("selected logs failed: {error:?}"));
+    ledger
+        .append(&run, vec![make_log(&worker, count + 1)])
+        .await
+        .assert_value();
+    let snapshot = done(&mut snapshot).await;
+    assert_eq!(snapshot.len(), count * 2 + 3);
+    assert!(
+        snapshot
+            .iter()
+            .all(|event| event.record.message.as_str() != format!("worker-{}", count + 1))
+    );
 }

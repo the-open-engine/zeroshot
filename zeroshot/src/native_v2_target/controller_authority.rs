@@ -10,6 +10,7 @@ pub(super) mod files;
 mod history;
 mod hosted_runs;
 mod machine;
+mod management;
 mod memory;
 mod profiles;
 mod review;
@@ -58,6 +59,12 @@ const DEVICE_LABEL: &str = "zeroshot-cli";
 const ACCESS_TOKEN_EXPIRY_SKEW: Duration = Duration::from_secs(30);
 const ADMIN_AUDIENCE: &str = "admin";
 
+struct DiscoveryExtension {
+    key: &'static str,
+    kind: &'static str,
+    missing: &'static str,
+}
+
 struct HostedLogin<'a> {
     target_id: &'a str,
     device_token: &'a str,
@@ -82,6 +89,7 @@ struct LocalCredentials {
 /// explicit direct access never touches hosted discovery, the credential store, or Authorization.
 #[derive(Clone)]
 pub struct TargetHttpControlAuthority {
+    environment_ref: Option<zeroshot_engine::native_v2_cli::SavedEnvironment>,
     client: Client,
     stream_client: Client,
     local: Option<LocalCredentials>,
@@ -112,7 +120,7 @@ impl TargetHttpControlAuthority {
             .to_owned();
         let credentials =
             production_target_credential_store(refresh_lock_directory.join("credentials"))?;
-        let (client, stream_client) = Self::http_clients()?;
+        let (client, stream_client) = Self::http_clients(None)?;
         Ok(Self {
             client,
             stream_client,
@@ -121,42 +129,75 @@ impl TargetHttpControlAuthority {
                 notifier: Arc::new(StderrDeviceCodeNotifier),
                 refresh_lock_directory,
             }),
+            environment_ref: None,
             hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
             machine: machine::MachineCredential::from_environment()?,
         })
     }
 
-    fn http_clients() -> Result<(Client, Client), TargetAuthorityError> {
-        let client = Client::builder()
-            .connect_timeout(Duration::from_secs(10))
+    fn http_clients(
+        relay: Option<&reqwest::header::HeaderValue>,
+    ) -> Result<(Client, Client), TargetAuthorityError> {
+        let builder = || {
+            let builder = Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("zeroshot/", env!("CARGO_PKG_VERSION")));
+            if let Some(relay) = relay {
+                let mut headers = reqwest::header::HeaderMap::new();
+                headers.insert("x-zeroshot-relay", relay.clone());
+                builder.no_proxy().default_headers(headers)
+            } else {
+                builder
+            }
+        };
+        let error = |_| authority_error("target HTTP client could not be initialized");
+        let client = builder()
             .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("zeroshot/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|_| authority_error("target HTTP client could not be initialized"))?;
-        let stream_client = Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("zeroshot/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|_| authority_error("target HTTP client could not be initialized"))?;
-        Ok((client, stream_client))
+            .map_err(error)?;
+        Ok((client, builder().build().map_err(error)?))
     }
 
     pub(super) fn explicit(
         key: Option<(String, Option<uuid::Uuid>)>,
+        relay: Option<&reqwest::header::HeaderValue>,
     ) -> Result<Self, TargetAuthorityError> {
         let machine = key
             .map(|(key, org)| machine::MachineCredential::new(key, org))
             .transpose()?;
-        let (client, stream_client) = Self::http_clients()?;
+        let (client, stream_client) = Self::http_clients(relay)?;
         Ok(Self {
             client,
             stream_client,
             local: None,
+            environment_ref: None,
             hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
             machine,
         })
+    }
+
+    pub(super) async fn history_post(
+        &self,
+        origin: &str,
+        path: &'static str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, TargetAuthorityError> {
+        let route = reqwest::Url::parse(&format!("{origin}{path}"))
+            .map_err(|_| authority_error("invalid history endpoint"))?;
+        let response = self
+            .client
+            .post(route.clone())
+            .header(
+                openengine_cluster_protocol::RUN_LAUNCH_NAMES_HEADER,
+                openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND,
+            )
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| TargetAuthorityError::request_failed("run history", &error))?;
+        contract::read_success_json_with_limit(response, &route, "run history", 16 * 1024 * 1024)
+            .await
     }
 
     fn local(&self) -> Result<&LocalCredentials, TargetAuthorityError> {
@@ -185,6 +226,7 @@ impl TargetHttpControlAuthority {
                 notifier,
                 refresh_lock_directory,
             }),
+            environment_ref: None,
             hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
             machine: None,
         }
@@ -263,17 +305,39 @@ impl TargetHttpControlAuthority {
         &self,
         target: &TargetRecord,
     ) -> Result<(Url, TargetDiscoveryDocument), TargetAuthorityError> {
+        let required = self.environment_ref.as_ref().map(|_| DiscoveryExtension {
+            key: "run_environments",
+            kind: "openengine.run-environments/v1",
+            missing: "target does not support saved run environments",
+        });
+        self.discovery_requiring(target, required).await
+    }
+
+    async fn discovery_requiring(
+        &self,
+        target: &TargetRecord,
+        required: Option<DiscoveryExtension>,
+    ) -> Result<(Url, TargetDiscoveryDocument), TargetAuthorityError> {
         let origin = parse_origin(&target.origin)?;
         let discovery_url = origin
             .join(DISCOVERY_PATH)
             .map_err(|_| authority_error("hosted target discovery URL is invalid"))?;
-        let wire: TargetDiscoveryDocument = self
-            .get_json_with_limit(
-                &discovery_url,
-                "native-v2 target discovery",
-                contract::MAX_DISCOVERY_RESPONSE_BYTES,
-            )
-            .await?;
+        let operation = "native-v2 target discovery";
+        let limit = contract::MAX_DISCOVERY_RESPONSE_BYTES;
+        let wire = if let Some(extension) = required {
+            // Keep optional controller extensions out of the standalone target contract.
+            let document: serde_json::Value = self
+                .get_json_with_limit(&discovery_url, operation, limit)
+                .await?;
+            if document["extensions"][extension.key]["kind"] != extension.kind {
+                return Err(authority_error(extension.missing));
+            }
+            serde_json::from_value(document)
+                .map_err(|_| authority_error("invalid target discovery document"))?
+        } else {
+            self.get_json_with_limit(&discovery_url, operation, limit)
+                .await?
+        };
         Ok((origin, wire))
     }
 
@@ -677,6 +741,9 @@ fn require_session_capability(
         )),
         TargetSessionPurpose::RequestAsk if !controller.request_ask => Err(authority_error(
             "target does not advertise openengine.request-ask/v1",
+        )),
+        TargetSessionPurpose::LogSelection if !controller.log_selection => Err(authority_error(
+            "--no-follow and --tail require a direct target advertising openengine.log-selection/v1",
         )),
         TargetSessionPurpose::RunVectors if !controller.run_vectors => Err(authority_error(
             "target does not advertise openengine.run-vectors/v1",

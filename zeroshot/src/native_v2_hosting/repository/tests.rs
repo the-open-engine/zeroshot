@@ -363,6 +363,7 @@ fn cleanup_stops_at_the_original_deadline() {
 
 fn git_process(program: &Path, deadline: Instant) -> GitProcess<'_> {
     GitProcess {
+        proxy: std::sync::LazyLock::force(&EMPTY_PROXY),
         program,
         token: None,
         identity: None,
@@ -372,3 +373,6 @@ fn git_process(program: &Path, deadline: Instant) -> GitProcess<'_> {
         deadline,
     }
 }
+
+static EMPTY_PROXY: std::sync::LazyLock<std::collections::BTreeMap<String, String>> =
+    std::sync::LazyLock::new(Default::default);

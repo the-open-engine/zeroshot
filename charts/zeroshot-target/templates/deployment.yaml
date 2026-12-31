@@ -1,3 +1,9 @@
+{{- if and .Values.runner.rotate (or (not .Values.runner.connect) (not .Values.runner.enrollmentSecret)) }}
+{{- fail "runner.rotate requires runner.connect and runner.enrollmentSecret" }}
+{{- end }}
+{{- if and (not .Values.runner.connect) (or .Values.runner.disableCapabilities .Values.runner.hideProviders .Values.runner.labels (ne .Values.runner.gpuCount nil)) }}
+{{- fail "runner capability settings require runner.connect" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,10 +33,39 @@ spec:
           args:
             - target
             - serve
+            {{- if .Values.runner.connect }}
+            - --connect
+            - {{ .Values.runner.connect | quote }}
+            - --contained
+            {{- range .Values.runner.disableCapabilities }}
+            - --disable-capability
+            - {{ . | quote }}
+            {{- end }}
+            {{- range .Values.runner.hideProviders }}
+            - --hide-provider
+            - {{ . | quote }}
+            {{- end }}
+            {{- range $key, $value := .Values.runner.labels }}
+            - --label
+            - {{ printf "%s=%v" $key $value | quote }}
+            {{- end }}
+            {{- if ne .Values.runner.gpuCount nil }}
+            - --gpu-count
+            - {{ .Values.runner.gpuCount | quote }}
+            {{- end }}
+            {{- if .Values.runner.rotate }}
+            - --rotate
+            {{- end }}
+            {{- if .Values.runner.enrollmentSecret }}
+            - --enrollment-file
+            - /run/zeroshot-enrollment/code
+            {{- end }}
+            {{- else }}
             - --listen
             - 0.0.0.0:8080
             - --public-origin
             - {{ .Values.publicOrigin | quote }}
+            {{- end }}
             - --storage
             - /var/lib/zeroshot/native-v2
           env:
@@ -38,6 +73,7 @@ spec:
               value: {{ .Values.providerRetryTimeout | quote }}
             - name: ZEROSHOT_SUBSCRIPTION_WAIT_TIMEOUT
               value: {{ .Values.subscriptionWaitTimeout | quote }}
+          {{- if not .Values.runner.connect }}
           ports:
             - name: http
               containerPort: 8080
@@ -51,6 +87,7 @@ spec:
             httpGet:
               path: /.well-known/zeroshot-native-v2
               port: http
+          {{- end }}
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
@@ -58,7 +95,21 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/zeroshot
+            {{- if and .Values.runner.connect .Values.runner.enrollmentSecret }}
+            - name: enrollment
+              mountPath: /run/zeroshot-enrollment
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if and .Values.runner.connect .Values.runner.enrollmentSecret }}
+        - name: enrollment
+          secret:
+            secretName: {{ .Values.runner.enrollmentSecret | quote }}
+            defaultMode: 0400
+            items:
+              - key: code
+                path: code
+        {{- end }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ printf "%s-data" .Release.Name | quote }}

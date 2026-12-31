@@ -8,6 +8,9 @@ pub(super) async fn public_subscription(
     let service = NativeV2Observability::new(harness.ledger.clone());
     let (_, logs) = service
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: harness.supervisor.run_id.clone(),
             from_cursor: None,

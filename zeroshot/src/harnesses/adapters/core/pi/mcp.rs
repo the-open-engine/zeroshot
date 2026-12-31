@@ -196,20 +196,18 @@ pub(crate) fn check_project(
     Ok(())
 }
 
-pub(crate) fn local_profile(
-    invocation: &DriverInvocation,
+fn local_selection(
+    binding: &openengine_cluster_protocol::NodeRuntimeBinding,
     user: &Path,
-    dir: &Path,
     native_model: bool,
-) -> Result<Vec<String>, NodeRunnerError> {
-    let binding = &invocation.node.binding;
+) -> Result<serde_json::Map<String, Value>, NodeRunnerError> {
     let error = || unavailable(binding, "Pi");
     let config = local::read(&user.join("mcp.json"), false).ok_or_else(error)?;
     if !allows_mcp(user) {
         return Err(error());
     }
     let mut native_names = std::collections::BTreeSet::new();
-    let selected = local::select(binding, "pi", &config, |name, entry, tools| {
+    local::select(binding, "pi", &config, |name, entry, tools| {
         local::portable_name(name)
             && native_names.insert(name.replace('-', "_"))
             && local::has_transport(entry, "url")
@@ -220,7 +218,26 @@ pub(crate) fn local_profile(
             })
             && (native_model || entry.get("auth").is_none())
             && narrow(entry, tools)
-    })?;
+    })
+}
+
+pub(crate) fn local_profile(
+    invocation: &DriverInvocation,
+    user: &Path,
+    dir: &Path,
+    native_model: bool,
+) -> Result<Vec<String>, NodeRunnerError> {
+    let binding = &invocation.node.binding;
+    let error = || unavailable(binding, "Pi");
+    let managed = &invocation.environment.mcp;
+    let selected = if managed.is_empty() {
+        local_selection(binding, user, native_model)?
+    } else {
+        render(managed).0["mcpServers"]
+            .as_object()
+            .ok_or_else(error)?
+            .clone()
+    };
     let redactions = local::redactions(&selected);
     use crate::native_v2_capsule::provider_process::write_provider_file;
     write_provider_file(
@@ -230,7 +247,7 @@ pub(crate) fn local_profile(
     )
     .map_err(write_error)?;
     write_provider_file(dir, "selected-mcp.ts", EXTENSION.as_bytes()).map_err(write_error)?;
-    if !native_model {
+    if !native_model && managed.is_empty() {
         // A declared model credential keeps its private agent directory. Only
         // Pi's MCP-specific login file is shared, never its model auth.json.
         local::link_existing(&user.join("mcp-auth.json"), &dir.join("mcp-auth.json"))?;

@@ -572,7 +572,10 @@ fn run_logs_method() -> Value {
         "params": [
             { "name": "runId", "required": true, "schema": property_schema(&schema, "runId") },
             { "name": "fromCursor", "required": false, "schema": property_schema(&schema, "fromCursor") },
-            { "name": "execution", "required": false, "schema": property_schema(&schema, "execution") }
+            { "name": "execution", "required": false, "schema": property_schema(&schema, "execution") },
+            { "name": "noFollow", "required": false, "schema": property_schema(&schema, "noFollow") },
+            { "name": "tail", "required": false, "schema": property_schema(&schema, "tail") },
+            { "name": "throughCursor", "required": false, "schema": property_schema(&schema, "throughCursor") }
         ],
         "result": {
             "name": "runLogsResult",

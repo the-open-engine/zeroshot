@@ -3,6 +3,8 @@
 - Define flags and help in the [Clap parser](parser.rs). Keep terminal rendering separate from
   structured output used by scripts and the SDK. Regenerate and check the CLI reference using the
   [documented commands](../../../CONTRIBUTING.md#generated-files).
+- Run named-target CLI regressions with `cargo test -p zeroshot --lib native_v2_target::`
+  and verify a nonzero test count. They live under `native_v2_cli::process`, not the binary test target.
 - Resolve the source revision for repository-mode submissions to named targets. Managed file
   workspaces skip Git source selection. Keep target registration independent of a repository.
   Gate new operations on their advertised discovery capability. [Target contracts](../../../docs/reference/target-runtime.md)

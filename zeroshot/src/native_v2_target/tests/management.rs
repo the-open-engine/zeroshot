@@ -135,6 +135,7 @@ async fn removal_cleans_only_selected_target_and_allows_registration_again() {
     assert!(missing.contains("not found"));
     connector
         .add(zeroshot_engine::native_v2_cli::TargetAdd {
+            allow_offline: false,
             name: target.name,
             url: origin,
             direct: true,

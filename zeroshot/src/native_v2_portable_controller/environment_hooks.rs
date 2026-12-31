@@ -32,7 +32,7 @@ pub(crate) fn has_local_teardown(definition: Option<&RuntimeEnvironment>) -> boo
         .is_some_and(|script| !script.trim().is_empty())
 }
 
-pub(super) struct EnvironmentHooks {
+pub(crate) struct EnvironmentHooks {
     shell: HookShell,
     workspace_identity: WorkspaceIdentity,
     workspace_lease: Arc<ControllerLease>,
@@ -91,7 +91,48 @@ impl EnvironmentHooks {
         }))
     }
 
-    pub(super) async fn prepare(
+    pub(crate) fn registered(
+        (workspace, runtime): (&std::path::Path, &std::path::Path),
+        environment: &std::collections::BTreeMap<String, String>,
+        request: &CapsuleAllocationRequest<'_>,
+        inputs: Option<&std::path::Path>,
+    ) -> Result<Arc<Self>, CapsuleAllocationUnavailable> {
+        let mut shell = HookShell {
+            workspace: workspace.to_owned(),
+            readiness: runtime.join("startup-status"),
+            environment: environment
+                .iter()
+                .filter(|(name, _)| shell_environment_name(name))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        };
+        shell
+            .environment
+            .extend(crate::native_v2_hosting::remote_proxy::environment(
+                request.run_id,
+            ));
+        if let Some(location) = inputs {
+            shell.environment.insert(
+                "ZEROSHOT_INPUTS".into(),
+                location.to_string_lossy().into_owned(),
+            );
+        }
+        let lease = ControllerLease::acquire_workspace_for_run(
+            &runtime.join("environment.lock"),
+            workspace,
+            request.run_id,
+        )
+        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        Ok(Arc::new(Self {
+            shell,
+            workspace_identity: WorkspaceIdentity::capture(workspace)
+                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
+            workspace_lease: Arc::new(lease),
+            job: OnceLock::new(),
+        }))
+    }
+
+    pub(crate) async fn prepare(
         self: &Arc<Self>,
         request: &CapsuleAllocationRequest<'_>,
         lost: watch::Receiver<bool>,
@@ -157,7 +198,7 @@ impl EnvironmentHooks {
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
     }
 
-    pub(super) async fn cleanup(&self) -> Result<(), CapsuleCleanupUnavailable> {
+    pub(crate) async fn cleanup(&self) -> Result<(), CapsuleCleanupUnavailable> {
         let Some(job) = self.job.get() else {
             return Ok(());
         };

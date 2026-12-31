@@ -43,8 +43,13 @@ pub(crate) fn local_profile(
     let binding = &invocation.node.binding;
     let error = || unavailable(binding, "Antigravity");
     let gemini = user.join(".gemini");
-    let current = gemini.join("config/mcp_config.json");
     let state = gemini.join("antigravity-cli");
+    if !invocation.environment.mcp.is_empty() {
+        install(invocation, home)?;
+        link_account(home, &gemini)?;
+        return Ok(Vec::new());
+    }
+    let current = gemini.join("config/mcp_config.json");
     let source = if current.try_exists().map_err(|_| error())? {
         current
     } else {
@@ -92,9 +97,6 @@ pub(crate) fn local_profile(
     let redactions = local::redactions(&selected);
     let private = serde_json::json!({"mcpServers":selected});
     let directories = &[".gemini", "config"];
-    // Without this marker agy can move the *user's* legacy file onto
-    // the filtered one on startup, then replace the original with a link.
-    write_provider_file_below(home, directories, ".migrated", b"").map_err(write_error)?;
     write_provider_file_below(
         home,
         directories,
@@ -102,12 +104,24 @@ pub(crate) fn local_profile(
         private.to_string().as_bytes(),
     )
     .map_err(write_error)?;
-    local::link_existing(&state, &home.join(".gemini/antigravity-cli"))?;
+    link_account(home, &gemini)?;
+    Ok(redactions)
+}
+
+fn link_account(home: &Path, gemini: &Path) -> Result<(), NodeRunnerError> {
+    let directories = &[".gemini", "config"];
+    // Without this marker agy can move the *user's* legacy file onto
+    // the filtered one on startup, then replace the original with a link.
+    write_provider_file_below(home, directories, ".migrated", b"").map_err(write_error)?;
+    local::link_existing(
+        &gemini.join("antigravity-cli"),
+        &home.join(".gemini/antigravity-cli"),
+    )?;
     for name in ["hooks.json", "rules", "skills", "workflows"] {
         local::link_existing(
             &gemini.join("config").join(name),
             &home.join(".gemini/config").join(name),
         )?;
     }
-    Ok(redactions)
+    Ok(())
 }

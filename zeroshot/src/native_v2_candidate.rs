@@ -7,7 +7,8 @@
 #[path = "native_v2_candidate/provider_access.rs"]
 mod provider_access;
 pub(crate) use provider_access::{
-    ProviderAccessPlacement, materialize_provider_access, materialize_provider_access_with_registry,
+    ProviderAccessPlacement, materialize_provider_access,
+    materialize_provider_access_with_registry, supports_authored_access,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
