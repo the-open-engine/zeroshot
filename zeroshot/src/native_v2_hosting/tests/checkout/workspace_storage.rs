@@ -257,17 +257,16 @@ async fn retained_external_successor_prepares_answer_bytes_for_its_writer() {
 // Capsule allocation transfers hosted workspace ownership through the Linux boundary.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn external_checkpoint_opt_out_preserves_metadata_without_creating_snapshots() {
+async fn checkpoint_opt_out_preserves_metadata_without_creating_snapshots() {
     use crate::native_v2_runner::test_support::delivery_checkpoint;
-    for enabled in [false, true] {
-        let mut fixture = CheckoutFixture::with_workspace_storage(
-            "",
-            Some(Arc::new(ExternalStorage {
+    for (external, enabled) in [(false, false), (false, true), (true, false), (true, true)] {
+        let storage = external.then(|| {
+            Arc::new(ExternalStorage {
                 checkpoint_policy: Some(enabled),
                 ..Default::default()
-            })),
-        )
-        .await;
+            }) as Arc<dyn HostedWorkspaceStorage>
+        });
+        let mut fixture = CheckoutFixture::with_workspace_storage("", storage).await;
         fixture.admitted.runtime.workspace_checkpoints = enabled;
         let capsule = fixture.allocate().await.assert_value();
         let store = capsule.checkpoints.as_ref().assert_value();

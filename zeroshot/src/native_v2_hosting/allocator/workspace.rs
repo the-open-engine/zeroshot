@@ -1,6 +1,10 @@
 //! Prepare and recover host-owned or local workspace checkpoint authority.
 
 use super::*;
+
+#[path = "registered.rs"]
+mod registered;
+pub(in crate::native_v2_hosting) use registered::NativeAllocator;
 use crate::native_v2_admission::writer_nodes;
 use crate::native_v2_hosting::HostedWorkspaceRequest;
 
@@ -14,19 +18,31 @@ pub(in crate::native_v2_hosting) struct HostedPendingRestore {
 
 impl CapsuleBuildRequest<'_> {
     pub(super) fn checkpoint_redactions(&self) -> Vec<String> {
-        let connections = self.preparation.environment.bootstrap_values();
-        let git_secret = self.git_credentials.map(|credentials| match credentials {
-            GitTransportCredentials::Https { password, .. } => password.as_str(),
-            GitTransportCredentials::Ssh { private_key, .. } => private_key.as_str(),
-        });
-        crate::native_v2_capsule::provider_process::redaction_values(
-            connections
-                .values()
-                .flat_map(|values| values.as_map().values().map(String::as_str))
-                .chain(self.checkout_token())
-                .chain(git_secret),
+        checkpoint_redactions(
+            &self.preparation,
+            self.checkout_token(),
+            self.git_credentials,
         )
     }
+}
+
+pub(super) fn checkpoint_redactions(
+    preparation: &CapsulePreparation,
+    token: Option<&str>,
+    credentials: Option<&GitTransportCredentials>,
+) -> Vec<String> {
+    let connections = preparation.environment.bootstrap_values();
+    let git_secret = credentials.map(|credentials| match credentials {
+        GitTransportCredentials::Https { password, .. } => password.as_str(),
+        GitTransportCredentials::Ssh { private_key, .. } => private_key.as_str(),
+    });
+    crate::native_v2_capsule::provider_process::redaction_values(
+        connections
+            .values()
+            .flat_map(|values| values.as_map().values().map(String::as_str))
+            .chain(token)
+            .chain(git_secret),
+    )
 }
 
 pub(super) struct CapsuleBuildPaths {
@@ -359,27 +375,30 @@ impl ProductionCapsuleAllocator {
                 workspace_prepared: false,
                 resumed_from: None,
                 comment_publications: None,
-                checkpoints: Arc::new(
-                    ResticCheckpointStore::new_with_fallback(
-                        checkpoints::ResticCheckpointStoreRequest {
-                            directory: directory.clone(),
-                            repository: checkpoint_repository(
-                                &self.config.storage_root,
-                                request.delivery_run_id,
-                            ),
-                            workspace: request.workspace.to_owned(),
-                            writers,
-                        },
-                        Some(&checkpoint_directory(
+                checkpoints: local_checkpoint_store(
+                    request.admitted.runtime.workspace_checkpoints,
+                    checkpoints::ResticCheckpointStoreRequest {
+                        directory,
+                        repository: checkpoint_repository(
                             &self.config.storage_root,
-                            request.checkpoint_source.unwrap_or(request.run_id),
-                        )),
-                    )
-                    .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
-                    .with_file_inputs(inputs)
-                    .with_redactions(request.redactions.to_vec())
-                    .with_conversation_restore(request.state.conversation_restore.get().cloned()),
-                ),
+                            request.delivery_run_id,
+                        ),
+                        workspace: request.workspace.to_owned(),
+                        writers,
+                    },
+                    &checkpoint_directory(
+                        &self.config.storage_root,
+                        request.checkpoint_source.unwrap_or(request.run_id),
+                    ),
+                    |store| {
+                        store
+                            .with_file_inputs(inputs)
+                            .with_redactions(request.redactions.to_vec())
+                            .with_conversation_restore(
+                                request.state.conversation_restore.get().cloned(),
+                            )
+                    },
+                )?,
                 execution_seed: Vec::new(),
                 request_continuation: None,
                 vector_seed: Vec::new(),
@@ -543,29 +562,41 @@ impl ProductionCapsuleAllocator {
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
                 .checkpoints
         } else {
-            let delivery_run_id = lineage.unwrap_or(run_id);
-            Arc::new(
-                ResticCheckpointStore::new_with_fallback(
-                    checkpoints::ResticCheckpointStoreRequest {
-                        directory: directory.clone(),
-                        repository: checkpoint_repository(
-                            &self.config.storage_root,
-                            delivery_run_id,
-                        ),
-                        workspace,
-                        writers: crate::native_v2_admission::writer_nodes(&stored.admitted),
-                    },
-                    Some(&directory),
-                )
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?
-                .with_file_inputs(inputs),
-            )
+            local_checkpoint_store(
+                stored.admitted.runtime.workspace_checkpoints,
+                checkpoints::ResticCheckpointStoreRequest {
+                    directory: directory.clone(),
+                    repository: checkpoint_repository(&self.config.storage_root, owner),
+                    workspace,
+                    writers: crate::native_v2_admission::writer_nodes(&stored.admitted),
+                },
+                &directory,
+                |store| store.with_file_inputs(inputs),
+            )?
         };
         Ok(crate::native_v2_platform::RecoveredBranchCheckpoints {
             checkpoints,
             workspace_claim: None,
         })
     }
+}
+
+// When snapshots are off, only the delivery receipts survive. Neither fresh
+// allocation nor re-opening a committed publication needs a Restic executable.
+fn local_checkpoint_store(
+    enabled: bool,
+    request: checkpoints::ResticCheckpointStoreRequest,
+    fallback: &Path,
+    configure: impl FnOnce(ResticCheckpointStore) -> ResticCheckpointStore,
+) -> Result<Arc<dyn RunCheckpointStore>, CapsuleAllocationUnavailable> {
+    if !enabled {
+        return Ok(Arc::new(checkpoints::DeliveryCheckpointStore::new(
+            request.repository,
+        )));
+    }
+    let store = ResticCheckpointStore::new_with_fallback(request, Some(fallback))
+        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+    Ok(Arc::new(configure(store)))
 }
 
 pub(super) fn transfer_retained_workspace_to_writer(
@@ -719,4 +750,43 @@ impl ProductionCapsuleAllocator {
         write_recovery(&path, &recovery).map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         Ok(Some((path, recovery)))
     }
+}
+
+pub(super) fn storage_key(domain: &str, run_id: &RunId) -> String {
+    let data = format!("zeroshot/native-v2/{domain}/v1\0{}", run_id.as_str());
+    format!("{:x}", Sha256::digest(data))
+}
+
+pub(super) fn run_directory(root: &Path, run_id: &RunId) -> PathBuf {
+    root.join("runs").join(storage_key("workspace", run_id))
+}
+
+pub(in crate::native_v2_hosting) fn checkpoint_directory(root: &Path, run_id: &RunId) -> PathBuf {
+    root.join("checkpoints")
+        .join(storage_key("workspace-checkpoints", run_id))
+}
+
+pub(in crate::native_v2_hosting) fn checkpoint_repository(
+    root: &Path,
+    delivery_run_id: &RunId,
+) -> PathBuf {
+    let key = storage_key("workspace-checkpoint-repository", delivery_run_id);
+    root.join("checkpoint-repositories").join(key)
+}
+
+pub(super) fn controller_lock_path(root: &Path, run_id: &RunId) -> PathBuf {
+    let key = storage_key("controller-lease", run_id);
+    root.join(format!("controller-{key}.lock"))
+}
+
+pub(super) fn remove_run_directory(path: &Path) -> Result<(), CapsuleCleanupUnavailable> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(CapsuleCleanupUnavailable),
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(CapsuleCleanupUnavailable);
+    }
+    std::fs::remove_dir_all(path).map_err(|_| CapsuleCleanupUnavailable)
 }

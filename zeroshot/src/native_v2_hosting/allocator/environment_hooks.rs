@@ -37,6 +37,9 @@ impl ProductionCapsuleAllocator {
             .preparation_values(definition)
             .await
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        values.extend(crate::native_v2_hosting::remote_proxy::environment(
+            request.run_id,
+        ));
         let redactions: Vec<String> = definition
             .connections
             .environment_names()

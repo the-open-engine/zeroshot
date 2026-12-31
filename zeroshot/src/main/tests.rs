@@ -295,6 +295,7 @@ async fn assert_ui_target_resolution_is_local_and_validates_stored_origins() {
     let registry = FileTargetRegistry::new(registry_path.clone());
     registry
         .insert(TargetRecord {
+            allow_offline: false,
             id: "00000000-0000-4000-8000-000000000001".to_owned(),
             name: "local".to_owned(),
             origin: "http://127.0.0.1:4123".to_owned(),
@@ -304,6 +305,7 @@ async fn assert_ui_target_resolution_is_local_and_validates_stored_origins() {
     assert!(resolve_ui_target("local".to_owned(), || Ok(registry_path.clone())).is_ok());
 
     let error = build_ui_target(TargetRecord {
+        allow_offline: false,
         id: "00000000-0000-4000-8000-000000000002".to_owned(),
         name: "invalid-origin".to_owned(),
         origin: "not an origin".to_owned(),
@@ -500,6 +502,7 @@ async fn service_dispatch_preserves_public_listener_and_origin_refusals() {
             public_origin: "https://target.example/private".to_owned(),
             storage: root.path("storage"),
             operator_diagnostics_json: false,
+            reverse: None,
             bootstrap_key_file: None,
         },
     ))

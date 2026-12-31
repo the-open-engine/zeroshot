@@ -35,6 +35,8 @@ const DEFAULT_SEARCH_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const MAX_GIT_OUTPUT_BYTES: usize = 16 * 1024;
 
 mod forge;
+mod registered;
+pub(crate) use registered::{registered_providers, validate_registered_logins};
 mod source;
 pub(crate) use forge::{check_forge_access, check_restored_forge_access};
 use source::resolved_git_source;
@@ -431,6 +433,20 @@ fn git_output(
 pub fn build_local_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
+    build_attributed_process_candidate(request, DeliveryAttribution::default(), None)
+}
+
+#[derive(Default)]
+pub(crate) struct DeliveryAttribution {
+    pub(crate) author: Option<openengine_cluster_protocol::CommitIdentity>,
+    pub(crate) co_author: Option<openengine_cluster_protocol::CommitIdentity>,
+}
+
+pub(crate) fn build_attributed_process_candidate(
+    request: LocalProcessCandidateRequest<'_>,
+    attribution: DeliveryAttribution,
+    mcp: Option<crate::harnesses::mcp::Inventory>,
+) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
     let admitted = request.admitted;
     check_lane_executables(
         &admitted.runtime,
@@ -452,7 +468,10 @@ pub fn build_local_process_candidate(
     let failure = prepared.as_ref().err().map(|error| {
         crate::active_memory::runtime::initialization_diagnostic(request.memory_storage, error)
     });
-    let runner = build_local_candidate_config(request, false, hooks)?;
+    let mut runner = build_local_candidate_config(request, false, hooks, attribution)?;
+    if let Some(inventory) = mcp {
+        runner = runner.with_mcp(inventory);
+    }
     Ok(match prepared {
         Ok(Some(memory)) => memory.wrap(admitted, runner),
         Ok(None) => Arc::new(runner),
@@ -466,13 +485,14 @@ pub fn build_local_process_candidate(
 pub(crate) fn build_local_owner_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<NativeNodeRunner>, LocalCompositionError> {
-    build_local_candidate_config(request, true, None).map(Arc::new)
+    build_local_candidate_config(request, true, None, DeliveryAttribution::default()).map(Arc::new)
 }
 
 fn build_local_candidate_config(
     request: LocalProcessCandidateRequest<'_>,
     owner_scoped: bool,
     active_memory: Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>>,
+    attribution: DeliveryAttribution,
 ) -> Result<NativeNodeRunner, LocalCompositionError> {
     validate_local_environment(request.admitted.environment.as_ref())?;
     if let Some(branch) = &request.local_branch {
@@ -552,8 +572,8 @@ fn build_local_candidate_config(
             delivery_run_id: delivery_run_id.clone(),
             adopt_existing_delivery,
             git_identity: None,
-            commit_identity: None,
-            commit_co_author: None,
+            commit_identity: attribution.author,
+            commit_co_author: attribution.co_author,
             workspace: workspace.to_owned(),
             git_program: git.clone(),
             target,
@@ -790,7 +810,7 @@ pub(crate) async fn check_lane_versions(
 }
 
 /// Pin the executable from the caller's search path before the controller clears its environment.
-fn local_delivery_git(
+pub(crate) fn local_delivery_git(
     native_environment: &BTreeMap<String, String>,
     working_directory: &Path,
 ) -> Result<PathBuf, LocalCompositionError> {

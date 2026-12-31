@@ -210,6 +210,14 @@ where
             .await
     }
 
+    async fn management(
+        &self,
+        target: &str,
+        request: crate::native_v2_cli::ManagementRequest,
+    ) -> Result<crate::native_v2_cli::ManagementResponse, NativeV2CliError> {
+        self.connector.management(target, request).await
+    }
+
     async fn delegation(
         &self,
         command: crate::native_v2_cli::DelegationCommand,
@@ -265,6 +273,10 @@ where
         self.connector
             .profile_list(require_named_target(target)?, request)
             .await
+    }
+
+    async fn defers_provider_access(&self, target: &str) -> Result<bool, NativeV2CliError> {
+        self.connector.defers_provider_access(target).await
     }
 
     async fn validate_runtime_capabilities(

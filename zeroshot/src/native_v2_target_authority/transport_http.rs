@@ -265,6 +265,9 @@ pub(super) fn authority_error_response(error: TargetAuthorityError) -> HttpRespo
         TargetAuthorityErrorKind::Conflict => {
             HttpResponse::problem(409, CONFLICT_CODE, error.message())
         }
+        TargetAuthorityErrorKind::Busy => {
+            HttpResponse::problem(409, "target.busy", error.message())
+        }
         TargetAuthorityErrorKind::Unavailable => unavailable_response(),
     }
 }

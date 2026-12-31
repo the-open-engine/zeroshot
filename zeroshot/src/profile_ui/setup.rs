@@ -18,13 +18,15 @@ pub(super) fn apply(
     harnesses: &crate::harnesses::HarnessRegistry,
 ) -> Result<Value, WorkspaceError> {
     let request: Request = serde_json::from_value(value).map_err(invalid)?;
-    let mut runtime = request.runtime;
+    // This is a hosted compatibility preview. Keep inferred fields out of the saved profile.
+    let mut runtime = request.runtime.clone();
     crate::native_v2_hosting::materialize_contained_provider_access_with_registry(
         &mut runtime,
         harnesses,
     )
     .map_err(invalid)?;
-    let mut result = json!({"requirements":runtime.connection_requirements(), "runtime":runtime});
+    let mut result =
+        json!({"requirements":runtime.connection_requirements(), "runtime":request.runtime});
     let mcp = runtime.mcp_requirements();
     if !mcp.is_empty() {
         result["mcpRequirements"] = json!(mcp);

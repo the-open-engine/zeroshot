@@ -44,7 +44,8 @@ pub(crate) struct ConfigurationRequest {
 }
 
 /// Returns every response, or why inspection is unavailable. The cause may quote native stderr,
-/// so publish it only through [`report_unavailable_inspection`]; responses are never published.
+/// so use [`report_unavailable_inspection`] when continuing or [`super::redact_provider_error`]
+/// when refusing the turn. Never publish the configuration responses.
 pub(crate) async fn inspect_configuration(
     files: Arc<ProviderExecutionFiles>,
     command: ProcessSessionCommand,

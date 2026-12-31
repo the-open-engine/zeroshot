@@ -67,6 +67,10 @@ storage reconciliation and non-Linux refusal checks enabled. Follow the
 
 ## Resource resolution
 
+Filter GitHub standalone bot PR comments only in the [feedback adapter](src/source_code/adapters/core/github/feedback.rs),
+using API actor type `Bot`. Preserve submitted reviews, inline conversations and `User` permission
+checks. [Delivery feedback](../docs/reference/execution.md#delivery-feedback) documents the trade-off.
+
 Resolve `--task-from` through the [shared resource projection](src/native_v2_review/resource.rs).
 Select the connection by installation, freeze the PR comparison in the source and authorize each
 write at its destination. Local, direct and embedded targets use the same graph fields and adapters.

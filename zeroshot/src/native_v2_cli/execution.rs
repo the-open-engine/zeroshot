@@ -113,6 +113,26 @@ where
     }
 }
 
+fn render_targets(
+    targets: Vec<super::NamedTarget>,
+    json: bool,
+    output: &mut impl Write,
+) -> Result<(), NativeV2CliError> {
+    if json {
+        write_json(output, &targets)?;
+    } else {
+        writeln!(output, "Name\tKind\tOrigin")?;
+        for target in targets {
+            let kind = match target.kind {
+                super::NamedTargetKind::Hosted => "hosted",
+                super::NamedTargetKind::Direct => "direct",
+            };
+            writeln!(output, "{}\t{kind}\t{}", target.name, target.origin)?;
+        }
+    }
+    Ok(())
+}
+
 async fn execute_management<B: NativeV2CliBackend, W: Write>(
     command: NativeV2CliCommand,
     backend: &B,
@@ -140,19 +160,7 @@ async fn execute_management<B: NativeV2CliBackend, W: Write>(
             Ok(CliOutcome::Completed)
         }
         NativeV2CliCommand::TargetList { json } => {
-            let targets = backend.target_list().await?;
-            if json {
-                write_json(output, &targets)?;
-            } else {
-                writeln!(output, "Name\tKind\tOrigin")?;
-                for target in targets {
-                    let kind = match target.kind {
-                        super::NamedTargetKind::Hosted => "hosted",
-                        super::NamedTargetKind::Direct => "direct",
-                    };
-                    writeln!(output, "{}\t{kind}\t{}", target.name, target.origin)?;
-                }
-            }
+            render_targets(backend.target_list().await?, json, output)?;
             Ok(CliOutcome::Completed)
         }
         NativeV2CliCommand::TargetRemove { name, json } => {
@@ -162,6 +170,14 @@ async fn execute_management<B: NativeV2CliBackend, W: Write>(
             } else {
                 writeln!(output, "Removed target {:?}.", receipt.name)?;
             }
+            Ok(CliOutcome::Completed)
+        }
+        NativeV2CliCommand::Runner(command) => {
+            super::runners::execute(command, backend, output).await?;
+            Ok(CliOutcome::Completed)
+        }
+        NativeV2CliCommand::Environment(command) => {
+            super::environments::execute(command, backend, output).await?;
             Ok(CliOutcome::Completed)
         }
         NativeV2CliCommand::Delegation(command) => {
@@ -940,7 +956,17 @@ where
 {
     let detach = signal.wait();
     tokio::pin!(detach);
-    let (receipt, interrupted) = match submit_run(&run, context, detach.as_mut(), output).await? {
+    let submitted = match submit_run(&run, context, detach.as_mut(), output).await {
+        Err(NativeV2CliError::QueuedLocally { run_id }) => {
+            write_json(
+                output,
+                &serde_json::json!({"runId": run_id, "queuedLocally": true}),
+            )?;
+            return Ok(CliOutcome::Detached);
+        }
+        result => result?,
+    };
+    let (receipt, interrupted) = match submitted {
         RunSubmission::Interrupted => return Ok(CliOutcome::Detached),
         RunSubmission::Validated => {
             write_json(output, &serde_json::json!({ "valid": true }))?;
@@ -1389,7 +1415,10 @@ fn watched_outcome(status: &CliRunStatus) -> Option<CliOutcome> {
     }
 }
 
-fn write_json(output: &mut impl Write, value: &impl Serialize) -> Result<(), NativeV2CliError> {
+pub(super) fn write_json(
+    output: &mut impl Write,
+    value: &impl Serialize,
+) -> Result<(), NativeV2CliError> {
     serde_json::to_writer(&mut *output, value)?;
     output.write_all(b"\n")?;
     output.flush()?;

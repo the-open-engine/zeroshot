@@ -67,9 +67,17 @@ pub use definition::DefinitionErrors;
 
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
+mod registration;
+pub use registration::{OptionalCapability, RunnerPolicy};
 
 pub mod files;
 pub use files::{FileCommand, FileCommandTransfer};
+mod environments;
+mod management;
+mod runners;
+pub use environments::{EnvironmentCommand, RunEnvironmentInput, SavedEnvironment};
+pub use management::{ManagementOptions, ManagementRequest, ManagementResponse};
+pub use runners::RunnerCommand;
 mod delegations;
 mod profiles;
 pub use delegations::{DelegationAction, DelegationCommand, DelegationResult};
@@ -104,8 +112,49 @@ pub use acp::{AcpServeError, serve_local_acp};
 #[path = "native_v2_cli/tests.rs"]
 mod tests;
 
+/// Whether an implicit image login can satisfy this lane without overriding
+/// an authored harness configuration or a declared credential.
+#[must_use]
+pub fn image_login_compatible(
+    binding: &openengine_cluster_protocol::NodeRuntimeBinding,
+    default: &openengine_cluster_protocol::RuntimeLane,
+) -> bool {
+    let openengine_cluster_protocol::NodeRuntimeBinding::Agent {
+        lane,
+        connections,
+        harness_config,
+        ..
+    } = binding
+    else {
+        return false;
+    };
+    let effective = lane.as_ref().unwrap_or(default);
+    effective.harness_name() == "codex"
+        && effective.provider_name() == "openai"
+        && harness_config.is_none()
+        && !connections
+            .environment_names()
+            .any(|field| crate::native_v2_codex::auth_conflict(field.as_str()))
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, clap::Subcommand)]
+pub enum TargetQueueCommand {
+    /// List pending submissions and restart the local dispatcher if needed.
+    List,
+    /// Cancel one pending submission by its run ID.
+    Cancel {
+        run_id: String,
+        /// Clear a stopping entry only after verifying the attempt cannot start or still be running.
+        #[arg(long)]
+        confirmed_stopped: bool,
+    },
+    #[command(hide = true)]
+    Dispatch,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetAdd {
+    pub allow_offline: bool,
     pub name: String,
     pub url: String,
     pub direct: bool,
@@ -141,6 +190,34 @@ pub struct TargetServe {
     pub storage: PathBuf,
     pub operator_diagnostics_json: bool,
     pub bootstrap_key_file: Option<PathBuf>,
+    pub reverse: Option<ReverseTargetConfig>,
+}
+
+/// A one-use credential. Never include the argument value in command diagnostics.
+#[derive(Clone, Eq, PartialEq)]
+pub struct EnrollmentCode(std::ffi::OsString);
+
+impl From<std::ffi::OsString> for EnrollmentCode {
+    fn from(value: std::ffi::OsString) -> Self {
+        Self(value)
+    }
+}
+
+impl fmt::Debug for EnrollmentCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("[REDACTED]")
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReverseTargetConfig {
+    pub registration: Option<uuid::Uuid>,
+    pub enrollment_code: Option<EnrollmentCode>,
+    pub policy: RunnerPolicy,
+    pub origin: String,
+    pub enrollment_file: Option<PathBuf>,
+    pub contained: bool,
+    pub rotate: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -245,12 +322,6 @@ impl RunRepository {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RunEnvironmentInput {
-    File(PathBuf),
-    Empty,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunRuntime {
     Exact(PathBuf),
     Uniform(PathBuf),
@@ -264,6 +335,7 @@ pub enum RunRuntime {
 /// [`openengine_cluster_protocol::TargetRunRequest`]; local runs snapshot the current workspace.
 #[derive(Clone, PartialEq)]
 pub struct PreparedRunRequest {
+    pub environment_ref: Option<SavedEnvironment>,
     pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub run_id: RunId,
     pub intent: TargetRunIntent,
@@ -475,6 +547,7 @@ pub enum NativeV2CliCommand {
     },
     Update,
     TargetAdd(TargetAdd),
+    TargetQueue(TargetQueueCommand),
     TargetList {
         json: bool,
     },
@@ -490,6 +563,8 @@ pub enum NativeV2CliCommand {
         name: String,
         json: bool,
     },
+    Runner(RunnerCommand),
+    Environment(EnvironmentCommand),
     Delegation(DelegationCommand),
     WorldRender(WorldRenderArgs),
     World {
@@ -608,7 +683,10 @@ impl NativeV2CliCommand {
         self.is_connection_operation()
             || self.is_profile_operation()
             || self.is_target_operation()
-            || matches!(self, Self::Delegation(_) | Self::Memory(_))
+            || matches!(
+                self,
+                Self::Delegation(_) | Self::Runner(_) | Self::Environment(_) | Self::Memory(_)
+            )
     }
 
     fn product_info(&self) -> Option<&str> {
@@ -707,6 +785,8 @@ pub enum NativeV2CliError {
     Randomness,
     #[error("GH_TOKEN is not a valid bounded GitHub credential")]
     GitHubToken,
+    #[error("run {} queued locally", .run_id.as_str())]
+    QueuedLocally { run_id: RunId },
     #[error("target operation failed: {0}")]
     Target(String),
     #[error("local controller operation failed: {0}")]
@@ -774,6 +854,33 @@ pub enum NativeV2CliError {
     Output(#[from] std::io::Error),
     #[error("could not encode CLI output: {0}")]
     OutputJson(#[from] serde_json::Error),
+}
+
+impl NativeV2CliError {
+    /// The executor declined admission because its single slot is occupied.
+    #[must_use]
+    pub fn is_target_busy(&self) -> bool {
+        matches!(self, Self::Remote { code, details: Some(details), .. }
+            if code == "target.busy" && details["httpStatus"] == 409)
+    }
+
+    /// The target explicitly declined this submission before admission. Generic
+    /// HTTP errors may come from a relay after the target accepted the request.
+    #[must_use]
+    pub fn is_run_rejected(&self) -> bool {
+        matches!(self, Self::Remote { code, details: Some(details), .. }
+            if code == openengine_cluster_protocol::TARGET_RUN_REJECTED_CODE && details["httpStatus"] == 400)
+    }
+
+    /// True for explicit run-status absence. A missing HTTP route or a failed
+    /// transport is not evidence that an earlier submission was rejected.
+    #[must_use]
+    pub fn is_run_not_found(&self) -> bool {
+        matches!(self, Self::RunNotFound { .. })
+            || matches!(self, Self::Remote { code, details, .. }
+                if code == openengine_cluster_protocol::NOT_FOUND &&
+                    details.as_ref().and_then(|value| value.get("httpStatus")).is_none())
+    }
 }
 
 #[async_trait]
@@ -892,6 +999,16 @@ pub trait NativeV2CliBackend: Send + Sync {
         Ok(ConnectionScope::User)
     }
 
+    async fn management(
+        &self,
+        _target: &str,
+        _request: ManagementRequest,
+    ) -> Result<ManagementResponse, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not support this management operation".to_owned(),
+        ))
+    }
+
     async fn delegation(
         &self,
         _command: DelegationCommand,
@@ -948,6 +1065,10 @@ pub trait NativeV2CliBackend: Send + Sync {
         request: RunProfileListRequest,
     ) -> Result<CliProfileListResult, NativeV2CliError> {
         self.profile_list(target, request).await.map(Into::into)
+    }
+
+    async fn defers_provider_access(&self, _target: &str) -> Result<bool, NativeV2CliError> {
+        Ok(false)
     }
 
     async fn validate_runtime_capabilities(
@@ -1337,6 +1458,7 @@ impl RunCommand {
 impl PreparedRunRequest {
     fn fixture(run_id: RunId, intent: TargetRunIntent) -> Self {
         Self {
+            environment_ref: None,
             run_id,
             intent,
             requests: None,

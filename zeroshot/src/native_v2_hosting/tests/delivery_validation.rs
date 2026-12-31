@@ -89,7 +89,7 @@ fn configured_allocator(
     repository: &RepositoryFixture,
     factory: Arc<Factory>,
 ) -> ProductionCapsuleAllocator {
-    prepare_storage_root(&root.path().to_owned()).unwrap();
+    prepare_storage_root(root.path()).unwrap();
     let mut config = capsule_config(root.path().to_owned());
     config.delivery_validation = Some(factory);
     capsule_allocator(config)

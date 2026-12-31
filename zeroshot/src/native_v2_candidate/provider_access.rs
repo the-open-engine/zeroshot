@@ -68,7 +68,7 @@ fn materialize_binding(
     Ok(())
 }
 
-fn supports_authored_access(
+pub(crate) fn supports_authored_access(
     connections: &DeclaredConnections,
     contract: ProviderAccessContract,
 ) -> bool {

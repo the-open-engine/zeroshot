@@ -7,7 +7,7 @@ use crate::native_v2_cli::{DelegationAction, DelegationCommand, NativeV2CliComma
 
 #[derive(Debug, Subcommand)]
 #[command(
-    after_long_help = "API keys act with their owner's current permissions and support every target command except delegation management. User-owned delegations follow the user's memberships; organization-owned delegations stay in one organization and require an owner or admin to manage. Keys expire after 90 days by default, with a maximum of 365 days. Creation prints the secret once. Store it in your CI secret store; do not put it in profiles, connections, or run input."
+    after_long_help = "API keys use their owner's current permissions. Managing delegations, runners or saved environments requires a human login. User-owned delegations follow the user's memberships; organization-owned delegations stay in one organization and require an owner or admin to manage. Keys expire after 90 days by default, with a maximum of 365 days. Creation prints the secret once. Store it in your CI secret store; do not put it in profiles, connections, or run input."
 )]
 pub(super) enum DelegationCliCommand {
     /// List delegation metadata without secret keys.

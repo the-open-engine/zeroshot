@@ -41,7 +41,8 @@ fn execution_labels_replace_stale_values_with_windows_case_folding() {
                 environment.insert(name.to_ascii_lowercase(), "mixed-case spoof".to_owned());
             }
         }
-        apply_for_platform(&mut environment, &invocation, windows).assert_value();
+        apply_for_platform(&mut environment, &invocation, windows, |_| BTreeMap::new())
+            .assert_value();
         assert_eq!(environment.len(), 8);
         assert_eq!(environment["UNRELATED"], "preserved");
         assert_eq!(environment["ZEROSHOT_RUN_ID"], "own-run");
@@ -60,6 +61,33 @@ fn execution_labels_replace_stale_values_with_windows_case_folding() {
         assert_eq!(environment["ZEROSHOT_NODE_ATTEMPT"], "2");
         assert_eq!(environment["ZEROSHOT_NODE_ITERATION"], "3");
         assert!(invocation.environment.iter().next().is_none());
+    }
+}
+
+#[test]
+fn attempt_transport_overrides_declared_values_only_after_minimal_launch_validation() {
+    use crate::native_v2_capsule::HarnessProcessEnvironment;
+    let invocation = invocation();
+    let base = HarnessProcessEnvironment::new(BTreeMap::from([("LANG".into(), "C".into())]))
+        .assert_value();
+    let transport = BTreeMap::from([
+        (
+            "HTTPS_PROXY".into(),
+            "http://run:local@127.0.0.1:8000".into(),
+        ),
+        ("SSL_CERT_FILE".into(), "/tmp/public-ca".into()),
+    ]);
+    assert!(HarnessProcessEnvironment::new(transport.clone()).is_err());
+    let mut environment = base.clone_values();
+    environment.insert("HTTPS_PROXY".into(), "http://ignored.invalid".into());
+    apply_for_platform(&mut environment, &invocation, false, |run| {
+        assert_eq!(run.as_str(), "own-run");
+        transport.clone()
+    })
+    .assert_value();
+    for (key, value) in transport {
+        assert_eq!(environment[&key], value);
+        assert!(!base.clone_values().contains_key(&key));
     }
 }
 

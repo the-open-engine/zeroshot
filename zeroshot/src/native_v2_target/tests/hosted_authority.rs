@@ -33,6 +33,8 @@ mod history_transport;
 mod lost_submission_reply;
 #[path = "hosted_authority/machine.rs"]
 mod machine;
+#[path = "hosted_authority/management.rs"]
+mod management;
 #[path = "hosted_authority/memory_export.rs"]
 mod memory_export;
 #[path = "hosted_authority/problem_errors.rs"]
@@ -100,6 +102,8 @@ pub(super) struct CapturedHttpRequest {
     pub(super) authorization: Option<String>,
     pub(super) organization: Option<String>,
     pub(super) provider_retries: bool,
+    workspace: Option<String>,
+    repository_format: Option<String>,
     #[cfg(feature = "ui")]
     pub(super) launch_names: Option<String>,
     pub(super) body: String,
@@ -502,6 +506,8 @@ pub(super) async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Cap
     let content_length = header_value(head, "content-length")
         .map_or(0, |value| value.parse::<usize>().assert_value());
     let authorization = header_value(head, "authorization").map(str::to_owned);
+    let workspace = header_value(head, "x-zeroshot-workspace").map(str::to_owned);
+    let repository_format = header_value(head, "x-zeroshot-repository-format").map(str::to_owned);
     let provider_retries =
         header_value(head, "x-zeroshot-include-provider-retries") == Some("true");
     let organization = header_value(head, "x-zeroshot-organization").map(str::to_owned);
@@ -514,6 +520,8 @@ pub(super) async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Cap
         path,
         authorization,
         organization,
+        workspace,
+        repository_format,
         provider_retries,
         #[cfg(feature = "ui")]
         launch_names,

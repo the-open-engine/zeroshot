@@ -27,6 +27,7 @@ const MAX_CHECKOUT_ATTEMPTS: u32 = 3;
 const CHECKOUT_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 pub(super) struct RepositoryInstall<'a> {
+    pub proxy: std::collections::BTreeMap<String, String>,
     pub git_program: &'a Path,
     pub source: &'a OsStr,
     pub resolved: &'a ResolvedSource,
@@ -44,23 +45,20 @@ pub(super) async fn install_repository(
     install_before_deadline(request, Instant::now() + GIT_TIMEOUT, CHECKOUT_RETRY_DELAY).await
 }
 
+/// Materialize exactly the same source and review references under the runner account.
+pub(super) async fn install_native_repository(
+    request: RepositoryInstall<'_>,
+) -> Result<DeliveryTarget, RepositoryInstallError> {
+    pristine_workspace(request.workspace)?;
+    let git = GitProcess::checkout(&request, None, Instant::now() + GIT_TIMEOUT);
+    install_once(&git, &request).await
+}
+
 pub(super) async fn install_context_repository(
     request: RepositoryInstall<'_>,
 ) -> Result<(), RepositoryInstallError> {
     pristine_workspace(request.workspace)?;
-    let writer = request
-        .process_pool
-        .identity(HostedProcessScope::Writer)
-        .map_err(|_| RepositoryInstallError::Workspace("writer identity is unavailable"))?;
-    let git = GitProcess {
-        program: request.git_program,
-        token: request.github_token,
-        identity: Some(writer),
-        git_credentials: request.git_credentials,
-        private_directory: request.private_directory,
-        remote: request.source,
-        deadline: Instant::now() + GIT_TIMEOUT,
-    };
+    let git = GitProcess::contained(&request, Instant::now() + GIT_TIMEOUT)?;
     git.transport(request.workspace)?
         .checkout_context(
             request.resolved.revision.as_str(),
@@ -76,19 +74,7 @@ async fn install_before_deadline(
     retry_delay: Duration,
 ) -> Result<DeliveryTarget, RepositoryInstallError> {
     let identity = pristine_workspace(request.workspace)?;
-    let writer = request
-        .process_pool
-        .identity(HostedProcessScope::Writer)
-        .map_err(|_| RepositoryInstallError::Workspace("writer identity is unavailable"))?;
-    let git = GitProcess {
-        program: request.git_program,
-        token: request.github_token,
-        identity: Some(writer),
-        git_credentials: request.git_credentials,
-        private_directory: request.private_directory,
-        remote: request.source,
-        deadline,
-    };
+    let git = GitProcess::contained(&request, deadline)?;
     let mut previous_failure = None;
     for attempt in 1..=MAX_CHECKOUT_ATTEMPTS {
         let error = match install_once(&git, &request).await {
@@ -208,6 +194,7 @@ pub(super) fn production_source(source: &ResolvedSource) -> OsString {
 }
 
 struct GitProcess<'a> {
+    proxy: &'a std::collections::BTreeMap<String, String>,
     program: &'a Path,
     token: Option<&'a str>,
     identity: Option<crate::execution::process::HostedProcessIdentity>,
@@ -217,7 +204,35 @@ struct GitProcess<'a> {
     deadline: Instant,
 }
 
-impl GitProcess<'_> {
+impl<'a> GitProcess<'a> {
+    fn checkout(
+        request: &'a RepositoryInstall<'_>,
+        identity: Option<crate::execution::process::HostedProcessIdentity>,
+        deadline: Instant,
+    ) -> Self {
+        Self {
+            proxy: &request.proxy,
+            program: request.git_program,
+            token: request.github_token,
+            identity,
+            git_credentials: request.git_credentials,
+            private_directory: request.private_directory,
+            remote: request.source,
+            deadline,
+        }
+    }
+
+    fn contained(
+        request: &'a RepositoryInstall<'_>,
+        deadline: Instant,
+    ) -> Result<Self, RepositoryInstallError> {
+        let writer = request
+            .process_pool
+            .identity(HostedProcessScope::Writer)
+            .map_err(|_| RepositoryInstallError::Workspace("writer identity is unavailable"))?;
+        Ok(Self::checkout(request, Some(writer), deadline))
+    }
+
     fn transport(&self, workspace: &Path) -> Result<GitTransport, RepositoryInstallError> {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -242,7 +257,8 @@ impl GitProcess<'_> {
                 deadline: remaining,
             },
             self.remote,
-        ))
+        )
+        .with_forge_network(self.proxy))
     }
 
     #[cfg(all(test, unix))]

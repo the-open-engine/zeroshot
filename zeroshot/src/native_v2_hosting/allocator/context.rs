@@ -81,6 +81,7 @@ impl ProductionCapsuleAllocator {
                 std::os::unix::fs::chown(&checkout, Some(writer.uid()), Some(writer.gid()))?;
                 let source = production_source(pin);
                 super::super::repository::install_context_repository(RepositoryInstall {
+                    proxy: crate::native_v2_hosting::remote_proxy::environment(request.run_id),
                     git_program: &self.config.git_program,
                     source: &source,
                     resolved: pin,

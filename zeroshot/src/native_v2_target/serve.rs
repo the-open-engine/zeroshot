@@ -19,12 +19,17 @@ use zeroshot_engine::native_v2_target_authority::{
 
 use super::contract::normalize_origin;
 
+#[path = "serve/reverse.rs"]
+mod reverse;
+
 #[derive(Debug, Error)]
 pub enum TargetServeError {
     #[error(transparent)]
     Hosting(#[from] ProductionHostingError),
     #[error(transparent)]
     Authority(#[from] TargetAuthorityError),
+    #[error("outbound target registration: {0}")]
+    Registration(&'static str),
     #[error("direct target server I/O failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid direct target public origin: {0}")]
@@ -36,10 +41,17 @@ pub enum TargetServeError {
 
 pub async fn serve_direct_target(config: TargetServe) -> Result<(), TargetServeError> {
     let shutdown = shutdown_signal()?;
-    let public_origin = normalize_origin(&config.public_origin)
-        .map_err(|error| TargetServeError::InvalidOrigin(error.to_string()))?;
     let (output, collector) = diagnostic_output(config.operator_diagnostics_json)?;
-    let result = serve_target(&config, &public_origin, output, shutdown).await;
+    let result = if let Some(reverse) = &config.reverse {
+        tokio::select! {
+            () = shutdown => Ok(()),
+            result = reverse::serve(&config, reverse, output) => result,
+        }
+    } else {
+        let public_origin = normalize_origin(&config.public_origin)
+            .map_err(|error| TargetServeError::InvalidOrigin(error.to_string()))?;
+        serve_target(&config, &public_origin, output, shutdown).await
+    };
     if let Some(collector) = collector {
         let drained = collector.finish().await.map_err(TargetServeError::from);
         return result.and(drained);
@@ -113,7 +125,7 @@ async fn prepare_server_with_output(
     let bootstrap_key = bootstrap_key(config)?;
     let listener = TcpListener::bind(config.listen).await?;
     let endpoint = oecp_endpoint(public_origin)?;
-    let (target, controller) = prepare_target(config, output).await?;
+    let (target, controller) = prepare_target(config, output, None).await?;
     #[cfg(not(feature = "ui"))]
     let _ = controller;
     let server = match bootstrap_key {
@@ -151,6 +163,7 @@ async fn prepare_server_with_output(
 async fn prepare_target(
     config: &TargetServe,
     output: Option<OperatorDiagnosticOutput>,
+    registered_files: Option<crate::native_v2_files::WorkspaceFiles>,
 ) -> Result<
     (
         Arc<zeroshot_engine::native_v2_target_authority::NativeV2TargetAuthority>,
@@ -158,7 +171,7 @@ async fn prepare_target(
     ),
     TargetServeError,
 > {
-    let direct = config.bootstrap_key_file.is_none();
+    let direct = config.bootstrap_key_file.is_none() && config.reverse.is_none();
     let file_store = if direct {
         Some((
             Arc::new(
@@ -185,7 +198,12 @@ async fn prepare_target(
             directory: config.storage.join("workspace-inputs"),
         }
     });
-    let direct_chatgpt = if direct {
+    let direct_chatgpt = if direct
+        || config
+            .reverse
+            .as_ref()
+            .is_some_and(|r| r.contained && r.policy.provider("codex/openai"))
+    {
         zeroshot_engine::native_v2_codex::DirectChatGpt::for_target_image()?.map(Arc::new)
     } else {
         None
@@ -195,15 +213,30 @@ async fn prepare_target(
         direct_chatgpt,
         file_store: file_store
             .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity)),
-        workspace_files,
-        run_sizes: direct.then(zeroshot_engine::native_v2_hosting::host_run_sizes),
-        memory_storage: Some(config.storage.join("active-memory").join("lessons.sqlite3")),
+        workspace_files: workspace_files.or(registered_files),
+        run_sizes: (direct || config.reverse.is_some())
+            .then(zeroshot_engine::native_v2_hosting::host_run_sizes),
+        memory_storage: config
+            .reverse
+            .as_ref()
+            .is_none_or(|r| {
+                r.policy
+                    .offers(crate::native_v2_cli::OptionalCapability::Memory)
+            })
+            .then(|| config.storage.join("active-memory").join("lessons.sqlite3")),
         storage_root: config.storage.clone(),
         operator_diagnostic_output: output,
         forge_network: zeroshot_engine::native_v2_hosting::process_forge_network(),
         ..ProductionHostingConfig::default()
     };
-    let target = Arc::new(build_production_target_authority(hosting).await?);
+    let target = Arc::new(if let Some(reverse) = &config.reverse {
+        zeroshot_engine::native_v2_hosting::ProductionTargetControllerFactory::new(hosting)
+            .registered(reverse.contained)
+            .with_runner_policy(reverse.policy.clone())
+            .target_authority()
+    } else {
+        build_production_target_authority(hosting).await?
+    });
     // Establish target ownership and recovery before any reader observes the ledger.
     let controller = target.controller().await?;
     Ok((target, controller))

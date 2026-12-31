@@ -71,7 +71,7 @@ struct DirectTaskResolutionRequest {
 /// Concrete target-wide HTTP/WebSocket binding. Hosted access consumes bearer authority supplied
 /// by its host. Explicit direct access uses one static target identity and no Authorization.
 pub struct NativeV2TargetServer {
-    files: Option<TargetFilesMount>,
+    files: Option<files::MountedFiles>,
     memory_export_enabled: bool,
     target: Arc<NativeV2TargetAuthority>,
     access: TargetServerAccess,
@@ -87,6 +87,7 @@ enum TargetServerAccess {
         identity: ConnectionIdentity,
     },
     Direct(ConnectionIdentity),
+    Registered(ConnectionIdentity),
 }
 
 impl TargetServerAccess {
@@ -94,7 +95,7 @@ impl TargetServerAccess {
         match self {
             Self::Hosted(_) => TargetAuthentication::HostedOauth,
             Self::Private { .. } => TargetAuthentication::PrivateCapability,
-            Self::Direct(_) => TargetAuthentication::None,
+            Self::Direct(_) | Self::Registered(_) => TargetAuthentication::None,
         }
     }
 
@@ -122,6 +123,22 @@ impl NativeV2TargetServer {
         oecp_endpoint: impl Into<String>,
     ) -> Result<Self, TargetAuthorityError> {
         Self::new(target, TargetServerAccess::Direct(identity), oecp_endpoint)
+    }
+
+    /// Only the authenticated outbound carrier supplies connections to this server.
+    pub(crate) fn new_registered(
+        target: Arc<NativeV2TargetAuthority>,
+        identity: ConnectionIdentity,
+        oecp_endpoint: impl Into<String>,
+        staging: Option<&crate::native_v2_files::WorkspaceFiles>,
+    ) -> Result<Self, TargetAuthorityError> {
+        let mut server = Self::new(
+            target,
+            TargetServerAccess::Registered(identity),
+            oecp_endpoint,
+        )?;
+        server.files = staging.cloned().map(files::MountedFiles::Registered);
+        Ok(server)
     }
 
     pub fn new_private(
@@ -406,7 +423,9 @@ impl NativeV2TargetServer {
                     }
                 })
             }
-            TargetServerAccess::Direct(_) | TargetServerAccess::Private { .. } => {
+            TargetServerAccess::Direct(_)
+            | TargetServerAccess::Registered(_)
+            | TargetServerAccess::Private { .. } => {
                 openengine_cluster_protocol::bounded_json_from_slice(body)
             }
         }
@@ -464,7 +483,18 @@ impl NativeV2TargetServer {
         if !is_canonical_uuid_v7(&submission.run_id) {
             return invalid_request_response("target run ID must be a canonical UUIDv7");
         }
-        match self.target.submit(submission).await {
+        let receipt = if matches!(self.access, TargetServerAccess::Registered(_)) {
+            // A dropped relay may lose the receipt. Complete the admission turn independently
+            // so replay of the submitted key always sees its durable result.
+            let target = self.target.clone();
+            let turn = target.submission_turn().await;
+            tokio::spawn(async move { target.submit_in_turn(submission, turn).await })
+                .await
+                .unwrap_or_else(|_| Err(TargetAuthorityError::unavailable("admission interrupted")))
+        } else {
+            self.target.submit(submission).await
+        };
+        match receipt {
             Ok(receipt) => HttpResponse::private_json(200, &receipt),
             Err(error) => run_error_response(error),
         }
@@ -519,13 +549,15 @@ impl NativeV2TargetServer {
                 ),
                 Err(error) => authority_error_response(error),
             },
-            TargetServerAccess::Direct(_) => HttpResponse::private_json(
-                200,
-                &TargetOecpSession {
-                    endpoint: self.oecp_endpoint.clone(),
-                    bearer_token: None,
-                },
-            ),
+            TargetServerAccess::Direct(_) | TargetServerAccess::Registered(_) => {
+                HttpResponse::private_json(
+                    200,
+                    &TargetOecpSession {
+                        endpoint: self.oecp_endpoint.clone(),
+                        bearer_token: None,
+                    },
+                )
+            }
         }
     }
 
@@ -551,7 +583,8 @@ impl NativeV2TargetServer {
     }
 
     fn workspace_checkpoints(&self) -> bool {
-        self.workspace_recovery() && self.target.supports_workspace_checkpoints()
+        (self.workspace_recovery() || matches!(self.access, TargetServerAccess::Registered(_)))
+            && self.target.supports_workspace_checkpoints()
     }
 
     fn discovery_document(&self) -> TargetDiscoveryDocument {
@@ -561,12 +594,20 @@ impl NativeV2TargetServer {
             .with_decision_models()
             .with_issue_references()
             .with_steering();
+        if matches!(self.access, TargetServerAccess::Registered(_)) {
+            document.extensions.deferred_provider_access = Some(
+                openengine_cluster_protocol::TargetDeferredProviderAccessDiscovery {
+                    kind: openengine_cluster_protocol::DEFERRED_PROVIDER_ACCESS_KIND.to_owned(),
+                },
+            );
+        }
         document.extensions.log_selection =
             Some(openengine_cluster_protocol::TargetLogSelectionDiscovery {
                 kind: openengine_cluster_protocol::LOG_SELECTION_KIND.to_owned(),
             });
         document.extensions.memory_export = self.memory_export_discovery();
-        if self.files.is_some() {
+        // Registered mounts receive staged copies only, not general library operations.
+        if self.files.is_some() && !matches!(self.access, TargetServerAccess::Registered(_)) {
             document.extensions.files = Some(openengine_cluster_protocol::TargetFilesDiscovery {
                 kind: openengine_cluster_protocol::TARGET_FILES_KIND.to_owned(),
             });
@@ -679,7 +720,9 @@ impl NativeV2TargetServer {
                 access.authenticate(bearer).await?;
                 Ok(identity.clone())
             }
-            TargetServerAccess::Direct(identity) => Ok(identity.clone()),
+            TargetServerAccess::Direct(identity) | TargetServerAccess::Registered(identity) => {
+                Ok(identity.clone())
+            }
         }
     }
 }

@@ -207,6 +207,8 @@ def run_cluster_and_lib() -> None:
         for selection in (
             "native_v2_hosting::tests::",
             "native_v2_delivery::tests::queue_conflict::",
+            "native_v2_delivery::tests::conversations::feedback_filter::",
+            "source_code_provider::adapters::core::github::feedback::tests::",
             "native_v2_local::token_file::tests::delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable",
             "native_v2_cli::local::inspection::tests::",
             "native_v2_claude::tests::failure::",

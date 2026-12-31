@@ -96,15 +96,12 @@ async fn idle_active_and_empty_execution_snapshots_close_with_done() {
     assert_eq!(receipt.through_cursor, Some(cursor_for(0)));
     assert!(drain(&mut logs).await.is_empty());
     active_worker(&fixture).await;
+    let discovery = target_discovery(fixture.address).await;
     assert_eq!(
-        target_discovery(fixture.address)
-            .await
-            .extensions
-            .log_selection
-            .assert_value()
-            .kind,
+        discovery.extensions.log_selection.assert_value().kind,
         LOG_SELECTION_KIND
     );
+    assert!(discovery.extensions.deferred_provider_access.is_none());
 
     for tail in [None, Some(1), Some(10_000)] {
         let mut params = RunLogsParams::new(run_id());
@@ -129,6 +126,39 @@ async fn idle_active_and_empty_execution_snapshots_close_with_done() {
     assert_eq!(receipt.at_cursor, cursor_for(3));
     assert_eq!(receipt.through_cursor, Some(cursor_for(3)));
     assert!(drain(&mut logs).await.is_empty());
+}
+
+#[tokio::test]
+async fn registered_discovery_keeps_deferred_access_and_log_selection() {
+    let factory = Arc::new(HistoryFactory::default());
+    let target = Arc::new(NativeV2TargetAuthority::new(factory.clone()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let address = listener.local_addr().assert_value();
+    let server = Arc::new(
+        NativeV2TargetServer::new_registered(
+            target,
+            identity(),
+            format!("ws://{address}{OECP_PATH}"),
+            None,
+        )
+        .assert_value(),
+    );
+    let task = tokio::spawn(server.serve(listener));
+    let discovery = target_discovery(address).await;
+    task.abort();
+    assert_eq!(
+        discovery
+            .extensions
+            .deferred_provider_access
+            .assert_value()
+            .kind,
+        openengine_cluster_protocol::DEFERRED_PROVIDER_ACCESS_KIND
+    );
+    assert_eq!(
+        discovery.extensions.log_selection.assert_value().kind,
+        LOG_SELECTION_KIND
+    );
+    assert_eq!(factory.creates.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

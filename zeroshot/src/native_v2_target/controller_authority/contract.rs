@@ -68,6 +68,7 @@ pub(super) struct ControllerDescriptor {
     pub(super) workspace_checkpoints: bool,
     pub(super) workspace_checkpoint_opt_out: bool,
     pub(super) node_runtime_lanes: bool,
+    pub(super) deferred_provider_access: bool,
     pub(super) saved_profile_imports: bool,
     pub(super) run_launch_names: bool,
     pub(super) managed_mcp: Option<openengine_cluster_protocol::TargetMcpDiscovery>,
@@ -199,6 +200,13 @@ pub(super) fn build_controller_descriptor(
             .as_ref()
             .is_some_and(|marker| {
                 marker.kind == openengine_cluster_protocol::RUN_LAUNCH_NAMES_KIND
+            }),
+        deferred_provider_access: wire
+            .extensions
+            .deferred_provider_access
+            .as_ref()
+            .is_some_and(|marker| {
+                marker.kind == openengine_cluster_protocol::DEFERRED_PROVIDER_ACCESS_KIND
             }),
         log_selection: wire.extensions.hosted_runs.is_none()
             && wire
