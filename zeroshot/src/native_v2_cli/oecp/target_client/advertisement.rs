@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 
 /// Version and transport bound for the initial reverse-connection message.
 pub const RUNNER_ADVERTISEMENT_VERSION: u8 = 1;
-pub const RUNNER_STREAMS: usize = 32;
+/// Capacity of the built-in runner and the original v1 greeting.
+pub const DEFAULT_RUNNER_STREAMS: usize = 32;
 pub const RUNNER_FRAME_BYTES: usize = 64 * 1024 + 5;
 
 /// Public metadata only. The controller validates eligibility and resource claims.
@@ -11,7 +12,25 @@ pub const RUNNER_FRAME_BYTES: usize = 64 * 1024 + 5;
 #[serde(deny_unknown_fields)]
 pub struct RunnerAdvertisement {
     pub version: u8,
+    #[serde(default)]
+    pub transport: RunnerTransport,
     pub capabilities: RunnerCapabilities,
+}
+
+/// Connection limits apply only to this reverse socket, independently of execution slots.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunnerTransport {
+    /// Upper bound on simultaneously open native streams. The peer may use fewer.
+    pub max_streams: usize,
+}
+
+impl Default for RunnerTransport {
+    fn default() -> Self {
+        Self {
+            max_streams: DEFAULT_RUNNER_STREAMS,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]

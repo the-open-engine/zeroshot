@@ -96,6 +96,36 @@ async fn registered_identity_is_private_restartable_and_bound_to_one_origin() {
 }
 
 #[tokio::test]
+async fn runner_enforces_its_advertised_transport_limit() {
+    use crate::target_client::RunnerAdvertisement;
+    let root = tempfile::tempdir().assert_value();
+    let mut options = super::super::tests::loopback_config(root.path().to_owned());
+    let cfg = config("https://platform.example");
+    let hello = greeting(&cfg).assert_value().into_text().assert_value();
+    let advertised: RunnerAdvertisement = serde_json::from_str(&hello).assert_value();
+    options.reverse = Some(cfg);
+    let (target, _) = prepare_target(&options, None, None).await.assert_value();
+    let (mut service, mut output) = streams::Streams::new(target, None);
+    let overflow = u32::try_from(advertised.transport.max_streams).assert_value() + 1;
+    for id in 1..=overflow {
+        let mut bytes = id.to_be_bytes().to_vec();
+        bytes.push(1);
+        bytes.extend_from_slice(b"http://127.0.0.1:8100");
+        service
+            .dispatch(Message::binary(bytes))
+            .await
+            .assert_value();
+    }
+    let close = tokio::time::timeout(Duration::from_secs(5), output.recv())
+        .await
+        .assert_value()
+        .assert_value()
+        .into_data();
+    assert_eq!(&close[..4], &overflow.to_be_bytes());
+    assert_eq!(&close[4..], &[3]);
+}
+
+#[tokio::test]
 async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_origins() {
     let root = tempfile::tempdir().assert_value();
     let mut options = super::super::tests::loopback_config(root.path().to_owned());
@@ -208,7 +238,9 @@ fn registered_policy_can_only_reduce_discovered_features() {
         cfg.contained = contained;
         let hello = greeting(&cfg).assert_value().into_text().assert_value();
         let parsed: serde_json::Value = serde_json::from_str(&hello).assert_value();
+        assert_eq!(parsed["transport"], serde_json::json!({"maxStreams":32}));
         let c = &parsed["capabilities"];
+        assert!(c.get("maxStreams").is_none());
         assert_eq!(c["execution"], true);
         assert_eq!(c["slots"], 1);
         for k in [

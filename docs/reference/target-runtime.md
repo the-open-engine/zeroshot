@@ -54,6 +54,11 @@ as direct targets. The authenticated upstream can read individual run histories.
 data can pass through the service during submission and observation. A credential proxy scopes
 credential delivery to specified destinations. It does not enforce network isolation.
 
+The initial reverse connection greeting carries `transport.maxStreams` separately from
+`capabilities.slots`. The built-in runner accepts 32 simultaneous native connections over
+the tunnel. Running an attempt does not hold a stream for its lifetime. The upstream may
+use fewer streams or reserve some for status checks and stopping attempts.
+
 A runner returns HTTP 409 with `target.busy` while another attempt occupies the slot.
 Retry with the same submission key and frozen input after losing a reply. Accepted submissions
 return their original receipt before the runner checks capacity. A transport failure does

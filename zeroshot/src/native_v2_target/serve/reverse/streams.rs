@@ -17,7 +17,7 @@ use super::super::super::endpoint::validate_relay_origin;
 
 const PAYLOAD: usize = 64 * 1024;
 pub(super) use crate::target_client::RUNNER_FRAME_BYTES as FRAME_BYTES;
-use crate::target_client::RUNNER_STREAMS as MAX_STREAMS;
+use crate::target_client::DEFAULT_RUNNER_STREAMS;
 const OPEN: u8 = 1;
 const DATA: u8 = 2;
 const CLOSE: u8 = 3;
@@ -98,7 +98,7 @@ impl Streams {
         if self.incoming.contains_key(&id) {
             return Err(());
         }
-        if self.tasks.len() >= MAX_STREAMS {
+        if self.tasks.len() >= DEFAULT_RUNNER_STREAMS {
             return self
                 .outgoing
                 .send(frame(id, CLOSE, &[]))

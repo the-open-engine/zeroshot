@@ -20,8 +20,8 @@
 #[path = "target_client/advertisement.rs"]
 mod advertisement;
 pub use advertisement::{
-    RunnerAdvertisement, RunnerCapabilities, RUNNER_ADVERTISEMENT_VERSION, RUNNER_FRAME_BYTES,
-    RUNNER_STREAMS,
+    RunnerAdvertisement, RunnerCapabilities, RunnerTransport, DEFAULT_RUNNER_STREAMS,
+    RUNNER_ADVERTISEMENT_VERSION, RUNNER_FRAME_BYTES,
 };
 pub use crate::native_v2_target::TargetEndpoint;
 
