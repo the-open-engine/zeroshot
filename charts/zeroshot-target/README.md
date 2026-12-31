@@ -54,17 +54,17 @@ then reinstall with the same release name, namespace and storage values.
 For Docker workloads, provide a daemon reachable by the worker UID. Compose bind mounts need the
 same absolute path on the daemon host. [Docker access](../../docker/zeroshot-target/README.md#environment-scripts-and-docker)
 
-
 ## Outbound runner
 
 For a fresh release put the one-use enrollment code under the key `code` in a Secret.
-Set the upstream origin and the Secret name. The chart mounts the file read-only, keeps
-the registration and workload state on the PVC and omits the Service and HTTP probes.
+Set `RUNNER_ORIGIN` to the URL after `--connect` in the registration command.
+The chart mounts the file read-only and keeps the registration and workload state on the PVC.
+Outbound mode omits the Service and HTTP probes.
 
 ```sh
 kubectl create secret generic runner-enrollment --from-file=code=./enroll.code
-helm upgrade --install runner ./charts/zeroshot-target \
-  --set runner.connect=https://example.org \
+helm upgrade --install runner oci://ghcr.io/the-open-engine/charts/zeroshot-target \
+  --set-string runner.connect="${RUNNER_ORIGIN:?}" \
   --set runner.enrollmentSecret=runner-enrollment
 ```
 
@@ -75,9 +75,13 @@ Disabling the upstream proxy also disables managed MCP. For example, use
 `--set 'runner.hideProviders[0]=codex/openai'`. These options only reduce advertised support.
 The contained runner does not offer arbitrary named connections.
 
-After the first connection remove the enrollment mount while retaining `runner.connect`
-and the same PVC. Then delete the one-use Secret. Keep the upstream origin and PVC bound
-to one registration. [Runner lifecycle](../../docs/reference/target-runtime.md#register-an-outbound-runner)
+For a shared ChatGPT subscription, run `kubectl exec -it deployment/runner -- codex login --device-auth`.
+Setup scripts can read the login on the PVC. Only accept trusted work.
+
+After the first connection, while idle, repeat the upgrade with `--set-string runner.enrollmentSecret=""`
+in place of the Secret name. Keep `runner.connect` and the same PVC. Then delete the one-use Secret.
+Reconnecting advertises any Codex login as `codex/openai`. Leave the profile’s provider credential
+unset to use it. [Runner lifecycle](../../docs/reference/target-runtime.md#register-an-outbound-runner)
 
 ### Rotate a runner identity
 
