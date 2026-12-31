@@ -19,14 +19,22 @@ pub(super) fn layout(home: &Path) -> ConversationLayout {
 fn select(root: &Path, id: &str) -> io::Result<Vec<PathBuf>> {
     let database = format!("{id}.db");
     let artifacts = Path::new("brain").join(id);
-    select_files(root, |name| {
-        name.starts_with(&artifacts)
-            || (name.parent() == Some(Path::new("conversations"))
-                && name
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with(&database)))
-    })
+    select_files(
+        root,
+        |name| {
+            name == Path::new("conversations")
+                || name == Path::new("brain")
+                || name.starts_with(&artifacts)
+        },
+        |name| {
+            name.starts_with(&artifacts)
+                || (name.parent() == Some(Path::new("conversations"))
+                    && name
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with(&database)))
+        },
+    )
 }
 
 #[cfg(test)]

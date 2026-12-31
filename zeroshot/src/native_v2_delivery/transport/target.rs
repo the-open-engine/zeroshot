@@ -42,109 +42,93 @@ fn git_error(error: crate::native_v2_delivery::git::GitError) -> SourceDeliveryE
 #[derive(Clone, Copy)]
 struct TargetContext<'a> {
     transport: &'a GitTransport,
-    request: SourceTargetReconciliation<'a>,
+    workspace: &'a std::path::Path,
 }
 
-pub(crate) async fn reconcile_target(
+pub(crate) async fn observe_review_base(
     transport: &GitTransport,
-    request: SourceTargetReconciliation<'_>,
+    workspace: &std::path::Path,
     target_revision: &str,
     credential: SourceDeliveryCredential<'_>,
-) -> Result<SourceTargetIntegration, SourceDeliveryError> {
+) -> Result<Option<String>, SourceDeliveryError> {
     if !valid_git_revision(target_revision) {
         return Err(SourceDeliveryError::Rejected);
     }
-    let context = TargetContext { transport, request };
     transport.fetch_exact(target_revision, credential).await?;
-    let outcome = integrate(context, target_revision).await?;
-    Ok(SourceTargetIntegration::Integrated {
-        target_revision: target_revision.to_owned(),
-        outcome,
-    })
+    let result = capture_sensitive(
+        transport
+            .command(workspace)
+            .args(["merge-base", "--all", "HEAD", target_revision]),
+        transport.config().deadline,
+        &[],
+    )
+    .await?;
+    if result.diagnostic().exit_status == Some(1) && result.stdout().is_empty() {
+        let shallow = bounded_git_output(
+            transport
+                .command(workspace)
+                .args(["rev-parse", "--is-shallow-repository"]),
+            transport.config().deadline,
+            16,
+        )
+        .await?;
+        if shallow.trim() == "true" {
+            return Ok(None);
+        }
+        return Err(SourceDeliveryError::identity(
+            "the candidate and target have no common Git history",
+        ));
+    }
+    let result = result.require_success()?;
+    let mut revisions = result.stdout().lines();
+    let first = revisions
+        .next()
+        .filter(|revision| valid_git_revision(revision));
+    if result.stdout_truncated()
+        || !result.stdout_valid_utf8()
+        || first.is_none()
+        || !revisions.clone().all(valid_git_revision)
+    {
+        return Err(SourceDeliveryError::identity(
+            "Git comparison base could not be verified",
+        ));
+    }
+    Ok(first
+        .filter(|_| revisions.next().is_none())
+        .map(str::to_owned))
 }
 
-/// Integrates the captured target into a published review. The workspace must still descend from
-/// the review head, and the review's fork point from the target bounds the deliverable mutation,
-/// so a clean workspace at the review head is integrated instead of reporting no mutation.
+/// Integrates a forge-required target update into the exact clean published review head.
 pub(crate) async fn integrate_review_target(
     transport: &GitTransport,
     request: &SourceConflictRequest,
     target_revision: &str,
     credential: SourceDeliveryCredential<'_>,
-) -> Result<SourceReconciliationOutcome, SourceDeliveryError> {
+) -> Result<Option<SourceConflictOutcome>, SourceDeliveryError> {
     let review_head = &request.review.head_revision;
     if !valid_git_revision(target_revision) || !valid_git_revision(review_head) {
         return Err(SourceDeliveryError::Rejected);
     }
     transport.fetch_exact(target_revision, credential).await?;
-    let deadline = transport.config().deadline;
-    let mut provenance = transport.command(&request.workspace);
-    provenance.args(["merge-base", "--is-ancestor", review_head, "HEAD"]);
-    bounded_status(provenance, deadline).await?;
-    let fork_point = bounded_git_output(
-        transport
-            .command(&request.workspace)
-            .args(["merge-base", review_head, target_revision]),
-        deadline,
-        128,
-    )
-    .await?;
-    let target = DeliveryTarget::new(
-        &request.review.repository,
-        &request.review.target_branch,
-        fork_point.trim(),
-    )
-    .map_err(|_| SourceDeliveryError::Rejected)?;
-    let request = SourceTargetReconciliation {
+    super::conflict::require_clean_review_head(transport, request).await?;
+    let context = TargetContext {
+        transport,
         workspace: &request.workspace,
-        target: &target,
-        commit_message: "Integrate the captured target before another review",
     };
-    integrate(TargetContext { transport, request }, target_revision).await
-}
-
-async fn integrate(
-    context: TargetContext<'_>,
-    target_revision: &str,
-) -> Result<SourceReconciliationOutcome, SourceDeliveryError> {
-    let git = context.transport.workspace_git();
-    let (head, _) = git
-        .workspace_state(context.request.workspace)
-        .await
-        .map_err(git_error)?;
-    let source_revision = &context.request.target.base_revision;
-    let mut provenance = local_command(context);
-    provenance.args(["merge-base", "--is-ancestor", source_revision, &head]);
-    bounded_status(provenance, context.transport.config().deadline).await?;
-    if is_ancestor(context, target_revision, &head).await? {
-        return Ok(SourceReconciliationOutcome::Unchanged);
+    if is_ancestor(context, target_revision, review_head).await? {
+        return Ok(None);
     }
-    let prepared = git
-        .prepare_revision(
-            context.request.workspace,
-            source_revision,
-            context.request.commit_message,
-        )
-        .await;
-    let candidate = match prepared {
-        Err(crate::native_v2_delivery::git::GitError::NoMutation)
-            if context.transport.config().local_environment.is_some() =>
-        {
-            git.descendant_revision(context.request.workspace, source_revision)
-                .await
-                .map_err(git_error)?
-        }
-        result => result.map_err(git_error)?,
-    };
-    configure_delivery_identity(context.transport).await?;
-    merge_target(context, target_revision, &candidate).await
+    configure_delivery_identity(transport).await?;
+    merge_target(context, target_revision, review_head)
+        .await
+        .map(Some)
 }
 
 async fn merge_target(
     context: TargetContext<'_>,
     target_revision: &str,
     candidate: &str,
-) -> Result<SourceReconciliationOutcome, SourceDeliveryError> {
+) -> Result<SourceConflictOutcome, SourceDeliveryError> {
     let mut command = local_command(context);
     let [name, email] = identity_configuration(context.transport.commit_identity());
     command.args([
@@ -163,15 +147,31 @@ async fn merge_target(
         target_revision,
     ]);
     let output = capture(&mut command, context.transport.config().deadline).await?;
-    match output.exit_status {
-        Some(0) => require_completed_integration(context, target_revision, candidate).await?,
-        Some(1) if has_exact_conflict(context, target_revision, candidate).await? => {}
-        _ => return Err(output.into()),
+    if output.exit_status == Some(0) {
+        require_completed_integration(context, target_revision, candidate).await?;
+        return Ok(SourceConflictOutcome::Integrated {
+            target_revision: target_revision.to_owned(),
+            diagnostic: format!(
+                "trusted delivery integrated required target revision {target_revision}; \
+                 review and test the resulting candidate before another delivery"
+            ),
+        });
     }
-    Ok(SourceReconciliationOutcome::NeedsWork(format!(
-        "trusted delivery fetched and integrated captured target revision {target_revision}; \
-         inspect and test the resulting workspace, resolving any conflicts, before another delivery\n{output}",
-    )))
+    if output.exit_status == Some(1)
+        && has_exact_merge_heads(context, target_revision, candidate).await?
+    {
+        let conflicted_paths =
+            super::conflict::conflicted_paths(context.transport, context.workspace).await?;
+        if !conflicted_paths.is_empty() {
+            return Ok(SourceConflictOutcome::Materialized(
+                SourceConflictMaterialization {
+                    target_revision: target_revision.to_owned(),
+                    conflicted_paths,
+                },
+            ));
+        }
+    }
+    Err(output.into())
 }
 
 async fn require_completed_integration(
@@ -181,7 +181,7 @@ async fn require_completed_integration(
 ) -> Result<(), SourceDeliveryError> {
     let git = context.transport.workspace_git();
     let (head, dirty) = git
-        .workspace_state(context.request.workspace)
+        .workspace_state(context.workspace)
         .await
         .map_err(git_error)?;
     if dirty
@@ -196,7 +196,7 @@ async fn require_completed_integration(
     Ok(())
 }
 
-async fn has_exact_conflict(
+async fn has_exact_merge_heads(
     context: TargetContext<'_>,
     target_revision: &str,
     candidate: &str,
@@ -212,14 +212,7 @@ async fn has_exact_conflict(
             return Ok(false);
         }
     }
-    let output = capture_sensitive(
-        local_command(context).args(["ls-files", "--unmerged", "-z"]),
-        context.transport.config().deadline,
-        &[],
-    )
-    .await?
-    .require_success()?;
-    Ok(!output.stdout().is_empty() || output.stdout_truncated())
+    Ok(true)
 }
 
 async fn is_ancestor(
@@ -240,7 +233,7 @@ async fn is_ancestor(
 }
 
 fn local_command(context: TargetContext<'_>) -> Command {
-    context.transport.command(context.request.workspace)
+    context.transport.command(context.workspace)
 }
 
 pub(super) async fn configure_delivery_identity(

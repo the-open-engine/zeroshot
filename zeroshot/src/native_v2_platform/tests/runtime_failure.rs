@@ -516,6 +516,9 @@ impl FailureHarness {
             &self.controller,
             &context,
             RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 part_id: None,
                 run_id: self.before.run_id.clone(),
                 from_cursor: None,
@@ -545,6 +548,9 @@ impl FailureHarness {
             &self.controller,
             &context,
             RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 part_id: None,
                 run_id: self.before.run_id.clone(),
                 from_cursor: None,

@@ -267,6 +267,21 @@ zeroshot logs RUN_ID --after LOG_CURSOR
 Cursors are opaque, so store the last fully consumed value and pass it back unchanged.
 `logs --execution EXECUTION_REF` restricts output to one execution selector from status.
 
+For local runs and direct targets (including Docker and Helm deployments), use `--no-follow`
+to print records through a fixed retained position captured when the read begins, then exit.
+Later records are excluded, and no matching records is a successful empty result. Use `--tail N`
+with an integer from 1 through 10000 to print the latest N matching retained records in chronological
+order, then follow new records. Combine both flags to inspect recent activity once:
+
+```console
+zeroshot logs RUN_ID --tail 20 --no-follow
+zeroshot logs RUN_ID --execution EXECUTION_REF --after LOG_CURSOR --tail 20 --no-follow
+```
+
+The exclusive `--after` cursor and `--execution` filter apply before counting. Without these flags,
+logs keep their existing replay and follow behavior. Hosted targets and older direct targets that
+do not advertise log selection reject these flags before streaming. `--verdicts` is not supported.
+
 `watch` exits 0 when the run succeeded or suspended. When the run finished failed, it prints the same failure
 summary on stderr as a failed foreground `run` and exits 1, so a script can start a run with
 `--detach` and wait for its result with `zeroshot watch RUN_ID`. `logs` exits 0 when its stream

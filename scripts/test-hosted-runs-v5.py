@@ -15,6 +15,8 @@ ZEROSHOT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "zeroshot"
 SUITES = ("all", "cluster-and-lib", "integration-portable", "integration-local")
 
 ZEROSHOT_LIB_SELECTIONS = (
+    "native_v2_runner::response::tests::review_responses::",
+    "native_v2_runner::tests::profile_identity::",
     "execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes",
     "native_v2_request::inbox::tests::",
     "native_v2_admission::tests::inbox::",
@@ -29,6 +31,8 @@ ZEROSHOT_LIB_SELECTIONS = (
     "native_v2_cli::execution::submission::named_source::tests::memory_export_",
     "native_v2_codex::",
     "native_v2_pi::",
+    "harnesses::adapters::core::antigravity::conversation::tests::",
+    "native_v2_runner::conversations::tests::",
     "native_v2_supervisor::tests::provider_quotas::",
     "native_v2_supervisor::checkpoints::filesystem::tests::checkpoint_git_reconstructs_administration_missing_from_staging",
     "active_memory::postmortem::tests::initialization::one_public_history_keeps_distinct_completion_positions_from_both_owners",
@@ -75,6 +79,7 @@ ZEROSHOT_LIB_SELECTIONS = (
 )
 
 NAMED_TARGET_SELECTIONS = (
+    "native_v2_target::tests::hosted_authority::runtime_lanes::log_selection_",
     "native_v2_target::tests::hosted_authority::machine::explicit_endpoint_",
     "native_v2_target::tests::hosted_authority::lost_submission_reply::explicit_submission_",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::inbox_",
@@ -164,7 +169,9 @@ def run_compiled(executable: str, *arguments: str) -> None:
         result.check_returncode()
         check_test_output(command, result.stdout)
     finally:
-        TIMINGS.append((time.monotonic() - started, arguments[0] if arguments else executable))
+        TIMINGS.append(
+            (time.monotonic() - started, arguments[0] if arguments else executable)
+        )
 
 
 def run_cluster_and_lib() -> None:
@@ -273,7 +280,10 @@ def run_integration_local() -> None:
 def print_timing_summary(suite: str, total_seconds: float) -> None:
     if not TIMINGS:
         return
-    print(f"\n=== Hosted Runs v5 timing summary ({suite}, total {total_seconds:.1f}s) ===", flush=True)
+    print(
+        f"\n=== Hosted Runs v5 timing summary ({suite}, total {total_seconds:.1f}s) ===",
+        flush=True,
+    )
     for elapsed, label in sorted(TIMINGS, key=lambda item: item[0], reverse=True)[:15]:
         print(f"  {elapsed:6.1f}s  {label}", flush=True)
 
@@ -299,7 +309,9 @@ def main(argv: list[str] | None = None) -> None:
             run_cluster_and_lib()
         if args.suite in ("all", "integration-portable"):
             run_integration_portable()
-        if args.suite == "integration-local" or (args.suite == "all" and os.name != "nt"):
+        if args.suite == "integration-local" or (
+            args.suite == "all" and os.name != "nt"
+        ):
             run_integration_local()
     finally:
         print_timing_summary(args.suite, time.monotonic() - started)

@@ -232,6 +232,9 @@ async fn serve_hosted_logs(
         query_value(query, "execution").map(|value| ExecutionRef::new(value).assert_value());
     let (_, mut subscription) = controller
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id,
             from_cursor,

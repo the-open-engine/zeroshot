@@ -163,6 +163,42 @@ fn has_token(text: &str, key: &str) -> bool {
 #[path = "input/tests.rs"]
 mod tests;
 
+pub(super) fn review_responses(input: &Value) -> Result<(), DeliveryInputError> {
+    let responses = input.as_array().ok_or_else(|| {
+        invalid(
+            "reviewResponses",
+            "must be an array of external review replies",
+        )
+    })?;
+    for (index, response) in responses.iter().enumerate() {
+        for field in ["threadId", "version", "response"] {
+            if !response.get(field).is_some_and(Value::is_string) {
+                return Err(invalid(
+                    format!("reviewResponses[{index}].{field}"),
+                    "must be a string",
+                ));
+            }
+        }
+        if !matches!(
+            response.get("disposition").and_then(Value::as_str),
+            Some("addressed" | "declined")
+        ) {
+            return Err(invalid(
+                format!("reviewResponses[{index}].disposition"),
+                "must be addressed or declined",
+            ));
+        }
+    }
+    let responses: Vec<SourceReviewResponse> =
+        serde_json::from_value(input.clone()).map_err(|_| {
+            invalid(
+                "reviewResponses",
+                "each reply must contain exactly threadId, version, disposition and response",
+            )
+        })?;
+    validate_responses(&responses)
+}
+
 fn validate_responses(responses: &[SourceReviewResponse]) -> Result<(), DeliveryInputError> {
     if responses.len() > 1000 {
         return Err(invalid(

@@ -79,6 +79,9 @@ public_debug!(RunLogEventNotification {
     record,
 });
 public_debug!(RunLogsParams {
+    no_follow,
+    tail,
+    through_cursor,
     run_id,
     from_cursor,
     execution

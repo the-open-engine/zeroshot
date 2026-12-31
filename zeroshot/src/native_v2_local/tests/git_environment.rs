@@ -35,7 +35,7 @@ async fn local_delivery_uses_caller_snapshot_from_minimal_controller_environment
     }
     assert!(std::env::var_os("HOME").is_none());
     assert!(std::env::var_os("GIT_CONFIG_GLOBAL").is_none());
-    // PR/merge delivery must normalize the candidate before integrating an advanced target.
+    // All delivery modes normalize the candidate using the caller's Git settings.
     for (owner_scoped, mode, autocrlf) in [
         (false, DeliveryMode::Push, "true"),
         (true, DeliveryMode::Push, "true"),
@@ -45,7 +45,7 @@ async fn local_delivery_uses_caller_snapshot_from_minimal_controller_environment
         (false, DeliveryMode::Merge, "input"),
     ] {
         let fixture = GitFixture::new(
-            &format!("[core]\n autocrlf = {autocrlf}\n[merge]\n log = true\n"),
+            &format!("[core]\n autocrlf = {autocrlf}\n"),
             ConfigLocation::Home,
         );
         let base = fixture.seed();
@@ -123,6 +123,19 @@ async fn local_delivery_uses_caller_snapshot_from_minimal_controller_environment
         .assert_value();
         let admitted = NativeV2Admission.admit(submission).await.assert_value();
         let run_id = RunId::new("local-git-context");
+        #[cfg(unix)]
+        let delivery_validator = review.then(|| {
+            let path = fixture.root.path().join("check-delivery");
+            openengine_cluster_testkit::fixture::write_executable(
+                &path,
+                "#!/bin/sh\n/bin/cat >/dev/null\nprintf '%s\\n' '{\"verdict\":\"repair\",\"reason\":\"STOP BEFORE PUSH\"}'\n",
+                0o700,
+            )
+            .assert_value();
+            TrustedDeliveryValidator::new(path, &fixture.workspace).assert_value()
+        });
+        #[cfg(not(unix))]
+        let delivery_validator = None;
         let runner = build_local_candidate_config(
             LocalProcessCandidateRequest {
                 delivery_receipt: None,
@@ -135,7 +148,7 @@ async fn local_delivery_uses_caller_snapshot_from_minimal_controller_environment
                 memory_storage: None,
                 github_token: None,
                 github_token_file: None,
-                delivery_validator: None,
+                delivery_validator,
                 git_credentials: None,
                 native_environment: &native_environment,
             },
@@ -191,22 +204,21 @@ async fn local_delivery_uses_caller_snapshot_from_minimal_controller_environment
             String::from_utf8(fixture.git(&["config", "--local", "--list"])).assert_value();
         assert!(!local_config.contains("core.autocrlf="));
         if review {
-            // The authority commits HEAD^1 before the adapter's ordinary prepare_revision path.
+            assert!(!fixture.workspace.join("upstream.txt").exists());
             assert_eq!(
-                fixture.git(&["show", "HEAD^1:sample.txt"]),
-                b"first\nchanged\n"
+                String::from_utf8(fixture.git(&["rev-parse", "HEAD^"]))
+                    .assert_value()
+                    .trim(),
+                base
             );
-            assert_eq!(
-                fixture.git(&["diff", "--numstat", &base, "HEAD^1", "--", "sample.txt"]),
-                b"1\t1\tsample.txt\n"
-            );
-            assert_eq!(fixture.git(&["show", "HEAD:upstream.txt"]), b"upstream\n");
-            // merge.log lives only in the captured global config, proving raw merge commands inherit it.
-            let message =
-                String::from_utf8(fixture.git(&["show", "-s", "--format=%B"])).assert_value();
+            let WorkerOutcome::Verifier { diagnostic, .. } = completion.outcome else {
+                unreachable!()
+            };
             assert!(
-                message.contains("test: advance captured target"),
-                "{message}"
+                diagnostic["message"]
+                    .as_str()
+                    .assert_value()
+                    .contains("STOP BEFORE PUSH")
             );
         }
         runner.close_session().await;
@@ -248,9 +260,6 @@ async fn advance_github_target(fixture: &GitFixture, remote: &Path) -> ForgeFixt
         );
         let value = match request.uri.path() {
             "/api/v3/meta" => json!({"installed_version":"3.22.2"}),
-            "/api/graphql" => {
-                json!({"data":{"repository":{"nameWithOwner":"fixture/project","mergeQueue":null}}})
-            }
             "/api/v3/repos/fixture/project/pulls" => json!([]),
             "/api/v3/repos/fixture/project/git/ref/heads/main" => reference.clone(),
             _ => return reqwest::StatusCode::NOT_FOUND.into_response(),

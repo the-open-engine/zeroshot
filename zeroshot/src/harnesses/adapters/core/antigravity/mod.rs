@@ -174,7 +174,10 @@ impl AntigravityAdapter {
             &turn.invocation.response,
             &result.message,
             ResponseDelivery::Message,
-            Some(turn.invocation.filepaths(turn.execution.workspace())),
+            Some(
+                turn.invocation
+                    .response_context(turn.execution.workspace(), turn.control),
+            ),
         )?;
         state
             .retry

@@ -437,10 +437,25 @@ pub struct RunWatchEventNotification {
 /// An optional execution filter selects one active or settled execution using the exact opaque
 /// reference advertised by status. `fromCursor` is exclusive, with the same reconnect semantics
 /// as [`RunWatchParams`]. Omitting both fields after `runId` replays the run's complete retained
-/// safe log history.
+/// safe log history. Source-side selection requires `openengine.log-selection/v1` on direct
+/// target discovery. `noFollow` captures a fixed retained boundary and closes with `done`, even
+/// when no logs match. `tail` selects the latest 1..=10000 matching retained records after both
+/// filters, in chronological order, then follows unless `noFollow` is true. Reconnect with the
+/// result's `atCursor` (or last delivered cursor), omit `tail`, and preserve `throughCursor` for
+/// finite reads. Unselected requests and notifications retain their original wire shape.
 #[derive(Clone, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunLogsParams {
+    /// Stop at the captured retained head instead of following new records.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_follow: bool,
+    /// Latest matching retained records, from 1 through 10000, before live delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 10000))]
+    pub tail: Option<u32>,
+    /// Inclusive fixed boundary returned by a finite read; preserve on reconnect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through_cursor: Option<Cursor>,
     pub run_id: RunId,
     /// Host-only execution routing; never part of the public run contract.
     #[doc(hidden)]
@@ -454,9 +469,26 @@ pub struct RunLogsParams {
 }
 
 impl RunLogsParams {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.tail.is_some_and(|n| !(1..=10000).contains(&n)) {
+            return Err("--tail must be between 1 and 10000");
+        }
+        if self.through_cursor.is_some() && !self.no_follow {
+            return Err("throughCursor requires noFollow");
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn selects_history(&self) -> bool {
+        self.no_follow || self.tail.is_some() || self.through_cursor.is_some()
+    }
     /// Read logs for every execution of a run.
     pub fn new(run_id: RunId) -> Self {
         Self {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             run_id,
             part_id: None,
             from_cursor: None,
@@ -468,6 +500,9 @@ impl RunLogsParams {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunLogsResult {
+    /// Fixed finite replay boundary, present only for selected finite requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through_cursor: Option<Cursor>,
     pub subscription_id: SubscriptionId,
     pub run_id: RunId,
     pub at_cursor: Cursor,

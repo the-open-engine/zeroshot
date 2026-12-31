@@ -54,16 +54,17 @@ and drives the existing PR and merge nodes through the supervisor and ledger.
 delivery authority only when the run selects `source.forgejo` and a Git transport is admitted. Its
 capabilities are `Read`, `Push`, `PullRequest`, `Checks`, `Merge`.
 
-## Target reconciliation
+## Target observation
 
-`SourceDeliveryAuthority::reconcile_delivery_target` returns `SourceTargetIntegration`:
+`SourceDeliveryAuthority::observe_review_base` validates the configured target and finds its
+unique Git comparison base with the candidate. The adapter may fetch objects. It preserves the
+branch, index and worktree. Multiple valid merge bases or insufficient shallow history leave
+`reviewBaseRevision` unavailable.
+`sourceRevision` records the original admitted source independently of the comparison base.
 
-- `Integrated { target_revision, outcome }`: local reconciliation establishes a concrete target
-  revision and outcome.
-- `Deferred`: confirmed forge policy owns integration; the adapter establishes no local target revision.
-
-Consumers must handle both variants. Deferral does not advance `reviewBaseRevision`. Later delivery
-gates refresh forge policy and require ordinary reconciliation if the forge no longer owns integration.
+During PR observation and immediately before merging or enqueuing, refresh forge policy for the
+published head. An observed conflict or an enforced requirement to update the branch can cause
+reconciliation and review. A count of commits missing from the head describes its ancestry.
 
 ## Required behavior
 

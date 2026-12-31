@@ -82,6 +82,9 @@ where
         .run_logs(
             Some("prod"),
             RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 part_id: None,
                 run_id: run_id.clone(),
                 from_cursor: Some(Cursor::new("v2:2")),

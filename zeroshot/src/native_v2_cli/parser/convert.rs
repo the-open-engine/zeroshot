@@ -975,6 +975,8 @@ impl RunLogsArgs {
             .transpose()
             .map_err(|error| usage(format!("invalid execution reference: {error}")))?;
         Ok(NativeV2CliCommand::Logs(RunLogsCommand {
+            no_follow: self.no_follow,
+            tail: self.tail,
             run: self.run.into_selector()?,
             after: self.after.map(Cursor::new),
             execution,

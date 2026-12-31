@@ -197,6 +197,7 @@ enum TargetSessionPurpose {
     RunSuspension,
     RequestAsk,
     RunVectors,
+    LogSelection,
     WorkspaceCheckpoints,
 }
 
@@ -768,6 +769,15 @@ where
             .await
     }
 
+    async fn connect_log_selection(
+        &self,
+        name: &str,
+        run_id: openengine_cluster_protocol::RunId,
+    ) -> Result<Arc<Self::Transport>, NativeV2CliError> {
+        self.connect_session(name, Some(run_id), TargetSessionPurpose::LogSelection)
+            .await
+    }
+
     async fn connect_run_vectors(
         &self,
         name: &str,
@@ -1275,6 +1285,11 @@ where
             }
             TargetSessionPurpose::RequestAsk => {
                 self.authority.request_ask_session(&target, &request).await
+            }
+            TargetSessionPurpose::LogSelection => {
+                self.authority
+                    .log_selection_session(&target, &request)
+                    .await
             }
             TargetSessionPurpose::RunVectors => {
                 self.authority.run_vectors_session(&target, &request).await

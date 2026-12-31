@@ -6,6 +6,9 @@ async fn durable_logs_resume_exclusively_without_gaps_or_duplicates() {
     let public_left = public_reference(&left);
     let (_, mut logs) = service
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: run_id.clone(),
             from_cursor: Some(Cursor::new("v2:3")),
@@ -28,6 +31,9 @@ async fn durable_logs_resume_exclusively_without_gaps_or_duplicates() {
     drop(logs);
     let (_, mut resumed_logs) = service
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: run_id.clone(),
             from_cursor: Some(saved_log_cursor),

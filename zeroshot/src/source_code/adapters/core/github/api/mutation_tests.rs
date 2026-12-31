@@ -39,6 +39,16 @@ async fn complete_graphql_rejection_is_classified_before_diagnostic_redaction() 
         (MERGE, CONVERSATION, MutationRejection::Conversation),
         (MERGE, QUEUED, MutationRejection::Policy),
         (MERGE, PREFIXED_QUEUED, MutationRejection::Policy),
+        (
+            MERGE,
+            "Required status check \"ci\" is expected.",
+            MutationRejection::RequiredCheckExpected,
+        ),
+        (
+            MERGE,
+            "Pull Request has merge conflicts",
+            MutationRejection::MergeConflict,
+        ),
     ] {
         let fixture =
             ApiFixture::serve(move |_, _| Json(rejected(field, message)).into_response()).await;

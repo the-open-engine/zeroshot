@@ -537,6 +537,9 @@ async fn connector_preserves_hosted_lifecycle_failures_without_fallback() {
             .hosted_run_logs(
                 "platform",
                 RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     part_id: None,
                     run_id: run_id.clone(),
                     from_cursor: None,

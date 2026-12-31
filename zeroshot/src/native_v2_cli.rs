@@ -528,6 +528,8 @@ pub struct RunWatchCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunLogsCommand {
+    pub no_follow: bool,
+    pub tail: Option<u32>,
     pub run: RunSelector,
     pub after: Option<Cursor>,
     pub execution: Option<ExecutionRef>,
@@ -923,6 +925,9 @@ impl NativeV2CliError {
 
 #[async_trait]
 pub trait CliSubscription<E>: Send {
+    fn log_replay(&self) -> Option<openengine_cluster_protocol::RunLogsResult> {
+        None
+    }
     async fn next(&mut self) -> Result<Option<CliSubscriptionItem<E>>, NativeV2CliError>;
 }
 

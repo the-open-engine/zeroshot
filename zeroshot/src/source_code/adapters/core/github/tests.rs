@@ -235,8 +235,44 @@ pub(crate) fn policy_page(
     })
 }
 
+#[cfg(unix)]
+pub(crate) fn test_transport(
+    repo: &crate::native_v2_candidate::test_support::TestGitRepository,
+) -> crate::native_v2_delivery::transport::GitTransport {
+    use crate::native_v2_delivery::transport::{GitTransport, GitTransportConfig};
+    GitTransport::new(
+        GitTransportConfig {
+            git_program: "/usr/bin/git".into(),
+            workspace: repo.workspace.clone(),
+            home_directory: repo.root.path().into(),
+            private_directory: repo.root.path().into(),
+            identity: None,
+            local_environment: None,
+            deadline: Duration::from_secs(5),
+        },
+        &repo.remote,
+    )
+}
+
 fn classify(page: Value) -> PolicySnapshot {
     classify_policy(json!([page]), &review()).assert_value()
+}
+
+fn require_current_base(page: &mut Value) {
+    let reference = page
+        .pointer_mut("/data/repository/pullRequest/baseRef")
+        .assert_value();
+    reference["compare"]["behindBy"] = json!(2);
+    reference["branchProtectionRule"] = json!({
+        "requiresStatusChecks": true,
+        "requiresStrictStatusChecks": true,
+    });
+}
+
+fn strict_behind_policy() -> Value {
+    let mut page = policy_page("MERGEABLE", "BEHIND", None, (false, None));
+    require_current_base(&mut page);
+    page
 }
 
 fn policy_page_with_merge_capabilities(merge: bool, squash: bool, rebase: bool) -> Value {
@@ -405,7 +441,9 @@ fn policy_query_is_repository_generic_and_paginates_required_contexts() {
     assert!(!query.contains("mergeCommitAllowed"));
     assert!(query.contains("requiredApprovingReviewCount"));
     assert!(query.contains("requiresConversationResolution"));
-    assert!(!query.contains("branchProtectionRule"));
+    assert!(
+        query.contains("branchProtectionRule { requiresStatusChecks requiresStrictStatusChecks }")
+    );
     assert!(!query.contains("rules(first:"));
     assert_eq!(
         query
@@ -751,7 +789,7 @@ fn unknown_or_nonterminal_provider_states_fail_closed_as_pending() {
 
 #[test]
 fn clean_repository_without_required_checks_is_ready() {
-    for merge_state in ["BEHIND", "CLEAN", "HAS_HOOKS", "UNSTABLE"] {
+    for merge_state in ["CLEAN", "HAS_HOOKS", "UNSTABLE"] {
         let snapshot = classify(policy_page("MERGEABLE", merge_state, None, (false, None)));
         assert_eq!(
             snapshot.state,
@@ -759,7 +797,7 @@ fn clean_repository_without_required_checks_is_ready() {
                 checks: SourceChecks::NotRequired
             }
         );
-        assert_eq!(snapshot.head_update.is_some(), merge_state == "BEHIND");
+        assert!(snapshot.head_update.is_none());
     }
 }
 
@@ -1075,6 +1113,8 @@ fn merge_actions_preserve_terminal_authority_and_queue_ownership() {
         failed_job_ids: Vec::new(),
         is_merge_queue_enabled: queued,
         head_update: None,
+        outdated_head: None,
+        reported_behind: false,
         pull_request_ready: false,
         observed_required_checks: Default::default(),
     };
@@ -1281,7 +1321,7 @@ async fn transient_merge_failure_is_reclassified_from_the_latest_authoritative_p
     merged["data"]["repository"]["pullRequest"]["mergeCommit"] =
         json!({"oid": "cccccccccccccccccccccccccccccccccccccccc"});
     let conflict = policy_page("CONFLICTING", "DIRTY", None, (false, None));
-    let behind = policy_page("MERGEABLE", "BEHIND", None, (false, None));
+    let behind = strict_behind_policy();
     let pending = policy_page("UNKNOWN", "UNKNOWN", None, (false, None));
     let ready = policy_page("MERGEABLE", "CLEAN", None, (false, None));
     let mut closed = policy_page("UNKNOWN", "UNKNOWN", None, (false, None));
@@ -1353,7 +1393,7 @@ async fn run_branch_pr_outside_the_target_is_refused() {
 }
 
 #[test]
-fn queue_removal_reconciles_even_clean_nonstrict_heads_without_saved_evidence() {
+fn queue_removal_does_not_require_updating_a_clean_head_without_strict_policy() {
     let mut page = policy_page("MERGEABLE", "CLEAN", None, (false, None));
     page["data"]["repository"]["pullRequest"]["baseRef"]["compare"]["behindBy"] = json!(3);
     page["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(true);
@@ -1364,10 +1404,17 @@ fn queue_removal_reconciles_even_clean_nonstrict_heads_without_saved_evidence() 
         MergeAction::Submit { queued: true }
     ));
     page["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(false);
-    let ordinary = classify_policy(json!([page]), &review()).assert_value();
-    assert!(ordinary.head_update.is_some());
+    let ordinary = classify_policy(json!([page.clone()]), &review()).assert_value();
+    assert!(ordinary.head_update.is_none());
     assert!(matches!(
         merge_action(ordinary).assert_value(),
+        MergeAction::Submit { queued: false }
+    ));
+    require_current_base(&mut page);
+    let strict = classify_policy(json!([page]), &review()).assert_value();
+    assert!(strict.head_update.is_some());
+    assert!(matches!(
+        merge_action(strict).assert_value(),
         MergeAction::Complete(SourceMergeRequestOutcome::HeadUpdateRequired)
     ));
 }

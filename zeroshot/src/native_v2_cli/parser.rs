@@ -1312,6 +1312,14 @@ struct RunWatchArgs {
      read. An unavailable local controller replays recorded logs, then names `zeroshot resume RUN_ID`
      and `zeroshot force-stop RUN_ID`. Inspection leaves durable state unchanged."#)]
 struct RunLogsArgs {
+    /// Print a fixed snapshot and exit, even while the run is active.
+    #[arg(long)]
+    no_follow: bool,
+
+    /// Print the latest N matching retained records (1-10000), then follow.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=10000))]
+    tail: Option<u32>,
+
     #[command(flatten)]
     run: RunSelectorArgs,
 

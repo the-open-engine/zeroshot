@@ -68,11 +68,12 @@ impl SourceDeliveryAuthority for OutageAuthority {
         Err(SourceDeliveryError::Rejected)
     }
 
-    async fn reconcile_delivery_target(
+    async fn observe_review_base(
         &self,
-        _: SourceTargetReconciliation<'_>,
+        _: &std::path::Path,
+        _: &DeliveryTarget,
         _: SourceDeliveryCredential<'_>,
-    ) -> Result<SourceTargetIntegration, SourceDeliveryError> {
+    ) -> Result<Option<String>, SourceDeliveryError> {
         Err(SourceDeliveryError::Rejected)
     }
 

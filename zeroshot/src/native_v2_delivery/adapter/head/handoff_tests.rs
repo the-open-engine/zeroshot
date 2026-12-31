@@ -3,7 +3,7 @@ use crate::native_v2_candidate::test_support::{TestGitRepository, commit_all, gi
 use crate::native_v2_runner::test_support::control_with_capacity;
 use crate::source_code_provider::adapters::core::{
     GhCliAuthorityConfig, GhCliDeliveryAuthority,
-    github::test_policy_page,
+    github::{test_policy_page, test_transport},
     http_fixture::{self, IntoResponse, Json, Response},
 };
 use openengine_cluster_protocol::{FieldName, RunId, WorkerErrorCode};
@@ -171,7 +171,15 @@ impl Fixture {
                     pull["headRefName"] = json!(current.head_branch);
                     pull["headRefOid"] = json!(current.head_revision);
                     pull["baseRef"]["target"]["oid"] = json!(base);
-                    pull["baseRef"]["compare"] = Value::Null;
+                    pull["baseRef"]["compare"] = json!({
+                        "behindBy": if advanced { 0 } else { 1 },
+                        "baseTarget": {"oid":base},
+                        "headTarget": {"oid":current.head_revision},
+                    });
+                    pull["baseRef"]["branchProtectionRule"] = json!({
+                        "requiresStatusChecks":true,
+                        "requiresStrictStatusChecks":true,
+                    });
                     if advanced {
                         pull["isInMergeQueue"] = json!(!calls.iter().any(|call| call == "dequeue"));
                         pull["autoMergeRequest"] = if matches!(case, Case::Live)
@@ -205,18 +213,7 @@ impl Fixture {
             ..GhCliAuthorityConfig::hosted(repo.root.path().into())
         })
         .with_test_api(&address)
-        .with_git_transport(crate::native_v2_delivery::transport::GitTransport::new(
-            crate::native_v2_delivery::transport::GitTransportConfig {
-                git_program: "/usr/bin/git".into(),
-                workspace: repo.workspace.clone(),
-                home_directory: repo.root.path().into(),
-                private_directory: repo.root.path().into(),
-                identity: None,
-                local_environment: None,
-                deadline: Duration::from_secs(5),
-            },
-            &repo.remote,
-        ));
+        .with_git_transport(test_transport(&repo));
         let adapter = NativeV2DeliveryAdapter::new(
             NativeV2DeliveryConfig {
                 workspace: repo.workspace.clone(),
@@ -281,7 +278,17 @@ impl Fixture {
             control: &mut control,
         };
         {
-            let update = self.adapter.advance_review_head(&mut drive);
+            // Exercise the retained native CAS contract directly. Ordinary GitHub
+            // strict integration now prepares the candidate locally.
+            self.adapter.state.lock().unwrap().pending_head = Some(PendingHead {
+                previous: self.previous.clone(),
+                updated: None,
+            });
+            let update = self.adapter.authority.update_review_head(
+                &self.repo.workspace,
+                &self.previous,
+                drive.credentials.current(),
+            );
             tokio::pin!(update);
             tokio::select! {
                 result = &mut update => panic!("update returned before receipt release: {}", result.is_ok()),

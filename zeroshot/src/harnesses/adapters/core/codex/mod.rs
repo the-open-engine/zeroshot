@@ -708,7 +708,10 @@ async fn resolve_codex_output(
         &turn.invocation.response,
         output.final_message()?,
         ProviderSchemaDialect::OpenAiStrict,
-        Some(turn.invocation.filepaths(turn.execution.workspace())),
+        Some(
+            turn.invocation
+                .response_context(turn.execution.workspace(), turn.control),
+        ),
     )?;
     state
         .retry

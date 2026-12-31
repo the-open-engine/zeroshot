@@ -6,7 +6,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::{Client, Method, Url, header::HeaderMap, header::HeaderValue, redirect::Policy};
+use reqwest::{
+    Client, Method, StatusCode, Url, header::HeaderMap, header::HeaderValue, redirect::Policy,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -24,6 +26,17 @@ pub(super) const RESPONSE_LIMIT: usize = 1024 * 1024;
 pub(super) const PAGE_LIMIT: u32 = 64;
 pub(super) const PAGE_SIZE: usize = 50;
 pub(super) const MINIMUM_VERSION: (u64, u64, u64) = (16, 0, 0);
+
+#[derive(Clone, Copy)]
+pub(super) enum MergeSubmission {
+    Submitted,
+    OutdatedBranch,
+}
+
+#[derive(serde::Deserialize)]
+struct MergeRejection {
+    message: String,
+}
 
 #[derive(Clone)]
 pub(super) struct Api {
@@ -256,12 +269,29 @@ impl Api {
         Ok((self.parse_json(&bytes, credential)?, total))
     }
 
-    pub(super) async fn empty(
+    pub(super) async fn submit_merge(
         &self,
         request: ApiRequest<'_>,
         credential: SourceDeliveryCredential<'_>,
-    ) -> Result<(), SourceDeliveryError> {
-        self.bytes(request, credential).await.map(|_| ())
+    ) -> Result<MergeSubmission, SourceDeliveryError> {
+        let (resource, mut response) = self.send(request, credential).await?;
+        if response.status().is_success() {
+            self.response_bytes(response, credential, RESPONSE_LIMIT)
+                .await?;
+            return Ok(MergeSubmission::Submitted);
+        }
+        let status = response.status();
+        let (body, truncated) = forge_http::rejection_body(&mut response).await;
+        if status == StatusCode::METHOD_NOT_ALLOWED
+            && !truncated
+            && serde_json::from_slice::<MergeRejection>(&body).is_ok_and(|rejection| {
+                rejection.message
+                    == "not allowed to merge [reason: The head branch is behind the base branch]"
+            })
+        {
+            return Ok(MergeSubmission::OutdatedBranch);
+        }
+        Err(self.rejection(&resource, (status, body, truncated), credential))
     }
 
     /// Returns only successful responses; a rejection keeps its status and Forgejo's reason.
@@ -270,6 +300,20 @@ impl Api {
         request: ApiRequest<'_>,
         credential: SourceDeliveryCredential<'_>,
     ) -> Result<reqwest::Response, SourceDeliveryError> {
+        let (resource, mut response) = self.send(request, credential).await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let (body, truncated) = forge_http::rejection_body(&mut response).await;
+            return Err(self.rejection(&resource, (status, body, truncated), credential));
+        }
+        Ok(response)
+    }
+
+    async fn send(
+        &self,
+        request: ApiRequest<'_>,
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(String, reqwest::Response), SourceDeliveryError> {
         let mut url = self.endpoint.clone();
         url.path_segments_mut()
             .map_err(|_| SourceDeliveryError::Rejected)?
@@ -300,20 +344,16 @@ impl Api {
                 credential,
             )
         })?;
-        if !response.status().is_success() {
-            return Err(self.rejection(&resource, response, credential).await);
-        }
-        Ok(response)
+        Ok((resource, response))
     }
 
-    async fn rejection(
+    fn rejection(
         &self,
         resource: &str,
-        mut response: reqwest::Response,
+        (status, body, truncated): (StatusCode, Vec<u8>, bool),
         credential: SourceDeliveryCredential<'_>,
     ) -> SourceDeliveryError {
-        let status = response.status().as_u16();
-        let (body, truncated) = forge_http::rejection_body(&mut response).await;
+        let status = status.as_u16();
         let mut diagnostic = format!("Forgejo API {resource} returned HTTP {status}").into_bytes();
         if !body.is_empty() {
             diagnostic.extend_from_slice(b": ");

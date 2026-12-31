@@ -385,6 +385,9 @@ async fn matching_hosted_observation(workspace: bool) {
         .run_logs(
             Some("prod"),
             openengine_cluster_protocol::RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 run_id: selected.run_id.clone(),
                 part_id: selected.part_id.clone(),
                 from_cursor: None,

@@ -213,7 +213,8 @@ where
         params: Value,
     ) -> (String, Option<(SubscriptionId, RunLogEventStream, ())>) {
         let params = match serde_json::from_value::<RunLogsParams>(params) {
-            Ok(params) => params,
+            Ok(params) if params.validate().is_ok() => params,
+            Ok(_) => return subscription_invalid_params(id),
             Err(_) => return subscription_invalid_params(id),
         };
         subscription_reply(id, self.run_logs(params).await, |result| {

@@ -491,6 +491,66 @@ async fn m6_http_405_returns_pending_and_lets_the_next_call_write_again() {
     }
 }
 
+#[tokio::test]
+async fn outdated_branch_rejection_requires_a_fresh_bound_review_and_target() {
+    const OUTDATED: &str =
+        "not allowed to merge [reason: The head branch is behind the base branch]";
+    for (message, head, observed_target, outcome) in [
+        (
+            OUTDATED,
+            REVISION,
+            BASE_REVISION,
+            SourceMergeRequestOutcome::Conflict,
+        ),
+        (
+            OUTDATED,
+            MOVED_REVISION,
+            BASE_REVISION,
+            SourceMergeRequestOutcome::Pending,
+        ),
+        (
+            OUTDATED,
+            REVISION,
+            MOVED_REVISION,
+            SourceMergeRequestOutcome::Pending,
+        ),
+        (
+            "the head branch is behind the base branch",
+            REVISION,
+            BASE_REVISION,
+            SourceMergeRequestOutcome::Pending,
+        ),
+    ] {
+        let (fixture, authority) = supported_forge().await;
+        ready_reads(&fixture).queue(
+            Response::status(StatusCode::METHOD_NOT_ALLOWED)
+                .with_body(serde_json::to_vec(&json!({ "message": message })).unwrap()),
+        );
+        if message == OUTDATED {
+            fixture.queue(open_pull(head).response());
+            if head == REVISION {
+                fixture
+                    .queue(repository("merge", &["merge"]))
+                    .queue(Response::json(json!({
+                        "name": TARGET_BRANCH, "commit": { "id": observed_target }
+                    })));
+            }
+        }
+        assert_eq!(
+            merge::request(&authority, &receipt(), credential())
+                .await
+                .assert_value(),
+            outcome,
+        );
+        assert!(!recorded(&authority));
+        assert_eq!(
+            authority.required_integration.lock().unwrap().is_some(),
+            outcome == SourceMergeRequestOutcome::Conflict,
+        );
+        assert_eq!(writes(&fixture.requests()).len(), 1);
+    }
+}
+
 /// M7: 409 with an unchanged head is `Conflict`; with a moved head it is `Pending`.
 #[tokio::test]
 async fn m7_http_409_is_conflict_for_an_unchanged_head_and_pending_for_a_moved_one() {
