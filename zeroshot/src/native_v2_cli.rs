@@ -75,7 +75,7 @@ pub use files::{FileCommand, FileCommandTransfer};
 mod environments;
 mod management;
 mod runners;
-pub use environments::EnvironmentCommand;
+pub use environments::{EnvironmentCommand, RunEnvironmentInput, SavedEnvironment};
 pub use management::{ManagementOptions, ManagementRequest, ManagementResponse};
 pub use runners::RunnerCommand;
 mod delegations;
@@ -318,46 +318,6 @@ impl RunRepository {
             Self::GitHub(repository) => repository.as_str(),
             Self::Git(remote) => remote.as_str(),
         }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RunEnvironmentInput {
-    Saved(SavedEnvironment),
-    File(PathBuf),
-    Empty,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
-pub struct SavedEnvironment {
-    scope: openengine_cluster_protocol::RunProfileScope,
-    id: String,
-}
-
-impl SavedEnvironment {
-    pub fn scope(&self) -> openengine_cluster_protocol::RunProfileScope {
-        self.scope
-    }
-
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-}
-
-impl std::str::FromStr for SavedEnvironment {
-    type Err = &'static str;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        use openengine_cluster_protocol::RunProfileScope;
-        const FORMAT: &str = "expected user:UUID or org:UUID";
-        let (scope, id) = value.split_once(':').ok_or(FORMAT)?;
-        let scope = match scope {
-            "org" => RunProfileScope::Org,
-            "user" => RunProfileScope::User,
-            _ => return Err(FORMAT),
-        };
-        let id = uuid::Uuid::parse_str(id).map_err(|_| FORMAT)?.to_string();
-        Ok(Self { scope, id })
     }
 }
 

@@ -9,12 +9,51 @@ use uuid::Uuid;
 
 use super::{
     ManagementOptions, ManagementRequest as Request, NativeV2CliBackend, NativeV2CliError as Error,
-    SavedEnvironment, execution::write_json,
+    execution::write_json,
 };
 
 mod document;
 #[cfg(test)]
 mod tests;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RunEnvironmentInput {
+    Saved(SavedEnvironment),
+    File(PathBuf),
+    Empty,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct SavedEnvironment {
+    scope: Scope,
+    id: String,
+}
+
+impl SavedEnvironment {
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl std::str::FromStr for SavedEnvironment {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        const FORMAT: &str = "expected user:UUID or org:UUID";
+        let (scope, id) = value.split_once(':').ok_or(FORMAT)?;
+        let scope = match scope {
+            "org" => Scope::Org,
+            "user" => Scope::User,
+            _ => return Err(FORMAT),
+        };
+        let id = Uuid::parse_str(id).map_err(|_| FORMAT)?.to_string();
+        Ok(Self { scope, id })
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, clap::Subcommand)]
 pub enum EnvironmentCommand {
