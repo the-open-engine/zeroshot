@@ -37,6 +37,7 @@ fn authority() -> TargetHttpControlAuthority {
 
 fn target(origin: &str) -> TargetRecord {
     TargetRecord {
+        allow_offline: false,
         id: "11111111-1111-4111-8111-111111111111".to_owned(),
         name: "history".to_owned(),
         origin: origin.to_owned(),

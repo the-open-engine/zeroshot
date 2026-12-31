@@ -36,6 +36,22 @@ mod delivery_input;
 mod sizes;
 pub use sizes::resolve_runtime_size;
 
+/// First executable node requiring a later continuation, including in a nested graph.
+#[must_use]
+pub fn suspension_node(root: &GraphNode) -> Option<NodeName> {
+    executable_declarations(root)
+        .into_iter()
+        .find(|node| {
+            matches!(
+                node.worker.as_str(),
+                crate::native_v2_wait::WAIT_WORKER_REF
+                    | crate::native_v2_request::inbox::INBOX_WORKER_REF
+                    | crate::native_v2_request::ASK_WORKER_REF
+            )
+        })
+        .map(|node| node.name)
+}
+
 const fn stack_delivery_node(delivery: &StackDelivery) -> &'static str {
     match delivery {
         StackDelivery::Merge => "Git merge delivery node (merge@2 or merge@3)",
@@ -240,16 +256,9 @@ impl NativeV2Admission {
         runtime: &RuntimePlan,
         delivery: StackDelivery,
     ) -> Result<(), NativeV2AdmissionError> {
-        if let Some(node) = executable_declarations(&graph.root).iter().find(|node| {
-            [
-                crate::native_v2_wait::WAIT_WORKER_REF,
-                crate::native_v2_request::inbox::INBOX_WORKER_REF,
-                crate::native_v2_request::ASK_WORKER_REF,
-            ]
-            .contains(&node.worker.as_str())
-        }) {
+        if let Some(node) = suspension_node(&graph.root) {
             return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
-                node: node.name.clone(),
+                node,
                 detail: "stack profiles cannot contain wait or request nodes".to_owned(),
             });
         }

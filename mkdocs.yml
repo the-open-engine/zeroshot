@@ -94,6 +94,7 @@ nav:
       - Implementation details:
           - Installation and updates: reference/installation.md
           - Target runtime: reference/target-runtime.md
+          - Saved environments: reference/environments.md
           - Target files: reference/target-files.md
           - Execution and delivery: reference/execution.md
           - Memory lifecycle: reference/active-memory.md

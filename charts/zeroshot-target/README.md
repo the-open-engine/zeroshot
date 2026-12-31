@@ -1,6 +1,6 @@
 # Zeroshot target Helm chart
 
-The chart runs one direct target on a Linux amd64 node. Use a writable volume with POSIX ownership
+The chart runs one target on a Linux amd64 node. Use a writable volume with POSIX ownership
 and permissions, and a namespace that allows root containers. The target starts as root to launch
 isolated worker UIDs.
 
@@ -53,3 +53,41 @@ then reinstall with the same release name, namespace and storage values.
 
 For Docker workloads, provide a daemon reachable by the worker UID. Compose bind mounts need the
 same absolute path on the daemon host. [Docker access](../../docker/zeroshot-target/README.md#environment-scripts-and-docker)
+
+
+## Outbound runner
+
+For a fresh release put the one-use enrollment code under the key `code` in a Secret.
+Set the upstream origin and the Secret name. The chart mounts the file read-only, keeps
+the registration and workload state on the PVC and omits the Service and HTTP probes.
+
+```sh
+kubectl create secret generic runner-enrollment --from-file=code=./enroll.code
+helm upgrade --install runner ./charts/zeroshot-target \
+  --set runner.connect=https://example.org \
+  --set runner.enrollmentSecret=runner-enrollment
+```
+
+To withhold optional features, set `runner.disableCapabilities` to a list containing any of
+`native-login`, `checkpoints`, `history`, `memory`, `connections`, `upstream-proxy` or `managed-mcp`.
+Disabling the upstream proxy also disables managed MCP. For example, use
+`--set 'runner.disableCapabilities[0]=memory'`. To hide an individual login use
+`--set 'runner.hideProviders[0]=codex/openai'`. These options only reduce advertised support.
+The contained runner does not offer arbitrary named connections.
+
+After the first connection remove the enrollment mount while retaining `runner.connect`
+and the same PVC. Then delete the one-use Secret. Keep the upstream origin and PVC bound
+to one registration. [Runner lifecycle](../../docs/reference/target-runtime.md#register-an-outbound-runner)
+
+### Rotate a runner identity
+
+Drain the runner. Create a replacement enrollment code for the same registration and put it
+under the key `code` in a new Kubernetes Secret. Upgrade the release with the same storage
+and origin, setting `runner.enrollmentSecret` to the new Secret name and `runner.rotate=true`.
+Once it reconnects, upgrade again with `runner.rotate=false` and `runner.enrollmentSecret=""`.
+Delete the spent Secret. Leaving rotation enabled would retry a single-use code at restart.
+
+To advertise optional scheduling metadata, use e.g.
+`--set-string runner.labels.zone=eu-1 --set runner.gpuCount=1`.
+The values are public. Keep secrets out of labels. A GPU declaration does not allocate
+devices. Configure device access in the pod's resources and verify availability first.

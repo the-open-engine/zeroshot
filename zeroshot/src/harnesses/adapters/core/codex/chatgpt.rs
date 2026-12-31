@@ -58,6 +58,10 @@ impl DirectChatGpt {
         }))
     }
 
+    pub(crate) fn has_credentials(&self) -> bool {
+        self.load().is_some()
+    }
+
     fn load(&self) -> Option<Tokens> {
         let file = private_file(&self.home.join("auth.json"), FileAccess::Read).ok()?;
         if file.metadata().ok()?.len() > CACHE_LIMIT {

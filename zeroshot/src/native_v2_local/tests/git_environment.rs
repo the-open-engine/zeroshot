@@ -154,6 +154,7 @@ async fn local_delivery_uses_caller_snapshot_from_minimal_controller_environment
             },
             owner_scoped,
             None,
+            DeliveryAttribution::default(),
         )
         .assert_value();
         let name = NodeName::new("deliver").assert_value();

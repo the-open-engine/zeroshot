@@ -13,8 +13,8 @@ use files::FileCliCommand;
 /// Enforce your team's QA process on coding agents: run the graph you define locally or on named
 /// Zeroshot targets.
 ///
-/// Single-result commands write JSON. Foreground `run`, `watch`, `logs`, and `attach` stream
-/// newline-delimited JSON (NDJSON).
+/// Runner and environment commands offer `--json` for scripts. Other single-result commands
+/// write JSON. Foreground `run`, `watch`, `logs`, and `attach` stream newline-delimited JSON (NDJSON).
 #[derive(Debug, Parser)]
 #[command(
     name = "zeroshot",
@@ -73,6 +73,18 @@ enum CliCommand {
     Target {
         #[command(subcommand)]
         command: TargetCommand,
+    },
+
+    /// Register execution runners and manage them on a hosted target.
+    Runner {
+        #[command(subcommand)]
+        command: super::RunnerCommand,
+    },
+
+    /// Manage saved environments on a hosted target using JSON files.
+    Environment {
+        #[command(subcommand)]
+        command: super::EnvironmentCommand,
     },
 
     /// Manage user or organization machine delegations and API keys.
@@ -470,6 +482,10 @@ enum TargetCommand {
     /// Register a named target.
     Add(TargetAddArgs),
 
+    /// Manage submissions waiting on this computer for a direct target.
+    #[command(subcommand)]
+    Queue(super::TargetQueueCommand),
+
     /// Authenticate with a hosted named target.
     ///
     /// On Linux, desktop sessions prefer Secret Service and headless sessions use a durable
@@ -482,13 +498,16 @@ enum TargetCommand {
     /// Requested size identifiers are forwarded unchanged; the target decides admission.
     Sizes(TargetSizesArgs),
 
-    /// Serve an unauthenticated direct target.
+    /// Serve an unauthenticated direct target or connect an outbound registered runner.
     ///
-    /// Builds with UI support also serve the profile editor and run history at /ui/.
+    /// With --connect, trusted workloads run as the current user by default.
+    /// Use --contained in the target image. Keep runner storage private.
+    ///
+    /// Direct listeners built with UI support also serve the profile editor and run history at /ui/.
     /// The UI shares this listener and stores profiles under --storage.
     ///
     /// Direct mode is unauthenticated. Bind or publish it only on trusted networks.
-    Serve(TargetServeArgs),
+    Serve(Box<TargetServeArgs>),
 }
 
 #[derive(Debug, Subcommand)]
@@ -596,6 +615,11 @@ struct TargetAddArgs {
     #[arg(long, value_name = "ORIGIN")]
     url: String,
 
+    /// Queue replayable submissions locally when this direct target is offline.
+    /// The queue stores workload input on disk. Inline secrets cannot be queued.
+    #[arg(long, requires = "direct")]
+    allow_offline: bool,
+
     /// Use unauthenticated direct access instead of hosted authentication.
     #[arg(long)]
     direct: bool,
@@ -638,20 +662,67 @@ struct TargetSizesArgs {
 }
 
 #[derive(Debug, Args)]
+#[command(group(ArgGroup::new("enrollment").args(["enrollment_file", "enrollment_code"])))]
 struct TargetServeArgs {
+    #[command(flatten)]
+    policy: super::RunnerPolicy,
+
     /// IP socket address on which the target listens.
-    #[arg(long, value_name = "ADDRESS")]
-    listen: SocketAddr,
+    #[arg(
+        long,
+        value_name = "ADDRESS",
+        required_unless_present = "connect",
+        conflicts_with = "connect"
+    )]
+    listen: Option<SocketAddr>,
 
     /// Public HTTP(S) origin advertised to clients.
     ///
     /// Must match the browser's origin, including the published port, when using the UI.
-    #[arg(long, value_name = "ORIGIN")]
-    public_origin: String,
+    #[arg(
+        long,
+        value_name = "ORIGIN",
+        required_unless_present = "connect",
+        conflicts_with = "connect"
+    )]
+    public_origin: Option<String>,
 
-    /// Directory that stores target state, UI profiles, and run data.
-    #[arg(long, value_name = "DIRECTORY")]
-    storage: PathBuf,
+    /// Connect out to a registration service over HTTPS. Opens no public listener.
+    #[arg(long, value_name = "ORIGIN", conflicts_with = "bootstrap_key_file")]
+    connect: Option<String>,
+
+    /// Bind to this registered target UUID and use its local state directory unless --storage is set.
+    #[arg(long, value_name = "UUID", requires = "connect")]
+    registration: Option<uuid::Uuid>,
+
+    /// One-use enrollment code. Shell history and process listings can expose it. Use --enrollment-file to avoid this.
+    #[arg(
+        long,
+        value_name = "CODE",
+        requires = "connect",
+        allow_hyphen_values = true
+    )]
+    enrollment_code: Option<crate::native_v2_cli::EnrollmentCode>,
+
+    /// File containing a one-use enrollment code. Only needed on first connection.
+    #[arg(long, value_name = "PATH", requires = "connect")]
+    enrollment_file: Option<PathBuf>,
+
+    /// Exchange a fresh enrollment code for this registration and replace its credential.
+    #[arg(long, requires = "enrollment")]
+    rotate: bool,
+
+    /// Execute inside the Linux target image instead of as the current user.
+    #[arg(long, requires = "connect")]
+    contained: bool,
+
+    /// Directory that stores target state, UI profiles, and run data. Required without --registration.
+    #[arg(
+        long,
+        value_name = "DIRECTORY",
+        required_unless_present = "registration"
+    )]
+    storage: Option<PathBuf>,
 
     /// Write private operator diagnostics as JSON lines to stdout.
     #[arg(long)]
@@ -866,6 +937,10 @@ struct RunArgs {
     /// Expand one secret-free agent runtime across every executable graph node.
     #[arg(long, value_name = "FILE")]
     uniform_runtime_config: Option<PathBuf>,
+
+    /// Select a saved user:UUID or org:UUID environment at the named target.
+    #[arg(long, value_name = "SCOPE:UUID", requires = "target", conflicts_with_all = ["environment", "no_environment", "validate_only"])]
+    environment_ref: Option<crate::native_v2_cli::SavedEnvironment>,
 
     /// Load setup, startup, teardown, public variables, and hook connections from JSON.
     ///

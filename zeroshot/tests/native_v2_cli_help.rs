@@ -314,6 +314,10 @@ fn help_explains_delivery_authentication_and_local_run_safety() {
         &target_serve_long,
         &[
             "serve an unauthenticated direct target",
+            "connect an outbound registered runner",
+            "--connect",
+            "--enrollment-file",
+            "--contained",
             "direct mode is unauthenticated",
             "only on trusted networks",
         ],

@@ -1358,24 +1358,31 @@ async fn launch_names_are_sent_only_to_targets_with_the_exact_capability() {
     }
 }
 
+async fn profile_target_with_extension(
+    key: &'static str,
+    marker: Option<&'static str>,
+) -> RecordingTarget {
+    RecordingTarget::spawn(move |request, origin, tokens| {
+        match (request.method.as_str(), request.path.as_str()) {
+            DISCOVERY => {
+                let mut discovery = hosted_document(origin);
+                if let Some(kind) = marker {
+                    discovery["extensions"][key] = json!({"kind":kind});
+                }
+                ("200 OK", discovery.to_string())
+            }
+            ("POST", "/native-v2/profiles/run") => ("200 OK", RUN_RECEIPT.into()),
+            _ => hosted_response(request, origin, tokens, false),
+        }
+    })
+    .await
+}
+
 #[tokio::test]
 async fn launch_names_profile_requests_keep_old_hosted_targets_compatible() {
     use openengine_cluster_protocol::{RunProfileRunRequest, RUN_LAUNCH_NAMES_KIND};
     for marker in [None, Some("unknown/v1"), Some(RUN_LAUNCH_NAMES_KIND)] {
-        let server = RecordingTarget::spawn(move |request, origin, tokens| {
-            match (request.method.as_str(), request.path.as_str()) {
-                DISCOVERY => {
-                    let mut discovery = hosted_document(origin);
-                    if let Some(kind) = marker {
-                        discovery["extensions"]["run_launch_names"] = json!({"kind":kind});
-                    }
-                    ("200 OK", discovery.to_string())
-                }
-                ("POST", "/native-v2/profiles/run") => ("200 OK", RUN_RECEIPT.into()),
-                _ => hosted_response(request, origin, tokens, false),
-            }
-        })
-        .await;
+        let server = profile_target_with_extension("run_launch_names", marker).await;
         let root = temp_root();
         let (record, authority) = authenticated_authority(&root, &server.origin).await;
         let request: RunProfileRunRequest = serde_json::from_value(json!({
@@ -1406,6 +1413,9 @@ async fn launch_names_profile_requests_keep_old_hosted_targets_compatible() {
 
 #[path = "runtime_lanes/recovery_v2.rs"]
 mod recovery_v2;
+
+#[path = "runtime_lanes/environments.rs"]
+mod environments;
 
 #[tokio::test]
 async fn log_selection_requires_exact_direct_capability_before_any_stream() {

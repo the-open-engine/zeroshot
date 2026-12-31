@@ -141,6 +141,10 @@ async fn execute_public_command(
     output: &mut impl Write,
     is_terminal: bool,
 ) -> Result<(), ProcessError> {
+    if let NativeV2CliCommand::TargetQueue(operation) = command {
+        native_v2_target::queue::execute(operation, output).await?;
+        return Ok(());
+    }
     if try_execute_native_v2_static_with_terminal(&command, output, is_terminal)?.is_some() {
         return Ok(());
     }

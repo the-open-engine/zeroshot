@@ -34,6 +34,7 @@ async fn target_removal_deletes_private_login_backend_and_resume_permissions() {
     let directory = root.path("credentials");
     let registry = FileTargetRegistry::new(root.path("targets.json"));
     let target = TargetRecord {
+        allow_offline: false,
         id: TARGET_ID.to_owned(),
         name: "cloud".to_owned(),
         origin: "https://unreachable.example".to_owned(),

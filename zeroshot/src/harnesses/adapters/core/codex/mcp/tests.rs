@@ -29,3 +29,26 @@ command="local-command"
     assert!(local(&binding(json!("*")), home.path()).is_err());
     assert_eq!(std::fs::read_to_string(file).unwrap(), text);
 }
+
+#[test]
+fn registered_codex_uses_the_same_tool_filter_without_placing_handles_in_arguments() {
+    use openengine_cluster_testkit::assertions::AssertValue;
+    let servers = [Server {
+        name: "docs".to_owned(),
+        tools: serde_json::from_value(json!(["read"])).assert_value(),
+        endpoint: crate::harnesses::mcp::McpEndpoint::new(
+            "https://docs.example/mcp".into(),
+            Some("zs_credential_attempt".into()),
+            ["read".into(), "write".into()],
+        )
+        .assert_value(),
+    }];
+    let mut argv = Vec::new();
+    let mut env = BTreeMap::new();
+    managed_overrides(&servers, &mut argv, &mut env).assert_value();
+    assert_eq!(env["ZEROSHOT_MCP_0"], "zs_credential_attempt");
+    assert!(!argv.join(" ").contains("zs_credential_attempt"));
+    let private = render(&servers, &mut BTreeMap::new()).assert_value();
+    let parse = |text: &str| toml::from_str::<toml::Table>(text).assert_value();
+    assert_eq!(parse(&argv[1]), parse(&private));
+}

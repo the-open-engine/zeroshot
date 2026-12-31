@@ -17,6 +17,7 @@ mod disk;
 pub mod inputs;
 mod paths;
 pub mod publication;
+pub(crate) mod registered;
 mod transfer;
 mod workspaces;
 pub use workspaces::{WorkspaceFiles, FreezeWorkspace};

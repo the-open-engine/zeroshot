@@ -115,6 +115,16 @@ pub trait TargetConnector: Send + Sync {
     ) -> Result<openengine_cluster_protocol::ConnectionScope, NativeV2CliError> {
         Ok(openengine_cluster_protocol::ConnectionScope::User)
     }
+    async fn management(
+        &self,
+        _target: &str,
+        _request: crate::native_v2_cli::ManagementRequest,
+    ) -> Result<crate::native_v2_cli::ManagementResponse, NativeV2CliError> {
+        Err(NativeV2CliError::Target(
+            "target does not support this management operation".to_owned(),
+        ))
+    }
+
     async fn delegation(
         &self,
         _command: crate::native_v2_cli::DelegationCommand,
@@ -143,6 +153,10 @@ pub trait TargetConnector: Send + Sync {
         name: &str,
         request: RunProfileListRequest,
     ) -> Result<RunProfileListResult, NativeV2CliError>;
+    async fn defers_provider_access(&self, _target: &str) -> Result<bool, NativeV2CliError> {
+        Ok(false)
+    }
+
     async fn validate_runtime_capabilities(
         &self,
         _target: &str,
