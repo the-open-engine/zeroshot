@@ -4,8 +4,8 @@ description: 'Choose local execution, a self-hosted target on Docker or Kubernet
 
 # Targets
 
-A target is where your agents run and their run history is stored. Choose it independently of the
-graph and models.
+A target accepts your runs and provides access to their history. To submit through Platform
+and execute on your own machine, [register a runner](../guides/registered-runners.md).
 
 | Target                        | Use it for                              | Source                                             |
 | ----------------------------- | --------------------------------------- | -------------------------------------------------- |

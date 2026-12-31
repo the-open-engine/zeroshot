@@ -26,6 +26,7 @@ Choose a guide to plan work, build a workflow, review changes or operate runs.
 
 ## Run and operate
 
+- [Run Platform jobs on your machine](registered-runners.md)
 - [Prepare a runtime environment](runtime-environments.md)
 - [Observe and control runs](observe-and-control.md)
 - [Start runs from a scheduler](schedulers.md)

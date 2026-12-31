@@ -5,7 +5,8 @@ adapters and their pinned CLIs. [Supported harnesses](../../docs/project/harness
 
 ## Connect an outbound runner
 
-Obtain a one-use enrollment code and save it in a private file. Use a new volume for this registration.
+Save the one-use code in a private file named `enroll.code`. Set `RUNNER_ORIGIN` to the URL
+after `--connect` in the registration command. Use a new volume for this registration.
 The image runs the contained executor and needs no published ports.
 
 ```sh
@@ -13,13 +14,18 @@ docker run --detach --restart unless-stopped --name zeroshot-runner \
   -v zeroshot-runner:/var/lib/zeroshot \
   -v "$PWD/enroll.code:/run/enroll.code:ro" \
   ghcr.io/the-open-engine/zeroshot-target:latest \
-  target serve --connect https://example.org --contained \
+  target serve --connect "${RUNNER_ORIGIN:?}" --contained \
   --enrollment-file /run/enroll.code --storage /var/lib/zeroshot/native-v2
 ```
 
-On subsequent launches keep the same volume and omit the enrollment mount and flag.
-Keep the volume private. It contains a long-lived credential, local history and snapshots.
-Use the existing image login instructions for a shared Codex subscription, then reconnect.
+For a shared ChatGPT subscription, run `docker exec -it zeroshot-runner codex login --device-auth`.
+Keep the volume private. It holds the runner token, local history, snapshots and any Codex login.
+Setup scripts run as root and can read the login.
+
+After enrollment, while idle, stop and remove the container. Repeat the command without the
+`enroll.code` mount or `--enrollment-file /run/enroll.code`, keeping the same volume. Delete
+the spent code. Reconnecting advertises the login as `codex/openai`. Leave the profile’s
+provider credential unset to use it.
 [Runner lifecycle](../../docs/reference/target-runtime.md#register-an-outbound-runner)
 
 ## Run

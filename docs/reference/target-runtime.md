@@ -8,6 +8,9 @@ description: 'Target discovery, local harness configuration, permissions and wor
 
 ## Register an outbound runner
 
+For a first job, follow [Register a runner](../guides/registered-runners.md).
+For a custom implementation, see the [registered target protocol](registered-target-protocol.md).
+
 Create a registration with your hosting service. On the runner, paste the command
 it provides. Use a dedicated account. The service can run code with that account’s
 access to files, local logins and the network. For containerized workers see the
@@ -54,21 +57,9 @@ as direct targets. The authenticated upstream can read individual run histories.
 data can pass through the service during submission and observation. A credential proxy scopes
 credential delivery to specified destinations. It does not enforce network isolation.
 
-The initial reverse connection greeting carries `transport.maxStreams` separately from
-`capabilities.slots`. The built-in runner accepts 32 simultaneous native connections over
-the tunnel. Running an attempt does not hold a stream for its lifetime. The upstream may
-use fewer streams or reserve some for status checks and stopping attempts.
-
-The built-in runner also advertises `transport.receiveWindow` of 16 DATA frames per
-stream. Each CREDIT frame (tag 4, empty payload) allows the upstream to send one
-more frame on that stream after the runner writes a chunk to its local socket.
-A slow file transfer can pause independently while control requests continue.
-Peers omitting this field use the original transport without credits.
-
-A runner returns HTTP 409 with `target.busy` while another attempt occupies the slot.
-Retry with the same submission key and frozen input after losing a reply. Accepted submissions
-return their original receipt before the runner checks capacity. A transport failure does
-not indicate whether an attempt started.
+The built-in runner has one execution slot and 32 [transport streams](registered-target-protocol.md#multiplex-byte-streams).
+Running an attempt does not hold a stream for its lifetime. If a reply is lost,
+[retry with the same submission key and input](runner-operations.md#lost-replies).
 
 ### Limit what a registered runner offers
 
