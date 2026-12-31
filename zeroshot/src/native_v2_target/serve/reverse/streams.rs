@@ -21,6 +21,8 @@ use crate::target_client::DEFAULT_RUNNER_STREAMS;
 const OPEN: u8 = 1;
 const DATA: u8 = 2;
 const CLOSE: u8 = 3;
+const CREDIT: u8 = 4;
+pub(super) const WINDOW: usize = 16;
 
 struct Stream {
     sender: mpsc::Sender<Vec<u8>>,
@@ -83,12 +85,12 @@ impl Streams {
             }
             DATA => {
                 if let Some(stream) = self.incoming.get(&id) {
-                    // Allow a short burst, but never let one stalled upload time out the relay.
-                    let grace = std::time::Duration::from_millis(100);
-                    if tokio::time::timeout(grace, stream.sender.send(payload.to_vec()))
-                        .await
-                        .is_err()
-                    {
+                    // A conforming sender cannot overrun the window. Isolate a peer
+                    // violating it without ever blocking the shared socket reader.
+                    if matches!(
+                        stream.sender.try_send(payload.to_vec()),
+                        Err(mpsc::error::TrySendError::Full(_))
+                    ) {
                         stream.task.abort();
                         self.incoming.remove(&id);
                         self.outgoing
@@ -108,13 +110,11 @@ impl Streams {
     }
 
     #[cfg(test)]
-    pub(super) fn stall(&mut self, id: u32) {
-        let (sender, receiver) = mpsc::channel(1);
-        let task = self.tasks.spawn(async move {
-            let _receiver = receiver;
-            std::future::pending::<()>().await;
-        });
+    pub(super) fn stall(&mut self, id: u32) -> mpsc::Receiver<Vec<u8>> {
+        let (sender, receiver) = mpsc::channel(WINDOW);
+        let task = self.tasks.spawn(std::future::pending());
         self.incoming.insert(id, Stream { sender, task });
+        receiver
     }
 
     async fn open(&mut self, id: u32, origin: &str) -> Result<(), ()> {
@@ -138,7 +138,7 @@ impl Streams {
             self.staging.as_ref(),
         )
         .map_err(|_| ())?;
-        let (sender, incoming) = mpsc::channel(16);
+        let (sender, incoming) = mpsc::channel(WINDOW);
         let outgoing = self.outgoing.clone();
         let task = self.tasks.spawn(async move {
             if let Ok((client, socket)) = socket_pair().await {
@@ -190,7 +190,9 @@ async fn pump(
     };
     let receive = async {
         while let Some(bytes) = incoming.recv().await {
-            if write.write_all(&bytes).await.is_err() {
+            if write.write_all(&bytes).await.is_err()
+                || outgoing.send(frame(id, CREDIT, &[])).await.is_err()
+            {
                 break;
             }
         }

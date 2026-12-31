@@ -414,7 +414,10 @@ fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
     };
     let hello = serde_json::to_string(&RunnerAdvertisement {
         version: RUNNER_ADVERTISEMENT_VERSION,
-        transport: Default::default(),
+        transport: crate::target_client::RunnerTransport {
+            receive_window: std::num::NonZeroUsize::new(streams::WINDOW),
+            ..Default::default()
+        },
         capabilities,
     })
     .map_err(|_| Error::Registration("cannot serialize runner capabilities"))?;

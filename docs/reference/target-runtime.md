@@ -59,6 +59,12 @@ The initial reverse connection greeting carries `transport.maxStreams` separatel
 the tunnel. Running an attempt does not hold a stream for its lifetime. The upstream may
 use fewer streams or reserve some for status checks and stopping attempts.
 
+The built-in runner also advertises `transport.receiveWindow` of 16 DATA frames per
+stream. Each CREDIT frame (tag 4, empty payload) allows the upstream to send one
+more frame on that stream after the runner writes a chunk to its local socket.
+A slow file transfer can pause independently while control requests continue.
+Peers omitting this field use the original transport without credits.
+
 A runner returns HTTP 409 with `target.busy` while another attempt occupies the slot.
 Retry with the same submission key and frozen input after losing a reply. Accepted submissions
 return their original receipt before the runner checks capacity. A transport failure does

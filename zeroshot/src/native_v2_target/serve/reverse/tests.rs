@@ -147,20 +147,19 @@ async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_o
         .dispatch(wire(2, 1, b"http://127.0.0.1:8100"))
         .await
         .assert_value();
-    service.stall(3);
-    service.dispatch(wire(3, 2, b"full")).await.assert_value();
-    tokio::time::timeout(
-        Duration::from_secs(2),
-        service.dispatch(wire(3, 2, b"blocked")),
-    )
-    .await
-    .assert_value()
-    .assert_value();
-    assert_eq!(output.recv().await.assert_value(), wire(3, 3, b""));
+    let mut slow = service.stall(3);
+    for _ in 0..streams::WINDOW {
+        service
+            .dispatch(wire(3, 2, b"waiting"))
+            .await
+            .assert_value();
+    }
+    tokio::time::sleep(Duration::from_millis(150)).await;
     let request = b"GET /.well-known/zeroshot-native-v2 HTTP/1.1\r\nHost: 127.0.0.1:8100\r\n\r\n";
     for part in request.chunks(16) {
         service.dispatch(wire(2, 2, part)).await.assert_value();
     }
+    let mut credits = 0;
     let mut reply = Vec::new();
     loop {
         let next = tokio::time::timeout(Duration::from_secs(5), output.recv())
@@ -172,8 +171,18 @@ async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_o
         if bytes[4] == 3 {
             break;
         }
-        reply.extend_from_slice(&bytes[5..]);
+        if bytes[4] == 4 {
+            assert_eq!(bytes.len(), 5);
+            credits += 1;
+        } else {
+            reply.extend_from_slice(&bytes[5..]);
+        }
     }
+    assert_eq!(credits, request.chunks(16).count());
+    for _ in 0..streams::WINDOW {
+        assert_eq!(slow.try_recv().assert_value(), b"waiting");
+    }
+    assert!(!slow.is_closed());
     let response = String::from_utf8(reply).assert_value();
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let (_, body) = response.split_once("\r\n\r\n").assert_value();
@@ -248,7 +257,10 @@ fn registered_policy_can_only_reduce_discovered_features() {
         cfg.contained = contained;
         let hello = greeting(&cfg).assert_value().into_text().assert_value();
         let parsed: serde_json::Value = serde_json::from_str(&hello).assert_value();
-        assert_eq!(parsed["transport"], serde_json::json!({"maxStreams":32}));
+        assert_eq!(
+            parsed["transport"],
+            serde_json::json!({"maxStreams":32, "receiveWindow":16})
+        );
         let c = &parsed["capabilities"];
         assert!(c.get("maxStreams").is_none());
         assert_eq!(c["execution"], true);

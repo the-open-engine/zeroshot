@@ -23,12 +23,17 @@ pub struct RunnerAdvertisement {
 pub struct RunnerTransport {
     /// Upper bound on simultaneously open native streams. The peer may use fewer.
     pub max_streams: usize,
+    /// Initial DATA credits per inbound stream. A written chunk returns one credit.
+    /// Absent on peers using the original OPEN/DATA/CLOSE transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receive_window: Option<std::num::NonZeroUsize>,
 }
 
 impl Default for RunnerTransport {
     fn default() -> Self {
         Self {
             max_streams: DEFAULT_RUNNER_STREAMS,
+            receive_window: None,
         }
     }
 }
