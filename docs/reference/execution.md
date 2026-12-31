@@ -112,5 +112,13 @@ are checked again on each inspection and bound to the author's stable identity. 
 checks an active identity, a license that includes Git and the effective Contribute permission on
 the target repository. A discussion whose author cannot be verified stays open for a maintainer. GitHub App
 bot feedback is authorized by GitHub's API actor type and stable identity on the bound repository.
+
+GitHub standalone PR comments from actors whose API type is `Bot` are excluded from repair
+feedback, including new comments and edits. This also excludes actionable findings posted only
+in a standalone bot comment. Bot submitted reviews (including unwritten change requests), inline
+feedback and review conversations keep their existing handling. Apps acting as API type `User`
+still require the human permission check. This filter does not resolve conversations or bypass
+head checks, CI or merge requirements.
+
 Confirmed read-only access or nonmembership is ignored and does not start another worker/reviewer
 round. Failed or incomplete permission lookups stop delivery or use its existing retry handling.

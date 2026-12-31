@@ -223,6 +223,11 @@ fn collect_items(
 }
 
 fn issue_item(comment: IssueCommentWire) -> Option<SourceReviewFeedbackItem> {
+    // Exclude standalone bot feedback, even actionable findings. Reviews and
+    // inline conversations keep their existing handling regardless of actor type.
+    if comment.user.kind.as_deref() == Some("Bot") {
+        return None;
+    }
     Some(item(FeedbackItemDraft {
         key: format!("issue_comment:{}", comment.id),
         provider_version: &comment.updated_at,

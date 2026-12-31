@@ -164,6 +164,7 @@ async fn generated_review_responses_correct_before_both_reviewers_and_preserve_d
                     delivery_mode,
                     generated: Some(generated),
                     import_depth,
+                    feedback_case: None,
                 })
                 .await;
             }
