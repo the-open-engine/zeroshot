@@ -327,6 +327,8 @@ run_compiled = runner.run_compiled
 hosting = 'native_v2_hosting::tests::'
 identity = 'execution::process::tests::coverage_contract_hosted_identity_boundaries_fail_closed_without_launching_processes'
 unix_fixtures = [
+    'native_v2_delivery::tests::conversations::feedback_filter::',
+    'source_code_provider::adapters::core::github::feedback::tests::',
     'native_v2_local::token_file::tests::delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable',
     'native_v2_claude::tests::failure::',
     'source_code_provider::adapters::core::github::target::tests::',

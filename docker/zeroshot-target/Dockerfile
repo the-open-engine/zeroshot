@@ -101,6 +101,7 @@ RUN export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARG
         native_v2_runner::response::tests::review_responses \
         native_v2_runner::tests::profile_identity \
         native_v2_delivery::tests::metadata_diagnostics native_v2_delivery::tests::conversations \
+        source_code_provider::adapters::core::github::feedback::tests \
         --test-threads=2 \
     && cargo test --locked --package zeroshot --lib --no-default-features --features ui \
         -- native_v2_delivery::adapter::head native_v2_delivery::tests::head_update \
