@@ -601,12 +601,10 @@ impl NativeV2TargetServer {
                 },
             );
         }
-        if !self.access.private_tasks() {
-            document.extensions.log_selection =
-                Some(openengine_cluster_protocol::TargetLogSelectionDiscovery {
-                    kind: openengine_cluster_protocol::LOG_SELECTION_KIND.to_owned(),
-                });
-        }
+        document.extensions.log_selection =
+            Some(openengine_cluster_protocol::TargetLogSelectionDiscovery {
+                kind: openengine_cluster_protocol::LOG_SELECTION_KIND.to_owned(),
+            });
         document.extensions.memory_export = self.memory_export_discovery();
         // Registered mounts receive staged copies only, not general library operations.
         if self.files.is_some() && !matches!(self.access, TargetServerAccess::Registered(_)) {
@@ -853,13 +851,6 @@ impl ClusterBackend for TargetOecpBackend {
         params: RunLogsParams,
     ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
         if self.private_tasks {
-            if params.selects_history() {
-                return Err(BackendError::application(
-                    "invalid_request",
-                    "private targets do not support log selection",
-                    None,
-                ));
-            }
             return self.controller.logs_private(params).await;
         }
         ClusterBackend::run_logs(self.controller.as_ref(), context, params).await

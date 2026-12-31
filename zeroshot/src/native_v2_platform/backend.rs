@@ -23,7 +23,7 @@ impl NativeV2PlatformController {
     ) -> Result<(RunLogsResult, RunLogEventStream), BackendError> {
         let (result, source) = self
             .observability
-            .logs_part(params, None)
+            .logs_single_ledger(params)
             .await
             .map_err(|error| platform_backend_error(error.into()))?;
         Ok((result, RunSubscriptionStream::new(LogsSource(source))))
