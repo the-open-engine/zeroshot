@@ -1403,6 +1403,8 @@
       
         
       
+        
+      
     
     
     
@@ -1447,6 +1449,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/registered-runners/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register a runner
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1903,6 +1933,8 @@
   
     
     
+      
+        
       
         
       
@@ -2603,10 +2635,6 @@
       
         
       
-        
-      
-        
-      
     
     
     
@@ -2633,7 +2661,7 @@
   <span class="md-ellipsis">
     
   
-    Python API
+    Registered target protocol
   
 
     
@@ -2646,6 +2674,165 @@
         
         <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Registered target protocol
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../registered-target-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reverse connection v1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runner-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Target operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runner-extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optional services
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2844,10 +3031,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_5" >
         
           
-          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="">
+          <label class="md-nav__link" for="__nav_4_5" id="__nav_4_5_label" tabindex="">
             
   
   
@@ -2865,8 +3052,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_4">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_5">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3708,6 +3895,8 @@
 <h1 id="target-runtime-contracts">Target runtime contracts<a class="headerlink" href="#target-runtime-contracts" title="Permanent link">&para;</a></h1>
 <p><a href="../../concepts/targets/">Targets</a> covers choosing and connecting a target.</p>
 <h2 id="register-an-outbound-runner">Register an outbound runner<a class="headerlink" href="#register-an-outbound-runner" title="Permanent link">&para;</a></h2>
+<p>For a first job, follow <a href="../../guides/registered-runners/">Register a runner</a>.
+For a custom implementation, see the <a href="../registered-target-protocol/">registered target protocol</a>.</p>
 <p>Create a registration with your hosting service. On the runner, paste the command
 it provides. Use a dedicated account. The service can run code with that account’s
 access to files, local logins and the network. For containerized workers see the
@@ -3743,19 +3932,9 @@ account's PATH for checkpoint capture. Hosts without Restic require <code>worksp
 as direct targets. The authenticated upstream can read individual run histories. Workload
 data can pass through the service during submission and observation. A credential proxy scopes
 credential delivery to specified destinations. It does not enforce network isolation.</p>
-<p>The initial reverse connection greeting carries <code>transport.maxStreams</code> separately from
-<code>capabilities.slots</code>. The built-in runner accepts 32 simultaneous native connections over
-the tunnel. Running an attempt does not hold a stream for its lifetime. The upstream may
-use fewer streams or reserve some for status checks and stopping attempts.</p>
-<p>The built-in runner also advertises <code>transport.receiveWindow</code> of 16 DATA frames per
-stream. Each CREDIT frame (tag 4, empty payload) allows the upstream to send one
-more frame on that stream after the runner writes a chunk to its local socket.
-A slow file transfer can pause independently while control requests continue.
-Peers omitting this field use the original transport without credits.</p>
-<p>A runner returns HTTP 409 with <code>target.busy</code> while another attempt occupies the slot.
-Retry with the same submission key and frozen input after losing a reply. Accepted submissions
-return their original receipt before the runner checks capacity. A transport failure does
-not indicate whether an attempt started.</p>
+<p>The built-in runner has one execution slot and 32 <a href="../registered-target-protocol/#multiplex-byte-streams">transport streams</a>.
+Running an attempt does not hold a stream for its lifetime. If a reply is lost,
+<a href="../runner-operations/#lost-replies">retry with the same submission key and input</a>.</p>
 <h3 id="limit-what-a-registered-runner-offers">Limit what a registered runner offers<a class="headerlink" href="#limit-what-a-registered-runner-offers" title="Permanent link">&para;</a></h3>
 <p>A runner advertises detected features each time it connects. Restart the runner after changing
 credentials or options. Use the same storage directory and omit the one-use enrollment file.</p>

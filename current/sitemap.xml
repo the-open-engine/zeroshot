@@ -42,7 +42,7 @@
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-31</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/acp/</loc>
@@ -91,6 +91,10 @@
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/python-sdk/</loc>
          <lastmod>2026-12-22</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/guides/registered-runners/</loc>
+         <lastmod>2026-12-31</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/guides/request-inbox/</loc>
@@ -151,6 +155,18 @@
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/python/</loc>
          <lastmod>2026-11-10</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/reference/registered-target-protocol/</loc>
+         <lastmod>2026-12-31</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/reference/runner-extensions/</loc>
+         <lastmod>2026-12-31</lastmod>
+    </url>
+    <url>
+         <loc>https://zeroshot.sh/docs/current/reference/runner-operations/</loc>
+         <lastmod>2026-12-31</lastmod>
     </url>
     <url>
          <loc>https://zeroshot.sh/docs/current/reference/runtime-plan/</loc>
