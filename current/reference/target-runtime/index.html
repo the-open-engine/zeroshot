@@ -16,7 +16,7 @@
         <link rel="prev" href="../installation/">
       
       
-        <link rel="next" href="../target-files/">
+        <link rel="next" href="../environments/">
       
       
         
@@ -2009,6 +2009,8 @@
       
         
       
+        
+      
     
     
     
@@ -2152,6 +2154,67 @@
       On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#register-an-outbound-runner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Register an outbound runner
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Register an outbound runner">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#limit-what-a-registered-runner-offers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limit what a registered runner offers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-on-a-registered-runner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files on a registered runner
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#select-a-saved-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Select a saved environment
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#queue-a-direct-submission-on-the-cli-machine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Queue a direct submission on the CLI machine
+      
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#wire-compatibility" class="md-nav__link">
@@ -2385,10 +2448,49 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#manage-registered-runners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manage registered runners
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../environments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saved environments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -3280,6 +3382,67 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#register-an-outbound-runner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Register an outbound runner
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Register an outbound runner">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#limit-what-a-registered-runner-offers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limit what a registered runner offers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-on-a-registered-runner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files on a registered runner
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#select-a-saved-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Select a saved environment
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#queue-a-direct-submission-on-the-cli-machine" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Queue a direct submission on the CLI machine
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#wire-compatibility" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3511,6 +3674,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#manage-registered-runners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manage registered runners
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3533,6 +3707,124 @@
 
 <h1 id="target-runtime-contracts">Target runtime contracts<a class="headerlink" href="#target-runtime-contracts" title="Permanent link">&para;</a></h1>
 <p><a href="../../concepts/targets/">Targets</a> covers choosing and connecting a target.</p>
+<h2 id="register-an-outbound-runner">Register an outbound runner<a class="headerlink" href="#register-an-outbound-runner" title="Permanent link">&para;</a></h2>
+<p>Create a registration with your hosting service. On the runner, paste the command
+it provides. Use a dedicated account. The service can run code with that account’s
+access to files, local logins and the network. For containerized workers see the
+<a href="https://github.com/the-open-engine/zeroshot/blob/main/docker/zeroshot-target/README.md">Docker image</a> or
+<a href="https://github.com/the-open-engine/zeroshot/blob/main/charts/zeroshot-target/README.md">Helm chart</a>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>zeroshot<span class="w"> </span>target<span class="w"> </span>serve<span class="w"> </span>--connect<span class="w"> </span>https://example.org<span class="w"> </span>--registration<span class="w"> </span><span class="s2">"</span><span class="nv">$TARGET_ID</span><span class="s2">"</span><span class="w"> </span>--enrollment-code<span class="w"> </span><span class="s2">"</span><span class="nv">$ONE_USE_CODE</span><span class="s2">"</span>
+</code></pre></div>
+<p>An inline code can appear in shell history and process listings. To avoid this, put the
+one-use code in an owner-only file and replace <code>--enrollment-code "$ONE_USE_CODE"</code> with
+<code>--enrollment-file "$HOME/enroll.code"</code>. Delete the file after the first connection.</p>
+<p>To restart, omit the one-use credential. The same registration UUID selects the same
+state directory and must match the target identity returned by the service.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>zeroshot<span class="w"> </span>target<span class="w"> </span>serve<span class="w"> </span>--connect<span class="w"> </span>https://example.org<span class="w"> </span>--registration<span class="w"> </span><span class="s2">"</span><span class="nv">$TARGET_ID</span><span class="s2">"</span>
+</code></pre></div>
+<p>Each registration uses <code>runners/&lt;UUID&gt;</code> inside the local state directory. On Unix
+the default is <code>$HOME/.local/state/zeroshot/runners/&lt;UUID&gt;</code>. A configured
+<code>XDG_STATE_HOME</code> replaces <code>$HOME/.local/state</code>, and <code>ZEROSHOT_STATE_DIR</code> overrides
+the entire local state directory. To use an existing runner volume, add
+<code>--storage PATH</code> to every command. This also works without <code>--registration</code>.
+Keep the directory to preserve accepted submissions, history, checkpoints and local
+memory. The runner stores the reusable credential unencrypted in an owner-only
+<code>registered/identity.json</code> file there. To rotate it, pass <code>--rotate</code> with a fresh
+one-use code for the same registration. On a new machine, omit <code>--rotate</code>.</p>
+<p>The runner opens an outbound HTTPS connection and serves one attempt at a time.
+It exposes no incoming public listener, editor or login management. HTTP is allowed
+only on loopback for development.</p>
+<p>Run each harness's normal login as the service account, or configure named connections
+with <code>zeroshot connection set</code> on that machine. Reconnect to refresh advertised names and
+provider availability. A configured native login can still expire. Sign in again as the same
+user if a harness rejects its credentials. Install Restic alongside Zeroshot or on the service
+account's PATH for checkpoint capture. Hosts without Restic require <code>workspaceCheckpoints: false</code>.</p>
+<p>Registration uses the same run submission, status, log, force-stop and checkpoint operations
+as direct targets. The authenticated upstream can read individual run histories. Workload
+data can pass through the service during submission and observation. A credential proxy scopes
+credential delivery to specified destinations. It does not enforce network isolation.</p>
+<p>The initial reverse connection greeting carries <code>transport.maxStreams</code> separately from
+<code>capabilities.slots</code>. The built-in runner accepts 32 simultaneous native connections over
+the tunnel. Running an attempt does not hold a stream for its lifetime. The upstream may
+use fewer streams or reserve some for status checks and stopping attempts.</p>
+<p>The built-in runner also advertises <code>transport.receiveWindow</code> of 16 DATA frames per
+stream. Each CREDIT frame (tag 4, empty payload) allows the upstream to send one
+more frame on that stream after the runner writes a chunk to its local socket.
+A slow file transfer can pause independently while control requests continue.
+Peers omitting this field use the original transport without credits.</p>
+<p>A runner returns HTTP 409 with <code>target.busy</code> while another attempt occupies the slot.
+Retry with the same submission key and frozen input after losing a reply. Accepted submissions
+return their original receipt before the runner checks capacity. A transport failure does
+not indicate whether an attempt started.</p>
+<h3 id="limit-what-a-registered-runner-offers">Limit what a registered runner offers<a class="headerlink" href="#limit-what-a-registered-runner-offers" title="Permanent link">&para;</a></h3>
+<p>A runner advertises detected features each time it connects. Restart the runner after changing
+credentials or options. Use the same storage directory and omit the one-use enrollment file.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>zeroshot<span class="w"> </span>target<span class="w"> </span>serve<span class="w"> </span>--connect<span class="w"> </span>https://example.org<span class="w"> </span>--storage<span class="w"> </span>/srv/runner<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>--hide-provider<span class="w"> </span>codex/openai<span class="w"> </span>--hide-connection<span class="w"> </span>github<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--disable-capability<span class="w"> </span>memory,checkpoints
+</code></pre></div>
+<p>Use <code>--disable-capability</code> for <code>native-login</code>, <code>connections</code>, <code>history</code>, <code>memory</code>, <code>checkpoints</code>,
+<code>upstream-proxy</code>, <code>managed-mcp</code>, <code>run-workspaces</code>, <code>file-inputs</code> or <code>files</code>. Disabling the upstream
+proxy also disables managed MCP.
+A client can provide missing credentials or decline incompatible work. Hiding a login or key
+affects automatic resolution. It cannot isolate code running under your account from your files.
+Disabling history hides history queries. Status and live control still require workload data.</p>
+<p>A compatible scheduler can match advertised hardware and operator labels. For example, add
+<code>--label zone=eu-1 --label pool=lab --gpu-count 2</code> to the outbound command. Set only the
+number of GPUs available to the workload. A declaration does not provision devices or change
+the single execution slot. Use distinct public keys. The complete advertisement must fit in one 65,541-byte frame. Each key and value can
+contain 1–64 ASCII letters, digits, dots, underscores or hyphens. Never include secrets.
+Leave these options unset when connecting to a server that predates resource metadata.</p>
+<h3 id="files-on-a-registered-runner">Files on a registered runner<a class="headerlink" href="#files-on-a-registered-runner" title="Permanent link">&para;</a></h3>
+<p>A native runner can start without a Git repository. Its three independent capabilities are
+off in contained mode.</p>
+<ul>
+<li><code>run-workspaces</code> accepts a managed workspace in place of a Git source. An empty
+  workspace works even if both file capabilities are disabled.</li>
+<li><code>file-inputs</code> accepts temporary copies from the authenticated upstream. These can supply
+  file parameters or the initial contents of a managed workspace.</li>
+<li><code>files</code> lets a submission select named files or directories from this runner’s org library.
+  The runner pins the selected contents when it accepts the submission. While a job waits
+  upstream, edits to the runner’s library may still change those contents.</li>
+</ul>
+<p>To populate the library, use the runner account and its registration ID. For instance,
+with an absolute storage path of <code>/srv/runner</code> and the registration UUID in <code>TARGET_ID</code>, run the following commands.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ZEROSHOT_STATE_DIR</span><span class="o">=</span><span class="s2">"/srv/runner/runner-</span><span class="nv">$TARGET_ID</span><span class="s2">"</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>zeroshot<span class="w"> </span>file<span class="w"> </span>upload<span class="w"> </span>--scope<span class="w"> </span>org<span class="w"> </span>./build-tools<span class="w"> </span>build-tools
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>zeroshot<span class="w"> </span>file<span class="w"> </span>list<span class="w"> </span>--scope<span class="w"> </span>org
+</code></pre></div>
+<p>Use a dedicated shell for that state directory. Anyone authorized to submit to this runner
+can ask it to consume those files. Keep secrets out of the library. A selection addresses a
+named tree or member, never a host file path. The org prefix <code>.zeroshot-staging/</code> is reserved
+for temporary transfers. Reconnection clears abandoned copies while preserving accepted
+pins. The reverse connection cannot list, download or administer the operator’s library.</p>
+<h3 id="select-a-saved-environment">Select a saved environment<a class="headerlink" href="#select-a-saved-environment" title="Permanent link">&para;</a></h3>
+<p>On a target that advertises saved environments, add
+<code>--target platform --environment-ref org:0192af4c-7b8c-744f-92d3-21cfaa1bc671</code>
+to a <code>zeroshot run</code> command. Use <code>user:UUID</code> for a personal environment. This works
+with either a Git source or a managed workspace, including saved profiles. The target
+resolves the environment when it accepts the run. The CLI requires an explicit target,
+checks that it offers this capability and never queues the selector locally.
+Use only one of <code>--environment-ref</code>, <code>--environment</code> and <code>--no-environment</code>.</p>
+<h2 id="queue-a-direct-submission-on-the-cli-machine">Queue a direct submission on the CLI machine<a class="headerlink" href="#queue-a-direct-submission-on-the-cli-machine" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>zeroshot<span class="w"> </span>target<span class="w"> </span>add<span class="w"> </span>lab<span class="w"> </span>--direct<span class="w"> </span>--allow-offline<span class="w"> </span>--url<span class="w"> </span>http://127.0.0.1:8080
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>zeroshot<span class="w"> </span>target<span class="w"> </span>queue<span class="w"> </span>list
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>zeroshot<span class="w"> </span>target<span class="w"> </span>queue<span class="w"> </span>cancel<span class="w"> </span>RUN_ID
+</code></pre></div>
+<p>Register the direct target while it is online. <code>--allow-offline</code> opts in to storing replayable
+submissions locally during outages. A busy target can also leave work queued. The CLI returns
+<code>queuedLocally: true</code> with the run ID. Its detached dispatcher retries against the same registration.
+Run <code>target queue list</code> after a machine restart to resume dispatch. Cancellation of an unconfirmed
+submission waits for the target to report its state before attempting to stop it.
+Resolve pending submissions before removing a target. If a submission stays in <code>stopping</code>,
+check the original machine and make sure the attempt has stopped and cannot start later.
+Only then run <code>zeroshot target queue cancel RUN_ID --confirmed-stopped</code> to discard the local
+entry. This confirmation sends no stop request and cannot undo work already performed.</p>
+<p>The queue stores frozen workload inputs in the local configuration directory. It requires a
+fully resolved submission and refuses remote profile selectors, staged file seeds and forwarded
+credentials. Dispatch replays the same request. The target must resolve any named connection
+requirements. Retries never add credentials from the submitting account's local connection
+store. Hosted targets manage their own queues.</p>
 <h2 id="wire-compatibility">Wire compatibility<a class="headerlink" href="#wire-compatibility" title="Permanent link">&para;</a></h2>
 <p>Clients and targets implement <code>openengine.cluster/v6</code> at OECP initialization and
 <code>zeroshot.hosted-runs/v6</code> for run operations. The discovery envelope is
@@ -3574,14 +3866,14 @@ does not require the host to execute its scripts or independent postmortem. Auto
 and <code>sourceNode</code> still work with earlier targets.</p>
 <p>Sizes are target-owned identifiers of 1–128 non-control Unicode characters. A target advertises
 its catalog through <code>extensions.run_size_catalog</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="p">{</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.run-sizes/v2"</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">"default"</span><span class="p">:</span><span class="w"> </span><span class="s2">"standard"</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="nt">"sizes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"standard"</span><span class="p">,</span><span class="w"> </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"4 vCPU, 16 GiB RAM, 128 GiB disk"</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"big-box"</span><span class="p">,</span><span class="w"> </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"32 vCPU, 128 GiB RAM, 1024 GiB disk"</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span><span class="p">]</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.run-sizes/v2"</span><span class="p">,</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"default"</span><span class="p">:</span><span class="w"> </span><span class="s2">"standard"</span><span class="p">,</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">"sizes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"standard"</span><span class="p">,</span><span class="w"> </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"4 vCPU, 16 GiB RAM, 128 GiB disk"</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"big-box"</span><span class="p">,</span><span class="w"> </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"32 vCPU, 128 GiB RAM, 1024 GiB disk"</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="p">]</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="p">}</span>
 </code></pre></div>
 <p>List a named target's identifiers and descriptions with <code>zeroshot target sizes NAME</code>.
 The default output is a table that wraps to terminal width; add <code>--json</code> for the structured catalog.
@@ -3604,12 +3896,12 @@ provider support.</p>
 <p>A target that supports remote Streamable HTTP servers advertises <code>extensions.managed_mcp</code>.
 For example, a target qualified for filtered tool lists on Codex can advertise the following
 extension.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"zeroshot.managed-mcp/v1"</span><span class="p">,</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"harnesses"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">    </span><span class="nt">"codex"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"toolFiltering"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"zeroshot.managed-mcp/v1"</span><span class="p">,</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">"harnesses"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="nt">"codex"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"toolFiltering"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">}</span>
 </code></pre></div>
 <p>A missing marker or harness rejects <a href="../runtime-plan/#mcp-servers-and-tools">managed selections</a>.
 A harness with <code>toolFiltering</code> set to false accepts only the explicit <code>"*"</code> selection. The same
@@ -3644,11 +3936,11 @@ identity independently of the optional Git source. Workspace runs use graph memo
 <h2 id="saved-profile-imports">Saved-profile imports<a class="headerlink" href="#saved-profile-imports" title="Permanent link">&para;</a></h2>
 <p>A host that expands saved-profile dependencies during its existing profile-run operation may
 advertise this independent optional discovery extension:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"saved_profile_imports"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.saved-profile-imports/v1"</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"saved_profile_imports"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.saved-profile-imports/v1"</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>The marker contains only <code>kind</code>. Its absence or a different kind keeps imported saved profiles
 unsupported by the CLI. It adds no routes and changes no compatibility versions, profile
@@ -3662,12 +3954,12 @@ admission; it does not report an unresolved dependency graph as valid.</p>
 ProfileExpansionError}</code>. The typed function takes the authored parent <code>GraphSpec</code>, <code>RuntimePlan</code>,
 its optional root <code>RunProfileName</code> (supply it for a saved parent), and a synchronous read-only
 catalog lookup. For example, with a host-owned <code>BTreeMap&lt;RunProfileName, (GraphSpec, RuntimePlan)&gt;</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kd">let</span><span class="w"> </span><span class="p">(</span><span class="n">graph</span><span class="p">,</span><span class="w"> </span><span class="n">runtime</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">expand_profile_imports</span><span class="p">(</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">    </span><span class="n">parent_graph</span><span class="p">,</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="n">parent_runtime</span><span class="p">,</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span><span class="nb">Some</span><span class="p">(</span><span class="o">&amp;</span><span class="n">parent_name</span><span class="p">),</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span><span class="o">|</span><span class="n">name</span><span class="o">|</span><span class="w"> </span><span class="nb">Ok</span><span class="p">(</span><span class="n">catalog</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">name</span><span class="p">).</span><span class="n">cloned</span><span class="p">()),</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kd">let</span><span class="w"> </span><span class="p">(</span><span class="n">graph</span><span class="p">,</span><span class="w"> </span><span class="n">runtime</span><span class="p">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">expand_profile_imports</span><span class="p">(</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">    </span><span class="n">parent_graph</span><span class="p">,</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span><span class="n">parent_runtime</span><span class="p">,</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">    </span><span class="nb">Some</span><span class="p">(</span><span class="o">&amp;</span><span class="n">parent_name</span><span class="p">),</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="o">|</span><span class="n">name</span><span class="o">|</span><span class="w"> </span><span class="nb">Ok</span><span class="p">(</span><span class="n">catalog</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">name</span><span class="p">).</span><span class="n">cloned</span><span class="p">()),</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="p">)</span><span class="o">?</span><span class="p">;</span>
 </code></pre></div>
 <p>Resolve and authorize the parent selector and every dependency from <strong>one immutable snapshot</strong> in
 the parent's scope. Unqualified same-scope names are sufficient; storage and authorization remain
@@ -3687,11 +3979,11 @@ hosted services adopt the helper and capability with their native dependency upd
 <h2 id="hosted-workspace-checkpoint-opt-out">Hosted workspace checkpoint opt-out<a class="headerlink" href="#hosted-workspace-checkpoint-opt-out" title="Permanent link">&para;</a></h2>
 <p><code>RuntimePlan.workspaceCheckpoints</code> defaults to <code>true</code>. A compatible named target may explicitly
 allow <code>false</code> per run with this independent discovery extension:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">"workspace_checkpoint_opt_out"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.workspace-checkpoint-opt-out/v1"</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="p">{</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span><span class="nt">"workspace_checkpoint_opt_out"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.workspace-checkpoint-opt-out/v1"</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>The strict marker contains only <code>kind</code>. It does not change <code>openengine.workspace-checkpoints/v1</code>,
 recovery routes, wire versions or authentication. Missing or different versions retain refusal.
@@ -3878,7 +4170,7 @@ selection while provider <code>modelId</code> capability and wire-model mappings
 command translated to the singular RPC contract uses its authored <code>modelId</code> as that session's model.
 Contained targets use a private Copilot home and require the canonical <code>COPILOT_GITHUB_TOKEN</code>
 connection instead.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"copilot"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"github"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"auto"</span><span class="w"> </span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"harness"</span><span class="p">:</span><span class="w"> </span><span class="s2">"copilot"</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"github"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"auto"</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
 <p>Model IDs pass unchanged to the Copilot process. When a registry entry with <code>apiKeyCommand</code> must use
 Copilot's singular provider contract, its authored <code>modelId</code> becomes the RPC session model and its
@@ -3893,12 +4185,12 @@ without expiry metadata are supplied once when each provider process starts.</p>
 <h2 id="workspace-export-protocol">Workspace export protocol<a class="headerlink" href="#workspace-export-protocol" title="Permanent link">&para;</a></h2>
 <p>Hosted targets can advertise workspace downloads independently of resume/checkpoints. Add this
 outer discovery extension alongside the existing <code>hosted_runs</code> extension:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"workspace_export"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.workspace-export/v1"</span><span class="p">,</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="nt">"route_template"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/native-v2/runs/{run_id}/export-workspace"</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="p">{</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="nt">"workspace_export"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openengine.workspace-export/v1"</span><span class="p">,</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">    </span><span class="nt">"route_template"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/native-v2/runs/{run_id}/export-workspace"</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="p">}</span>
 </code></pre></div>
 <p><code>TargetWorkspaceExportDiscovery</code> is the authoritative Rust type. The extension object is strict;
 unknown outer extension keys remain compatible with older clients. Do not add export fields to
@@ -3910,7 +4202,7 @@ variables, query, fragment, traversal, or origin. The client escapes the run ide
 and never follows redirects.</p>
 <p>The client sends an authenticated POST with <code>Accept: application/x-tar</code>, <code>Cache-Control: no-store</code>,
 and a strict JSON <code>RunExportWorkspaceParams</code> body:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"RUN_ID"</span><span class="p">,</span><span class="w"> </span><span class="nt">"fromCheckpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CHECKPOINT_ID"</span><span class="w"> </span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"RUN_ID"</span><span class="p">,</span><span class="w"> </span><span class="nt">"fromCheckpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CHECKPOINT_ID"</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
 <p>Omit <code>fromCheckpoint</code> for the latest retained workspace. Path and body run identity must agree.
 Checkpoint IDs select entry snapshots and remain opaque. The server owns authorization, retention,
@@ -3945,11 +4237,11 @@ never reused. Rewinding to C1 removes C2/C3 from that history; later progress ca
 later intentional rewind can select C1 again. Removed or stale selections fail without substitution.
 Operational logs, usage and delivery receipts may retain evidence outside surviving graph state.</p>
 <p>Generic v2 recovery sends, for example:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"R"</span><span class="p">,</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="nt">"operationKey"</span><span class="p">:</span><span class="w"> </span><span class="s2">"caller-retained-key"</span><span class="p">,</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">  </span><span class="nt">"from"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"checkpoint"</span><span class="p">,</span><span class="w"> </span><span class="nt">"checkpointId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"C1"</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="p">{</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="nt">"runId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"R"</span><span class="p">,</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span><span class="nt">"operationKey"</span><span class="p">:</span><span class="w"> </span><span class="s2">"caller-retained-key"</span><span class="p">,</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span><span class="nt">"from"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"checkpoint"</span><span class="p">,</span><span class="w"> </span><span class="nt">"checkpointId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"C1"</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>Omit <code>from</code> for server selection: latest eligible failure point or the held state of an eligible
 pause/due wait. <code>from.kind=restart</code> selects the original graph entry. The authority selects the current execution; clients keep using the original run ID. Receipt lookup for the identical operation key
@@ -4021,6 +4313,57 @@ has no publisher. Git transport uses the source connection. Nodes select their o
 The original GitHub task-resolution extension continues to serve clients using its request and response.
 <a href="https://github.com/the-open-engine/zeroshot/blob/main/protocol/openengine-cluster/v1/resource-request.schema.json">Resource request schema</a> · <a href="https://github.com/the-open-engine/zeroshot/blob/main/protocol/openengine-cluster/v1/prepared-resource.schema.json">Prepared resource schema</a></p>
 <p>A target implementing destination-bound issue and comment nodes advertises <code>extensions.resourceDelivery</code> with kind <code>openengine.resource-delivery/v1</code>. Clients check this before collecting connection fields. The host provides the native node with exactly its declared fields at execution and uses a durable publication store across controller restarts. Source-independent writes also work in file workspaces. <a href="../runtime-plan/#issue_delivery">Delivery bindings</a></p>
+<h2 id="manage-registered-runners">Manage registered runners<a class="headerlink" href="#manage-registered-runners" title="Permanent link">&para;</a></h2>
+<p>Use <code>zeroshot runner</code> to manage machines that execute work for a hosted target.
+The commands use your human login on <code>platform</code> by default. Pass <code>--target NAME</code>
+to select another configured host that advertises runner management. If
+<code>ZEROSHOT_API_KEY</code> is set, unset it before using these commands. To inspect
+the local names that you can pass to <code>--target</code>, use <code>zeroshot target list</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span>register<span class="w"> </span>laptop
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span>list
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span>show<span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER_ID</span><span class="s2">"</span>
+</code></pre></div>
+<p>Registration prints a private, single-use command. Run it on the machine you
+want to connect. Keep the separate restart command for later. For mounted
+secrets and persistent storage, see <a href="#register-an-outbound-runner">Register an outbound runner</a>.
+After the first connection, use the registration UUID in a
+<a href="../environments/">saved environment</a> to route runs to that machine.</p>
+<p>By default a runner accepts only your personal work and must be online to
+receive new submissions. An organization owner or administrator can register
+a shared runner. Use an account whose files and logins are safe for everyone
+who can submit work. This example also lets the controller queue submissions
+while the runner is offline after its first connection.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span>register<span class="w"> </span>build-machine<span class="w"> </span>--scope<span class="w"> </span>org<span class="w"> </span>--allow-offline
+</code></pre></div>
+<p>The controller keeps capacity reserved if a runner disconnects during a run.
+By default it waits indefinitely. To fail a lost run automatically, set a
+positive whole number of hours. The timer starts at loss of contact and resets
+on reconnect. A shorter timeout can affect already lost runs immediately.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span><span class="nb">set</span><span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER_ID</span><span class="s2">"</span><span class="w"> </span>--lost-timeout-hours<span class="w"> </span><span class="m">1</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span><span class="nb">set</span><span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER_ID</span><span class="s2">"</span><span class="w"> </span>--lost-timeout-hours<span class="w"> </span>never
+</code></pre></div>
+<p>You can also set the timeout during registration. Automatic failure releases
+capacity but <strong>cannot stop the process</strong>. Check the machine before repeating
+work with side effects. To resolve a lost run yourself, first verify that the
+process has stopped and cannot start later. Use the run UUID in the lost runs section of <code>runner list</code>,
+including for revoked runners.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span>resolve<span class="w"> </span><span class="s2">"</span><span class="nv">$RUN_ID</span><span class="s2">"</span><span class="w"> </span>--confirmed-stopped
+</code></pre></div>
+<p>If a connected runner reports no record of an attempt that can no longer be
+retried, the same manual confirmation is available. The automatic timeout only
+counts time without contact.</p>
+<p>Finish or cancel queued and active work before rotating credentials. Rotation invalidates the old
+credential and prints a fresh enrollment command. Keep the same storage.
+Omit <code>--rotate</code> from the printed command if the runner never enrolled.
+Revocation permanently disables the registration, fails queued runs and may leave processes
+running on the machine.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span>rotate<span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER_ID</span><span class="s2">"</span><span class="w"> </span>--confirm
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>zeroshot<span class="w"> </span>runner<span class="w"> </span>revoke<span class="w"> </span><span class="s2">"</span><span class="nv">$RUNNER_ID</span><span class="s2">"</span><span class="w"> </span>--confirm
+</code></pre></div>
+<p>All runner commands support <code>--json</code>. List and show return <code>enabled</code>, <code>targets</code>
+and <code>unresolved</code>. Show filters both lists to one registration UUID. Register
+and rotate return <code>targetId</code>, <code>expiresAt</code> and the secret <code>enrollmentCode</code>.
+Keep that output out of logs.</p>
 
 
 
@@ -4041,7 +4384,7 @@ The original GitHub task-resolution extension continues to serve clients using i
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-22">22 December 2026</time>
+    Last updated <time datetime="2026-12-31">31 December 2026</time>
   </span>
 
     
@@ -4094,13 +4437,13 @@ The original GitHub task-resolution extension continues to serve clients using i
         
         
           
-          <a href="../target-files/" class="md-footer__link md-footer__link--next" aria-label="Next: Target files">
+          <a href="../environments/" class="md-footer__link md-footer__link--next" aria-label="Next: Saved environments">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Target files
+                Saved environments
               </div>
             </div>
             <div class="md-footer__button md-icon">
