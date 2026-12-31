@@ -13,6 +13,8 @@ mod discard_workspace_tests;
 mod inspection;
 #[path = "native_v2_cli_portable/postmortem_tests.rs"]
 mod postmortem_tests;
+#[path = "native_v2_cli_portable/process_completion_contract.rs"]
+mod process_completion_contract;
 #[path = "native_v2_cli_portable/startup.rs"]
 mod startup;
 #[cfg(unix)]

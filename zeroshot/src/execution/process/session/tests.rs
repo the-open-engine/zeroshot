@@ -7,7 +7,7 @@ type SessionFixture = (
     mpsc::Receiver<WriterCommand>,
     mpsc::Sender<ProcessOutputChunk>,
     watch::Receiver<bool>,
-    watch::Sender<Option<Arc<ProcessSessionOutput>>>,
+    watch::Sender<Option<Arc<ProcessSessionCompletion>>>,
 );
 
 #[test]
@@ -143,7 +143,12 @@ fn session_fixture(completion: Option<ProcessSessionOutput>) -> SessionFixture {
     let (stdout, stdout_rx) = mpsc::channel(2);
     let (stdin, stdin_rx) = mpsc::channel(2);
     let (release, release_rx) = watch::channel(false);
-    let (completion_tx, completion_rx) = watch::channel(completion.map(Arc::new));
+    let (completion_tx, completion_rx) = watch::channel(completion.map(|output| {
+        Arc::new(ProcessSessionCompletion {
+            output,
+            forced_on_release: false,
+        })
+    }));
     (
         ProcessSession {
             stdout: stdout_rx,
@@ -171,5 +176,22 @@ fn output() -> ProcessSessionOutput {
         timed_out: false,
         cleanup: ProcessCleanupEvidence::Reaped,
         post_launch_error: None,
+    }
+}
+
+#[tokio::test]
+async fn private_release_evidence_is_retained_across_public_completion_reads() {
+    for forced_on_release in [false, true] {
+        let expected = output();
+        let (mut session, _stdin, _stdout, _release, completion) = session_fixture(None);
+        assert!(!session.forced_on_release());
+        completion.send_replace(Some(Arc::new(ProcessSessionCompletion {
+            output: expected.clone(),
+            forced_on_release,
+        })));
+        assert_eq!(session.wait().await.assert_value(), expected);
+        assert_eq!(session.forced_on_release(), forced_on_release);
+        assert_eq!(session.release().await.assert_value(), expected);
+        assert_eq!(session.forced_on_release(), forced_on_release);
     }
 }

@@ -3,6 +3,8 @@ use openengine_cluster_testkit::assertions::AssertValue;
 
 use super::*;
 
+#[path = "tests/release.rs"]
+mod release;
 #[path = "tests/settlement.rs"]
 mod settlement;
 

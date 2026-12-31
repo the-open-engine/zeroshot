@@ -57,6 +57,7 @@ fn codex_process_fixture() {
                 }
             }
             "turn/start" => {
+                fs::write(root.join("turn.json"), request.to_string()).assert_value();
                 println!(
                     "{}",
                     serde_json::json!({"id":id,"result":{"turn":{"id":"settled-turn"}}})
@@ -68,7 +69,7 @@ fn codex_process_fixture() {
         std::io::stdout().flush().assert_value();
     }
     let mut descendant = None;
-    if mode == "hang" {
+    if matches!(mode.as_str(), "hang" | "descendant-exit") {
         descendant = Some(
             Command::new(std::env::current_exe().assert_value())
                 .args(["--exact", FIXTURE_TEST, "--nocapture"])
@@ -97,22 +98,24 @@ fn codex_process_fixture() {
         eprintln!("teardown detail {SECRET}");
     }
     match mode.as_str() {
-        "clean" | "delayed-startup" => std::process::exit(0),
-        "exit" => std::process::exit(1),
-        "signal" => {
-            #[cfg(unix)]
-            // SAFETY: this dedicated fixture process terminates only itself.
-            unsafe {
-                libc::raise(libc::SIGKILL);
+        "clean" | "delayed-startup" | "descendant-exit" => std::process::exit(0),
+        "eof" | "delayed-exit" | "release-signal" => {
+            let mut tail = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut tail).assert_value();
+            fs::write(root.join("stdin-closed"), b"ready").assert_value();
+            if mode == "delayed-exit" {
+                std::thread::sleep(Duration::from_millis(400));
             }
-            #[cfg(windows)]
-            // SAFETY: the pseudo-handle denotes only this dedicated fixture process.
-            unsafe {
-                use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-                TerminateProcess(GetCurrentProcess(), 1);
+            if mode != "release-signal" {
+                std::process::exit(0);
             }
-            panic!("fixture termination returned");
+            while !root.join("kill").exists() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            terminate_fixture();
         }
+        "exit" => std::process::exit(1),
+        "signal" => terminate_fixture(),
         "closed-stdout" => {
             #[cfg(unix)]
             // SAFETY: only the fixture's stdout is closed; its process deliberately stays alive.
@@ -140,6 +143,21 @@ fn codex_process_fixture() {
     }
 }
 
+fn terminate_fixture() -> ! {
+    #[cfg(unix)]
+    // SAFETY: this dedicated fixture process terminates only itself.
+    unsafe {
+        libc::raise(libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    // SAFETY: the pseudo-handle denotes only this dedicated fixture process.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        TerminateProcess(GetCurrentProcess(), 1);
+    }
+    panic!("fixture termination returned");
+}
+
 #[tokio::test]
 async fn each_startup_request_gets_its_own_response_timeout() {
     for resume in [None, Some("settled-thread")] {
@@ -159,7 +177,7 @@ async fn each_startup_request_gets_its_own_response_timeout() {
             );
             fs::write(directory.child(&format!("release-{id}")), b"reply").assert_value();
         }
-        let (output, cleanup) = task.await.assert_value();
+        let (output, cleanup, _) = task.await.assert_value();
         let output = output.assert_value();
         assert_eq!(output.final_message().assert_value(), "done");
         assert!(
@@ -183,7 +201,7 @@ async fn an_unanswered_startup_request_still_times_out_and_cleans_up() {
     tokio::time::pause();
     tokio::time::advance(REQUEST_TIMEOUT + Duration::from_secs(1)).await;
     tokio::time::resume();
-    let (output, cleanup) = task.await.assert_value();
+    let (output, cleanup, _) = task.await.assert_value();
     assert!(
         output
             .assert_value()
@@ -194,8 +212,11 @@ async fn an_unanswered_startup_request_still_times_out_and_cleans_up() {
     assert!(cleanup.cleanup.proves_tree_empty());
 }
 
-type DelayedTurn =
-    tokio::task::JoinHandle<(Result<CodexOutput, NodeRunnerError>, ProcessSessionOutput)>;
+type DelayedTurn = tokio::task::JoinHandle<(
+    Result<CodexOutput, NodeRunnerError>,
+    ProcessSessionOutput,
+    bool,
+)>;
 
 fn start_delayed_turn(
     mut process: CodexProcess,
@@ -223,7 +244,11 @@ fn start_delayed_turn(
             &mut Vec::new(),
         )
         .await;
-        (output, process.wait().await.assert_value())
+        (
+            output,
+            process.wait().await.assert_value(),
+            process.forced_on_release(),
+        )
     })
 }
 
@@ -288,7 +313,16 @@ async fn open_fixture(
 
 #[tokio::test]
 async fn completed_turn_settles_with_usage_and_one_redacted_teardown_log() {
-    for mode in ["clean", "exit", "signal", "hang", "closed-stdout"] {
+    for mode in [
+        "clean",
+        "eof",
+        "delayed-exit",
+        "descendant-exit",
+        "exit",
+        "signal",
+        "hang",
+        "closed-stdout",
+    ] {
         let directory = TestDirectory::new("codex-completed-settlement");
         let (_cancel, control, mut durable) = test_support::control_with_capacity(16);
         let mut process = open_fixture(&directory, &control, mode).await;
@@ -318,7 +352,12 @@ async fn completed_turn_settles_with_usage_and_one_redacted_teardown_log() {
         assert!(output.failure_message().is_none());
         let completion = process.wait().await.assert_value();
         assert!(completion.cleanup.proves_tree_empty());
-        if mode == "hang" {
+        assert_eq!(
+            process.forced_on_release(),
+            matches!(mode, "hang" | "closed-stdout"),
+            "{mode}: {completion:?}"
+        );
+        if matches!(mode, "hang" | "descendant-exit") {
             let lock = fs::OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -330,6 +369,8 @@ async fn completed_turn_settles_with_usage_and_one_redacted_teardown_log() {
         drop(control);
         let mut diagnostics = Vec::new();
         let mut usages = Vec::new();
+        let mut answers = Vec::new();
+        let mut settlements = Vec::new();
         while let Ok(event) = durable.recv().await {
             match event {
                 DurableNodeEvent::Output { output, .. }
@@ -338,15 +379,39 @@ async fn completed_turn_settles_with_usage_and_one_redacted_teardown_log() {
                     diagnostics.push(output.text)
                 }
                 DurableNodeEvent::TokenUsage(usage) => usages.push(usage),
+                DurableNodeEvent::Output { output, .. }
+                    if output.stream == LiveOutputStream::Output =>
+                {
+                    answers.push(output.text)
+                }
+                DurableNodeEvent::Output { output, .. }
+                    if output.text.starts_with("Codex process settlement") =>
+                {
+                    assert_eq!(output.stream, LiveOutputStream::System);
+                    assert!(output.diagnostic.is_none());
+                    settlements.push(output.text);
+                }
                 _ => {}
             }
         }
+        assert_eq!(answers, ["done"], "{mode}");
         assert_eq!(usages.len(), 1);
         let usage = usages[0].assert_value();
         assert_eq!(usage.input_tokens.get(), 17);
         assert_eq!(usage.output_tokens.get(), 9);
-        if mode == "clean" {
+        if matches!(mode, "hang" | "closed-stdout") {
             assert!(diagnostics.is_empty());
+            assert_eq!(settlements.len(), 1);
+            assert!(settlements[0].contains("release wait expired; tree empty"));
+            assert!(settlements[0].contains("teardown detail [REDACTED]"));
+            assert!(!settlements[0].contains(SECRET));
+            #[cfg(unix)]
+            assert!(settlements[0].contains("terminated by signal 9"));
+            #[cfg(windows)]
+            assert!(settlements[0].contains("exited with status 1"));
+        } else if matches!(mode, "clean" | "eof" | "delayed-exit" | "descendant-exit") {
+            assert!(diagnostics.is_empty());
+            assert!(settlements.is_empty());
         } else {
             assert_eq!(diagnostics.len(), 1, "{mode}: {diagnostics:?}");
             assert!(diagnostics[0].contains("teardown failed after the completed turn"));
@@ -455,4 +520,101 @@ async fn cancellation_after_completed_turn_still_confirms_cleanup() {
         17
     );
     assert!(durable.recv().await.is_err());
+}
+
+#[tokio::test]
+async fn effort_is_sent_on_every_turn_including_resume_and_native_default() {
+    use crate::native_v2_contract::NodeRuntimeBinding;
+    use crate::worker_catalog::ReasoningEffort;
+    for effort in [
+        None,
+        Some(ReasoningEffort::Low),
+        Some(ReasoningEffort::Medium),
+        Some(ReasoningEffort::High),
+        Some(ReasoningEffort::Xhigh),
+        Some(ReasoningEffort::Max),
+    ] {
+        for resume in [None, Some("settled-thread")] {
+            let directory = TestDirectory::new("codex-turn-effort");
+            let (_cancel, control, _durable) = test_support::control_with_capacity(16);
+            let mut process = open_fixture(&directory, &control, "eof").await;
+            let session = CodexSession::new();
+            let mut invocation = test_support::null_worker_invocation(
+                test_support::request("effort", "worker", (1, 1)),
+                Arc::new(CodexSession::new()),
+            );
+            let NodeRuntimeBinding::Agent {
+                effort: selected, ..
+            } = &mut invocation.node.binding
+            else {
+                panic!("expected agent");
+            };
+            *selected = effort;
+            let output = exchange_turn(
+                &mut process,
+                "prompt",
+                &ProcessTurnContext {
+                    control: &control,
+                    session: &session,
+                    resumed: resume.is_some(),
+                    resume,
+                    invocation: &invocation,
+                },
+                &mut Vec::new(),
+            )
+            .await
+            .assert_value();
+            assert!(output.is_completed());
+            let request: Value = serde_json::from_str(&directory.read("turn.json")).assert_value();
+            assert_eq!(
+                request["params"]["effort"],
+                json!(effort.map(crate::native_v2_capsule::provider_process::effort_token))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn independent_kill_after_release_request_retains_failure_evidence() {
+    let directory = TestDirectory::new("codex-release-independent-kill");
+    let (_cancel, control, _durable) = test_support::control_with_capacity(16);
+    let process = open_fixture(&directory, &control, "release-signal").await;
+    // The fixture accepts a normal turn but waits for an external test command to terminate.
+    let task = start_delayed_turn(process, control, None);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !directory.child("stdin-closed").exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .assert_value();
+    // Freeze the adapter's wait, then advance just its 250ms grace. Keep the executor active
+    // so paused time cannot automatically expire the supervisor's separate one-second wait.
+    for _ in 0..32 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::pause();
+    tokio::time::advance(COMPLETED_TURN_GRACE + Duration::from_millis(1)).await;
+    for _ in 0..32 {
+        tokio::task::yield_now().await;
+    }
+    fs::write(directory.child("kill"), b"kill").assert_value();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while !task.is_finished() {
+        assert!(
+            std::time::Instant::now() < end,
+            "independent kill did not settle"
+        );
+        tokio::task::yield_now().await;
+    }
+    tokio::time::resume();
+    let (output, completion, forced_on_release) = task.await.assert_value();
+    assert!(output.assert_value().is_completed());
+    assert!(!forced_on_release, "{completion:?}");
+    assert!(completion.cleanup.proves_tree_empty());
+    assert!(
+        cleanup_failure_diagnostic(&Ok(completed_output()), &Ok(completion), None, &[])
+            .assert_value()
+            .contains("teardown failed")
+    );
 }

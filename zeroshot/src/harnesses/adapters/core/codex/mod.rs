@@ -135,7 +135,7 @@ impl NativeV2CodexAdapter {
         files: &ProviderExecutionFiles,
     ) -> Result<ProcessSessionCommand, NodeRunnerError> {
         let invocation = turn.invocation;
-        let (model, effort) = agent_selection(&invocation.node.binding).map_err(|error| {
+        let (model, _) = agent_selection(&invocation.node.binding).map_err(|error| {
             with_driver_detail(error, "Codex command requires an agent runtime binding")
         })?;
         let access = agent_workspace_access(invocation.role).map_err(|error| {
@@ -165,7 +165,7 @@ impl NativeV2CodexAdapter {
         if !(self.config.local_user.is_some() && self.config.provider == CodexProvider::OpenAi) {
             add_provider_args(&mut argv, self.config.provider, &environment)?;
         }
-        add_node_args(&mut argv, model.as_str(), effort.copied());
+        add_node_args(&mut argv, model.as_str());
         let native = crate::harnesses::native_config::invocation_args(
             invocation,
             "codex",

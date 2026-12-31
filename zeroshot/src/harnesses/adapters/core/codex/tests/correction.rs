@@ -88,7 +88,6 @@ async fn openrouter_correction_scopes_configuration_to_the_resume_command() {
         "arg=model_providers.openrouter.base_url=\"https://openrouter.ai/api/v1\"\n",
         "arg=model_providers.openrouter.env_key=\"OPENROUTER_API_KEY\"\n",
         "arg=model_providers.openrouter.wire_api=\"responses\"\n",
-        "arg=model_reasoning_effort=\"max\"\n",
     ] {
         assert!(
             resumed.contains(expected),
@@ -97,6 +96,8 @@ async fn openrouter_correction_scopes_configuration_to_the_resume_command() {
     }
     assert!(resumed.contains("arg=model=\"openai/gpt-5.6-sol\"\n"));
     assert_eq!(capture.matches("thread=thread-123\n").count(), 1);
+    assert!(!capture.contains("arg=model_reasoning_effort="));
+    assert!(!capture.contains("arg=--effort"));
     assert!(!capture.contains("arg=web_search="));
     assert!(!capture.contains("arg=sandbox_workspace_write.network_access="));
 }
