@@ -176,7 +176,31 @@ in CI, or on managed targets.
 - **Durable state and recovery:** local runs persist to SQLite, so you can resume failed runs from
   checkpoints, steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
 
-### Or enforce a reproduce-first bugfix
+### Graph mechanisms
+
+<p align="center">
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms">
+    <img src="docs/assets/graph-mechanisms.png" alt="Six zeroshot graph mechanisms: map fans out a list across parallel update-and-review steps; votes routes on a 2-of-3 quorum; peers lets API and UI agents exchange messages in parallel; import nests Release, Review and Compatibility profiles; ask pauses for human approval; wait pauses until a scheduled time." width="840" />
+  </a>
+</p>
+
+| Mechanism                                                                              | What it gives you                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`loop`** (directed cycles)                                                           | Bounded review → reject → repair → re-review cycles with explicit retry caps                                                                                                                                                        |
+| **`par`** (parallel fan-out/join)                                                      | Run independent reviewers or tracks simultaneously (e.g. Claude Code + Codex on the same diff) and join on all verdicts                                                                                                             |
+| **`map`** (dynamic fan-out)                                                            | Fan out over a list of review units, packages, or files with bounded concurrency and join the results                                                                                                                               |
+| **`choice` & voting**                                                                  | Deterministic branching on structured verdicts or multi-reviewer quorum                                                                                                                                                             |
+| **`seq` & [profile imports](docs/reference/cluster/graph.md#profile-imports)**         | Ordered pipelines and nested subgraphs composed from saved profiles                                                                                                                                                                 |
+| **[Peer networks](docs/reference/cluster/graph.md#peer-networks)**                     | Direct agent-to-agent messaging within a stage                                                                                                                                                                                      |
+| **[Human approval](docs/guides/ask-a-person.md) & [waits](docs/guides/wait.md)**       | Pause a run for a person's answer or a scheduled time                                                                                                                                                                               |
+| **[Delivery](docs/guides/forge-delivery.md) & [files](docs/guides/file-workflows.md)** | Keep edits local, push a branch, open or merge PRs/MRs (GitHub, GHE, GitLab, Azure DevOps, Forgejo), or emit typed files                                                                                                            |
+| **[Active Memory](docs/guides/active-memory.md) & [stacks](docs/guides/stacks.md)**    | Carry lessons across runs, coordinate [plans](docs/guides/planning.md) and Platform stacked PRs, and keep [secrets](docs/concepts/runtimes-and-connections.md#runtime-configuration-contains-names-not-secret-values) out of graphs |
+
+## A few examples
+
+Three software development graphs built from the same mechanisms to enforce different gates.
+
+### Reproduce-first bugfix
 
 A reproducer writes a failing test on current code first. If it cannot reproduce the bug, a choice
 branch stops the run and asks for more information before any application code changes. Otherwise,
@@ -200,27 +224,57 @@ CI failure loops back to fix with the failing output.
 
 </details>
 
-[More example topologies](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#topology) · [Full release graph JSON](docs/assets/release-factory/release-factory.graph.json)
+### Web app feature
 
-### Graph mechanisms
+Protect expensive browser sessions with cheap diff checks first. Once `implement` finishes,
+`code review` and `security` check the diff in parallel. When both pass, the graph boots the
+frontend for parallel desktop UI, mobile, and accessibility checks, then boots the full stack for
+adversarial end-to-end testing before opening a PR and waiting for CI. Any rejection or failure
+loops back to `implement`.
 
 <p align="center">
-  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms">
-    <img src="docs/assets/graph-mechanisms.png" alt="Six zeroshot graph mechanisms: map fans out a list across parallel update-and-review steps; votes routes on a 2-of-3 quorum; peers lets API and UI agents exchange messages in parallel; import nests Release, Review and Compatibility profiles; ask pauses for human approval; wait pauses until a scheduled time." width="840" />
-  </a>
+  <img src="docs/assets/zeroshot-workflow-webapp.svg" alt="Web app feature graph: implement feeds parallel code review and security diff checks, then booted frontend checks for desktop UI, mobile, and accessibility in parallel, then full-stack adversarial end-to-end testing, then PR, CI, and merge. Any rejection or failure loops back to implement." width="840" />
 </p>
 
-| Mechanism                                                                              | What it gives you                                                                                                                                                                                                                   |
-| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`loop`** (directed cycles)                                                           | Bounded review → reject → repair → re-review cycles with explicit retry caps                                                                                                                                                        |
-| **`par`** (parallel fan-out/join)                                                      | Run independent reviewers or tracks simultaneously (e.g. Claude Code + Codex on the same diff) and join on all verdicts                                                                                                             |
-| **`map`** (dynamic fan-out)                                                            | Fan out over a list of review units, packages, or files with bounded concurrency and join the results                                                                                                                               |
-| **`choice` & voting**                                                                  | Deterministic branching on structured verdicts or multi-reviewer quorum                                                                                                                                                             |
-| **`seq` & [profile imports](docs/reference/cluster/graph.md#profile-imports)**         | Ordered pipelines and nested subgraphs composed from saved profiles                                                                                                                                                                 |
-| **[Peer networks](docs/reference/cluster/graph.md#peer-networks)**                     | Direct agent-to-agent messaging within a stage                                                                                                                                                                                      |
-| **[Human approval](docs/guides/ask-a-person.md) & [waits](docs/guides/wait.md)**       | Pause a run for a person's answer or a scheduled time                                                                                                                                                                               |
-| **[Delivery](docs/guides/forge-delivery.md) & [files](docs/guides/file-workflows.md)** | Keep edits local, push a branch, open or merge PRs/MRs (GitHub, GHE, GitLab, Azure DevOps, Forgejo), or emit typed files                                                                                                            |
-| **[Active Memory](docs/guides/active-memory.md) & [stacks](docs/guides/stacks.md)**    | Carry lessons across runs, coordinate [plans](docs/guides/planning.md) and Platform stacked PRs, and keep [secrets](docs/concepts/runtimes-and-connections.md#runtime-configuration-contains-names-not-secret-values) out of graphs |
+<details>
+<summary>Read the same graph as text</summary>
+
+The implement step writes the change. Code review and security check the diff in parallel first so
+cheap checks catch problems before any browser starts. When both approve, the graph boots the
+frontend and runs desktop UI, mobile, and accessibility checks in parallel. Next, an adversarial
+end-to-end verifier boots the full stack before delivery opens a PR, waits for CI, and merges. Any
+rejection or CI failure loops back to implement.
+
+</details>
+
+### Risky migration
+
+For schema or auth changes you do not want blindly auto-merged, parallel zero-token `script` steps
+dry-run the migration and test rollback right after `implement`, then `security` and `code review`
+must both approve. Next, a calibrated [decision node](docs/reference/runtime-plan.md#decision) uses
+the evidence to judge whether the change needs human sign-off. Only a high-confidence `no` skips
+straight to PR delivery; `yes`, a tie, or anything below the team's probability threshold pauses at
+an [ask](docs/guides/ask-a-person.md) node for an owner to approve or request revisions. Any script
+failure, review rejection, revision request, or CI failure loops back to `implement`.
+
+<p align="center">
+  <img src="docs/assets/zeroshot-workflow-migration.svg" alt="Risky migration graph: implement feeds parallel zero-token script steps that dry-run the migration and test rollback, then parallel security and code review that must both pass, then a calibrated decision node that skips straight to PR delivery only on a high-confidence no and otherwise pauses at a human ask owner gate before opening a PR, waiting for CI, and merging. Any script failure, review rejection, revision request, or CI failure loops back to implement." width="840" />
+</p>
+
+<details>
+<summary>Read the same graph as text</summary>
+
+The implement step writes the schema or auth change. Parallel zero-token script steps dry-run the
+migration and test rollback. Once both pass, security and code review run in parallel with
+unanimous approval required. A calibrated decision node then evaluates whether the change needs
+owner sign-off: if the answer is no above the team's probability threshold, delivery opens a PR
+directly; if the answer is yes or uncertain, an ask node pauses for an owner to approve or request
+revisions before opening a PR, waiting for CI, and merging. Any script failure, review rejection,
+revision request, or CI failure loops back to implement.
+
+</details>
+
+[More example topologies](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#topology) · [Full release graph JSON](docs/assets/release-factory/release-factory.graph.json)
 
 ## Built-in graphs
 
