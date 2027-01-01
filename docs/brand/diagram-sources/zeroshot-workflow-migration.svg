@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="400" viewBox="0 0 1120 400" role="img" aria-labelledby="title desc">
+<title id="title">Risky migration graph with rollback check, decision node, and human sign-off using zeroshot mechanisms</title>
+<desc id="desc">An implement step writes a schema or auth change. Parallel deterministic zero-token script steps dry-run the migration and test rollback. Next, security and code review must both pass in parallel. A calibrated decision node evaluates whether the change needs sign-off: if safe with high confidence, delivery opens a PR directly; if yes or uncertain, an ask node pauses for an owner to approve or request revisions. Delivery opens a PR, waits for CI, and merges. Any script failure, review rejection, revision request, or CI failure loops back to implement.</desc>
+<defs>
+<style>
+  svg { --paper:#faf7f1; --ink:#26221c; --muted:#70685d; --red:#c2240c; --green:#24723a; --shade:#f0eadf }
+  .paper { fill:var(--paper) }
+  .shade { fill:var(--shade) }
+  .ink { fill:var(--ink) }
+  .muted { fill:var(--muted) }
+  .red { fill:var(--red) }
+  .green { fill:var(--green) }
+  .box,.wire,.back,.ok { fill:none; stroke:var(--ink); stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round }
+  .wire { marker-end:url(#next) }
+  .back { stroke:var(--red); stroke-dasharray:8 7 }
+  .ok { stroke:var(--green); stroke-width:2.6 }
+  @media (prefers-color-scheme:dark) {
+    svg { --paper:#171411; --ink:#faf7f1; --muted:#a99f91; --red:#ff8067; --green:#82d79b; --shade:#302a23 }
+  }
+</style>
+<marker id="next" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path class="box" d="M2 2L10 6 2 10" style="stroke-width:1.6"/></marker>
+<marker id="again" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path d="M2 2L10 6 2 10" fill="none" stroke="var(--red)" stroke-linecap="round" stroke-width="1.6"/></marker>
+</defs>
+<rect class="paper" width="1120" height="400" rx="14"/>
+
+<!-- Stage 1: Implement -->
+<text x="78" y="28" font-size="14" text-anchor="middle" data-font="body" class="muted">step</text>
+<path class="box" d="M18 124 L138 123 137 180 19 179Z"/>
+<text x="78" y="159" font-size="24" text-anchor="middle" data-font="caveat" class="ink">implement</text>
+
+<!-- Fan-out to script steps -->
+<path class="wire" d="M138 142 C162 142 160 108 182 108"/>
+<path class="wire" d="M138 162 C162 162 160 198 182 198"/>
+
+<!-- Stage 2: Parallel zero-token scripts -->
+<text x="266" y="28" font-size="14" text-anchor="middle" data-font="body" class="muted">script (0 tokens)</text>
+<path class="shade" d="M186 80 L346 79 345 134 187 133Z"/>
+<path class="box" d="M186 80 L346 79 345 134 187 133Z"/>
+<text x="266" y="114" font-size="20" text-anchor="middle" data-font="caveat" class="ink">dry-run migration</text>
+
+<path class="shade" d="M186 172 L346 171 345 226 187 225Z"/>
+<path class="box" d="M186 172 L346 171 345 226 187 225Z"/>
+<text x="266" y="206" font-size="22" text-anchor="middle" data-font="caveat" class="ink">test rollback</text>
+
+<!-- Join and fan-out to reviews -->
+<path class="box" d="M346 108 C364 108 362 152 374 152"/>
+<path class="box" d="M346 198 C364 198 362 152 374 152"/>
+<path class="wire" d="M374 152 C388 152 386 108 402 108"/>
+<path class="wire" d="M374 152 C388 152 386 198 402 198"/>
+
+<!-- Stage 3: Parallel unanimous review -->
+<text x="466" y="28" font-size="14" text-anchor="middle" data-font="body" class="muted">par (all pass)</text>
+<path class="box" d="M406 80 L526 79 525 134 407 133Z"/>
+<text x="466" y="115" font-size="23" text-anchor="middle" data-font="caveat" class="ink">security</text>
+
+<path class="box" d="M406 172 L526 171 525 226 407 225Z"/>
+<text x="466" y="206" font-size="22" text-anchor="middle" data-font="caveat" class="ink">code review</text>
+
+<!-- Join to decision node -->
+<path class="box" d="M526 108 C540 108 538 152 548 152"/>
+<path class="box" d="M526 198 C540 198 538 152 548 152"/>
+<path class="wire" d="M548 152 H562"/>
+
+<!-- Stage 4: Calibrated decision node -->
+<text x="634" y="28" font-size="14" text-anchor="middle" data-font="body" class="muted">decision</text>
+<path class="box" d="M634 94 L704 152 634 210 564 152Z"/>
+<text x="634" y="147" font-size="20" text-anchor="middle" data-font="caveat" class="ink">needs</text>
+<text x="634" y="172" font-size="20" text-anchor="middle" data-font="caveat" class="ink">sign-off?</text>
+
+<!-- High-confidence safe path skips human ask -->
+<path class="wire" d="M634 94 V64 H952 V92 H976"/>
+<text x="794" y="55" font-size="19" text-anchor="middle" data-font="caveat" class="green">no (high confidence)</text>
+
+<!-- Yes or uncertain path pauses for human ask -->
+<path class="wire" d="M704 152 H772"/>
+<text x="738" y="124" font-size="18" text-anchor="middle" data-font="caveat" class="red">yes or</text>
+<text x="738" y="142" font-size="18" text-anchor="middle" data-font="caveat" class="red">uncertain</text>
+
+<!-- Stage 5: Human sign-off -->
+<text x="836" y="28" font-size="14" text-anchor="middle" data-font="body" class="muted">ask (human)</text>
+<path class="shade" d="M776 122 L896 121 895 182 777 181Z"/>
+<path class="box" d="M776 122 L896 121 895 182 777 181Z"/>
+<text x="836" y="160" font-size="23" text-anchor="middle" data-font="caveat" class="ink">ask owner</text>
+
+<!-- Approved wire to delivery -->
+<path class="wire" d="M896 152 H934 Q952 152 952 132 V106 H976"/>
+<text x="916" y="174" font-size="18" text-anchor="middle" data-font="caveat" class="green">approved</text>
+
+<!-- Stage 6: Delivery -->
+<text x="1036" y="28" font-size="14" text-anchor="middle" data-font="body" class="muted">delivery</text>
+<path class="box" d="M980 78 L1092 77 1091 120 981 119Z"/>
+<text x="1036" y="106" font-size="21" text-anchor="middle" data-font="caveat" class="ink">open PR</text>
+
+<path class="wire" d="M1036 120 V136"/>
+<path class="box" d="M980 140 L1092 139 1091 182 981 181Z"/>
+<text x="1036" y="168" font-size="21" text-anchor="middle" data-font="caveat" class="ink">wait CI</text>
+
+<path class="wire" d="M1036 182 V198"/>
+<path class="ok" d="M980 202 L1092 201 1091 244 981 243Z"/>
+<text x="1036" y="230" font-size="22" text-anchor="middle" data-font="caveat" class="green">merge</text>
+
+<!-- Repair loop back to implement -->
+<path class="back" d="M266 226 V340"/>
+<text x="278" y="288" font-size="20" text-anchor="start" data-font="caveat" class="red">fail</text>
+
+<path class="back" d="M466 226 V340"/>
+<text x="478" y="288" font-size="20" text-anchor="start" data-font="caveat" class="red">reject</text>
+
+<path class="back" d="M836 182 V340"/>
+<text x="848" y="288" font-size="20" text-anchor="start" data-font="caveat" class="red">revise</text>
+
+<path class="back" d="M980 166 H952 V340 H78 V186" marker-end="url(#again)"/>
+<text x="942" y="288" font-size="20" text-anchor="end" data-font="caveat" class="red">fail</text>
+
+<text x="520" y="372" font-size="22" text-anchor="middle" data-font="caveat" class="red">loop: failure or revision returns to implement</text>
+</svg>
