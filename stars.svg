@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="152" height="38" viewBox="0 0 152 38" role="img" aria-labelledby="title desc">
-  <title id="title">GitHub stars (2,511)</title>
-  <desc id="desc">zeroshot has 2,511 stars on GitHub.</desc>
+  <title id="title">GitHub stars (2,513)</title>
+  <desc id="desc">zeroshot has 2,513 stars on GitHub.</desc>
   <defs>
     <clipPath id="clip-stars">
       <path d="M 3.7 3.3 Q 76 1.6 148.8 3 Q 149.8 17.5 148.5 33.6 Q 76 35 3 33.8 Q 2.3 17.5 3.7 3.3 Z"/>
@@ -15,5 +15,5 @@
   <line x1="85" y1="7.5" x2="85" y2="29.5" stroke="#C2240C" stroke-width="1" stroke-opacity="0.24"/>
   <g transform="translate(14, 0)"><path d="M8 11.4l2.06 4.18 4.61.67-3.34 3.25.79 4.59L8 21.92l-4.12 2.17.79-4.59-3.34-3.25 4.61-.67Z" fill="#C2240C"/></g>
   <text x="54.5" y="23.1" text-anchor="middle" fill="#171411" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" letter-spacing="-0.01em">Stars</text>
-  <text x="118.5" y="23.0" text-anchor="middle" fill="#A81D08" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" font-weight="600">2,511</text>
+  <text x="118.5" y="23.0" text-anchor="middle" fill="#A81D08" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" font-weight="600">2,513</text>
 </svg>
