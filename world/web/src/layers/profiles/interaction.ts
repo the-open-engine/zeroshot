@@ -1,11 +1,12 @@
 import { factoryLabel } from '../../factory-types.js';
 import { outputLabel } from './output';
-/** The compound is always open. Its sign names the profile at town zoom and inspects work up close. */
+/** Live factories stay open on the map; idle hosted factories close their roof and stay quiet until approached or clicked. */
 import { LABEL_CONFIG } from '../../constants';
 import { esc } from '../../format';
 import { toScreen } from '../../iso-primitives';
 import type { AppState, RenderEnv, Selection } from '../../world-types';
 import type { Layer, LayerLabelContext } from '../types';
+import { factoryRoofClosure, focusedProfileKey, IDLE_ROOF_LIFT_END } from './central';
 import type { ProfileFactory } from './model';
 import { runsBreakdown } from './runs/story';
 import { awaitingNotice, stallNotice } from '../../host/status';
@@ -42,11 +43,12 @@ function selection(item: ProfileFactory): Selection {
 
 export function profileHits(env: RenderEnv, item: ProfileFactory) {
   const { x, y } = item;
-  const topZ = WALL_Z;
+  const closed = factoryRoofClosure(item, env.cam, focusedProfileKey(env.state)) >= 0.5;
+  const topZ = WALL_Z + (closed ? 14 : 0);
   const [sx, sy] = toScreen(env.cam, x, y, topZ / 2);
   // A low-priority prism yields to stations and run units. Up close, keep the yard clear of hover cards.
   env.hits.addPoint({
-    ...selection(item), label: closeView(env.cam) ? '' : item.name, x: sx, y: sy, r: SCREEN_HALF_H * env.cam.scale,
+    ...selection(item), label: !closed && closeView(env.cam) ? '' : item.name, x: sx, y: sy, r: SCREEN_HALF_H * env.cam.scale,
     worldRect: { x0: x - HALF_X, x1: x + HALF_X, y0: y - HALF_Y, y1: y + HALF_Y, z: 0, topZ },
   });
 }
@@ -81,7 +83,9 @@ function focusFactory(state: AppState, hit: Selection) {
   const town = state.world?.compounds.find(c => c.townId === hit.townId);
   const item = town?.profiles?.find(p => p.key === hit.itemId);
   if (!item) return;
-  return { townId: item.townId, ...floorArea(state.cam, item) };
+  const area = floorArea(state.cam, item);
+  const minScale = item.factoryId ? Math.max(area.minScale, IDLE_ROOF_LIFT_END + 0.1) : area.minScale;
+  return { townId: item.townId, ...area, minScale };
 }
 
 /** The sign's center sits just above the north wall's apex, so at town zoom it reads as the
@@ -105,6 +109,8 @@ export const profileInteraction: Pick<Layer<ProfileFactory>, 'selections' | 'lab
     const close = closeView(cam);
     const exclusions = [];
     for (const item of items) {
+      // Quiet by default: closed idle hosted roofs stay free of floating label pills until focused/centered or `All labels`.
+      if (factoryRoofClosure(item, cam, focusedProfileKey(state)) >= 0.5 && state.labelMode !== 'all') continue;
       if (cam.scale < .72 && state.labelMode !== 'all' && !prominent(item)) continue;
       const [x, y] = toScreen(cam, item.x, item.y);
       const r = SCREEN_HALF_W * cam.scale;

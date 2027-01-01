@@ -9,6 +9,7 @@ import { ScopeSwitcher } from './ScopeSwitcher';
 import { ReferenceButton } from './ReferencePanel';
 import { timelineSpan } from '../timeline-state';
 import { SkinMenu } from './SkinMenu';
+import { worldProfileExceptions, type FactoryException } from '../layers/profiles/central';
 
 const ISLAND_CLS =
   'hud-island pointer-events-auto inline-flex h-[42px] items-center gap-1 rounded-[13px] border border-[var(--line-strong)] bg-[var(--surface)] px-1.5 backdrop-blur-xl shadow-[0_12px_32px_-8px_var(--shadow),0_2px_6px_var(--shadow-soft)]';
@@ -105,6 +106,51 @@ function TopbarRightIsland() {
   );
 }
 
+function FactoryAttentionPill() {
+  const { state, actions } = useHud();
+  const { awaiting, stalled } = worldProfileExceptions(state.world);
+  if (!awaiting.length && !stalled.length) return null;
+
+  const awaitingTotal = awaiting.reduce((sum, e) => sum + e.count, 0);
+  const stalledTotal = stalled.reduce((sum, e) => sum + e.count, 0);
+
+  const jumpTo = (ex: FactoryException) => {
+    actions.closeMenus();
+    actions.openInspect({
+      kind: 'layer:profiles',
+      layerId: 'profiles',
+      itemId: ex.profile.key,
+      townId: ex.townId,
+      label: ex.profile.name,
+    });
+  };
+
+  return (
+    <div id="bar-attention" className={`${ISLAND_CLS} flex-none gap-1 px-1.5 text-[11.5px]`}>
+      {awaitingTotal > 0 && (
+        <button
+          type="button"
+          data-tip={`${awaiting[0].townLabel} · ${awaiting[0].profile.name}`}
+          onClick={() => jumpTo(awaiting[0])}
+          className="inline-flex h-[26px] items-center gap-1 rounded-full border border-[var(--warn-border)] bg-[var(--warn-soft)] px-2.5 font-semibold text-[var(--warn)] cursor-pointer transition-colors hover:brightness-95"
+        >
+          <span>{awaitingTotal} needs you</span>
+        </button>
+      )}
+      {stalledTotal > 0 && (
+        <button
+          type="button"
+          data-tip={`${stalled[0].townLabel} · ${stalled[0].profile.name}`}
+          onClick={() => jumpTo(stalled[0])}
+          className="inline-flex h-[26px] items-center gap-1 rounded-full border border-[var(--bad-border)] bg-[var(--bad-soft)] px-2.5 font-semibold text-[var(--bad)] cursor-pointer transition-colors hover:brightness-95"
+        >
+          <span>{stalledTotal} stalled</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Topbar() {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -130,32 +176,34 @@ export function Topbar() {
       id="bar"
       className="hud-bar pointer-events-none fixed top-[calc(14px+var(--safe-top))] right-[calc(14px+var(--safe-right))] left-[calc(14px+var(--safe-left))] z-35 flex items-start justify-between gap-3"
     >
-      <div id="bar-left" className={`${ISLAND_CLS} min-w-0 max-w-full`}>
-        <div className="bar-scope inline-flex min-w-0 items-center gap-1">
-          <button
-            id="brand-home"
-            type="button"
-            data-tip="Fit all"
-            aria-label="Fit all settlements"
-            onClick={() => {
-              actions.closeMenus();
-              actions.fitAll();
-            }}
-            className="group inline-flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[9px] border border-transparent bg-transparent text-[var(--ink)] cursor-pointer transition-colors hover:bg-[var(--inset)] hover:text-[var(--accent)]"
-          >
-            <img
-              src={crowMark}
-              alt=""
-              aria-hidden="true"
-              draggable={false}
-              className="brand-crow block h-[22px] w-[22px] -rotate-2 object-contain transition-transform duration-200 group-hover:-rotate-6 group-hover:scale-105"
-            />
-          </button>
+      <div className="flex min-w-0 max-w-full items-center gap-2">
+        <div id="bar-left" className={`${ISLAND_CLS} min-w-0 max-w-full`}>
+          <div className="bar-scope inline-flex min-w-0 items-center gap-1">
+            <button
+              id="brand-home"
+              type="button"
+              data-tip="Fit all"
+              aria-label="Fit all settlements"
+              onClick={() => {
+                actions.closeMenus();
+                actions.fitAll();
+              }}
+              className="group inline-flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[9px] border border-transparent bg-transparent text-[var(--ink)] cursor-pointer transition-colors hover:bg-[var(--inset)] hover:text-[var(--accent)]"
+            >
+              <img
+                src={crowMark}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                className="brand-crow block h-[22px] w-[22px] -rotate-2 object-contain transition-transform duration-200 group-hover:-rotate-6 group-hover:scale-105"
+              />
+            </button>
 
-          <Separator orientation="vertical" className="mx-0.5 h-[18px]" />
-          <ScopeSwitcher />
+            <Separator orientation="vertical" className="mx-0.5 h-[18px]" />
+            <ScopeSwitcher />
+          </div>
         </div>
-
+        <FactoryAttentionPill />
       </div>
 
       <TopbarRightIsland />

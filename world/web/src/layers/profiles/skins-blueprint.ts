@@ -2,6 +2,7 @@
 import { P, poly } from '../../iso-primitives';
 import { radialGlow } from '../../lighting/index';
 import type { SkinGeometry } from '../../skin-geometry';
+import { factoryArchetype } from './central';
 import { paintProfileFactory } from './floor-common';
 import type { Canvas, CompoundState, FactorySkinPainter, PlaqueStyle } from './floor-common';
 import type { FloorStation, ProfileFactory } from './model';
@@ -207,6 +208,23 @@ export function blueprintFieldUnit(ctx: Canvas, unit: WagonUnit, t: number, stil
   blueprintCue(ctx, unit.status, { x, y, k: 1.6, spin: still ? .6 : t * 3 });
 }
 
+function blueprintRoof(ctx: Canvas, item: ProfileFactory) {
+  const arch = factoryArchetype(item);
+  poly(ctx, quad(-X, -Y, X, Y, WALL_Z), 'rgba(232,240,248,.92)', '#1b4a7a', 1.2);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(27,74,122,.35)';
+  ctx.lineWidth = .8;
+  ctx.setLineDash([3, 3]);
+  if (arch === 'assembly') {
+    for (let i = -1; i <= 1; i++) strokeGround(ctx, [[i * X * .55, -Y], [i * X * .55, Y]], WALL_Z + 2, .9, 'rgba(27,74,122,.45)');
+  } else if (arch === 'conservatory') {
+    strokeGround(ctx, [[-X + .2, 0], [X - .2, 0]], WALL_Z + 6, 1, 'rgba(27,74,122,.55)');
+  } else {
+    poly(ctx, quad(-X * .42, -Y * .42, X * .42, Y * .42, WALL_Z + 8), 'rgba(218,232,245,.92)', '#1b4a7a', 1);
+  }
+  ctx.restore();
+}
+
 const BLUEPRINT_PAINTER: FactorySkinPainter = {
   ground: blueprintGround,
   backWalls: blueprintBackWalls,
@@ -215,6 +233,7 @@ const BLUEPRINT_PAINTER: FactorySkinPainter = {
   station: blueprintStation,
   unit: blueprintUnit,
   frontWalls: blueprintFrontWalls,
+  roof: blueprintRoof,
   plaque: BLUEPRINT_PLAQUE,
 };
 

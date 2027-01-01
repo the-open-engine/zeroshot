@@ -1,6 +1,6 @@
 /** World (Illuminated Atlas) default profile factory painter. */
 import type { LayerGeometry } from '../types';
-import { worldBackWalls, worldFrontWalls, worldGantry, worldGround, worldPaint } from './building';
+import { worldBackWalls, worldFrontWalls, worldGantry, worldGround, worldPaint, worldRoof } from './building';
 import { worldCart } from './carts';
 import { WORLD_PLAQUE, worldPackets } from './floor';
 import { paintProfileFactory } from './floor-common';
@@ -28,7 +28,8 @@ export function drawFactory(g: LayerGeometry, item: ProfileFactory, t: number) {
       ctx.restore();
     },
     unit: worldCart,
-    frontWalls: () => worldFrontWalls(p),
+    frontWalls: (_ctx, item) => worldFrontWalls(p, item),
+    roof: (_ctx, item) => worldRoof(p, item),
     plaque: WORLD_PLAQUE,
   });
 }
