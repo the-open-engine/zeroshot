@@ -288,6 +288,31 @@ function renderReleaseNotes({ version, previousTag, commits }) {
       ''
     );
   }
+  if (commits.some(({ hash }) => hash === '181d3de29f6e4e5cff6af911b93cdd406c01687d')) {
+    lines.push(
+      '## Upgrading from v19.0.0',
+      '',
+      '**Provider keys in your shell or CI job.** When a target advertises deferred',
+      'provider access, the CLI forwards provider keys from your environment only',
+      'for connections declared in the runtime. Selecting OpenAI or Anthropic alone',
+      'no longer forwards `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. This also affects',
+      'hosted runs. The target may use a different saved account or reject the run',
+      'if it cannot find credentials.',
+      '',
+      'To keep using your shell key, add the matching field to your existing',
+      '`--uniform-runtime-config` file or agent binding. For OpenAI, use',
+      '`"connections": {"openai": ["OPENAI_API_KEY"]}`. For Anthropic, use',
+      '`"connections": {"anthropic": ["ANTHROPIC_API_KEY"]}`. Keep the secret',
+      'value in your environment. Platform authentication via `ZEROSHOT_API_KEY`',
+      'and runner-local subscription logins are unchanged.',
+      '',
+      '**Sharing a target registry with v19.0.0.** If you add a direct target with',
+      '`--allow-offline`, v19.0.0 can no longer read that registry, including',
+      'its Platform entry. Upgrade clients sharing the registry before opting in,',
+      'or use a separate `ZEROSHOT_CONFIG_DIR` for the new client.',
+      ''
+    );
+  }
   for (const [category, heading] of CATEGORIES) {
     const entries = groups.get(category);
     if (entries.length === 0) continue;
