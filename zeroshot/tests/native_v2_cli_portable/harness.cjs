@@ -52,6 +52,10 @@ function serve(run) {
           if (resumed) threadId = request.params.threadId;
           result = { thread: { id: threadId } };
           break;
+        case 'thread/name/set':
+          if (resumed || request.params.threadId !== threadId)
+            throw new Error('Unexpected thread rename');
+          break;
         case 'turn/start':
           if (process.env.FIXTURE_WORKSPACE_RECEIPTS)
             fs.appendFileSync(process.env.FIXTURE_WORKSPACE_RECEIPTS, process.cwd() + '\n');

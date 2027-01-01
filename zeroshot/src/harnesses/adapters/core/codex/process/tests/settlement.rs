@@ -20,6 +20,9 @@ const MODE: &str = "ZEROSHOT_CODEX_SETTLEMENT_FIXTURE";
 const ROOT: &str = "ZEROSHOT_CODEX_SETTLEMENT_ROOT";
 const SECRET: &str = "private-teardown-token";
 
+#[path = "thread_names.rs"]
+mod thread_names;
+
 #[test]
 fn codex_process_fixture() {
     let Ok(mode) = std::env::var(MODE) else {
@@ -35,9 +38,27 @@ fn codex_process_fixture() {
             std::thread::sleep(Duration::from_secs(1));
         }
     }
+    let capture_names = matches!(
+        mode.as_str(),
+        "named" | "unsupported" | "late-error" | "silent"
+    );
+    let mut names = Vec::new();
     for line in std::io::stdin().lock().lines() {
         let request: serde_json::Value = serde_json::from_str(&line.assert_value()).assert_value();
         let id = request["id"].clone();
+        if request["method"] == "thread/name/set" {
+            names.push(request);
+            match mode.as_str() {
+                "unsupported" => println!(
+                    "{}",
+                    json!({"id":id,"error":{"code":-32601,"message":"unknown method"}})
+                ),
+                "named" => println!("{}", json!({"id":id,"result":{}})),
+                _ => {} // Silence must not delay turn/start or consume a startup timeout.
+            }
+            std::io::stdout().flush().assert_value();
+            continue;
+        }
         if mode == "delayed-startup" && request.get("id").is_some() {
             fs::write(root.join(format!("request-{id}")), b"ready").assert_value();
             while !root.join(format!("release-{id}")).exists() {
@@ -57,16 +78,31 @@ fn codex_process_fixture() {
                 }
             }
             "turn/start" => {
+                if capture_names {
+                    fs::write(root.join("names"), json!(names).to_string()).assert_value();
+                    assert_eq!(request["params"]["input"][0]["text"], "private prompt");
+                }
                 println!(
                     "{}",
                     serde_json::json!({"id":id,"result":{"turn":{"id":"settled-turn"}}})
                 );
+                if mode == "late-error" && !names.is_empty() {
+                    println!(
+                        "{}",
+                        json!({"id":names[0]["id"],"error":{"code":-1,"message":SECRET,
+                        "data":{"codexErrorInfo":"unauthorized"}}})
+                    );
+                }
                 break;
             }
             _ => {}
         }
         std::io::stdout().flush().assert_value();
     }
+    finish_fixture_turn(&mode, root, capture_names);
+}
+
+fn finish_fixture_turn(mode: &str, root: &Path, capture_names: bool) {
     let mut descendant = None;
     if mode == "hang" {
         descendant = Some(
@@ -93,11 +129,11 @@ fn codex_process_fixture() {
         println!("{event}");
     }
     std::io::stdout().flush().assert_value();
-    if !matches!(mode.as_str(), "clean" | "delayed-startup") {
-        eprintln!("teardown detail {SECRET}");
+    if capture_names || matches!(mode, "clean" | "delayed-startup") {
+        std::process::exit(0);
     }
-    match mode.as_str() {
-        "clean" | "delayed-startup" => std::process::exit(0),
+    eprintln!("teardown detail {SECRET}");
+    match mode {
         "exit" => std::process::exit(1),
         "signal" => {
             #[cfg(unix)]

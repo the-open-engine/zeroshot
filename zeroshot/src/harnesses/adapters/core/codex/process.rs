@@ -253,6 +253,16 @@ impl ProtocolReader<'_> {
             .iter()
             .any(|request| request.get("method").is_some() && request.get("id").is_some());
         for request in requests {
+            // Leave a slot for the required turn. Never wait for a cosmetic request.
+            if self.sender.capacity() > 1
+                && let Some(name) = self.protocol.name_new_thread(
+                    &request,
+                    self.context.invocation,
+                    self.redactions,
+                )
+            {
+                let _ = self.sender.try_send(name);
+            }
             self.sender
                 .try_send(request)
                 .map_err(|_| "Codex protocol writer queue is full or closed".to_owned())?;
