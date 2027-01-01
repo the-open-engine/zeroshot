@@ -49,8 +49,7 @@ the new source revision here when refreshing the drawing.
 
 The [first-run guide](../getting-started/first-run.md) uses `zeroshot-workflow.svg` and
 `zeroshot-workflow-mobile.svg`. The README uses `zeroshot-workflow-bugfix.svg` for the
-reproduce-first bugfix example, alongside `zeroshot-workflow-release.svg` and
-`zeroshot-workflow-api.svg` / `zeroshot-workflow-api-mobile.svg`. Keep the API routes in sync with
+reproduce-first bugfix example. Keep the API routes in sync with
 [the example for agents](../llms.txt). Edit the labeled SVGs in `diagram-sources/`, then regenerate
 the outlined copies in `../assets/`. The exporter preserves accessible labels.
 

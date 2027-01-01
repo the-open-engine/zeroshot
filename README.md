@@ -139,10 +139,10 @@ Same arctic flight game on Codex (`functionality`, `visual`, `integrity` reviewe
   </a>
 </p>
 
-Beyond pull requests, the built-in `auto-research` graph runs 10 iterative experiment rounds where
-independent `evidence`, `method`, and `progress` judges decide whether to keep each candidate
-before moving on. In one run, 10 iterations made an exact geometry computation **21.1× faster** on
-CPU. [Watch the 20-second run](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#not-just-coding) · [Explore more topologies](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#topology) (security audit, trading algorithm, reproduce-first bugfix, and more)
+Beyond pull requests, the built-in `auto-research` graph runs 10 iterative experiment rounds by
+default, pairing three independent scouts and a researcher with a fresh read-only reviewer whose
+verdict controls whether each round is accepted or sent back for correction. In one run, 10
+iterations made an exact geometry computation **21.1× faster** on CPU. [Watch the 20-second run](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#not-just-coding) · [Explore more topologies](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#topology) (security audit, trading algorithm, reproduce-first bugfix, and more)
 
 <a id="your-factory-is-a-json-file"></a>
 
@@ -158,8 +158,10 @@ in CI, or on managed targets.
 
 ### Why graphs beat one long session
 
-- **No context rot:** each node starts in a fresh context window with only the typed handoff from
-  previous steps, so stale diffs, failed retries, and tool logs never pile up in one long session.
+- **No context rot:** nodes using `sessionScope: execution` (the default for reviewers) start each
+  visit in a fresh context window with only the typed handoff from previous steps, so stale diffs
+  and tool logs do not pile up, while nodes using `sessionScope: node_instance` (such as workers
+  during repairs) keep their own conversation across passes.
 - **Right model and tools for each step:** break work into focused nodes so each step runs with the
   agent, model, and tools suited to that task instead of asking a single generalist session to do
   everything.
