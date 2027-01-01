@@ -134,6 +134,16 @@ reproduced bugs reach `fix`, followed by a zero-token test `script` and unanimou
   <img src="docs/assets/zeroshot-workflow-bugfix.svg" alt="Reproduce-first bugfix graph: reproduce writes a failing test, a choice gate stops and asks for more information if the bug does not reproduce, otherwise fix makes the test pass, a zero-token script step runs the full test suite, acceptance and code review must both approve in parallel, and delivery opens a PR, waits for CI, and merges. Any test failure, review rejection, or CI failure loops back to fix with the failing output." width="840" />
 </p>
 
+### Web app feature
+
+Fast `code review` and `security` diff checks guard expensive browser runs. Once both approve, the
+graph boots the frontend for parallel `desktop UI`, `mobile`, and `a11y` checks, then boots the
+full stack for `adversarial e2e` before PR and CI, looping any rejection back to `implement`.
+
+<p align="center">
+  <img src="docs/assets/zeroshot-workflow-webapp.svg" alt="Web app feature graph: implement feeds parallel code review and security diff checks, then booted frontend checks for desktop UI, mobile, and accessibility in parallel, then full-stack adversarial end-to-end testing, then PR, CI, and merge. Any rejection or failure loops back to implement." width="840" />
+</p>
+
 ### Risky migration
 
 After `implement`, parallel zero-token `script` steps dry-run the migration and test rollback, then
