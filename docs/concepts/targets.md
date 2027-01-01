@@ -4,8 +4,8 @@ description: 'Choose local execution, a self-hosted target on Docker or Kubernet
 
 # Targets
 
-A target is where your agents run and their run history is stored. Choose it independently of the
-graph and models.
+A target accepts your runs and provides access to their history. To submit through Platform
+and execute on your own machine, [register a runner](../guides/registered-runners.md).
 
 | Target                        | Use it for                              | Source                                             |
 | ----------------------------- | --------------------------------------- | -------------------------------------------------- |
@@ -239,8 +239,8 @@ zeroshot delegation create release --owner org --organization ORGANIZATION_UUID
 Organization keys stay in their organization. Omitted profile and connection scopes follow the
 owner's scope. Keep provider and source credentials in their usual connections.
 
-Unset `ZEROSHOT_API_KEY` and use human login to manage delegations. Create a replacement key before
-revoking the old one:
+Unset `ZEROSHOT_API_KEY` and use human login to manage delegations, [registered runners](../reference/target-runtime.md#manage-registered-runners)
+and [saved environments](../reference/environments.md). Create a replacement key before revoking the old one.
 
 ```console
 zeroshot delegation list

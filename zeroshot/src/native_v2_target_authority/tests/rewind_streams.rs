@@ -97,6 +97,9 @@ async fn surviving_delivered_positions_continue_across_rewinds() {
             .assert_value();
         let (_, mut logs) = service
             .logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 run_id: root.clone(),
                 part_id: None,
                 from_cursor: None,
@@ -112,6 +115,9 @@ async fn surviving_delivered_positions_continue_across_rewinds() {
         assert_eq!(kept.record.message.as_str(), "kept");
         let (_, mut filtered) = service
             .logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 run_id: root.clone(),
                 part_id: None,
                 from_cursor: None,
@@ -266,6 +272,9 @@ async fn rewind_resets_open_streams_and_only_retained_positions_reconnect() {
         .expect("open run watch");
     let (_, mut logs) = subscriptions
         .run_logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             run_id: root.clone(),
             part_id: None,
             from_cursor: None,
@@ -306,6 +315,9 @@ async fn rewind_resets_open_streams_and_only_retained_positions_reconnect() {
     }
     let (_, mut filtered) = subscriptions
         .run_logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             run_id: root.clone(),
             part_id: None,
             from_cursor: None,
@@ -402,6 +414,9 @@ async fn rewind_resets_open_streams_and_only_retained_positions_reconnect() {
     let (retained, discarded): (Cursor, Cursor) = (positions.remove(0), positions.remove(0));
     let (_, mut replay) = subscriptions
         .run_logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             run_id: root.clone(),
             part_id: None,
             from_cursor: Some(retained),
@@ -429,6 +444,9 @@ async fn rewind_resets_open_streams_and_only_retained_positions_reconnect() {
     assert!(
         subscriptions
             .run_logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 run_id: root,
                 part_id: None,
                 from_cursor: Some(discarded),
@@ -437,5 +455,113 @@ async fn rewind_resets_open_streams_and_only_retained_positions_reconnect() {
             .await
             .is_err()
     );
+    server.abort();
+}
+
+#[tokio::test]
+async fn direct_logs_select_snapshot_tail_and_follow_on_the_public_transport() {
+    let ledger = Arc::new(FakeRunLedger::new());
+    let allocator = Arc::new(RequestAllocator::default());
+    let root = run_id();
+    let (address, endpoint, server) = direct_test_server(Arc::new(RequestFactory {
+        ledger: ledger.clone(),
+        allocator,
+    }))
+    .await;
+    assert_eq!(
+        target_discovery(address)
+            .await
+            .extensions
+            .log_selection
+            .assert_value()
+            .kind,
+        openengine_cluster_protocol::LOG_SELECTION_KIND
+    );
+    let transport = connect_transport(&endpoint, None).await;
+    let subscriptions = RunSubscriptionClient::new(&transport);
+    let mut submission = request().submission;
+    submission.graph = full_graph(vec![success_node_named("worker")]);
+    submission.initial_input = Value::Null;
+    let admitted = NativeV2Admission
+        .admit_with_policy(submission, DeliveryPolicy::Optional)
+        .await
+        .assert_value();
+    ledger
+        .create_or_get(CreateRun {
+            run_id: root.clone(),
+            submission_key: IdempotencyKey::new(root.as_str()).assert_value(),
+            submission_digest: Sha256Digest::new("c".repeat(64)).assert_value(),
+            admitted,
+        })
+        .await
+        .assert_value();
+    ledger
+        .append(&root, vec![RunEvent::RunStarted, started(&root)])
+        .await
+        .assert_value();
+    let count = crate::v2_run_ledger::MAX_REPLAY_EVENTS * 2 + 7;
+    for start in (0..count).step_by(100) {
+        ledger
+            .append(
+                &root,
+                (start..(start + 100).min(count))
+                    .map(|i| log(&format!("log-{i}")))
+                    .collect(),
+            )
+            .await
+            .assert_value();
+    }
+    ledger
+        .append(&root, vec![RunEvent::RunTokenUsageObserved { usage: None }])
+        .await
+        .assert_value();
+    let mut params = RunLogsParams::new(root.clone());
+    params.no_follow = true;
+    params.tail = Some(20);
+    let (receipt, mut logs) = subscriptions.run_logs(params).await.assert_value();
+    assert!(receipt.through_cursor.is_some());
+    ledger
+        .append(&root, vec![log("later")])
+        .await
+        .assert_value();
+    for i in count - 20..count {
+        let event = tokio::time::timeout(Duration::from_secs(3), logs.next())
+            .await
+            .assert_value()
+            .assert_value()
+            .assert_value();
+        let RunSubscriptionEvent::Event(event) = event else {
+            panic!("closed selected logs early");
+        };
+        assert_eq!(event.record.message.as_str(), format!("log-{i}"));
+    }
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(3), logs.next())
+            .await
+            .assert_value()
+            .assert_value(),
+        Ok(RunSubscriptionEvent::Closed {
+            reason: SubscriptionCloseReason::Done,
+            ..
+        })
+    ));
+    let mut params = RunLogsParams::new(root.clone());
+    params.tail = Some(1);
+    let (_, mut logs) = subscriptions.run_logs(params).await.assert_value();
+    let RunSubscriptionEvent::Event(event) = logs.next().await.assert_value().assert_value() else {
+        panic!("missing tail");
+    };
+    assert_eq!(event.record.message.as_str(), "later");
+    ledger.append(&root, vec![log("live")]).await.assert_value();
+    let RunSubscriptionEvent::Event(event) =
+        tokio::time::timeout(Duration::from_secs(3), logs.next())
+            .await
+            .assert_value()
+            .assert_value()
+            .assert_value()
+    else {
+        panic!("missing live output");
+    };
+    assert_eq!(event.record.message.as_str(), "live");
     server.abort();
 }

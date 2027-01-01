@@ -360,6 +360,9 @@ This method has no parameters.
 | <code>runId</code> | Yes | <code>{&quot;type&quot;:&quot;string&quot;}</code> |
 | <code>fromCursor</code> | No | <code>{&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 | <code>execution</code> | No | <code>{&quot;maxLength&quot;:128,&quot;minLength&quot;:1,&quot;pattern&quot;:&quot;^[^\\u0000-\\u001f\\u007f-\\u009f]+$&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
+| <code>noFollow</code> | No | <code>{&quot;description&quot;:&quot;Stop at the captured retained head instead of following new records.&quot;,&quot;type&quot;:&quot;boolean&quot;}</code> |
+| <code>tail</code> | No | <code>{&quot;description&quot;:&quot;Latest matching retained records, from 1 through 10000, before live delivery.&quot;,&quot;format&quot;:&quot;uint32&quot;,&quot;maximum&quot;:10000,&quot;minimum&quot;:1,&quot;type&quot;:[&quot;integer&quot;,&quot;null&quot;]}</code> |
+| <code>throughCursor</code> | No | <code>{&quot;description&quot;:&quot;Inclusive fixed boundary returned by a finite read; preserve on reconnect.&quot;,&quot;type&quot;:[&quot;string&quot;,&quot;null&quot;]}</code> |
 
 #### Result
 

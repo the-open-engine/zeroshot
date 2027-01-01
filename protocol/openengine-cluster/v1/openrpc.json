@@ -686,6 +686,39 @@
               "null"
             ]
           }
+        },
+        {
+          "name": "noFollow",
+          "required": false,
+          "schema": {
+            "description": "Stop at the captured retained head instead of following new records.",
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "tail",
+          "required": false,
+          "schema": {
+            "description": "Latest matching retained records, from 1 through 10000, before live delivery.",
+            "format": "uint32",
+            "maximum": 10000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "throughCursor",
+          "required": false,
+          "schema": {
+            "description": "Inclusive fixed boundary returned by a finite read; preserve on reconnect.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       ],
       "result": {

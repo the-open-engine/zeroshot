@@ -881,3 +881,30 @@ async fn local_environment_validation_allows_empty_base_and_public_variables() {
         );
     }
 }
+
+#[test]
+fn saved_environment_requires_an_explicit_named_target_and_no_other_environment() {
+    const ID: &str = "0192af4c-7b8c-744f-92d3-21cfaa1bc671";
+    let user = format!("user:{ID}");
+    let (files, command) = environment_command(&["--environment-ref", &user]);
+    let NativeV2CliCommand::Run(run) = command else {
+        panic!("expected run")
+    };
+    assert_eq!(
+        run.environment,
+        Some(RunEnvironmentInput::Saved(user.parse().assert_value()))
+    );
+    let args = |extra: &[&str]| run_args(&files.graph, &files.input, &files.runtime, extra);
+    let mut local = args(&["--environment-ref", &user]);
+    local.drain(1..3); // --target prod
+    assert!(parse_native_v2_args(local).is_err());
+    for extra in [
+        &["--environment-ref", "org:demo"][..],
+        &["--environment-ref", &format!("team:{ID}")],
+        &["--environment-ref", &user, "--environment", "env.json"],
+        &["--environment-ref", &user, "--no-environment"],
+        &["--environment-ref", &user, "--validate-only"],
+    ] {
+        assert!(parse_native_v2_args(args(extra)).is_err());
+    }
+}

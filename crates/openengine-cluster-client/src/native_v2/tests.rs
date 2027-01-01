@@ -258,6 +258,9 @@ async fn logs_and_attach_use_their_run_scoped_method_names() {
     checked_result(
         RunSubscriptionClient::new(&logs)
             .run_logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 part_id: None,
                 run_id: RunId::new("run-1"),
                 from_cursor: None,
@@ -304,6 +307,9 @@ async fn filtered_logs_validate_run_receipts_and_execution_events() {
             let client = RunSubscriptionClient::new(&transport);
             let opened = client
                 .run_logs(RunLogsParams {
+                    no_follow: false,
+                    tail: None,
+                    through_cursor: None,
                     part_id: None,
                     run_id: RunId::new("run-1"),
                     from_cursor: None,

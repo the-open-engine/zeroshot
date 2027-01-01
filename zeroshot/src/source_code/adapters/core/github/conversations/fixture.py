@@ -43,9 +43,19 @@ if endpoint == f'{prefix}/pulls/17':
         unavailable()
     emit(review)
 if endpoint == f'{prefix}/pulls/17/comments?per_page=100':
-    emit([[comment for thread in threads for comment in thread['comments']]])
-if endpoint in (f'{prefix}/issues/17/comments?per_page=100', f'{prefix}/pulls/17/reviews?per_page=100'):
-    emit([[]])
+    emit([[comment for thread in threads for comment in thread['comments']] + state.get('inline_comments', [])])
+if endpoint == f'{prefix}/issues/17/comments?per_page=100':
+    comments = []
+    if 'issue_comment' in state:
+        versions = state.setdefault('issue_versions', [])
+        version = 'one' if not versions else 'two'
+        versions.append(version)
+        comment = dict(state['issue_comment'])
+        comment.update(updated_at=version, body=f'Handle empty input, revision {version}.')
+        comments.append(comment)
+    emit([comments])
+if endpoint == f'{prefix}/pulls/17/reviews?per_page=100':
+    emit([state.get('reviews', [])])
 if endpoint == f'{prefix}/rules/branches/main?per_page=100':
     emit([[]])
 if endpoint.startswith(f'{prefix}/collaborators/'):

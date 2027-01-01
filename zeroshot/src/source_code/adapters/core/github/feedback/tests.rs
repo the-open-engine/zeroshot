@@ -456,7 +456,7 @@ async fn feedback_pagination_rejects_malformed_pages_and_identity_changes() {
 }
 
 #[tokio::test]
-async fn app_bot_actions_on_every_surface_are_authorized_without_current_installation_or_permission()
+async fn standalone_bot_comments_are_excluded_but_reviews_inline_findings_and_replies_remain_authorized()
  {
     let root = tempfile::tempdir().unwrap();
     let mut pages = all_surfaces(&[(71, "app-without-a-bot-suffix")]);
@@ -490,7 +490,46 @@ async fn app_bot_actions_on_every_surface_are_authorized_without_current_install
         )
         .await
         .unwrap();
-        assert_eq!(feedback.items.len(), 5);
+        assert_eq!(feedback.items.len(), 4);
+        assert_eq!(
+            feedback
+                .items
+                .iter()
+                .map(|item| item.key.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "review:711",
+                "review:712",
+                "review_comment:713",
+                "review_comment:714"
+            ]
+        );
+        assert!(
+            feedback
+                .items
+                .iter()
+                .any(|item| item.body == "Review requested changes without a written summary.")
+        );
     }
     assert!(!std::path::Path::new(&format!("{}.permission-calls", program.display())).exists());
+}
+
+#[test]
+fn standalone_comment_filter_uses_only_api_actor_type_for_new_comments_and_edits() {
+    for kind in [Some("Bot"), Some("User"), None] {
+        for login in ["reviewer", "reviewer[bot]"] {
+            for (version, body) in [("one", "Looks good."), ("two", "Fix the empty input case.")] {
+                let comment = IssueCommentWire {
+                    id: 41,
+                    updated_at: version.into(),
+                    user: UserWire {
+                        kind: kind.map(str::to_owned),
+                        ..user(login)
+                    },
+                    body: Some(body.into()),
+                };
+                assert_eq!(issue_item(comment).is_some(), kind != Some("Bot"));
+            }
+        }
+    }
 }

@@ -89,7 +89,11 @@ async fn set<B: NativeV2CliBackend>(
     } else {
         validate_profile(&graph, &runtime).await?;
     }
-    materialize_stored_provider_access(&mut runtime, route.target.is_some())?;
+    if let Some(name) = route.target.as_deref()
+        && !backend.defers_provider_access(name).await?
+    {
+        materialize_stored_provider_access(&mut runtime, true)?;
+    }
     let scope = resolve_scope(&route, backend).await?;
     let result = backend
         .profile_set(

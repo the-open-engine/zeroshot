@@ -139,6 +139,33 @@ describe('map upgrade guidance', () => {
   });
 });
 
+describe('target upgrade guidance', () => {
+  it('explains credential forwarding and registry compatibility only for the affected release', () => {
+    const change = {
+      hash: '181d3de29f6e4e5cff6af911b93cdd406c01687d',
+      subject:
+        'feat(target): register outbound runners and queue direct submissions locally (#2029)',
+      body: '## Summary\n\nRegister outbound runners.',
+    };
+    const notes = renderReleaseNotes({
+      version: '19.1.0',
+      previousTag: 'v19.0.0',
+      commits: [change],
+    });
+    assert.match(notes, /## Upgrading from v19\.0\.0[\s\S]*## Features/);
+    assert.match(notes, /"openai": \["OPENAI_API_KEY"\]/);
+    assert.match(notes, /"anthropic": \["ANTHROPIC_API_KEY"\]/);
+    assert.match(notes, /--allow-offline[\s\S]*ZEROSHOT_CONFIG_DIR/);
+
+    const later = renderReleaseNotes({
+      version: '19.2.0',
+      previousTag: 'v19.1.0',
+      commits: [{ ...change, hash: 'a'.repeat(40) }],
+    });
+    assert.doesNotMatch(later, /## Upgrading from v19\.0\.0|OPENAI_API_KEY|--allow-offline/);
+  });
+});
+
 describe('release-note validation', () => {
   it('rejects release commits that cannot be traced to a pull request', () => {
     assert.throws(

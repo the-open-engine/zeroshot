@@ -20,6 +20,7 @@ const PAGE: &str = "/native-v2/history/page";
 struct HistoryFactory {
     ledger: Arc<FakeRunLedger>,
     creates: AtomicUsize,
+    allocator: Option<Arc<dyn CapsuleAllocator>>,
 }
 
 #[async_trait]
@@ -30,10 +31,15 @@ impl TargetControllerFactory for HistoryFactory {
 
     async fn create(&self) -> Result<Arc<NativeV2PlatformController>, TargetAuthorityError> {
         self.creates.fetch_add(1, Ordering::SeqCst);
-        NativeV2PlatformController::new(self.ledger.clone(), Arc::new(NoAllocation))
-            .await
-            .map(Arc::new)
-            .map_err(|error| TargetAuthorityError::unavailable(error.to_string()))
+        NativeV2PlatformController::new(
+            self.ledger.clone(),
+            self.allocator
+                .clone()
+                .unwrap_or_else(|| Arc::new(NoAllocation)),
+        )
+        .await
+        .map(Arc::new)
+        .map_err(|error| TargetAuthorityError::unavailable(error.to_string()))
     }
 
     async fn submit(
@@ -63,7 +69,10 @@ impl Drop for HistoryServer {
 
 impl HistoryServer {
     async fn new() -> Self {
-        let factory = Arc::new(HistoryFactory::default());
+        Self::with_factory(Arc::new(HistoryFactory::default())).await
+    }
+
+    async fn with_factory(factory: Arc<HistoryFactory>) -> Self {
         let target = Arc::new(NativeV2TargetAuthority::new(factory.clone()));
         let directory =
             std::env::temp_dir().join(format!("zeroshot-history-key-{}", uuid::Uuid::now_v7()));
@@ -302,6 +311,9 @@ async fn populate_history(fixture: &HistoryServer) {
         .await
         .assert_value();
 }
+
+#[path = "log_selection_tests.rs"]
+mod log_selection_tests;
 
 #[tokio::test]
 async fn launch_names_private_history_exports_legacy_definitions_and_bounded_pages() {

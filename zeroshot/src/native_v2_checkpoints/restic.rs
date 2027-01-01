@@ -65,7 +65,7 @@ impl ResticProgram {
         })
     }
 
-    pub(super) fn discover() -> io::Result<Self> {
+    pub(crate) fn discover() -> io::Result<Self> {
         if let Some(configured) = std::env::var_os("ZEROSHOT_RESTIC") {
             return Self::from_path(PathBuf::from(configured)).map_err(|error| {
                 io::Error::new(

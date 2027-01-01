@@ -19,7 +19,7 @@ default = ["contributed-harnesses"]
 contributed-harnesses = []
 workspace = []
 world = ["dep:zeroshot-world-cli"]
-ui = ["workspace", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:include_dir"]
+ui = ["workspace", "dep:axum", "dep:hyper", "dep:include_dir"]
 
 [dependencies]
 zeroshot-world-cli = { path = "../world/cli", optional = true }
@@ -29,7 +29,9 @@ agent-client-protocol = { version = "=0.10.4", features = [
 ] }
 axum = { version = "0.8", optional = true }
 hyper = { version = "1", features = ["http1", "server"], optional = true }
-hyper-util = { version = "0.1", features = ["tokio", "service"], optional = true }
+hyper-util = { version = "0.1.20", features = ["tokio", "service", "client-legacy", "client-proxy"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "native-tokio", "ring", "tls12"] }
+tower-service = "0.3"
 include_dir = { version = "0.7", optional = true }
 schemars.workspace = true
 async-trait.workspace = true
@@ -50,6 +52,7 @@ keyring = { workspace = true, features = [
 openengine-cluster-protocol.workspace = true
 openengine_cluster_client.workspace = true
 openengine-cluster-server.workspace = true
+pem = "=3.0.6"
 percent-encoding = "2.3"
 rusqlite.workspace = true
 self-replace.workspace = true
@@ -70,6 +73,7 @@ tokio-util = { workspace = true, features = ["compat"] }
 tokio-tungstenite.workspace = true
 url.workspace = true
 uuid.workspace = true
+unicode-normalization = "0.1"
 unicode-width.workspace = true
 
 [target.'cfg(windows)'.dependencies]

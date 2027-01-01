@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="390" viewBox="0 0 1120 390" role="img" aria-labelledby="title desc">
+<title id="title">Reproduce-first bugfix graph using zeroshot mechanisms</title>
+<desc id="desc">A reproducer writes a failing test on current code. A choice gate checks whether the bug reproduced: if not, the run stops early and asks for more information without touching application code. If reproduced, a fix node makes the test pass, a deterministic zero-token script step runs the full test suite, and acceptance and code review run in parallel with unanimous approval required. Approved work opens a PR, waits for CI, and merges. Any test failure, review rejection, or CI failure loops back to fix with the failing output.</desc>
+<defs>
+<style>
+  svg { --paper:#faf7f1; --ink:#26221c; --muted:#70685d; --red:#c2240c; --green:#24723a; --shade:#f0eadf }
+  .paper { fill:var(--paper) }
+  .shade { fill:var(--shade) }
+  .ink { fill:var(--ink) }
+  .muted { fill:var(--muted) }
+  .red { fill:var(--red) }
+  .green { fill:var(--green) }
+  .box,.wire,.back,.ok { fill:none; stroke:var(--ink); stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round }
+  .wire { marker-end:url(#next) }
+  .back { stroke:var(--red); stroke-dasharray:8 7 }
+  .ok { stroke:var(--green); stroke-width:2.6 }
+  @media (prefers-color-scheme:dark) {
+    svg { --paper:#171411; --ink:#faf7f1; --muted:#a99f91; --red:#ff8067; --green:#82d79b; --shade:#302a23 }
+  }
+</style>
+<marker id="next" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path class="box" d="M2 2L10 6 2 10" style="stroke-width:1.6"/></marker>
+<marker id="again" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path d="M2 2L10 6 2 10" fill="none" stroke="var(--red)" stroke-linecap="round" stroke-width="1.6"/></marker>
+<marker id="stop" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto"><path d="M2 2L10 6 2 10" fill="none" stroke="var(--muted)" stroke-linecap="round" stroke-width="1.6"/></marker>
+</defs>
+<rect class="paper" width="1120" height="390" rx="14"/>
+
+<!-- Stage 1: Reproduce -->
+<text x="96" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">step</text>
+<path class="box" d="M24 98 L168 97 167 158 25 157Z"/>
+<text x="96" y="136" font-size="27" text-anchor="middle" data-font="caveat" class="ink">reproduce</text>
+<path class="wire" d="M168 128 H204"/>
+
+<!-- Stage 2: Choice gate -->
+<text x="284" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">choice</text>
+<path class="box" d="M284 74 L360 128 284 182 208 128Z"/>
+<text x="284" y="135" font-size="23" text-anchor="middle" data-font="caveat" class="ink">reproduced?</text>
+
+<!-- Early exit: not reproduced -->
+<path d="M284 182 V244" fill="none" stroke="var(--muted)" stroke-width="2.4" stroke-linecap="round" marker-end="url(#stop)"/>
+<text x="296" y="219" font-size="21" text-anchor="start" data-font="caveat" class="red">no</text>
+<path class="shade" d="M204 250 L364 249 363 308 205 307Z"/>
+<path class="box" d="M204 250 L364 249 363 308 205 307Z"/>
+<text x="284" y="287" font-size="24" text-anchor="middle" data-font="caveat" class="ink">ask for info</text>
+<text x="284" y="330" font-size="13" text-anchor="middle" data-font="body" class="muted">stops before editing code</text>
+
+<!-- Reproduced: continue to fix -->
+<path class="wire" d="M360 128 H420"/>
+<text x="389" y="116" font-size="22" text-anchor="middle" data-font="caveat" class="green">yes</text>
+
+<!-- Stage 3: Fix -->
+<text x="492" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">step</text>
+<path class="box" d="M424 98 L560 97 559 158 425 157Z"/>
+<text x="492" y="136" font-size="28" text-anchor="middle" data-font="caveat" class="ink">fix</text>
+<path class="wire" d="M560 128 H598"/>
+
+<!-- Stage 4: Deterministic script -->
+<text x="668" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">script (0 tokens)</text>
+<path class="shade" d="M602 98 L734 97 733 158 603 157Z"/>
+<path class="box" d="M602 98 L734 97 733 158 603 157Z"/>
+<text x="668" y="136" font-size="26" text-anchor="middle" data-font="caveat" class="ink">run tests</text>
+
+<!-- Fan-out to parallel reviews -->
+<path class="wire" d="M734 118 C758 118 756 84 780 84"/>
+<path class="wire" d="M734 138 C758 138 756 172 780 172"/>
+
+<!-- Stage 5: Parallel unanimous review -->
+<text x="854" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">par (all must pass)</text>
+<path class="box" d="M784 56 L924 55 923 112 785 111Z"/>
+<text x="854" y="92" font-size="25" text-anchor="middle" data-font="caveat" class="ink">acceptance</text>
+
+<path class="box" d="M784 144 L924 143 923 200 785 199Z"/>
+<text x="854" y="180" font-size="25" text-anchor="middle" data-font="caveat" class="ink">code review</text>
+
+<!-- Join from parallel reviews into delivery -->
+<path class="box" d="M924 84 C946 84 944 126 958 126"/>
+<path class="box" d="M924 172 C946 172 944 126 958 126"/>
+<path class="wire" d="M958 126 Q972 126 972 100 Q972 74 990 74"/>
+
+<!-- Stage 6: Delivery -->
+<text x="1044" y="34" font-size="14" text-anchor="middle" data-font="body" class="muted">delivery</text>
+<path class="box" d="M994 52 L1094 51 1093 96 995 95Z"/>
+<text x="1044" y="82" font-size="22" text-anchor="middle" data-font="caveat" class="ink">open PR</text>
+
+<path class="wire" d="M1044 96 V112"/>
+<path class="box" d="M994 116 L1094 115 1093 160 995 159Z"/>
+<text x="1044" y="146" font-size="22" text-anchor="middle" data-font="caveat" class="ink">wait CI</text>
+
+<path class="wire" d="M1044 160 V176"/>
+<path class="ok" d="M994 180 L1094 179 1093 224 995 223Z"/>
+<text x="1044" y="210" font-size="23" text-anchor="middle" data-font="caveat" class="green">merge</text>
+
+<!-- Repair loop back to fix -->
+<path class="back" d="M668 158 V332"/>
+<text x="680" y="252" font-size="20" text-anchor="start" data-font="caveat" class="red">fail</text>
+
+<path class="back" d="M854 200 V332"/>
+<text x="866" y="252" font-size="20" text-anchor="start" data-font="caveat" class="red">reject</text>
+
+<path class="back" d="M994 146 H972 V332 H492 V164" marker-end="url(#again)"/>
+<text x="962" y="252" font-size="20" text-anchor="end" data-font="caveat" class="red">fail</text>
+
+<text x="732" y="362" font-size="22" text-anchor="middle" data-font="caveat" class="red">loop: back to fix with failing output</text>
+</svg>

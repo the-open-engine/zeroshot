@@ -86,6 +86,15 @@ impl ForgeNetwork {
         command.envs(&self.values);
     }
 
+    pub(crate) fn apply_runner_git(&self, command: &mut tokio::process::Command) {
+        if crate::native_v2_hosting::remote_proxy::is_runner() {
+            command.envs(&self.values);
+            if let Some(root) = self.values.get("SSL_CERT_FILE") {
+                command.env("GIT_SSL_CAINFO", root);
+            }
+        }
+    }
+
     pub(crate) fn client(
         &self,
         mut builder: ClientBuilder,

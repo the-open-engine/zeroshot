@@ -50,6 +50,9 @@ impl<E> CliSubscription<E> for BoxedSubscription<E>
 where
     E: Send,
 {
+    fn log_replay(&self) -> Option<openengine_cluster_protocol::RunLogsResult> {
+        self.inner.log_replay()
+    }
     async fn next(&mut self) -> Result<Option<CliSubscriptionItem<E>>, NativeV2CliError> {
         self.inner.next().await
     }
@@ -70,6 +73,7 @@ pub struct ChannelSubscription<E> {
     receiver: mpsc::Receiver<Result<CliSubscriptionItem<E>, NativeV2CliError>>,
     task: tokio::task::JoinHandle<()>,
     established: oneshot::Receiver<()>,
+    pub(super) replay: Arc<std::sync::OnceLock<openengine_cluster_protocol::RunLogsResult>>,
 }
 
 impl<E> ChannelSubscription<E> {
@@ -86,6 +90,7 @@ impl<E> ChannelSubscription<E> {
             receiver,
             task: tokio::spawn(produce(sender)),
             established,
+            replay: Arc::default(),
         }
     }
 
@@ -114,6 +119,9 @@ impl<E> CliSubscription<E> for ChannelSubscription<E>
 where
     E: Send,
 {
+    fn log_replay(&self) -> Option<openengine_cluster_protocol::RunLogsResult> {
+        self.replay.get().cloned()
+    }
     async fn next(&mut self) -> Result<Option<CliSubscriptionItem<E>>, NativeV2CliError> {
         self.receiver.recv().await.transpose()
     }
@@ -202,6 +210,14 @@ where
             .await
     }
 
+    async fn management(
+        &self,
+        target: &str,
+        request: crate::native_v2_cli::ManagementRequest,
+    ) -> Result<crate::native_v2_cli::ManagementResponse, NativeV2CliError> {
+        self.connector.management(target, request).await
+    }
+
     async fn delegation(
         &self,
         command: crate::native_v2_cli::DelegationCommand,
@@ -257,6 +273,10 @@ where
         self.connector
             .profile_list(require_named_target(target)?, request)
             .await
+    }
+
+    async fn defers_provider_access(&self, target: &str) -> Result<bool, NativeV2CliError> {
+        self.connector.defers_provider_access(target).await
     }
 
     async fn validate_runtime_capabilities(
@@ -643,6 +663,7 @@ where
         receiver,
         task,
         established,
+        replay: Arc::default(),
     }
 }
 
@@ -655,13 +676,16 @@ where
 {
     let (sender, receiver) = mpsc::channel(32);
     let (ready, established) = oneshot::channel();
+    let replay = Arc::new(std::sync::OnceLock::new());
+    let selected = replay.clone();
     let owner = params.run_id.clone();
     let task = tokio::spawn(async move {
         match RunSubscriptionClient::new(transport.as_ref())
             .run_logs(params)
             .await
         {
-            Ok((_result, mut stream)) => {
+            Ok((result, mut stream)) => {
+                let _ = selected.set(result);
                 let _ = ready.send(());
                 forward(&mut stream, sender, move |mut event| {
                     event.part_id = owner.clone();
@@ -678,6 +702,7 @@ where
         receiver,
         task,
         established,
+        replay,
     }
 }
 
@@ -713,6 +738,7 @@ where
         receiver,
         task,
         established,
+        replay: Arc::default(),
     }
 }
 

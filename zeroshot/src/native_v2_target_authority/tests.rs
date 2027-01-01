@@ -332,6 +332,8 @@ async fn direct_test_server(
 
 fn request() -> TargetRunRequest {
     TargetRunRequest {
+        checkout_connection: None,
+        upstream_proxy: None,
         github_token_checkout_only: false,
         requests: None,
         run_id: run_id(),
@@ -1095,6 +1097,12 @@ async fn connect_client(
     endpoint: &str,
     bearer: Option<&str>,
 ) -> ClusterClient<DialedWebSocketTransport> {
+    let client = ClusterClient::new(connect_transport(endpoint, bearer).await);
+    client.initialize().await.assert_value();
+    client
+}
+
+async fn connect_transport(endpoint: &str, bearer: Option<&str>) -> DialedWebSocketTransport {
     let mut request = endpoint.into_client_request().assert_value();
     if let Some(bearer) = bearer {
         request.headers_mut().insert(
@@ -1105,9 +1113,7 @@ async fn connect_client(
     let (websocket, _) = tokio_tungstenite::connect_async(request)
         .await
         .assert_value();
-    let client = ClusterClient::new(WebSocketTransport::new(websocket));
-    client.initialize().await.assert_value();
-    client
+    WebSocketTransport::new(websocket)
 }
 
 async fn connect_and_list(endpoint: &str, bearer: Option<&str>) {

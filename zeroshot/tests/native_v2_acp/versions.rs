@@ -60,6 +60,9 @@ printf '%s%s%s\n' \
         );
         let (_, mut logs) = NativeV2Observability::new(ledger)
             .logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 part_id: None,
                 run_id: RunId::new(run_id),
                 from_cursor: None,

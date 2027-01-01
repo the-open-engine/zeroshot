@@ -36,6 +36,7 @@ const LOG_TARGET: &str = "agent";
 mod follow;
 pub mod history;
 pub(crate) mod lineage;
+pub(crate) mod log_selection;
 pub use lineage::{run_position, valid_run_position};
 use follow::RunFollow;
 
@@ -201,10 +202,16 @@ impl NativeV2Observability {
             .transpose()?;
         let subscription_id = self.subscription_id("logs");
         let result = RunLogsResult {
+            through_cursor: params.through_cursor.clone(),
             subscription_id: subscription_id.clone(),
             run_id: params.run_id.clone(),
             at_cursor: start.clone(),
         };
+        if let Some(through) = &params.through_cursor {
+            let upper = cursor_sequence(through)?;
+            tail.events
+                .retain(|event| cursor_sequence(&event.cursor).is_ok_and(|at| at <= upper));
+        }
         let pending = tail
             .events
             .iter()
@@ -223,6 +230,7 @@ impl NativeV2Observability {
             subscription_id,
             run_id: params.run_id,
             execution,
+            through: params.through_cursor,
             scanned_through,
             pending,
         };
@@ -342,6 +350,10 @@ impl NativeV2Observability {
 
 #[derive(Debug, Error)]
 pub enum NativeV2ObservationError {
+    #[error(
+        "invalid log selection: --tail must be between 1 and 10000; throughCursor requires noFollow"
+    )]
+    InvalidLogSelection,
     #[error("run was not found")]
     RunNotFound,
     #[error("execution selector was not found in the run")]

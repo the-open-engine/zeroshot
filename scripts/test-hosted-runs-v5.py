@@ -79,6 +79,7 @@ ZEROSHOT_LIB_SELECTIONS = (
 )
 
 NAMED_TARGET_SELECTIONS = (
+    "native_v2_target::tests::hosted_authority::runtime_lanes::log_selection_",
     "native_v2_target::tests::hosted_authority::machine::explicit_endpoint_",
     "native_v2_target::tests::hosted_authority::lost_submission_reply::explicit_submission_",
     "native_v2_target::tests::hosted_authority::runtime_lanes::recovery::inbox_",
@@ -168,7 +169,9 @@ def run_compiled(executable: str, *arguments: str) -> None:
         result.check_returncode()
         check_test_output(command, result.stdout)
     finally:
-        TIMINGS.append((time.monotonic() - started, arguments[0] if arguments else executable))
+        TIMINGS.append(
+            (time.monotonic() - started, arguments[0] if arguments else executable)
+        )
 
 
 def run_cluster_and_lib() -> None:
@@ -204,6 +207,8 @@ def run_cluster_and_lib() -> None:
         for selection in (
             "native_v2_hosting::tests::",
             "native_v2_delivery::tests::queue_conflict::",
+            "native_v2_delivery::tests::conversations::feedback_filter::",
+            "source_code_provider::adapters::core::github::feedback::tests::",
             "native_v2_local::token_file::tests::delivery_validator_capture_removes_the_control_and_selects_a_fresh_private_executable",
             "native_v2_cli::local::inspection::tests::",
             "native_v2_claude::tests::failure::",
@@ -277,7 +282,10 @@ def run_integration_local() -> None:
 def print_timing_summary(suite: str, total_seconds: float) -> None:
     if not TIMINGS:
         return
-    print(f"\n=== Hosted Runs v5 timing summary ({suite}, total {total_seconds:.1f}s) ===", flush=True)
+    print(
+        f"\n=== Hosted Runs v5 timing summary ({suite}, total {total_seconds:.1f}s) ===",
+        flush=True,
+    )
     for elapsed, label in sorted(TIMINGS, key=lambda item: item[0], reverse=True)[:15]:
         print(f"  {elapsed:6.1f}s  {label}", flush=True)
 
@@ -303,7 +311,9 @@ def main(argv: list[str] | None = None) -> None:
             run_cluster_and_lib()
         if args.suite in ("all", "integration-portable"):
             run_integration_portable()
-        if args.suite == "integration-local" or (args.suite == "all" and os.name != "nt"):
+        if args.suite == "integration-local" or (
+            args.suite == "all" and os.name != "nt"
+        ):
             run_integration_local()
     finally:
         print_timing_summary(args.suite, time.monotonic() - started)

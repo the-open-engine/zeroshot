@@ -27,6 +27,19 @@ use super::{TargetAuthorityError, TargetOecpAccess, TargetRecord};
 /// The external contract which hosting must implement before the native-v2 CLI can reach Platform.
 #[async_trait]
 pub trait TargetControlAuthority: Send + Sync {
+    /// Bind a saved environment to one submission, including any replay of that submission.
+    fn with_saved_environment(
+        &self,
+        _environment: zeroshot_engine::native_v2_cli::SavedEnvironment,
+    ) -> Result<Self, TargetAuthorityError>
+    where
+        Self: Sized,
+    {
+        Err(TargetAuthorityError::new(
+            "target does not support saved run environments",
+        ))
+    }
+
     async fn memory_export(
         &self,
         _target: &TargetRecord,
@@ -100,6 +113,15 @@ pub trait TargetControlAuthority: Send + Sync {
         _target: &TargetRecord,
     ) -> Result<openengine_cluster_protocol::ConnectionScope, TargetAuthorityError> {
         Ok(openengine_cluster_protocol::ConnectionScope::User)
+    }
+    async fn management(
+        &self,
+        _target: &TargetRecord,
+        _request: zeroshot_engine::native_v2_cli::ManagementRequest,
+    ) -> Result<zeroshot_engine::native_v2_cli::ManagementResponse, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not support this management operation",
+        ))
     }
     async fn delegation(
         &self,
@@ -196,6 +218,16 @@ pub trait TargetControlAuthority: Send + Sync {
         ))
     }
 
+    async fn log_selection_session(
+        &self,
+        _target: &TargetRecord,
+        _request: &openengine_cluster_protocol::TargetOecpSessionRequest,
+    ) -> Result<TargetOecpAccess, TargetAuthorityError> {
+        Err(TargetAuthorityError::new(
+            "target does not advertise openengine.log-selection/v1",
+        ))
+    }
+
     async fn run_vectors_session(
         &self,
         _target: &TargetRecord,
@@ -237,6 +269,13 @@ pub trait TargetControlAuthority: Send + Sync {
     ) -> Result<RunProfileListResult, TargetAuthorityError> {
         profile_unavailable()
     }
+    async fn defers_provider_access(
+        &self,
+        _target: &TargetRecord,
+    ) -> Result<bool, TargetAuthorityError> {
+        Ok(false)
+    }
+
     async fn validate_runtime_capabilities(
         &self,
         _target: &TargetRecord,

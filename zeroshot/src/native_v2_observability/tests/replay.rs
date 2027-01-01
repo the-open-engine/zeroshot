@@ -79,6 +79,9 @@ async fn assert_resumed_streams(ledger: Arc<dyn RunLedger>, run_id: RunId, log_c
     let after = cursor_for(skipped as u64 + 2);
     let (_, mut logs) = service
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id: run_id.clone(),
             from_cursor: Some(after.clone()),
@@ -149,6 +152,9 @@ async fn read_available_drains_the_buffered_page_before_loading_another() {
     let service = NativeV2Observability::new(ledger);
     let (_, mut logs) = service
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             part_id: None,
             run_id,
             from_cursor: None,
@@ -315,6 +321,9 @@ async fn assert_surviving_logs(
 ) {
     let (_, mut logs) = service
         .logs(RunLogsParams {
+            no_follow: false,
+            tail: None,
+            through_cursor: None,
             run_id: root.clone(),
             part_id: None,
             from_cursor: None,
@@ -414,6 +423,9 @@ async fn logical_subscriptions_replay_only_surviving_ranges_and_drain_suspended_
         assert_surviving_watch(&service, &links, &through).await;
         let (_, mut reconnect) = service
             .logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 run_id: links.root.clone(),
                 part_id: None,
                 from_cursor: Some(lineage::run_position(&links.root, &links.root, &through)),
@@ -432,6 +444,9 @@ async fn logical_subscriptions_replay_only_surviving_ranges_and_drain_suspended_
             assert!(matches!(
                 service
                     .logs(RunLogsParams {
+                        no_follow: false,
+                        tail: None,
+                        through_cursor: None,
                         run_id: links.root.clone(),
                         part_id: None,
                         from_cursor: Some(lineage::part_cursor(
@@ -523,3 +538,6 @@ async fn logical_watch_usage_includes_discarded_suffixes_and_skipped_parts_on_re
         assert_eq!(finished, 1);
     }
 }
+
+#[path = "log_selection_tests.rs"]
+mod log_selection_tests;

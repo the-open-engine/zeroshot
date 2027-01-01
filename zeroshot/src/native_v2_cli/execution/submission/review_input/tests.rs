@@ -321,6 +321,7 @@ async fn local_review_checks_head_and_tracked_files_without_changing_the_worktre
         .await
         .assert_value();
     let input = super::super::SubmissionInput {
+        deferred_provider_access: false,
         initial_input: Some(snapshot.initial_input),
         review_source: Some(snapshot.source),
         environment: None,
@@ -592,6 +593,7 @@ async fn local_preparation_refuses_unborn_checkout_and_absent_admitted_source() 
         profile,
         |_| None,
         super::super::SubmissionInput {
+            deferred_provider_access: false,
             initial_input: Some(snapshot.initial_input),
             review_source: Some(snapshot.source),
             environment: None,

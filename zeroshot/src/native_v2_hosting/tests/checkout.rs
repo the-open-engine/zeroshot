@@ -66,7 +66,7 @@ impl CheckoutFixture {
     ) -> Self {
         let repository = RepositoryFixture::new();
         let root = TestDirectory::new("checkout-recovery");
-        let storage_root = prepare_storage_root(&root.path().to_owned()).assert_value();
+        let storage_root = prepare_storage_root(root.path()).assert_value();
         let script = format!(
             r#"#!/bin/sh
 set -eu

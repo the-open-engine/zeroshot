@@ -25,6 +25,7 @@ pub struct DiskFileStore {
     root: paths::Directory,
     target: String,
     authorization: Arc<dyn FileAuthorizer>,
+    runner_staging: bool,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -94,6 +95,7 @@ impl DiskFileStore {
             root,
             target,
             authorization,
+            runner_staging: false,
         };
         let (_lock, catalog) = store.load()?;
         if catalog.target != store.target {
@@ -102,6 +104,11 @@ impl DiskFileStore {
         store.save(&catalog)?;
         store.reclaim_locked(&catalog)?;
         Ok(store)
+    }
+
+    pub(crate) fn with_runner_staging(mut self) -> Self {
+        self.runner_staging = true;
+        self
     }
 
     pub fn target(&self) -> &str {
@@ -624,15 +631,20 @@ impl TargetFileHost for DiskFileStore {
                 entry,
             )
         })?;
-        let operation = self.operation_key(access, "replace", &request.operation)?;
-        let fingerprint = key(&(&partition, &request.address, digest))?;
-        if let Some(previous) = catalog.operations.get(&operation) {
-            if *previous != fingerprint {
-                return Err(invalid(
-                    "file operation key was reused with different input",
-                ));
+        // A transient transfer may be repeated after its name was removed. Its
+        // idempotency boundary is the run's immutable pin, not the upload nonce.
+        if !self.runner_staging || super::registered::staging_run(&request.address).is_none() {
+            let operation = self.operation_key(access, "replace", &request.operation)?;
+            let fingerprint = key(&(&partition, &request.address, digest))?;
+            if let Some(previous) = catalog.operations.get(&operation) {
+                if *previous != fingerprint {
+                    return Err(invalid(
+                        "file operation key was reused with different input",
+                    ));
+                }
+                return Ok(());
             }
-            return Ok(());
+            catalog.operations.insert(operation, fingerprint);
         }
         catalog.trees.insert(
             key(&(&partition, &request.address))?,
@@ -643,7 +655,6 @@ impl TargetFileHost for DiskFileStore {
                 blob,
             },
         );
-        catalog.operations.insert(operation, fingerprint);
         self.save(&catalog)
     }
 

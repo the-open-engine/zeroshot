@@ -9,6 +9,8 @@ use super::routing::create_delivery_run;
 #[path = "conversations/generated_replies.rs"]
 mod generated_replies;
 use generated_replies::{GeneratedReplies, accept_worker_output};
+#[path = "feedback_filter_tests.rs"]
+mod feedback_filter;
 #[path = "conversations/profile_imports.rs"]
 mod profile_imports;
 
@@ -230,6 +232,7 @@ async fn run_conversation_loop_with_mode(
         delivery_mode,
         generated: None,
         import_depth: 0,
+        feedback_case: None,
     })
     .await;
 }
@@ -241,6 +244,7 @@ struct ConversationCase<'a> {
     delivery_mode: TemplateDelivery,
     generated: Option<GeneratedReplies>,
     import_depth: usize,
+    feedback_case: Option<feedback_filter::FeedbackCase>,
 }
 
 async fn run_conversation_case(case: ConversationCase<'_>) {
@@ -251,6 +255,7 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
         delivery_mode,
         generated,
         import_depth,
+        feedback_case,
     } = case;
     let repo = TempRepo::delivery();
     if generated == Some(GeneratedReplies::CiRepair) {
@@ -287,6 +292,9 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
         data["fail_confirmation_reads"] = json!(1);
     }
     save(&program, &data);
+    if let Some(case) = feedback_case {
+        case.prepare(&program);
+    }
     let forge = GhCliDeliveryAuthority::new(GhCliAuthorityConfig {
         gh_program: program.clone(),
         api_deadline: Duration::from_secs(10),
@@ -303,6 +311,9 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
         },
     );
     authority.feedback_authority = Some((tokio::sync::Mutex::new(forge), program.clone()));
+    if feedback_case.is_some() {
+        authority.feedback_wait_reads = 3;
+    }
     let authority = Arc::new(authority);
     let mut graph = BuiltinGraphTemplate::SoftwareChange
         .materialize(delivery_mode)
@@ -375,7 +386,11 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
             workspace: repo.workspace.clone(),
             git_program: "/usr/bin/git".into(),
             target: target(&repo),
-            poll: DeliveryPollPolicy::new(3, Duration::ZERO).unwrap(),
+            poll: DeliveryPollPolicy::new(
+                if feedback_case.is_some() { 8 } else { 3 },
+                Duration::ZERO,
+            )
+            .unwrap(),
         },
         authority.clone(),
     ));
@@ -399,6 +414,17 @@ async fn run_conversation_case(case: ConversationCase<'_>) {
     .await
     .expect("conversation repair graph must finish")
     .unwrap();
+    if let Some(case) = feedback_case {
+        case.assert_result(feedback_filter::FeedbackRun {
+            terminal: &terminal,
+            lane: &lane,
+            program: &program,
+            mode: delivery_mode,
+        });
+        let stored = ledger.get(&run_id).await.unwrap().unwrap();
+        case.assert_executions(&stored.snapshot.executions);
+        return;
+    }
     if let Some(generated) = generated {
         generated.assert_result(&terminal, &lane, &program);
         if generated == GeneratedReplies::AlwaysMalformed {

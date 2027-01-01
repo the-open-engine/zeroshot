@@ -137,6 +137,9 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
     for run in runs {
         let (_, mut logs) = NativeV2Observability::new(ledger.clone())
             .logs(RunLogsParams {
+                no_follow: false,
+                tail: None,
+                through_cursor: None,
                 part_id: None,
                 run_id: RunId::new(run),
                 from_cursor: None,

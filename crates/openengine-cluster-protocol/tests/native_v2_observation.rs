@@ -188,6 +188,9 @@ fn watch_and_logs_use_required_run_id_and_exclusive_resume_cursor() {
     );
 
     let logs = RunLogsParams {
+        no_follow: false,
+        tail: None,
+        through_cursor: None,
         part_id: None,
         run_id: RunId::new("run-1"),
         from_cursor: Some(Cursor::new("v2:7")),
@@ -717,4 +720,31 @@ fn rust_clients_construct_and_inspect_a_run_using_its_public_identity() {
         serde_json::to_value(receipt).assert_value(),
         json!({ "runId": run })
     );
+}
+
+#[test]
+fn log_selection_is_opt_in_bounded_and_preserves_legacy_requests() {
+    let run = RunId::new("run-logs");
+    let params = RunLogsParams::new(run.clone());
+    assert_eq!(
+        serde_json::to_value(&params).unwrap(),
+        json!({"runId":"run-logs"})
+    );
+    for n in [0, 10001, u32::MAX] {
+        let mut params = params.clone();
+        params.tail = Some(n);
+        assert!(params.validate().is_err());
+    }
+    for n in [1, 20, 10000] {
+        let mut selected = params.clone();
+        selected.tail = Some(n);
+        selected.no_follow = true;
+        assert!(selected.validate().is_ok());
+        assert!(selected.selects_history());
+        assert_eq!(
+            serde_json::from_value::<RunLogsParams>(serde_json::to_value(&selected).unwrap())
+                .unwrap(),
+            selected
+        );
+    }
 }

@@ -76,6 +76,7 @@ nav:
           - Forge delivery: guides/forge-delivery.md
           - Submit a stack: guides/stacks.md
       - Run and operate:
+          - Register a runner: guides/registered-runners.md
           - Prepare a runtime environment: guides/runtime-environments.md
           - Observe and control runs: guides/observe-and-control.md
           - Start runs from a scheduler: guides/schedulers.md
@@ -94,9 +95,14 @@ nav:
       - Implementation details:
           - Installation and updates: reference/installation.md
           - Target runtime: reference/target-runtime.md
+          - Saved environments: reference/environments.md
           - Target files: reference/target-files.md
           - Execution and delivery: reference/execution.md
           - Memory lifecycle: reference/active-memory.md
+      - Registered target protocol:
+          - Reverse connection v1: reference/registered-target-protocol.md
+          - Target operations: reference/runner-operations.md
+          - Optional services: reference/runner-extensions.md
       - Python API:
           - API overview: reference/python.md
           - Client and run handle: reference/python/client.md
