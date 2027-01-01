@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=840" />
+    <title>Landing page from the same README: Claude Code alone vs design rules vs zeroshot</title>
+    <style>
+      @font-face {
+        font-family: "Spline Sans";
+        src: url("assets/spline-sans.ttf") format("truetype");
+        font-weight: 400 700;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+      }
+      .sheet {
+        position: relative;
+        width: 840px;
+        border-radius: 8px;
+        background:
+          radial-gradient(
+            ellipse 340px 420px at 78% 55%,
+            rgba(255, 255, 255, 0.72),
+            rgba(255, 255, 255, 0) 70%
+          ),
+          #faf7f1;
+        border: 1px solid #d9d2c5;
+        padding: 26px 46px 32px;
+        overflow: hidden;
+        font-family: "Spline Sans", system-ui, sans-serif;
+        color: #171411;
+      }
+      .sheet::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.03;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      .stage {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .before-group {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+      }
+      .divider {
+        width: 1px;
+        height: 420px;
+        background: linear-gradient(
+          to bottom,
+          rgba(217, 210, 197, 0),
+          rgba(196, 188, 174, 0.85) 18%,
+          rgba(196, 188, 174, 0.85) 82%,
+          rgba(217, 210, 197, 0)
+        );
+        align-self: center;
+        flex: none;
+      }
+      .panel {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+      .heading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        text-align: center;
+      }
+      .title {
+        font-size: 13.5px;
+        font-weight: 500;
+        line-height: 1.2;
+        color: #5b5349;
+        letter-spacing: -0.01em;
+      }
+      .panel.after .title {
+        font-size: 15.5px;
+        font-weight: 600;
+        color: #171411;
+      }
+      .note {
+        font-size: 11.5px;
+        font-weight: 400;
+        line-height: 1.2;
+        color: #7c7265;
+      }
+      .panel.after .note {
+        font-size: 12.5px;
+        color: #5b5349;
+      }
+      .device {
+        background: #3d3731;
+        padding: 4px;
+        border-radius: 20px;
+        box-shadow:
+          0 1px 0 rgba(255, 255, 255, 0.14) inset,
+          0 8px 20px rgba(23, 20, 17, 0.1),
+          0 2px 5px rgba(23, 20, 17, 0.06);
+      }
+      .panel.after .device {
+        background: #171411;
+        padding: 6px;
+        border-radius: 24px;
+        box-shadow:
+          0 1px 0 rgba(255, 255, 255, 0.18) inset,
+          0 22px 46px rgba(23, 20, 17, 0.22),
+          0 6px 14px rgba(23, 20, 17, 0.11);
+      }
+      .screen {
+        width: 184px;
+        aspect-ratio: 390 / 844;
+        border-radius: 16px;
+        overflow: hidden;
+        background: #ffffff;
+      }
+      .panel.after .screen {
+        width: 226px;
+        border-radius: 18px;
+      }
+      .screen img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sheet" id="landing-page">
+      <div class="stage">
+        <div class="before-group">
+          <div class="panel before">
+            <div class="heading">
+              <span class="title">Claude Code alone</span>
+              <span class="note">One session</span>
+            </div>
+            <div class="device">
+              <div class="screen">
+                <img
+                  src="assets/landing-claude-code.webp"
+                  alt="Landing page built by Claude Code alone"
+                />
+              </div>
+            </div>
+          </div>
+          <div class="panel before">
+            <div class="heading">
+              <span class="title">Claude Code + design rules</span>
+              <span class="note">Rules in prompt</span>
+            </div>
+            <div class="device">
+              <div class="screen">
+                <img
+                  src="assets/landing-claude-code-standards.webp"
+                  alt="Landing page built by Claude Code given the reviewer's design rules in the prompt"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="divider" aria-hidden="true"></div>
+        <div class="panel after">
+          <div class="heading">
+            <span class="title">With zeroshot</span>
+            <span class="note">Design reviewer repair loop</span>
+          </div>
+          <div class="device">
+            <div class="screen">
+              <img
+                src="assets/landing-zeroshot.webp"
+                alt="Landing page built with zeroshot and an independent design reviewer"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

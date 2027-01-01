@@ -1,0 +1,28 @@
+{
+  "docsVersion": "v19.1",
+  "productVersion": "19.1.0",
+  "publisherCommit": "bc6ca47d6d7b9b8f9b5e9b9251216a27673a6457",
+  "pythonSdkVersion": "19.1.0.post1",
+  "routes": {
+    "cli": "zeroshot-cli/",
+    "clusterApi": "reference/cluster/api/",
+    "execution": "concepts/execution/",
+    "graphSpec": "reference/cluster/graph/",
+    "install": "getting-started/install/",
+    "openrpc": "reference/cluster/openrpc.json",
+    "overview": "",
+    "portableBindings": "reference/cluster/portable-bindings/",
+    "pythonApi": "reference/python/",
+    "pythonSdk": "guides/python-sdk/",
+    "quickstart": "getting-started/first-run/",
+    "reviewLoop": "guides/review-loop/",
+    "runControl": "guides/observe-and-control/",
+    "runtimePlan": "concepts/runtimes-and-connections/",
+    "runtimePlanReference": "reference/runtime-plan/",
+    "schema": "reference/cluster/schema.json",
+    "targets": "concepts/targets/",
+    "world": "world/"
+  },
+  "schemaVersion": 2,
+  "sourceCommit": "bc6ca47d6d7b9b8f9b5e9b9251216a27673a6457"
+}

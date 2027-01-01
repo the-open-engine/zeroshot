@@ -1,0 +1,31 @@
+{
+  "harness": "codex",
+  "provider": "openai",
+  "nodes": {
+    "worker": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "node_instance"
+    },
+    "acceptance": {
+      "kind": "agent",
+      "lane": { "harness": "claude", "provider": "anthropic" },
+      "model": "claude-sonnet-4-6",
+      "sessionScope": "execution"
+    },
+    "code": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "execution"
+    },
+    "adversarial_test": {
+      "kind": "agent",
+      "lane": { "harness": "claude", "provider": "anthropic" },
+      "model": "claude-sonnet-4-6",
+      "sessionScope": "execution"
+    },
+    "deliver": {
+      "kind": "git_delivery"
+    }
+  }
+}

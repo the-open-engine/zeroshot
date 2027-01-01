@@ -1,0 +1,67 @@
+{
+  "harness": "codex",
+  "provider": "openai",
+  "nodes": {
+    "api_agent": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "node_instance"
+    },
+    "ui_agent": {
+      "kind": "agent",
+      "lane": {
+        "harness": "claude",
+        "provider": "anthropic"
+      },
+      "model": "claude-sonnet-4-6",
+      "sessionScope": "node_instance"
+    },
+    "diff_schemas": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "execution"
+    },
+    "test_client": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "execution"
+    },
+    "security": {
+      "kind": "agent",
+      "lane": {
+        "harness": "claude",
+        "provider": "anthropic"
+      },
+      "model": "claude-sonnet-4-6",
+      "sessionScope": "execution"
+    },
+    "architecture": {
+      "kind": "agent",
+      "model": "gpt-6.1-sol",
+      "sessionScope": "execution"
+    },
+    "acceptance": {
+      "kind": "agent",
+      "lane": {
+        "harness": "claude",
+        "provider": "anthropic"
+      },
+      "model": "claude-sonnet-4-6",
+      "sessionScope": "execution"
+    },
+    "dry_run_migration": {
+      "kind": "script",
+      "command": ["python3", "docs/assets/release-factory/dry_run_migration.py"]
+    },
+    "ask_release_owner": {
+      "kind": "request"
+    },
+    "deliver": {
+      "kind": "git_delivery"
+    },
+    "approval_check": {
+      "kind": "script",
+      "command": ["python3", "docs/assets/release-factory/check_approval.py"]
+    }
+  }
+}
