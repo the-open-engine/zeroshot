@@ -195,8 +195,8 @@ impl CapsuleAllocator for NativeAllocator {
         let root = &self.host.config.storage_root;
         let paths = CapsuleBuildPaths::new(root, request.run_id);
         let invoking = std::env::current_dir().map_err(|_| Failure::Runtime)?;
-        let mut environment =
-            local::capture_local_native_environment(&invoking).map_err(|_| Failure::Runtime)?;
+        let mut environment = local::capture_registered_native_environment(&invoking)
+            .map_err(|_| Failure::Runtime)?;
         environment.extend(crate::native_v2_hosting::remote_proxy::environment(
             request.run_id,
         ));

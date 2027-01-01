@@ -548,12 +548,19 @@ the profile or its `lane` fields with the newer binary.
 ### Local runs
 
 Before any agent starts, a local `zeroshot run` or `zeroshot resume` checks that each lane's
-registered executable is on `PATH`. A missing executable fails the command, and a refused
-`resume` does not continue the run, with a message such as:
+registered executable is available. By default, Zeroshot looks on `PATH`. A missing executable
+fails the command and prevents `resume` from continuing the run. Here is a typical error.
 
 ```text
 lane claude/anthropic needs the `claude` executable on PATH
 ```
+
+If another program named `pi` comes first on `PATH`, set `ZEROSHOT_PI_BIN` in the shell that
+starts local `run`, `resume` or `acp`, for example `export ZEROSHOT_PI_BIN="/opt/pi/bin/pi"`.
+Use an absolute path to a trusted executable without arguments. Zeroshot uses that file for
+both the Pi version check and the agent. An empty, relative or unusable path fails the Pi
+lane without searching `PATH`. Unset the variable to restore normal lookup. This setting
+does not apply to registered targets or hosted runs.
 
 A `resume` that restores a workspace checkpoint checks after the restore, so an executable that only
 the checkpoint contains is still found. Its message follows

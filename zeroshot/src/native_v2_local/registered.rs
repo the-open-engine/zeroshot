@@ -115,7 +115,7 @@ pub(crate) fn registered_providers() -> Vec<String> {
     let Ok(directory) = std::env::current_dir() else {
         return Vec::new();
     };
-    let Ok(environment) = capture_local_native_environment(&directory) else {
+    let Ok(environment) = capture_registered_native_environment(&directory) else {
         return Vec::new();
     };
     let registry = HarnessRegistry::local();

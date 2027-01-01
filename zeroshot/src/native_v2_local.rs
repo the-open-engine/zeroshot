@@ -32,6 +32,7 @@ use crate::native_v2_supervisor::{RunEnvironment, RunEnvironmentError};
 
 #[cfg(not(windows))]
 const DEFAULT_SEARCH_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+const PI_BIN_ENV: &str = "ZEROSHOT_PI_BIN";
 const MAX_GIT_OUTPUT_BYTES: usize = 16 * 1024;
 
 mod forge;
@@ -112,6 +113,8 @@ pub enum LocalCompositionError {
     GitHubTokenFile,
     #[error("local harness environment could not be represented")]
     NativeEnvironment,
+    #[error("ZEROSHOT_PI_BIN must be an absolute path to an executable file")]
+    InvalidPiExecutable,
     #[error("lane {lane} needs the `{executable}` executable on PATH")]
     MissingLaneExecutable {
         lane: RuntimeLane,
@@ -327,6 +330,15 @@ pub(crate) fn validate_local_environment(
         }
     }
     Ok(())
+}
+
+/// Registered targets use their own PATH, independent of the interactive CLI override.
+pub(crate) fn capture_registered_native_environment(
+    invoking_directory: &Path,
+) -> Result<BTreeMap<String, String>, LocalCompositionError> {
+    let mut environment = capture_local_native_environment(invoking_directory)?;
+    token_file::take_environment_field(&mut environment, PI_BIN_ENV);
+    Ok(environment)
 }
 
 pub(crate) fn capture_local_native_environment(
@@ -680,6 +692,7 @@ fn local_lanes(
     native_environment: &BTreeMap<String, String>,
 ) -> Result<Vec<NativeV2HarnessConfig>, LocalCompositionError> {
     use crate::harnesses::{HarnessBuildContext, HarnessHost, HarnessRegistry};
+    let native = LocalHarnessEnvironment::new(native_environment.clone());
     let environment =
         LocalHarnessEnvironment::new(token_file::provider_environment(native_environment));
     let search_path = local_search_path(&environment);
@@ -689,7 +702,8 @@ fn local_lanes(
         .lanes()
         .into_iter()
         .map(|lane| {
-            let executable = PathBuf::from(registry.descriptor(&lane)?.executable);
+            let descriptor = registry.descriptor(&lane)?;
+            let executable = local_program(descriptor, &native)?.into();
             registry
                 .configure(HarnessBuildContext {
                     lane,
@@ -734,7 +748,29 @@ fn find_local_executable(
     crate::execution::platform::find_executable(executable, &lookup, working_directory)
 }
 
-/// Checks that each lane's harness executable is on the search path its adapter spawns with.
+/// Keep the default bare command for native PATH lookup. An explicit Pi path is a single
+/// executable, never a command line or a hint that can silently fall back to another binary.
+fn local_program<'a>(
+    descriptor: &crate::harnesses::HarnessDescriptor,
+    native: &'a LocalHarnessEnvironment,
+) -> Result<&'a str, LocalCompositionError> {
+    if descriptor.id == "pi"
+        && let Some(program) = native.get(PI_BIN_ENV)
+    {
+        let path = Path::new(program);
+        if !path.is_absolute()
+            || crate::execution::platform::find_executable(program, &BTreeMap::new(), Path::new(""))
+                .as_deref()
+                != Some(path)
+        {
+            return Err(LocalCompositionError::InvalidPiExecutable);
+        }
+        return Ok(program);
+    }
+    Ok(descriptor.executable)
+}
+
+/// Checks each lane's local executable before dispatch.
 pub(crate) fn check_lane_executables(
     runtime: &RuntimePlan,
     native_environment: &BTreeMap<String, String>,
@@ -742,10 +778,15 @@ pub(crate) fn check_lane_executables(
 ) -> Result<(), LocalCompositionError> {
     let registry = crate::harnesses::HarnessRegistry::local();
     registry.validate_runtime(runtime)?;
+    let native = LocalHarnessEnvironment::new(native_environment.clone());
     for lane in runtime.lanes() {
-        let executable = registry.descriptor(&lane)?.executable;
-        if find_local_executable(executable, native_environment, working_directory).is_none() {
-            return Err(LocalCompositionError::MissingLaneExecutable { lane, executable });
+        let descriptor = registry.descriptor(&lane)?;
+        let program = local_program(descriptor, &native)?;
+        if find_local_executable(program, native_environment, working_directory).is_none() {
+            return Err(LocalCompositionError::MissingLaneExecutable {
+                lane,
+                executable: descriptor.executable,
+            });
         }
     }
     Ok(())
@@ -767,11 +808,12 @@ pub(crate) async fn check_lane_versions(
         let Some(version) = registry.cli_version(&lane)? else {
             continue;
         };
-        let executable = registry.descriptor(&lane)?.executable;
-        let path = find_local_executable(executable, native_environment, working_directory)
+        let descriptor = registry.descriptor(&lane)?;
+        let program = local_program(descriptor, &native)?;
+        let path = find_local_executable(program, native_environment, working_directory)
             .ok_or_else(|| LocalCompositionError::MissingLaneExecutable {
                 lane: lane.clone(),
-                executable,
+                executable: descriptor.executable,
             })?;
         if checked.insert(path.clone()) {
             let mut version = *version;
@@ -803,7 +845,12 @@ pub(crate) async fn check_lane_versions(
                     },
                 )
                 .await
-                .map_err(LocalCompositionError::UnsupportedLaneVersion)?;
+                .map_err(|mut detail| {
+                    if program != descriptor.executable {
+                        detail = detail.replace(program, PI_BIN_ENV);
+                    }
+                    LocalCompositionError::UnsupportedLaneVersion(detail)
+                })?;
         }
     }
     Ok(())
