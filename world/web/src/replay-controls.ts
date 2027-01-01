@@ -20,6 +20,7 @@ export function createReplayControls(stage: PlanningStage, prefs: PrefStore, cha
     state.followAction = enabled;
     prefs.writeBool('zf.followAction', enabled);
     reset();
+    if (enabled) state.cam.userMoved = false;
     // Cancel any remaining camera interpolation before handing control to a gesture.
     state.cam.targetX = state.cam.x; state.cam.targetY = state.cam.y; state.cam.targetScale = state.cam.scale;
     changed();
@@ -42,11 +43,12 @@ export function createReplayControls(stage: PlanningStage, prefs: PrefStore, cha
     film?.(u * (count - 1));
   }
   return {
-    frame, reset,
+    frame, reset, clearPlan,
     toggleFollow: () => setFollow(!state.followAction),
-    resume() { reset(); changed(); },
+    resume() { reset(); state.cam.userMoved = false; changed(); },
     yieldCamera() {
-      if (state.followSuspended || !state.followAction || (!state.tlPlaying && !state.tlRecording)) return;
+      if (state.followSuspended || !state.followAction) return;
+      if (!state.tlPlaying && !state.tlRecording && state.tlLive) return;
       clearPlan(); state.followSuspended = true;
       state.cam.targetX = state.cam.x; state.cam.targetY = state.cam.y; state.cam.targetScale = state.cam.scale;
       changed();

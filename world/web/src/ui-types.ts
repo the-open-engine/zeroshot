@@ -40,6 +40,7 @@ export interface PlaybackActions {
 export interface TimelineActions extends PlaybackActions {
   showRelease?(townId: TownId): boolean;
   endRelease?(): void;
+  clearCameraPlan?(): void;
   resetCamera?(): void;
   startRecording(): void;
   stopRecording(): void;
