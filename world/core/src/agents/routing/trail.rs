@@ -28,11 +28,17 @@ pub(in crate::agents) fn real_file(raw: &str, cwd: Option<&str>) -> Option<Strin
 
 /// `path` relative to the checkout `root`, when it lies inside it.
 pub(in crate::agents) fn within(path: &str, root: &str) -> Option<String> {
-    let rel = Path::new(path).strip_prefix(root).ok()?;
-    if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
-        return None;
+    let clean_p = super::paths::clean_path(path);
+    let clean_r = super::paths::clean_path(root);
+    let rel = Path::new(&clean_p).strip_prefix(&clean_r).ok()?;
+    let mut parts = Vec::new();
+    for c in rel.components() {
+        let Component::Normal(part) = c else {
+            return None;
+        };
+        parts.push(part.to_str()?);
     }
-    rel.to_str().filter(|s| !s.is_empty()).map(str::to_owned)
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// For each half hour, the folders whose files an agent named, when it first did, and how often.

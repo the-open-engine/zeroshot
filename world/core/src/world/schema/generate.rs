@@ -401,7 +401,9 @@ mod tests {
         }
         for (path, expected) in artifacts {
             assert_eq!(
-                std::fs::read_to_string(root.join(&path)).unwrap_or_default(),
+                std::fs::read_to_string(root.join(&path))
+                    .unwrap_or_default()
+                    .replace("\r\n", "\n"),
                 expected,
                 "{path} is stale; run cargo run -p zeroshot-world-core --example snapshot_contract"
             );

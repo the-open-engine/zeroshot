@@ -82,7 +82,11 @@ fn tool_names_live_only_in_descriptors_format_parsers_or_tests() {
     source_files(&root.join("web/src"), &mut files);
     let mut offenders = Vec::new();
     for file in files {
-        let relative = file.strip_prefix(&core).unwrap_or(&file).to_string_lossy();
+        let relative = file
+            .strip_prefix(&core)
+            .unwrap_or(&file)
+            .to_string_lossy()
+            .replace('\\', "/");
         if parsers
             .iter()
             .any(|p| relative == *p || p.ends_with('/') && relative.starts_with(p))

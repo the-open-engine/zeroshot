@@ -202,8 +202,12 @@ fn component_eq(a: &Component<'_>, b: &Component<'_>) -> bool {
     a == b
 }
 
+fn is_rooted_path(path: &Path) -> bool {
+    path.is_absolute() || path.has_root()
+}
+
 fn expand_tilde_with(path: &Path, home: &Path) -> PathBuf {
-    if !home.is_absolute() {
+    if !is_rooted_path(home) {
         return path.to_path_buf();
     }
     if path == Path::new("~") {
@@ -263,7 +267,7 @@ pub fn protected_user_folder(path: &Path, home: &Path) -> Option<PathBuf> {
     if is_volumes_path(&comps) {
         return Some(PathBuf::from("/Volumes"));
     }
-    if !home.is_absolute() {
+    if !is_rooted_path(home) {
         return match comps.as_slice() {
             [Component::Normal(tilde), ..] if *tilde == "~" => {
                 protected_home_subdir(&comps, Path::new("~"), 1)

@@ -105,17 +105,17 @@ fn normalize_location(m: &mut Marker) -> Option<()> {
 
 /// Resolution uses only already-discovered identities. Never scan or execute in a request.
 fn resolve(m: &mut Marker, factories: &[Value]) -> bool {
-    let canonical = Path::new(&m.repo)
-        .is_absolute()
+    let repo_path = Path::new(&m.repo);
+    let is_rooted = repo_path.is_absolute() || repo_path.has_root();
+    let canonical = is_rooted
         .then(|| std::fs::canonicalize(&m.repo).ok())
         .flatten();
     let found = factories.iter().find(|f| {
         f["repoId"].as_str() == Some(&m.repo)
             || ["repoRoot", "checkoutRoot"].iter().any(|key| {
-                Path::new(&m.repo).is_absolute()
+                is_rooted
                     && f[*key].as_str().is_some_and(|p| {
-                        Path::new(p) == Path::new(&m.repo)
-                            || canonical.as_deref() == Some(Path::new(p))
+                        Path::new(p) == repo_path || canonical.as_deref() == Some(Path::new(p))
                     })
             })
     });

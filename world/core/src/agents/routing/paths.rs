@@ -23,6 +23,25 @@ pub(super) struct PathScan {
     unlisted: HashMap<String, PathHit>,
 }
 
+pub(super) fn clean_path(raw: &str) -> String {
+    let slash = raw.replace('\\', "/");
+    let stripped = if let Some(unc) = slash.strip_prefix("//?/UNC/") {
+        format!("//{unc}")
+    } else if let Some(local) = slash.strip_prefix("//?/") {
+        local.to_owned()
+    } else {
+        slash
+    };
+    let bytes = stripped.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' {
+        let mut out = String::with_capacity(stripped.len());
+        out.push((bytes[0] as char).to_ascii_uppercase());
+        out.push_str(&stripped[1..]);
+        return out;
+    }
+    stripped
+}
+
 fn strip_root_alias<'a>(path: &'a Path, root: &str) -> Option<&'a Path> {
     if let Ok(rel) = path.strip_prefix(root) {
         return Some(rel);
@@ -56,12 +75,15 @@ fn normalize_rel_components(rel: &Path) -> Option<String> {
 }
 
 pub(super) fn rel_path_under(raw: &str, roots: &[String]) -> Option<String> {
-    let clean = raw.replace('\\', "/");
+    let clean = clean_path(raw);
     let path = Path::new(&clean);
     roots
         .iter()
         .filter(|r| !r.is_empty())
-        .filter_map(|r| normalize_rel_components(strip_root_alias(path, r)?))
+        .filter_map(|r| {
+            let root = clean_path(r);
+            normalize_rel_components(strip_root_alias(path, &root)?)
+        })
         .min_by_key(String::len)
 }
 
@@ -104,11 +126,11 @@ pub(super) fn pick_edit_file(
     folder_names: &[String],
 ) -> Option<String> {
     for raw in edits.iter().rev().filter_map(Value::as_str) {
-        let trimmed = raw.trim().trim_matches(['"', '\'']).replace('\\', "/");
+        let trimmed = clean_path(raw.trim().trim_matches(['"', '\'']));
         if trimmed.is_empty() {
             continue;
         }
-        let rel = if trimmed.starts_with('/') {
+        let rel = if trimmed.starts_with('/') || Path::new(&trimmed).is_absolute() {
             rel_path_under(&trimmed, roots)
         } else {
             normalize_rel_components(Path::new(&trimmed))
@@ -124,8 +146,9 @@ pub(super) fn pick_edit_file(
 }
 
 fn path_info_tier(raw: &str, info: &Info) -> u8 {
-    let clean = raw.replace('\\', "/");
-    let Some(stripped) = strip_root_alias(Path::new(&clean), &info.checkout_root) else {
+    let clean = clean_path(raw);
+    let root = clean_path(&info.checkout_root);
+    let Some(stripped) = strip_root_alias(Path::new(&clean), &root) else {
         return 1;
     };
     match normalize_rel_components(stripped) {

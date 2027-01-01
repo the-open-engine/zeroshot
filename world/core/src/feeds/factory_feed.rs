@@ -645,14 +645,28 @@ mod tests {
 
     #[test]
     fn factory_feed_set_builds_stable_cache_keys_and_rejects_empty_entries() {
+        let (file_path, cmd_path) = if cfg!(windows) {
+            (
+                PathBuf::from(r"C:\tmp\platform.json"),
+                PathBuf::from(r"C:\usr\local\bin\adapter"),
+            )
+        } else {
+            (
+                PathBuf::from("/tmp/platform.json"),
+                PathBuf::from("/usr/local/bin/adapter"),
+            )
+        };
         let set = FactoryFeedSet::from_sources(vec![
-            FactoryFeedSource::File(PathBuf::from("/tmp/platform.json")),
-            FactoryFeedSource::Command(PathBuf::from("/usr/local/bin/adapter")),
+            FactoryFeedSource::File(file_path.clone()),
+            FactoryFeedSource::Command(cmd_path.clone()),
         ]);
         assert!(!set.is_empty());
         assert_eq!(
             set.cache_keys(),
-            vec!["file:/tmp/platform.json", "cmd:/usr/local/bin/adapter"]
+            vec![
+                format!("file:{}", file_path.display()),
+                format!("cmd:{}", cmd_path.display()),
+            ]
         );
         assert!(FactoryFeedSet::none().is_empty());
         assert!(FactoryFeedSource::parse("   ").is_err());
