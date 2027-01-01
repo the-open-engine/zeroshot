@@ -419,6 +419,40 @@ fn install_executable(directory: &Path, name: &str) {
 }
 
 #[cfg(unix)]
+#[test]
+fn pi_executable_override_non_utf8_is_local_only() {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    const CHILD: &str = "ZEROSHOT_TEST_PI_CAPTURE_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let directory = std::env::current_dir().assert_value();
+        assert!(matches!(
+            capture_local_native_environment(&directory),
+            Err(LocalCompositionError::NativeEnvironment)
+        ));
+        let registered = capture_registered_native_environment(&directory).assert_value();
+        assert!(!registered.contains_key(PI_BIN_ENV));
+        return;
+    }
+    let module = module_path!().split_once("::").assert_value().1;
+    let output = Command::new(std::env::current_exe().assert_value())
+        .env_clear()
+        .env(CHILD, "1")
+        .env(PI_BIN_ENV, std::ffi::OsString::from_vec(vec![0xff]))
+        .args([
+            "--exact",
+            &format!("{module}::pi_executable_override_non_utf8_is_local_only"),
+        ])
+        .output()
+        .assert_value();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
+    );
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn pi_executable_override_selects_the_same_binary_for_probe_and_launch() {
     use openengine_cluster_testkit::fixture::write_executable;

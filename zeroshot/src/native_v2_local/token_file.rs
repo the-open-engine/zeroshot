@@ -15,11 +15,7 @@ pub(crate) fn validate_caller_authority<F>(available: F) -> Result<(), LocalComp
 where
     F: Fn(&str) -> Option<OsString>,
 {
-    for name in [
-        GITHUB_TOKEN_FILE_ENV,
-        DELIVERY_CHECK_COMMAND_ENV,
-        super::PI_BIN_ENV,
-    ] {
+    for name in [GITHUB_TOKEN_FILE_ENV, DELIVERY_CHECK_COMMAND_ENV] {
         if available(name).is_some_and(|value| value.to_str().is_none()) {
             return Err(LocalCompositionError::NativeEnvironment);
         }

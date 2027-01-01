@@ -336,12 +336,22 @@ pub(crate) fn validate_local_environment(
 pub(crate) fn capture_registered_native_environment(
     invoking_directory: &Path,
 ) -> Result<BTreeMap<String, String>, LocalCompositionError> {
-    let mut environment = capture_local_native_environment(invoking_directory)?;
+    let mut environment = capture_native_environment(invoking_directory)?;
     token_file::take_environment_field(&mut environment, PI_BIN_ENV);
     Ok(environment)
 }
 
 pub(crate) fn capture_local_native_environment(
+    invoking_directory: &Path,
+) -> Result<BTreeMap<String, String>, LocalCompositionError> {
+    // A malformed local override would disappear from the UTF-8 snapshot and fall back to PATH.
+    if std::env::var_os(PI_BIN_ENV).is_some_and(|value| value.to_str().is_none()) {
+        return Err(LocalCompositionError::NativeEnvironment);
+    }
+    capture_native_environment(invoking_directory)
+}
+
+fn capture_native_environment(
     invoking_directory: &Path,
 ) -> Result<BTreeMap<String, String>, LocalCompositionError> {
     token_file::validate_caller_authority(|name| std::env::var_os(name))?;
