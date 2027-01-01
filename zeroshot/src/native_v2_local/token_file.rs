@@ -80,13 +80,17 @@ pub(crate) fn provider_environment(
     environment: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let mut selected = environment.clone();
-    for name in [GITHUB_TOKEN_FILE_ENV, DELIVERY_CHECK_COMMAND_ENV] {
+    for name in [
+        GITHUB_TOKEN_FILE_ENV,
+        DELIVERY_CHECK_COMMAND_ENV,
+        super::PI_BIN_ENV,
+    ] {
         take_environment_field(&mut selected, name);
     }
     selected
 }
 
-fn take_environment_field(
+pub(super) fn take_environment_field(
     environment: &mut BTreeMap<String, String>,
     name: &str,
 ) -> Option<String> {

@@ -418,6 +418,114 @@ fn install_executable(directory: &Path, name: &str) {
     std::fs::write(directory.join(format!("{name}.cmd")), "@exit /b 0\r\n").assert_value();
 }
 
+#[cfg(unix)]
+#[test]
+fn pi_executable_override_non_utf8_is_local_only() {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    const CHILD: &str = "ZEROSHOT_TEST_PI_CAPTURE_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let directory = std::env::current_dir().assert_value();
+        assert!(matches!(
+            capture_local_native_environment(&directory),
+            Err(LocalCompositionError::NativeEnvironment)
+        ));
+        let registered = capture_registered_native_environment(&directory).assert_value();
+        assert!(!registered.contains_key(PI_BIN_ENV));
+        return;
+    }
+    let module = module_path!().split_once("::").assert_value().1;
+    let output = Command::new(std::env::current_exe().assert_value())
+        .env_clear()
+        .env(CHILD, "1")
+        .env(PI_BIN_ENV, std::ffi::OsString::from_vec(vec![0xff]))
+        .args([
+            "--exact",
+            &format!("{module}::pi_executable_override_non_utf8_is_local_only"),
+        ])
+        .output()
+        .assert_value();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pi_executable_override_selects_the_same_binary_for_probe_and_launch() {
+    use openengine_cluster_testkit::fixture::write_executable;
+
+    let root = TestDirectory::new("pi-executable");
+    let (bin, mut environment) = search_directory(&root);
+    let admitted = admitted_for("pi", "openai").await;
+    let runtime = &admitted.runtime;
+    let lane = |env: &BTreeMap<String, String>| {
+        single_lane(local_lanes(&admitted, root.path(), &root.child("runtime"), env).assert_value())
+    };
+    install_executable(&bin, "pi");
+    assert_eq!(lane(&environment).context.executable, Path::new("pi"));
+    check_lane_versions(runtime, &environment, root.path(), None)
+        .await
+        .assert_error();
+
+    let selected = root.child("my pi");
+    write_executable(&selected, "#!/bin/sh\n[ \"$*\" = --version ] || exit 91\n[ -z \"${ZEROSHOT_PI_BIN+x}\" ] || exit 92\necho 1.12.0\n", 0o755).assert_value();
+    environment.insert(PI_BIN_ENV.into(), selected.to_string_lossy().into_owned());
+    check_lane_versions(runtime, &environment, root.path(), None)
+        .await
+        .assert_value();
+    let context = lane(&environment).context;
+    assert_eq!(context.executable, selected);
+    let HarnessHost::Local {
+        environment: child, ..
+    } = &context.host
+    else {
+        panic!("expected local Pi");
+    };
+    assert!(child.get(PI_BIN_ENV).is_none());
+    std::fs::remove_file(bin.join("pi")).assert_value();
+    check_lane_executables(runtime, &environment, root.path()).assert_value();
+
+    install_executable(root.path(), "other pi");
+    let unsupported = root.child("other pi").to_string_lossy().into_owned();
+    environment.insert(PI_BIN_ENV.into(), unsupported.clone());
+    let error = check_lane_versions(runtime, &environment, root.path(), None)
+        .await
+        .assert_error();
+    assert!(error.to_string().contains(PI_BIN_ENV));
+    assert!(!error.to_string().contains(&unsupported));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pi_executable_override_rejects_invalid_paths_without_fallback() {
+    let root = TestDirectory::new("pi-invalid");
+    let (bin, mut environment) = search_directory(&root);
+    install_executable(&bin, "pi");
+    let admitted = admitted_for("pi", "openai").await;
+    let file = root.child("not-executable");
+    std::fs::write(&file, b"").assert_value();
+    for path in [
+        PathBuf::new(),
+        PathBuf::from("bin/pi"),
+        root.child("missing"),
+        bin.clone(),
+        file,
+        bin.join("pi --flag"),
+    ] {
+        environment.insert(PI_BIN_ENV.into(), path.to_string_lossy().into_owned());
+        assert!(matches!(
+            check_lane_executables(&admitted.runtime, &environment, root.path()),
+            Err(LocalCompositionError::InvalidPiExecutable)
+        ));
+    }
+    install_executable(&bin, "claude");
+    install_executable(&bin, "codex");
+    check_lane_executables(&mixed_lane_plan(), &environment, root.path()).assert_value();
+}
+
 #[test]
 fn lane_executables_pass_when_every_lane_finds_its_executable() {
     let root = TestDirectory::new("lane-executables-present");
