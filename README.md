@@ -105,9 +105,9 @@ Commit a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md) alo
 separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes) that binds each
 node to an agent, model, and tools.
 
-- **Control over context:** reviewers start each pass in a fresh context window with only the typed
-  handoff so stale diffs and tool logs never pile up, while workers can keep their conversation
-  across repair passes.
+- **Control over context:** choose per node whether an agent starts each pass in a fresh context
+  window with only the typed handoff (the default for reviewers, so stale diffs and tool logs never
+  pile up) or keeps its conversation across repair passes (the default for workers).
 - **Right model and tools per step:** mix harnesses, models, and MCP tools per node, or run shell
   [`script`](docs/reference/runtime-plan.md#script) steps with zero model calls.
 - **Multi-model consensus:** run parallel models on the same judgment and route by unanimous gate
