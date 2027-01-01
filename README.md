@@ -163,8 +163,9 @@ in CI, or on managed targets.
 - **Right model and tools for each step:** break work into focused nodes so each step runs with the
   agent, model, and tools suited to that task instead of asking a single generalist session to do
   everything.
-- **Quorum decisions across vendors:** run parallel reviewers from different model families and
-  route by quorum vote so no single model's blind spot calls the shots.
+- **Multi-model consensus:** run parallel models on the same judgment and route by unanimous gate
+  for hard checks or k-of-n quorum for noisy calls, so no single model's blind spot determines the
+  outcome.
 - **Static checks before tokens are spent:** `--validate-only` verifies payload types, bindings,
   unreachable branches, and loop/concurrency bounds before any agent starts. [Execution rules](docs/concepts/execution.md)
 - **Verdict-driven routing and script steps:** reviewers emit declared enum verdicts routed by a
@@ -173,29 +174,31 @@ in CI, or on managed targets.
 - **Durable state and recovery:** local runs persist to SQLite, so you can resume failed runs from
   checkpoints, steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
 
-### Or compose a full release graph
+### Or enforce a reproduce-first bugfix
 
-The same engine scales to arbitrary topologies: peer agents implementing API and UI in parallel,
-a nested `Compatibility` profile fanning out across clients, a 2-of-3 cross-vendor review vote,
-a zero-token migration dry-run, and conditional human approval when schema or auth changes.
+A reproducer writes a failing test on current code first. If it cannot reproduce the bug, a choice
+branch stops the run and asks for more information before any application code changes. Otherwise,
+`fix` makes the test pass, a zero-token `script` step runs the full test suite, and `acceptance`
+and `code review` must both approve before PR delivery and CI. Any failure loops back to `fix`
+with the failing output.
 
 <p align="center">
-  <img src="docs/assets/zeroshot-workflow-release.svg" alt="Full-stack release graph: API and UI peer agents exchange messages, a nested Compatibility profile diffs schemas and maps contract tests across web, iOS, and CLI, three cross-vendor reviewers vote 2-of-3, a dry-run migration script checks safety, a choice gate asks a release owner only if schema or auth changed, and delivery opens a PR, waits for CI, and merges. Any failure loops back to repair." width="840" />
+  <img src="docs/assets/zeroshot-workflow-bugfix.svg" alt="Reproduce-first bugfix graph: reproduce writes a failing test, a choice gate stops and asks for more information if the bug does not reproduce, otherwise fix makes the test pass, a zero-token script step runs the full test suite, acceptance and code review must both approve in parallel, and delivery opens a PR, waits for CI, and merges. Any test failure, review rejection, or CI failure loops back to fix with the failing output." width="840" />
 </p>
 
 <details>
 <summary>Read the same graph as text</summary>
 
-API and UI agents implement both sides in parallel and exchange peer messages. A nested
-Compatibility profile diffs schemas and maps contract tests across web, iOS, and CLI clients.
-Three independent cross-vendor reviewers vote with a 2-of-3 quorum, followed by a deterministic
-dry-run migration script. If schema or auth changed, a release owner approves or requests
-revisions; otherwise delivery opens a PR, waits for CI, and merges. Any rejection, migration
-failure, revision request, or CI failure loops back to the peer agents for repair.
+The reproducer reads the issue and writes a failing test on the current code. If it cannot trigger
+the bug, a choice branch stops the run and asks for more information without editing application
+code. If it reproduces, the fix node makes the test pass, a deterministic zero-token script step
+runs the full test suite, and acceptance and code review run in parallel with unanimous approval
+required before opening a PR, waiting for CI, and merging. Any test failure, review rejection, or
+CI failure loops back to fix with the failing output.
 
 </details>
 
-[Graph JSON](docs/assets/release-factory/release-factory.graph.json) · [Runtime plan](docs/assets/release-factory/runtime.json)
+[More example topologies](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#topology) · [Full release graph JSON](docs/assets/release-factory/release-factory.graph.json)
 
 ### Graph mechanisms
 
