@@ -64,6 +64,7 @@ function createRenderLoop(app: WorldApp) {
   let lastCameraMs: number | undefined;
 
   function frame(ms: number, nowMs = Date.now()) {
+    if (app.skins && !app.skins.isInitialReady()) return;
     lastFrame = { ms, nowMs };
     advanceMarkers(app, nowMs);
     const elapsed = lastCameraMs === undefined ? 1 / 60 : (ms - lastCameraMs) / 1000;
@@ -370,7 +371,13 @@ export function bootWorldApp(
   controllers.viewport.resize();
   void controllers.skins.init();
   void controllers.targets.loadCatalog();
-  const stopSnapshots = snapshots.start(initial);
+  let stopSnapshots: (() => void) | undefined;
+  const startSnapshots = () => {
+    if (lifecycle.signal.aborted) return;
+    stopSnapshots = snapshots.start(initial);
+  };
+  if (controllers.skins.isInitialReady()) startSnapshots();
+  else void controllers.skins.whenInitialReady().then(startSnapshots);
   onReady?.(app, loop, lifecycle.signal);
-  return bindAppLifecycle(app, loop, lifecycle, unmountHud, stopSnapshots);
+  return bindAppLifecycle(app, loop, lifecycle, unmountHud, () => stopSnapshots?.());
 }

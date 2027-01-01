@@ -62,6 +62,10 @@ export function createSkinRuntime(state: AppState, hud: HudStore, actions: SkinA
   }));
   let selectionVersion = 0;
   let requestedId: string = activeSkin.id;
+  let cssApplied = false;
+  let initialReady = true;
+  let initialReadyPromise: Promise<void> = Promise.resolve();
+  let pendingLoad: { id: string; promise: Promise<ResolvedSkin | null> } | null = null;
 
   function syncHud() {
     hud.skins = { catalog: [...catalog], loaded: loadedSkins, activeId: activeSkin.id };
@@ -72,6 +76,8 @@ export function createSkinRuntime(state: AppState, hud: HudStore, actions: SkinA
     document.documentElement.classList.add('skin-switching');
     activeSkin = resolved;
     state.activeSkin = resolved;
+    cssApplied = true;
+    initialReady = true;
     applySkinTokens(resolved);
     applySkinCss(document, resolved);
     void document.documentElement.offsetHeight;
@@ -86,24 +92,45 @@ export function createSkinRuntime(state: AppState, hud: HudStore, actions: SkinA
     const skinId = normalizeSkinId(rawId) || rawId;
     const entry = catalog.find((s) => s.id === skinId);
     if (!entry) return;
+    if (cssApplied && activeSkin.id === skinId && requestedId === skinId) {
+      if (persist) persistSkinSelection(skinId);
+      return;
+    }
+    if (pendingLoad && pendingLoad.id === skinId && requestedId === skinId) {
+      const resolved = await pendingLoad.promise;
+      if (persist && resolved && activeSkin.id === skinId) persistSkinSelection(skinId);
+      return;
+    }
     const version = ++selectionVersion;
     requestedId = skinId;
     if (loadedSkins.has(skinId)) { applyResolvedSkin(loadedSkins.get(skinId)!, persist); return; }
+    const load = loadOneSkin(entry, loadedSkins, actions);
+    pendingLoad = { id: skinId, promise: load };
     try {
-      const resolved = await loadOneSkin(entry, loadedSkins, actions);
+      const resolved = await load;
       if (resolved && selectionVersion === version) applyResolvedSkin(resolved, persist);
     } catch {
       // Keep the current theme when a module is unavailable. The next selection can retry.
     } finally {
+      if (pendingLoad?.promise === load) pendingLoad = null;
       if (selectionVersion === version) requestedId = activeSkin.id;
     }
   }
 
   async function init() {
     const preferred = () => pickInitialSkinId(window.location.search, browserStorage(), catalog.map((s) => s.id));
-    const initial = selectSkin(preferred(), false);
+    const initialId = preferred();
+    const needsAsyncInitial = !loadedSkins.has(initialId) && catalog.some((s) => s.id === initialId);
+    if (needsAsyncInitial) initialReady = false;
+    const initial = selectSkin(initialId, false);
     const version = selectionVersion;
-    await initial;
+    if (needsAsyncInitial) {
+      initialReadyPromise = initial.finally(() => {
+        initialReady = true;
+        if (!cssApplied) applyResolvedSkin(activeSkin, false);
+      });
+    }
+    await initialReadyPromise;
     try {
       const { skins } = await actions.fetchSkins();
       catalog.push(...userSkinEntries(skins));
@@ -123,6 +150,8 @@ export function createSkinRuntime(state: AppState, hud: HudStore, actions: SkinA
   syncHud();
   return {
     init, selectSkin, loadSkinUrl,
+    isInitialReady: () => initialReady,
+    whenInitialReady: () => initialReadyPromise,
     cycleSkin() {
       if (catalog.length < 2) return;
       const idx = catalog.findIndex((s) => s.id === requestedId);
