@@ -176,7 +176,31 @@ in CI, or on managed targets.
 - **Durable state and recovery:** local runs persist to SQLite, so you can resume failed runs from
   checkpoints, steer a live node, stream `watch`/`logs`, or replay in `zeroshot ui`. [Observe and control](docs/guides/observe-and-control.md)
 
-### Or enforce a reproduce-first bugfix
+### Graph mechanisms
+
+<p align="center">
+  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms">
+    <img src="docs/assets/graph-mechanisms.png" alt="Six zeroshot graph mechanisms: map fans out a list across parallel update-and-review steps; votes routes on a 2-of-3 quorum; peers lets API and UI agents exchange messages in parallel; import nests Release, Review and Compatibility profiles; ask pauses for human approval; wait pauses until a scheduled time." width="840" />
+  </a>
+</p>
+
+| Mechanism                                                                              | What it gives you                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`loop`** (directed cycles)                                                           | Bounded review → reject → repair → re-review cycles with explicit retry caps                                                                                                                                                        |
+| **`par`** (parallel fan-out/join)                                                      | Run independent reviewers or tracks simultaneously (e.g. Claude Code + Codex on the same diff) and join on all verdicts                                                                                                             |
+| **`map`** (dynamic fan-out)                                                            | Fan out over a list of review units, packages, or files with bounded concurrency and join the results                                                                                                                               |
+| **`choice` & voting**                                                                  | Deterministic branching on structured verdicts or multi-reviewer quorum                                                                                                                                                             |
+| **`seq` & [profile imports](docs/reference/cluster/graph.md#profile-imports)**         | Ordered pipelines and nested subgraphs composed from saved profiles                                                                                                                                                                 |
+| **[Peer networks](docs/reference/cluster/graph.md#peer-networks)**                     | Direct agent-to-agent messaging within a stage                                                                                                                                                                                      |
+| **[Human approval](docs/guides/ask-a-person.md) & [waits](docs/guides/wait.md)**       | Pause a run for a person's answer or a scheduled time                                                                                                                                                                               |
+| **[Delivery](docs/guides/forge-delivery.md) & [files](docs/guides/file-workflows.md)** | Keep edits local, push a branch, open or merge PRs/MRs (GitHub, GHE, GitLab, Azure DevOps, Forgejo), or emit typed files                                                                                                            |
+| **[Active Memory](docs/guides/active-memory.md) & [stacks](docs/guides/stacks.md)**    | Carry lessons across runs, coordinate [plans](docs/guides/planning.md) and Platform stacked PRs, and keep [secrets](docs/concepts/runtimes-and-connections.md#runtime-configuration-contains-names-not-secret-values) out of graphs |
+
+## A couple of examples
+
+Two custom graphs with different shapes built from the same mechanisms.
+
+### Reproduce-first bugfix
 
 A reproducer writes a failing test on current code first. If it cannot reproduce the bug, a choice
 branch stops the run and asks for more information before any application code changes. Otherwise,
@@ -200,27 +224,30 @@ CI failure loops back to fix with the failing output.
 
 </details>
 
-[More example topologies](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#topology) · [Full release graph JSON](docs/assets/release-factory/release-factory.graph.json)
+### Exploit-verified security audit
 
-### Graph mechanisms
+A scoping step lists every service and public route, then `map` fans out hunters on booted private
+copies to look for auth bypasses, injection, and cross-tenant leaks. A separate exploit verifier
+replays every finding on a fresh copy and cycles unproven findings back to the hunter, so only
+verified exploits reach severity ranking and the final typed report, with no code changes and no
+PR.
 
 <p align="center">
-  <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#mechanisms">
-    <img src="docs/assets/graph-mechanisms.png" alt="Six zeroshot graph mechanisms: map fans out a list across parallel update-and-review steps; votes routes on a 2-of-3 quorum; peers lets API and UI agents exchange messages in parallel; import nests Release, Review and Compatibility profiles; ask pauses for human approval; wait pauses until a scheduled time." width="840" />
-  </a>
+  <img src="docs/assets/zeroshot-workflow-security.svg" alt="Exploit-verified security audit graph: scope lists services and public routes, map fans out hunters across each service, an independent exploit verifier replays each finding on a fresh copy, unproven findings and rejected severity rankings loop back to the hunter, and verified findings are emitted as a typed report with no code edits and no PR." width="840" />
 </p>
 
-| Mechanism                                                                              | What it gives you                                                                                                                                                                                                                   |
-| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`loop`** (directed cycles)                                                           | Bounded review → reject → repair → re-review cycles with explicit retry caps                                                                                                                                                        |
-| **`par`** (parallel fan-out/join)                                                      | Run independent reviewers or tracks simultaneously (e.g. Claude Code + Codex on the same diff) and join on all verdicts                                                                                                             |
-| **`map`** (dynamic fan-out)                                                            | Fan out over a list of review units, packages, or files with bounded concurrency and join the results                                                                                                                               |
-| **`choice` & voting**                                                                  | Deterministic branching on structured verdicts or multi-reviewer quorum                                                                                                                                                             |
-| **`seq` & [profile imports](docs/reference/cluster/graph.md#profile-imports)**         | Ordered pipelines and nested subgraphs composed from saved profiles                                                                                                                                                                 |
-| **[Peer networks](docs/reference/cluster/graph.md#peer-networks)**                     | Direct agent-to-agent messaging within a stage                                                                                                                                                                                      |
-| **[Human approval](docs/guides/ask-a-person.md) & [waits](docs/guides/wait.md)**       | Pause a run for a person's answer or a scheduled time                                                                                                                                                                               |
-| **[Delivery](docs/guides/forge-delivery.md) & [files](docs/guides/file-workflows.md)** | Keep edits local, push a branch, open or merge PRs/MRs (GitHub, GHE, GitLab, Azure DevOps, Forgejo), or emit typed files                                                                                                            |
-| **[Active Memory](docs/guides/active-memory.md) & [stacks](docs/guides/stacks.md)**    | Carry lessons across runs, coordinate [plans](docs/guides/planning.md) and Platform stacked PRs, and keep [secrets](docs/concepts/runtimes-and-connections.md#runtime-configuration-contains-names-not-secret-values) out of graphs |
+<details>
+<summary>Read the same graph as text</summary>
+
+A scoping step lists every service and public route. A map stage fans out hunters across booted
+private copies for each service. An independent exploit verifier replays every finding against a
+fresh copy, and unproven findings loop back to the hunter. Proven findings go to a severity
+verifier that deduplicates and ranks them, and rejected rankings loop back as well. Verified
+findings are emitted as a typed report with no code edits and no pull request.
+
+</details>
+
+[More example topologies](https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#topology) · [Full release graph JSON](docs/assets/release-factory/release-factory.graph.json)
 
 ## Built-in graphs
 
