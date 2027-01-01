@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="244" height="38" viewBox="0 0 244 38" role="img" aria-labelledby="title desc">
-  <title id="title">Join zeroshot on Discord (261 members)</title>
-  <desc id="desc">The Open Engine Discord community has 261 members.</desc>
+  <title id="title">Join zeroshot on Discord (263 members)</title>
+  <desc id="desc">The Open Engine Discord community has 263 members.</desc>
   <defs>
     <clipPath id="clip-discord">
       <path d="M 3.7 3.3 Q 122 1.6 240.8 3 Q 241.8 17.5 240.5 33.6 Q 122 35 3 33.8 Q 2.3 17.5 3.7 3.3 Z"/>
@@ -15,5 +15,5 @@
   <line x1="130" y1="7.5" x2="130" y2="29.5" stroke="#5865F2" stroke-width="1" stroke-opacity="0.25"/>
   <g transform="translate(14, 0)"><g transform="translate(0, 12.1) scale(0.71)"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.211.375-.445.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.618-1.25.077.077 0 0 0-.078-.037 19.74 19.74 0 0 0-4.885 1.515.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056c2.053 1.508 4.041 2.423 5.993 3.029a.078.078 0 0 0 .084-.028c.462-.63.873-1.295 1.226-1.994a.076.076 0 0 0-.042-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.011c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .079.01c.12.099.246.198.373.292a.077.077 0 0 1-.007.128 12.3 12.3 0 0 1-1.873.891.077.077 0 0 0-.041.107c.36.698.772 1.363 1.225 1.993a.076.076 0 0 0 .084.029c1.961-.607 3.95-1.522 6.002-3.029a.077.077 0 0 0 .031-.055c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029ZM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.211 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419Zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.211 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419Z" fill="#5865F2"/></g></g>
   <text x="77.5" y="23.1" text-anchor="middle" fill="#5865F2" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" letter-spacing="-0.01em">Join Discord</text>
-  <text x="187" y="23.0" text-anchor="middle" fill="#4752C4" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" font-weight="600">261 members</text>
+  <text x="187" y="23.0" text-anchor="middle" fill="#4752C4" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" font-weight="600">263 members</text>
 </svg>
