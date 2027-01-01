@@ -196,9 +196,9 @@ in CI, or on managed targets.
 | **[Delivery](docs/guides/forge-delivery.md) & [files](docs/guides/file-workflows.md)** | Keep edits local, push a branch, open or merge PRs/MRs (GitHub, GHE, GitLab, Azure DevOps, Forgejo), or emit typed files                                                                                                            |
 | **[Active Memory](docs/guides/active-memory.md) & [stacks](docs/guides/stacks.md)**    | Carry lessons across runs, coordinate [plans](docs/guides/planning.md) and Platform stacked PRs, and keep [secrets](docs/concepts/runtimes-and-connections.md#runtime-configuration-contains-names-not-secret-values) out of graphs |
 
-## A couple of examples
+## A few examples
 
-Two custom graphs with different shapes built from the same mechanisms.
+Three software development graphs built from the same mechanisms to enforce different gates.
 
 ### Reproduce-first bugfix
 
@@ -224,26 +224,53 @@ CI failure loops back to fix with the failing output.
 
 </details>
 
-### Exploit-verified security audit
+### Web app feature
 
-A scoping step lists every service and public route, then `map` fans out hunters on booted private
-copies to look for auth bypasses, injection, and cross-tenant leaks. A separate exploit verifier
-replays every finding on a fresh copy and cycles unproven findings back to the hunter, so only
-verified exploits reach severity ranking and the final typed report, with no code changes and no
-PR.
+Protect expensive browser sessions with cheap diff checks first. Once `implement` finishes,
+`code review` and `security` check the diff in parallel. When both pass, the graph boots the
+frontend for parallel desktop UI, mobile, and accessibility checks, then boots the full stack for
+adversarial end-to-end testing before opening a PR and waiting for CI. Any rejection or failure
+loops back to `implement`.
 
 <p align="center">
-  <img src="docs/assets/zeroshot-workflow-security.svg" alt="Exploit-verified security audit graph: scope lists services and public routes, map fans out hunters across each service, an independent exploit verifier replays each finding on a fresh copy, unproven findings and rejected severity rankings loop back to the hunter, and verified findings are emitted as a typed report with no code edits and no PR." width="840" />
+  <img src="docs/assets/zeroshot-workflow-webapp.svg" alt="Web app feature graph: implement feeds parallel code review and security diff checks, then booted frontend checks for desktop UI, mobile, and accessibility in parallel, then full-stack adversarial end-to-end testing, then PR, CI, and merge. Any rejection or failure loops back to implement." width="840" />
 </p>
 
 <details>
 <summary>Read the same graph as text</summary>
 
-A scoping step lists every service and public route. A map stage fans out hunters across booted
-private copies for each service. An independent exploit verifier replays every finding against a
-fresh copy, and unproven findings loop back to the hunter. Proven findings go to a severity
-verifier that deduplicates and ranks them, and rejected rankings loop back as well. Verified
-findings are emitted as a typed report with no code edits and no pull request.
+The implement step writes the change. Code review and security check the diff in parallel first so
+cheap checks catch problems before any browser starts. When both approve, the graph boots the
+frontend and runs desktop UI, mobile, and accessibility checks in parallel. Next, an adversarial
+end-to-end verifier boots the full stack before delivery opens a PR, waits for CI, and merges. Any
+rejection or CI failure loops back to implement.
+
+</details>
+
+### Risky migration
+
+For schema or auth changes you do not want blindly auto-merged, parallel zero-token `script` steps
+dry-run the migration and test rollback right after `implement`, then `security` and `code review`
+must both approve. Next, a calibrated [decision node](docs/reference/runtime-plan.md#decision) uses
+the evidence to judge whether the change needs human sign-off. Only a high-confidence `no` skips
+straight to PR delivery; `yes`, a tie, or anything below the team's probability threshold pauses at
+an [ask](docs/guides/ask-a-person.md) node for an owner to approve or request revisions. Any script
+failure, review rejection, revision request, or CI failure loops back to `implement`.
+
+<p align="center">
+  <img src="docs/assets/zeroshot-workflow-migration.svg" alt="Risky migration graph: implement feeds parallel zero-token script steps that dry-run the migration and test rollback, then parallel security and code review that must both pass, then a calibrated decision node that skips straight to PR delivery only on a high-confidence no and otherwise pauses at a human ask owner gate before opening a PR, waiting for CI, and merging. Any script failure, review rejection, revision request, or CI failure loops back to implement." width="840" />
+</p>
+
+<details>
+<summary>Read the same graph as text</summary>
+
+The implement step writes the schema or auth change. Parallel zero-token script steps dry-run the
+migration and test rollback. Once both pass, security and code review run in parallel with
+unanimous approval required. A calibrated decision node then evaluates whether the change needs
+owner sign-off: if the answer is no above the team's probability threshold, delivery opens a PR
+directly; if the answer is yes or uncertain, an ask node pauses for an owner to approve or request
+revisions before opening a PR, waiting for CI, and merging. Any script failure, review rejection,
+revision request, or CI failure loops back to implement.
 
 </details>
 
