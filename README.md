@@ -181,7 +181,7 @@ Integrate with [Jira, Linear, or GitHub issues](docs/guides/issue-trackers.md), 
   <a href="https://zeroshot.sh/world/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot">
     <picture>
       <source media="(prefers-reduced-motion: no-preference)" type="image/avif" srcset="docs/assets/zeroshot-world-replay.avif" />
-      <img src="docs/assets/zeroshot-world-replay.webp" alt="Blueprint replay of the zeroshot repository history rendered with zeroshot world." width="100%" />
+      <img src="docs/assets/zeroshot-world-replay.webp" alt="Replay of the zeroshot repository history rendered with zeroshot world." width="100%" />
     </picture>
   </a>
   <br />
