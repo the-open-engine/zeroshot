@@ -102,8 +102,12 @@ One Codex session versus a three-reviewer zeroshot loop building the same arctic
 ## Flexibility at design time. Determinism at runtime.
 
 Commit a [typed JSON directed cyclic graph](docs/reference/cluster/graph.md) alongside your code,
-separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes) that binds each
-node to an agent, model, and tools.
+separate from the [runtime plan](docs/reference/runtime-plan.md#per-node-lanes) that binds steps to
+models and tools. A graph can mix coding agents, zero-token
+[scripts](docs/reference/runtime-plan.md#script), calibrated
+[decision nodes](docs/reference/runtime-plan.md#decision), human
+[approvals](docs/guides/ask-a-person.md), timed [waits](docs/guides/wait.md), and
+[Git or issue delivery](docs/guides/forge-delivery.md) under one deterministic control plane.
 
 - **Control over context:** reviewers start each pass in a fresh context window with only the typed
   handoff so stale diffs and tool logs never pile up, while workers can keep their conversation
