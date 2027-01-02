@@ -1,7 +1,7 @@
 {
   "name": "@the-open-engine-company/zeroshot",
   "version": "0.0.0-development",
-  "description": "Build your own software factory. Define how coding agents take a task through implementation, code review, testing and repair, as a graph the engine enforces.",
+  "description": "Open-source graph engine for a programmable SDLC. Define how coding agents, scripts, and reviewers handle a task through implementation, review, testing, and repair in a graph enforced by the engine.",
   "keywords": [
     "claude-code",
     "codex",

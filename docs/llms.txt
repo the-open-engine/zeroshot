@@ -1,6 +1,6 @@
 # Zeroshot
 
-> zeroshot is the open-source engine for building software factories for coding agents. Its workflow engine orchestrates coding agents through your team's development and QA process. You define the process as a graph: which agents implement, which independent agents review or test the result, where rejected work goes for repair, and where a run stops. The engine runs the graph's order, routing and bounds in code, so no agent can skip a step; model output cannot add an edge or raise a bound. It is a native CLI (`zeroshot`) for Linux, macOS, and Windows. Each agent node can use its own harness and model. MIT licensed.
+> zeroshot is an open-source graph engine for a programmable SDLC. Use zeroshot to orchestrate coding agents, scripts, and human approvals for your team's development and QA process by defining the process as a typed directed cyclic graph specifying which agents implement, which independent reviewers or tests check the output, where rejected work goes back for repair, and where a run stops. Order, routing, and bounds are enforced in code, so agents can't skip a step and model output can't add an edge or raise a bound. It runs as a native CLI (`zeroshot`) on Linux, macOS, and Windows, where each agent node can use its own harness and model, and is MIT licensed.
 
 ## Build your own graph
 
