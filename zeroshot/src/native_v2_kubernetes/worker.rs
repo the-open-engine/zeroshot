@@ -30,6 +30,7 @@ pub(super) enum Command {
     },
     Observe {
         id: RunId,
+        previous: Option<RunId>,
         after: u64,
     },
     Force(RunForceParams),
@@ -49,7 +50,6 @@ pub(super) enum Reply {
     Accepted,
     Missing,
     Page(Observation),
-    Forced(Box<RunForceResult>),
     Steered(Box<RunSteerResult>),
 }
 
@@ -102,7 +102,22 @@ impl Worker {
                     return Err(error.to_string());
                 }
             }
-            Command::Observe { id, after } => {
+            Command::Observe {
+                id,
+                previous,
+                after,
+            } => {
+                // A successor ledger can exist before the workspace rename commits.
+                // Start at the previous owner so an orphan cannot publish itself.
+                if let Some(previous) = previous {
+                    let family = controller
+                        .run_lineage(&previous)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if family.current() != &id {
+                        return Ok(Reply::Missing);
+                    }
+                }
                 let Some(page) = self
                     .ledger
                     .export_page(&id, after)
@@ -126,11 +141,7 @@ impl Worker {
                 }));
             }
             Command::Force(params) => {
-                return controller
-                    .force(params)
-                    .await
-                    .map(|v| Reply::Forced(Box::new(v)))
-                    .map_err(|e| e.to_string());
+                controller.force(params).await.map_err(|e| e.to_string())?;
             }
             Command::Steer(params) => {
                 return controller
@@ -302,82 +313,4 @@ async fn read<T: DeserializeOwned>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use openengine_cluster_testkit::assertions::AssertValue;
-
-    #[tokio::test]
-    async fn each_direction_requires_the_expected_attempt_and_fresh_call() {
-        let key = random().assert_value();
-        let challenge = random().assert_value();
-        let mut command = Vec::new();
-        let sent = write(
-            &mut command,
-            &key,
-            Frame::command(challenge),
-            &Command::Ready,
-        )
-        .await
-        .assert_value();
-        let (op, received) =
-            read::<Command>(&mut command.as_slice(), &key, Frame::command(challenge))
-                .await
-                .assert_value();
-        assert!(matches!(op, Command::Ready));
-        assert_eq!(sent, received);
-        let stale = Frame::command(random().assert_value());
-        assert!(
-            read::<Command>(&mut command.as_slice(), &key, stale)
-                .await
-                .is_err()
-        );
-        let mut reply = Vec::new();
-        write(
-            &mut reply,
-            &key,
-            Frame::reply(challenge, received),
-            &Reply::Accepted,
-        )
-        .await
-        .assert_value();
-        let (answer, _) = read::<Reply>(&mut reply.as_slice(), &key, Frame::reply(challenge, sent))
-            .await
-            .assert_value();
-        assert!(matches!(answer, Reply::Accepted));
-        let another = write(
-            &mut Vec::new(),
-            &key,
-            Frame::command(challenge),
-            &Command::Ready,
-        )
-        .await
-        .assert_value();
-        for frame in [Frame::command(challenge), Frame::reply(challenge, another)] {
-            assert!(
-                read::<Reply>(&mut reply.as_slice(), &key, frame)
-                    .await
-                    .is_err()
-            );
-        }
-        let wrong_key = random().assert_value();
-        assert!(
-            read::<Reply>(
-                &mut reply.as_slice(),
-                &wrong_key,
-                Frame::reply(challenge, sent)
-            )
-            .await
-            .is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn rejects_invalid_lengths_before_reading_a_body() {
-        for n in [0_u32, 8 * 1024 * 1024 + 1, u32::MAX] {
-            let bytes = n.to_be_bytes();
-            let result =
-                read::<Command>(&mut bytes.as_slice(), &[0; 32], Frame::command([0; 32])).await;
-            assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidData));
-        }
-    }
-}
+mod tests;

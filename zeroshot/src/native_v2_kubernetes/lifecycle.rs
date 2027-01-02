@@ -2,6 +2,12 @@ use super::*;
 
 type Admission = (Command, oneshot::Sender<Result<(), Error>>);
 
+impl Record {
+    pub(super) fn handoff_from(&self, id: &RunId) -> Option<RunId> {
+        self.current().filter(|previous| *previous != id).cloned()
+    }
+}
+
 impl Coordinator {
     pub(super) async fn reconcile(self: &Arc<Self>) {
         for r in self
@@ -161,6 +167,7 @@ impl Coordinator {
                 w,
                 &Command::Observe {
                     id: id.clone(),
+                    previous: r.handoff_from(id),
                     after,
                 },
                 15,

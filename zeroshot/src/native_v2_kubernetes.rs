@@ -555,18 +555,48 @@ impl Coordinator {
             .ok_or_else(|| Error::conflict("worker is not running"))
     }
 
-    pub(crate) async fn force(&self, params: RunForceParams) -> Result<RunForceResult, Error> {
-        let w = self.active(&params.run_id).await?;
-        let command = Command::Force(RunForceParams {
-            run_id: w.id.clone(),
-            part_id: None,
-        });
-        let Reply::Forced(mut result) = self.call(&w, &command, 60).await? else {
-            return Err(unavailable());
-        };
-        result.run_id = params.run_id;
-        result.current_part_id = w.id;
-        Ok(*result)
+    /// Stop the physical worker. Only the ordinary controller publishes the receipt,
+    /// once its mirror can serve the terminal cursor (including on a lost-reply retry).
+    pub(crate) async fn stop_attempt(&self, id: &RunId) -> Result<(), Error> {
+        if self.terminal(id).await? {
+            return Ok(());
+        }
+        let work = self
+            .records
+            .lock()
+            .await
+            .values()
+            .filter_map(|r| r.work.as_ref())
+            .find(|w| &w.id == id && w.phase == Phase::Running)
+            .cloned();
+        if let Some(w) = work {
+            let command = Command::Force(RunForceParams {
+                run_id: id.clone(),
+                part_id: None,
+            });
+            if let Err(err) = self.call(&w, &command, 60).await
+                && !self.terminal(id).await?
+            {
+                return Err(err);
+            }
+        }
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while !self.terminal(id).await? {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| unavailable())?
+    }
+
+    async fn terminal(&self, id: &RunId) -> Result<bool, Error> {
+        self.ledger
+            .get(id)
+            .await
+            .map_err(|_| unavailable())?
+            .map(|run| run.snapshot.terminal.is_some())
+            .ok_or_else(|| Error::invalid("unknown Kubernetes attempt"))
     }
 
     pub(crate) async fn steer(&self, mut params: RunSteerParams) -> Result<RunSteerResult, Error> {
@@ -582,70 +612,4 @@ impl Coordinator {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn retained() -> Record {
-        let root = new_id();
-        Record {
-            root: root.clone(),
-            key: IdempotencyKey::new("retry").unwrap(),
-            digest: Sha256Digest::new("b".repeat(64)).unwrap(),
-            persistent: true,
-            receipts: BTreeMap::new(),
-            parts: vec![root],
-            work: None,
-            deadline: Some(now() + RETENTION_MS),
-            recoverable: true,
-            deleting: false,
-        }
-    }
-
-    #[test]
-    fn deadline_is_exclusive_and_discard_fences_reads() {
-        let mut run = retained();
-        let deadline = run.deadline.unwrap();
-        assert_eq!(RETENTION_MS, 604_800_000);
-        assert!(run.available_at(deadline - 1));
-        assert!(!run.available_at(deadline));
-        run.deleting = true;
-        assert!(!run.available_at(deadline - 1));
-    }
-
-    #[test]
-    fn recovery_waits_for_the_previous_worker_to_release_its_slot() {
-        let mut run = retained();
-        let mut work = Work::new(run.root.clone(), false);
-        work.phase = Phase::Stopping;
-        run.work = Some(work);
-        assert!(!run.can_resume());
-        run.work = None;
-        assert!(run.can_resume());
-    }
-
-    #[test]
-    fn accepted_lineage_survives_removing_worker_files() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        fs::create_dir(directory(root)).unwrap();
-        let mut r = retained();
-        let child = new_id();
-        r.parts.push(child.clone());
-        atomic_write(
-            &directory(root).join(format!("{}.owner", child.as_str())),
-            r.root.as_str().as_bytes(),
-        )
-        .unwrap();
-        save(root, &r).unwrap();
-        let first = recovery(root, &r.root);
-        let latest = recovery(root, &child);
-        assert!(!first.recoverable);
-        assert_eq!(first.successor_run_id, Some(child.clone()));
-        assert_eq!(latest.resumed_from, Some(r.root.clone()));
-        assert!(latest.recoverable);
-        r.deadline = None;
-        save(root, &r).unwrap();
-        assert!(!recovery(root, &child).recoverable);
-        assert_eq!(r.receipt().unwrap().current_part_id, child);
-    }
-}
+mod tests;

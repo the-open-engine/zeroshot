@@ -916,12 +916,26 @@ impl ClusterBackend for TargetOecpBackend {
         params: RunForceParams,
     ) -> Result<RunForceResult, BackendError> {
         #[cfg(feature = "kubernetes")]
-        if let Some(k) = &self.kubernetes {
-            return k
-                .force(params)
+        let params = if let Some(k) = &self.kubernetes {
+            let id = if self.private_tasks {
+                params.run_id.clone()
+            } else {
+                self.controller
+                    .current_target(&params.run_id, params.part_id.as_ref())
+                    .await?
+                    .1
+            };
+            k.stop_attempt(&id)
                 .await
-                .map_err(|e| BackendError::application(RUN_CONFLICT, e.to_string(), None));
-        }
+                .map_err(|e| BackendError::application(RUN_CONFLICT, e.to_string(), None))?;
+            // Fence a concurrent handoff while the ordinary force path reads the receipt.
+            RunForceParams {
+                part_id: Some(id),
+                ..params
+            }
+        } else {
+            params
+        };
         if self.private_tasks {
             return self
                 .controller

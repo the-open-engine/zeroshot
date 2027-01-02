@@ -220,6 +220,19 @@ async function exercise(client, workers, config) {
   const result = await terminal(client, runId);
   assert.equal(result.status.terminalResult.status, 'succeeded', JSON.stringify(result));
   await until(() => state.clean(0), 'worker, Secret and PVC cleanup');
+  const stopped = request(source, false);
+  await post(stopped);
+  await livePods(state, 1);
+  const stop = () => client.rpc('run/force', { runId: stopped.runId });
+  const receipt = await stop();
+  assert.match(receipt.atCursor, /^r5\./);
+  await client.rpc('run/logs', {
+    runId: stopped.runId,
+    fromCursor: receipt.atCursor,
+    noFollow: true,
+  });
+  await until(() => state.clean(0), 'stopped worker cleanup');
+  assert.deepEqual(await stop(), receipt);
   const { runs } = await client.rpc('run/list', {});
   for (const request of [success, failed])
     assert.equal(runs.filter((run) => run.runId === request.runId).length, 1);
