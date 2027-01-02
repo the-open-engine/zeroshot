@@ -1069,7 +1069,8 @@ impl ClusterBackend for TargetOecpBackend {
         }
         #[cfg(feature = "kubernetes")]
         if self.kubernetes.is_some() {
-            return ClusterBackend::run_checkpoints(self.controller.as_ref(), context, params).await;
+            return ClusterBackend::run_checkpoints(self.controller.as_ref(), context, params)
+                .await;
         }
         if self.private_tasks {
             return self

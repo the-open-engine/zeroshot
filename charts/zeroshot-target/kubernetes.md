@@ -180,6 +180,7 @@ removing finalizers or reattaching storage when a previous writer may still be a
 Before changing storage, switching backends, uninstalling or rolling back, stop new
 submissions, drain active work, resolve retained workspaces and confirm worker cleanup.
 Back up the coordinator claim. Older releases cannot interpret live Kubernetes state.
+Switching between local and Kubernetes execution requires a fresh coordinator claim.
 For a compatible reinstall use the same release name, namespaces, storage and backend.
 Helm retains the coordinator claim on uninstall. Worker cleanup and expiry require an
 active coordinator.

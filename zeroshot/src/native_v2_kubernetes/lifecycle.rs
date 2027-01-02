@@ -42,17 +42,23 @@ impl Coordinator {
             }
         }
         for root in queue {
-            match self.cluster.discard(root.as_str()).await {
-                Ok(true) => {
-                    let mut records = self.records.lock().await;
-                    if let Some(r) = records.get_mut(&root) {
-                        r.deleting = false;
-                        r.deadline = None;
-                        let _ = save(&self.storage, r);
-                    }
+            if self.discard_claim(&root).await {
+                let mut records = self.records.lock().await;
+                if let Some(r) = records.get_mut(&root) {
+                    r.deleting = false;
+                    r.deadline = None;
+                    let _ = save(&self.storage, r);
                 }
-                Ok(false) => (),
-                Err(e) => eprintln!("workspace cleanup pending for {}: {e}", root.as_str()),
+            }
+        }
+    }
+
+    async fn discard_claim(&self, root: &RunId) -> bool {
+        match self.cluster.discard(root.as_str()).await {
+            Ok(removed) => removed,
+            Err(err) => {
+                eprintln!("workspace cleanup pending for {}: {err}", root.as_str());
+                false
             }
         }
     }
@@ -362,25 +368,32 @@ impl Coordinator {
         }
         pending
     }
+
     async fn release(&self, mut r: Record) {
         r.work = None;
         if r.parts.is_empty() {
             r.deleting = r.persistent;
         }
         if r.deleting {
-            while !matches!(self.cluster.discard(r.root.as_str()).await, Ok(true)) {
+            while !self.discard_claim(&r.root).await {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             r.deleting = false;
             r.deadline = None;
         }
         if r.parts.is_empty() {
-            let mut records = self.records.lock().await;
-            if fs::remove_file(directory(&self.storage).join(format!("{}.json", r.root.as_str())))
-                .is_ok()
-            {
-                records.remove(&r.root);
+            let path = directory(&self.storage).join(format!("{}.json", r.root.as_str()));
+            while let Err(err) = fs::remove_file(&path) {
+                if err.kind() == io::ErrorKind::NotFound {
+                    break;
+                }
+                eprintln!(
+                    "Kubernetes record cleanup pending for {}: {err}",
+                    r.root.as_str()
+                );
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
+            self.records.lock().await.remove(&r.root);
         } else {
             self.publish(&r).await;
         }
