@@ -77,13 +77,9 @@ impl TargetEndpoint {
         TargetClient::new(&self.connector, &self.connector.registry.0.name)
     }
 
-    /// Negotiate recovery on the authenticated reverse tunnel. Legacy runners return None.
-    pub async fn registered_recovery(
-        &self,
-        request: &openengine_cluster_protocol::RegisteredRecovery,
-    ) -> Result<Option<openengine_cluster_protocol::RegisteredRecoveryReply>, NativeV2CliError>
-    {
-        use openengine_cluster_protocol::{REGISTERED_RECOVERY_KIND, REGISTERED_RECOVERY_PATH};
+    /// True when this authenticated registration owns each attempt and its native cursor.
+    pub async fn supports_registered_recovery(&self) -> Result<bool, NativeV2CliError> {
+        use openengine_cluster_protocol::REGISTERED_RECOVERY_KIND;
         if !self.reverse {
             return Err(NativeV2CliError::Target(
                 "registered connection required".into(),
@@ -96,11 +92,20 @@ impl TargetEndpoint {
             .discovery(target)
             .await
             .map_err(|e| e.into_cli(target))?;
-        if !wire
+        Ok(wire
             .extensions
             .registered_recovery
-            .is_some_and(|v| v.kind == REGISTERED_RECOVERY_KIND)
-        {
+            .is_some_and(|v| v.kind == REGISTERED_RECOVERY_KIND))
+    }
+
+    /// Negotiate recovery on the authenticated reverse tunnel. Legacy runners return None.
+    pub async fn registered_recovery(
+        &self,
+        request: &openengine_cluster_protocol::RegisteredRecovery,
+    ) -> Result<Option<openengine_cluster_protocol::RegisteredRecoveryReply>, NativeV2CliError>
+    {
+        use openengine_cluster_protocol::REGISTERED_RECOVERY_PATH;
+        if !self.supports_registered_recovery().await? {
             return Ok(None);
         }
         let body = serde_json::to_value(request)

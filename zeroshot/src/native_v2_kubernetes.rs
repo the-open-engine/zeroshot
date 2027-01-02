@@ -93,7 +93,10 @@ impl Record {
         self.available_at(now())
     }
     fn available_at(&self, time: u64) -> bool {
-        self.recoverable && !self.deleting && self.deadline.is_some_and(|deadline| time < deadline)
+        self.work.is_none()
+            && self.recoverable
+            && !self.deleting
+            && self.deadline.is_some_and(|deadline| time < deadline)
     }
     fn receipt(&self) -> Result<TargetRunReceipt, Error> {
         Ok(TargetRunReceipt {
@@ -480,7 +483,7 @@ impl Coordinator {
         let lease = self.bind(&successor, &mut proxy).await?;
         let mut records = self.records.lock().await;
         let mut r = records.get(&root).cloned().ok_or_else(unavailable)?;
-        if !r.can_resume() || r.current() != Some(&previous) || r.work.is_some() {
+        if !r.can_resume() || r.current() != Some(&previous) {
             return Err(Error::conflict("retained workspace expired"));
         }
         if let Some(binding) = binding {
@@ -607,6 +610,17 @@ mod tests {
         assert!(!run.available_at(deadline));
         run.deleting = true;
         assert!(!run.available_at(deadline - 1));
+    }
+
+    #[test]
+    fn recovery_waits_for_the_previous_worker_to_release_its_slot() {
+        let mut run = retained();
+        let mut work = Work::new(run.root.clone(), false);
+        work.phase = Phase::Stopping;
+        run.work = Some(work);
+        assert!(!run.can_resume());
+        run.work = None;
+        assert!(run.can_resume());
     }
 
     #[test]
