@@ -235,7 +235,7 @@ impl RunLaunchController for GitController {
         if let Some(contained) = &self.containment {
             (contained.restore_writer)()?;
         }
-        result.map_err(|_| LaunchError::Unsupported)
+        result.map_err(|_| LaunchError::Reconciliation)
     }
 
     async fn abandon(&self, visit: &LaunchVisit) -> Result<(), LaunchError> {

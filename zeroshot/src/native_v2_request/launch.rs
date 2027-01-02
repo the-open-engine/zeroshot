@@ -49,6 +49,8 @@ pub enum LaunchReply {
 pub enum LaunchError {
     #[error("controller does not support run invocation")]
     Unsupported,
+    #[error("hand-off reconciliation failed")]
+    Reconciliation,
     #[error("run controller temporarily unavailable")]
     Unavailable,
     #[error("obsolete run controller or visit")]

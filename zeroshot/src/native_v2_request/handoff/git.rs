@@ -336,6 +336,8 @@ impl<'a> Store<'a> {
             .await?;
         let right = self.commit(&incoming, base, "Incoming hand-off").await?;
         let result = output(self.command_at(&self.directory).args([
+            "-c",
+            "merge.conflictStyle=diff3",
             "merge-tree",
             "--write-tree",
             "--name-only",

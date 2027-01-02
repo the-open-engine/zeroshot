@@ -495,6 +495,6 @@ impl RunLaunchController for LocalController {
             cancel,
         )
         .await
-        .map_err(|_| LaunchError::Obsolete)
+        .map_err(|_| LaunchError::Reconciliation)
     }
 }

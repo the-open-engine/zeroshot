@@ -368,20 +368,11 @@ impl crate::native_v2_runner::NodeRunner for RepairAgent {
         assert!(prompt.contains("README.md"));
         assert!(prompt.contains("other"));
         assert!(!self.workspace.join(".git").exists());
-        let inputs = fs::read_dir(&self.workspace)
-            .unwrap()
-            .flatten()
-            .find(|item| item.file_name().to_string_lossy().starts_with(".handoff-"))
-            .unwrap()
-            .path();
-        let read = |file: &str| fs::read_to_string(inputs.join(file)).unwrap();
-        assert_eq!(read("base/README.md"), "base\n");
-        assert_eq!(
-            read("parent/README.md"),
-            if call == 0 { "ours\n" } else { "merge0\n" }
-        );
-        assert_eq!(read("incoming/README.md"), format!("theirs{call}\n"));
+        let parent = if call == 0 { "ours" } else { "merge0" };
         for name in ["other", "README.md"] {
+            let conflict = fs::read_to_string(self.workspace.join(name)).unwrap();
+            assert!(conflict.contains(&format!("\n{parent}\n|||||||")));
+            assert!(conflict.contains(&format!("\nbase\n=======\ntheirs{call}\n>>>>>>>")));
             fs::write(self.workspace.join(name), format!("merge{call}\n")).unwrap();
         }
         if self.touch_unrelated {
