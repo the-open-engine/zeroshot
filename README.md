@@ -6,7 +6,7 @@
 
 **Prompts are suggestions. Graphs are enforced.**
 
-zeroshot is an open-source engine for building autonomous software factories. Define your SDLC as a typed directed cyclic graph where agents use judgment and the engine controls what happens next.
+zeroshot is an open-source graph engine for a programmable SDLC. Define your development process as a typed directed cyclic graph where agents use judgment and the engine controls what happens next.
 
 <p>
   <a href="https://github.com/the-open-engine/zeroshot/stargazers"><img src="https://raw.githubusercontent.com/the-open-engine/zeroshot/readme-badges/stars.svg" alt="GitHub stars" height="38" /></a>
@@ -36,8 +36,9 @@ account and no telemetry.
 
 ## How it works
 
-Like CI, except it starts at the issue. Parallel independent reviews and an adversarial test must
-pass before a PR opens, and any rejection or CI failure loops back through repair.
+Like CI, except it starts at the issue and you define the graph. In this example, parallel
+independent reviews and an adversarial test must pass before a PR opens, and any rejection or CI
+failure loops back through repair.
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#one-graph">
@@ -50,7 +51,7 @@ pass before a PR opens, and any rejection or CI failure loops back through repai
   </a>
 </p>
 
-[Graph JSON](docs/assets/example-graph/example-graph.graph.json)
+[Example graph JSON](docs/assets/example-graph/example-graph.graph.json) · [More examples](#full-examples)
 
 ## Benchmarks
 
@@ -163,11 +164,11 @@ skips straight to PR delivery only on a high-confidence `no`, while `yes` or `un
 
 ## Run anywhere
 
-| Target            | Where work runs                                                                                                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Local             | In your checkout or a plain folder on your machine. [Install guide](docs/getting-started/install.md)                                                                        |
-| Self-hosted       | On your infrastructure with the [Docker target image](docker/zeroshot-target/README.md) or [Kubernetes Helm chart](charts/zeroshot-target/README.md)                        |
-| zeroshot Platform | Managed machines with org profiles, queues, approvals, and Slack, Teams, or API triggers. [Platform docs](https://app.zeroshot.sh/docs) · [Plugins](docs/guides/plugins.md) |
+| Target            | Where work runs                                                                                                                                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local             | In your checkout or a plain folder on your machine. [Install guide](docs/getting-started/install.md)                                                                                                                                                 |
+| Self-hosted       | On your infrastructure with the [Docker target image](docker/zeroshot-target/README.md) or [Kubernetes Helm chart](charts/zeroshot-target/README.md)                                                                                                 |
+| zeroshot Platform | Hosted software factory on managed machines that turns your graphs into always-on org workflows, with queues, approvals, and Slack, Teams, issue, or API triggers. [Platform docs](https://app.zeroshot.sh/docs) · [Plugins](docs/guides/plugins.md) |
 
 Integrate with [Jira, Linear, or GitHub issues](docs/guides/issue-trackers.md), [GitHub/GitLab/Azure DevOps/Forgejo delivery](docs/guides/forge-delivery.md), [Active Memory](docs/guides/active-memory.md), the [Python SDK](sdks/python/README.md) (`pip install the-open-engine-zeroshot`), [JSON-RPC API](https://zeroshot.sh/docs/current/reference/cluster/api/), or [`zeroshot acp`](docs/guides/acp.md). [Supported providers](docs/project/harness-adapters.md) · [Network access](docs/reference/installation.md#network-access)
 

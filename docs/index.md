@@ -2,7 +2,7 @@
 description: 'zeroshot makes software development programmable. You define your own development lifecycle as a typed directed cyclic graph, combining agents, scripts and human decisions.'
 ---
 
-# Build your own software factory
+# Programmable SDLC
 
 <p class="docs-lede">
 zeroshot makes software development programmable. You define your own development lifecycle as
@@ -60,15 +60,15 @@ advances, and closing the terminal does not stop the run. [How execution works](
 
 Run them as they are, or export one as the start of your own.
 
-| Graph             | What it does                                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `software-change` | Implements the task, runs acceptance and code review in parallel, repairs what they reject, then delivers.                |
-| `single-worker`   | One agent, no review loop.                                                                                                |
-| `pr-review`       | Reviews a pull request.                                                                                                   |
-| `issue-review`    | Reviews an issue proposal and posts the report as a comment by default.                                                   |
-| `code-review`     | Reviews a pull request in depth.                                                                                          |
-| `code-review-focused` | Reports concrete bugs, regressions and severe inefficiencies in a pull request. |
-| `auto-research`   | Runs ten rounds of experiments by default. A new result replaces the current one only when the progress judge accepts it. |
+| Graph                 | What it does                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `software-change`     | Implements the task, runs acceptance and code review in parallel, repairs what they reject, then delivers.                |
+| `single-worker`       | One agent, no review loop.                                                                                                |
+| `pr-review`           | Reviews a pull request.                                                                                                   |
+| `issue-review`        | Reviews an issue proposal and posts the report as a comment by default.                                                   |
+| `code-review`         | Reviews a pull request in depth.                                                                                          |
+| `code-review-focused` | Reports concrete bugs, regressions and severe inefficiencies in a pull request.                                           |
+| `auto-research`       | Runs ten rounds of experiments by default. A new result replaces the current one only when the progress judge accepts it. |
 
 ## Where it runs
 
