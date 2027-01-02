@@ -2476,6 +2476,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#recovery-on-the-original-registration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recovery on the original registration
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3420,6 +3431,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#recovery-on-the-original-registration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recovery on the original registration
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3554,7 +3576,7 @@ attempt. Omit unknown resource values. Names and metadata are public to the sche
 </tr>
 </tbody>
 </table>
-<p>Refresh capabilities by reconnecting. The stock runner offers one execution slot,
+<p>Refresh capabilities by reconnecting. The default backend offers one execution slot,
 32 streams and 16 credits per stream. Platform caps streams at 512 and reserves
 <code>max(2, ceil(effective limit / 8))</code> for control. At 32, ordinary opens stop at 28
 active streams. The runner needs to accept up to 32, including control traffic.</p>
@@ -3630,6 +3652,22 @@ Reconnect with the stored token, send a fresh greeting and start with an empty s
 table. The stock runner doubles retry delays from 1 to 30 seconds and resets on
 connection. A stream close or socket loss never means stop. Recover uncertain starts
 by <a href="../runner-operations/#lost-replies">run ID and submission key</a>.</p>
+<h2 id="recovery-on-the-original-registration">Recovery on the original registration<a class="headerlink" href="#recovery-on-the-original-registration" title="Permanent link">&para;</a></h2>
+<p>A runner with durable workspaces can offer <code>extensions.registered_recovery.kind</code> equal
+to <code>openengine.registered-recovery/v1</code> in target discovery on the authenticated tunnel.
+The greeting and its checkpoint bit stay unchanged. Hosts that only capture checkpoints
+can omit this extension.</p>
+<p>Send <code>POST /native-v2/registered-recovery/v1</code> over the same tunnel. The request and reply
+types are <a href="https://github.com/the-open-engine/zeroshot/blob/main/crates/openengine-cluster-protocol/src/native_v2_target/registered.rs">RegisteredRecovery and RegisteredRecoveryReply</a>.
+Inspect uses the original run ID and returns the current execution ID, pending successor,
+recovery eligibility and retention deadline in Unix milliseconds. Resume supplies that
+current ID as <code>previous</code>, a fresh UUIDv7 as <code>successor</code> and the usual resume parameters.
+Bind new credentials to that successor. Keep its ID stable for all retries. After a lost
+reply inspect the original run and compare IDs before resending. A terminal predecessor
+alone cannot confirm acceptance. Discard also requires the expected current ID.</p>
+<p>The gateway must keep the request on the same registration. The runner owns history
+and projects surviving events through the original public run. Execution IDs are private
+routing data. Keep them out of user-facing links and logs.</p>
 
 
 
@@ -3650,7 +3688,7 @@ by <a href="../runner-operations/#lost-replies">run ID and submission key</a>.</
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-31">31 December 2026</time>
+    Last updated <time datetime="2027-01-02">2 January 2027</time>
   </span>
 
     
