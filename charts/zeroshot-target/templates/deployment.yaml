@@ -1,3 +1,4 @@
+{{- $kubernetes := eq (.Values.execution | default dict).backend "kubernetes" }}
 {{- if and .Values.runner.rotate (or (not .Values.runner.connect) (not .Values.runner.enrollmentSecret)) }}
 {{- fail "runner.rotate requires runner.connect and runner.enrollmentSecret" }}
 {{- end }}
@@ -18,19 +19,29 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name | quote }}
   template:
     metadata:
+      {{- if $kubernetes }}
+      annotations:
+        checksum/kubernetes-config: {{ include "zeroshot.kubernetesConfig" . | sha256sum | quote }}
+      {{- end }}
       labels:
         app.kubernetes.io/name: zeroshot-target
         app.kubernetes.io/instance: {{ .Release.Name | quote }}
     spec:
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ $kubernetes }}
+      {{- if $kubernetes }}
+      serviceAccountName: {{ printf "%s-executor" .Release.Name }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: target
-          image: {{ printf "%s:%v" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) | quote }}
+          image: {{ include "zeroshot.image" . | quote }}
           args:
+            {{- if $kubernetes }}
+            - --kubernetes-coordinator
+            {{- end }}
             - target
             - serve
             {{- if .Values.runner.connect }}
@@ -69,6 +80,10 @@ spec:
             - --storage
             - /var/lib/zeroshot/native-v2
           env:
+            {{- if $kubernetes }}
+            - name: ZEROSHOT_KUBERNETES_CONFIG
+              value: /etc/zeroshot/kubernetes/config.json
+            {{- end }}
             - name: ZEROSHOT_PROVIDER_RETRY_TIMEOUT
               value: {{ .Values.providerRetryTimeout | quote }}
             - name: ZEROSHOT_SUBSCRIPTION_WAIT_TIMEOUT
@@ -93,6 +108,11 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if $kubernetes }}
+            - name: kubernetes-config
+              mountPath: /etc/zeroshot/kubernetes
+              readOnly: true
+            {{- end }}
             - name: data
               mountPath: /var/lib/zeroshot
             {{- if and .Values.runner.connect .Values.runner.enrollmentSecret }}
@@ -101,6 +121,11 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        {{- if $kubernetes }}
+        - name: kubernetes-config
+          configMap:
+            name: {{ printf "%s-executor" .Release.Name }}
+        {{- end }}
         {{- if and .Values.runner.connect .Values.runner.enrollmentSecret }}
         - name: enrollment
           secret:

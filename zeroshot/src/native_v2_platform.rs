@@ -192,7 +192,9 @@ impl NativeV2PlatformController {
             operator_diagnostics: Arc::default(),
             local_runtime_failure_report: None,
         };
-        controller.reconcile_persisted_runs().await?;
+        if !crate::native_v2_hosting::kubernetes_coordinator() {
+            controller.reconcile_persisted_runs().await?;
+        }
         Ok(controller)
     }
 
@@ -302,7 +304,10 @@ impl NativeV2PlatformController {
         Ok(())
     }
 
-    async fn finish_lost_runtime(&self, stored: &StoredRun) -> Result<(), NativeV2PlatformError> {
+    pub(crate) async fn finish_lost_runtime(
+        &self,
+        stored: &StoredRun,
+    ) -> Result<(), NativeV2PlatformError> {
         let run_id = &stored.snapshot.run_id;
         // Quarantine interrupted work and retain checkpoints until terminal publication succeeds.
         self.allocator

@@ -278,6 +278,8 @@ struct AuthorityState {
 
 /// One target-wide state machine shared by every HTTP and OECP connection.
 pub struct NativeV2TargetAuthority {
+    #[cfg(feature = "kubernetes")]
+    pub(crate) kubernetes: Option<Arc<crate::native_v2_kubernetes::Coordinator>>,
     factory: Arc<dyn TargetControllerFactory>,
     state: Mutex<AuthorityState>,
     submission_turn: Arc<Mutex<()>>,
@@ -318,6 +320,8 @@ impl NativeV2TargetAuthority {
     pub fn new(factory: Arc<dyn TargetControllerFactory>) -> Self {
         Self {
             factory,
+            #[cfg(feature = "kubernetes")]
+            kubernetes: None,
             state: Mutex::new(AuthorityState { controller: None }),
             submission_turn: Arc::default(),
         }
@@ -336,10 +340,18 @@ impl NativeV2TargetAuthority {
     }
 
     fn supports_workspace_recovery(&self) -> bool {
+        #[cfg(feature = "kubernetes")]
+        if let Some(coordinator) = &self.kubernetes {
+            return coordinator.checkpoints() && self.supports_workspace_checkpoints();
+        }
         self.factory.supports_workspace_recovery()
     }
 
     fn supports_workspace_checkpoints(&self) -> bool {
+        #[cfg(feature = "kubernetes")]
+        if self.kubernetes.as_ref().is_some_and(|k| !k.checkpoints()) {
+            return false;
+        }
         self.factory.supports_workspace_checkpoints()
     }
 
@@ -425,6 +437,11 @@ impl NativeV2TargetAuthority {
             ));
         }
         require_issue_records(&request, self.factory.supports_issue_delivery())?;
+        #[cfg(feature = "kubernetes")]
+        if let Some(coordinator) = &self.kubernetes {
+            drop(_turn);
+            return coordinator.submit(request).await;
+        }
         // The target factory's durable retry preflight, mutable source resolution, and ledger
         // create must be one host turn. Otherwise two identical retries can resolve different
         // branch heads and turn the losing retry into a false submission conflict.

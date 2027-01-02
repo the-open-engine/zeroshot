@@ -20,6 +20,10 @@ const AAD: &[u8] = b"zeroshot-capsule-bootstrap-v1";
 pub struct TargetBootstrapKey([u8; KEY_BYTES]);
 
 impl TargetBootstrapKey {
+    #[cfg(feature = "kubernetes")]
+    pub(crate) fn worker_key(&self) -> &[u8; 32] {
+        &self.0
+    }
     pub fn load_and_unlink(path: &Path) -> Result<Self, TargetAuthorityError> {
         let result = read_private_key(path);
         let removed = std::fs::remove_file(path);

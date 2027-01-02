@@ -1,0 +1,11 @@
+execution:
+  backend: kubernetes
+  maxConcurrentRuns: 2
+  kubernetes:
+    namespace: zeroshot-workers
+    podTemplateRef:
+      name: restricted-build
+checkpoints:
+  enabled: true
+  size: 20Gi
+  accessMode: ReadWriteOnce

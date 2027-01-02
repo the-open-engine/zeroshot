@@ -10,6 +10,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 mod problem;
+mod registered;
+pub use registered::*;
 pub(crate) mod request_inbox;
 pub use request_inbox::*;
 mod resource;
@@ -843,6 +845,8 @@ pub struct TargetLogSelectionDiscovery {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "snake_case")]
 pub struct TargetDiscoveryExtensions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registered_recovery: Option<TargetWorkspaceRecoveryDiscovery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_selection: Option<TargetLogSelectionDiscovery>,
     #[serde(
@@ -1012,6 +1016,7 @@ impl TargetDiscoveryExtensions {
             && self.request_ids.is_none()
             && self.hosted_inbox.is_none()
             && self.workspace_recovery.is_none()
+            && self.registered_recovery.is_none()
             && self.resume_runtime.is_none()
             && self.workspace_checkpoints.is_none()
             && self.workspace_checkpoint_opt_out.is_none()

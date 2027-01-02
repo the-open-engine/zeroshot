@@ -97,8 +97,12 @@ pub(crate) fn surviving_checkpoints(
     for range in &timeline.ranges {
         let directory = directory(&range.part_id)?;
         for mut entry in catalog::index(&directory)? {
-            let point = catalog::point(&directory, &entry.checkpoint_id)?;
-            if !checkpoint_survives(timeline, range, point.history_through.as_ref()) {
+            let through = if crate::native_v2_hosting::kubernetes_coordinator() {
+                catalog::read(&catalog::point_path(&directory, &entry.checkpoint_id))?
+            } else {
+                catalog::point(&directory, &entry.checkpoint_id)?.history_through
+            };
+            if !checkpoint_survives(timeline, range, through.as_ref()) {
                 continue;
             }
             if entries.len() == 65_536 {

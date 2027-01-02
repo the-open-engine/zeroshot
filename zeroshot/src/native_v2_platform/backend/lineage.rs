@@ -253,7 +253,7 @@ impl NativeV2PlatformController {
         Ok((family, part, timeline))
     }
 
-    pub(super) async fn current_target(
+    pub(crate) async fn current_target(
         &self,
         run: &RunId,
         expected: Option<&RunId>,

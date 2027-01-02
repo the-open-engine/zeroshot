@@ -11,6 +11,7 @@ const SHARED_PATHS = new Set([
 ]);
 
 const NATIVE_PREFIXES = [
+  'charts/zeroshot-target/',
   'crates/',
   'docker/zeroshot-target/',
   'protocol/',

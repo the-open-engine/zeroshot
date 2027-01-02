@@ -10,6 +10,8 @@ runner:
   enrollmentSecret: ''
   # Enable for one upgrade with a fresh enrollment code, then reset.
   rotate: false
+  # Kubernetes only. Permit explicitly granted HTTPS destinations via the gateway.
+  upstreamProxy: false
   # Optional features to withhold on connection. See the chart README.
   disableCapabilities: []
   hideProviders: []
@@ -30,3 +32,22 @@ resources: {}
 nodeSelector:
   kubernetes.io/os: linux
   kubernetes.io/arch: amd64
+
+# By default each attempt runs inside the target. Kubernetes mode requires a
+# separate, existing worker namespace. See kubernetes.md before enabling it.
+execution:
+  backend: local
+  maxConcurrentRuns: 1
+  kubernetes:
+    namespace: ''
+    # Supply either inline metadata/spec or the name of a v1 PodTemplate.
+    # If both are omitted the chart supplies one CPU and 2 GiB per worker.
+    podTemplate: null
+    podTemplateRef: null
+
+# Kubernetes workers get their own claim, separate from the target's storage.
+checkpoints:
+  enabled: true
+  size: 20Gi
+  storageClassName: null
+  accessMode: ReadWriteOnce

@@ -1,0 +1,55 @@
+# For a private direct target accessed via kubectl port-forward.
+# Check existing allow rules and adjust namespaces, DNS and Git before use.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: private-target
+  namespace: zeroshot
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zeroshot-target
+      app.kubernetes.io/instance: zeroshot-target
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolated-workers
+  namespace: zeroshot-workers
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zeroshot-worker
+      app.kubernetes.io/instance: zeroshot-target
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: zeroshot
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: zeroshot-target
+              app.kubernetes.io/instance: zeroshot-target
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # Test fixture. Replace with your authorized Git and provider destinations.
+    - to:
+        - podSelector:
+            matchLabels:
+              fixture: git
+      ports:
+        - { protocol: TCP, port: 8443 }

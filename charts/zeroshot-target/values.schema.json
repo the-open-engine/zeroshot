@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "runner": {
+      "type": "object",
+      "properties": {
+        "upstreamProxy": { "type": "boolean" }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend", "maxConcurrentRuns", "kubernetes"],
+      "properties": {
+        "backend": { "enum": ["local", "kubernetes"] },
+        "maxConcurrentRuns": { "type": "integer", "minimum": 1, "maximum": 32767 },
+        "kubernetes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"
+            },
+            "podTemplate": {
+              "type": ["object", "null"],
+              "required": ["spec"],
+              "properties": {
+                "spec": { "type": "object" },
+                "metadata": { "type": "object" }
+              },
+              "additionalProperties": false
+            },
+            "podTemplateRef": {
+              "type": ["object", "null"],
+              "required": ["name"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "checkpoints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "size", "accessMode"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "size": { "type": "string", "minLength": 1 },
+        "storageClassName": { "type": ["string", "null"] },
+        "accessMode": { "enum": ["ReadWriteOnce", "ReadWriteOncePod"] }
+      }
+    }
+  }
+}

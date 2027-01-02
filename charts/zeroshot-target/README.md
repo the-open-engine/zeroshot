@@ -1,6 +1,10 @@
 # Zeroshot target Helm chart
 
-The chart runs one target on a Linux amd64 node. Use a writable volume with POSIX ownership
+By default, one pod runs one job at a time. For concurrent Git runs with a fresh pod per
+attempt and optional durable recovery, see [Kubernetes workers](kubernetes.md). Either
+backend can serve direct clients or connect to a gateway as one outbound runner.
+
+The following instructions use the default backend on Linux amd64. Use a writable volume with POSIX ownership
 and permissions, and a namespace that allows root containers. The target starts as root to launch
 isolated worker UIDs.
 
@@ -59,7 +63,7 @@ same absolute path on the daemon host. [Docker access](../../docker/zeroshot-tar
 For a fresh release put the one-use enrollment code under the key `code` in a Secret.
 Set `RUNNER_ORIGIN` to the URL after `--connect` in the registration command.
 The chart mounts the file read-only and keeps the registration and workload state on the PVC.
-Outbound mode omits the Service and HTTP probes.
+Outbound mode omits the direct Service and HTTP probes.
 
 ```sh
 kubectl create secret generic runner-enrollment --from-file=code=./enroll.code

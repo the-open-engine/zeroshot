@@ -969,6 +969,10 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         &self,
         run_id: &RunId,
     ) -> openengine_cluster_protocol::WorkspaceRecovery {
+        #[cfg(feature = "kubernetes")]
+        if super::kubernetes_coordinator() {
+            return crate::native_v2_kubernetes::recovery(&self.config.storage_root, run_id);
+        }
         let document = read_recovery(&recovery_path(&self.config.storage_root, run_id));
         match document {
             Some(document) => openengine_cluster_protocol::WorkspaceRecovery {

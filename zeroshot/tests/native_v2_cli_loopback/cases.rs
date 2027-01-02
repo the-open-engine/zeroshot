@@ -1,5 +1,44 @@
 use super::*;
 
+#[cfg(feature = "kubernetes")]
+#[test]
+fn conflicting_coordinator_settings_leave_the_private_key_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root();
+    let key = root.path("bootstrap");
+    std::fs::write(&key, "07".repeat(32)).assert_value();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).assert_value();
+    for worker in [false, true] {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_zeroshot"));
+        command
+            .env("ZEROSHOT_KUBERNETES_CONFIG", root.path("config"))
+            .env_remove("ZEROSHOT_KUBERNETES_WORKER")
+            .args([
+                "target",
+                "serve",
+                "--listen",
+                "127.0.0.1:0",
+                "--public-origin",
+                "http://127.0.0.1:8080",
+                "--storage",
+            ])
+            .arg(root.path("storage"));
+        if worker {
+            command.env("ZEROSHOT_KUBERNETES_WORKER", "1");
+        } else {
+            command.arg("--bootstrap-key-file").arg(&key);
+        }
+        let result = command.output().assert_value();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("Kubernetes coordinator conflicts")
+        );
+        assert!(key.exists());
+        assert!(!root.path("storage").exists());
+    }
+}
+
 #[test]
 fn watch_notification_accepts_optional_timing_and_key_order() {
     for watch in [

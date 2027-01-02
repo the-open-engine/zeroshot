@@ -59,6 +59,9 @@ const HAS_RECORDED_AT_QUERY: &str =
 
 #[path = "sqlite/continuation.rs"]
 mod continuation;
+#[cfg(feature = "kubernetes")]
+#[path = "sqlite/mirror.rs"]
+mod mirror;
 #[path = "sqlite/readonly.rs"]
 mod readonly;
 #[path = "sqlite/steering.rs"]
@@ -404,6 +407,18 @@ fn snapshot_page(
     if after > cursor_sequence(&stored.snapshot.cursor)? {
         return Err(RunLedgerError::CursorAhead);
     }
+    Ok(SnapshotAndTail {
+        snapshot: stored.snapshot,
+        events: event_page(connection, recorded_at, run_id, after)?,
+    })
+}
+
+fn event_page(
+    connection: &Connection,
+    recorded_at: bool,
+    run_id: &RunId,
+    after: u64,
+) -> Result<Vec<StoredRunEvent>, RunLedgerError> {
     let after = i64::try_from(after).map_err(|_| RunLedgerError::CursorAhead)?;
     // Read-only opens never migrate, so retained pre-column ledgers read every time as unknown.
     let query = if recorded_at {
@@ -413,10 +428,7 @@ fn snapshot_page(
         "SELECT sequence, event_json, NULL FROM v2_run_events
               WHERE run_id = ?1 AND sequence > ?2 ORDER BY sequence LIMIT ?3"
     };
-    Ok(SnapshotAndTail {
-        snapshot: stored.snapshot,
-        events: read_page(connection, query, run_id, after)?,
-    })
+    read_page(connection, query, run_id, after)
 }
 
 fn read_page(
@@ -593,7 +605,7 @@ fn insert_event(
     run_id: &RunId,
     sequence: u64,
     stored: &StoredRunEvent,
-) -> Result<(), RunLedgerError> {
+) -> Result<usize, RunLedgerError> {
     let sequence = i64::try_from(sequence).map_err(|_| RunLedgerError::Storage)?;
     let event_json = serde_json::to_string(&stored.event).map_err(|_| RunLedgerError::Storage)?;
     let recorded_at = stored
@@ -607,7 +619,7 @@ fn insert_event(
             params![run_id.as_str(), sequence, event_json, recorded_at],
         )
         .map_err(sqlite_error)?;
-    Ok(())
+    Ok(event_json.len())
 }
 
 fn update_stored_run(

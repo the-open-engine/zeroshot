@@ -20,8 +20,12 @@ contributed-harnesses = []
 workspace = []
 world = ["dep:zeroshot-world-cli"]
 ui = ["workspace", "dep:axum", "dep:hyper", "dep:include_dir"]
+kubernetes = ["dep:rcgen", "dep:rustls", "dep:tokio-rustls"]
 
 [dependencies]
+rcgen = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true }
 zeroshot-world-cli = { path = "../world/cli", optional = true }
 agent-client-protocol = { version = "=0.10.4", features = [
   "unstable_session_additional_directories",

@@ -22,6 +22,8 @@ pub mod native_v2_copilot;
 pub mod native_v2_delivery;
 pub mod native_v2_hosting;
 pub mod native_v2_issue_delivery;
+#[cfg(feature = "kubernetes")]
+mod native_v2_kubernetes;
 pub mod native_v2_local;
 pub mod native_v2_observability;
 #[path = "harnesses/adapters/core/pi/mod.rs"]
