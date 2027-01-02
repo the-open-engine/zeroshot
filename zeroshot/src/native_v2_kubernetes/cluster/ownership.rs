@@ -165,6 +165,13 @@ impl Object<'_> {
         Ok(object)
     }
 
+    /// Only absence of a previously pinned object proves loss. A missing local
+    /// binding, a foreign UID, or an unavailable API leaves ownership uncertain.
+    pub(super) async fn pinned_exists(&self) -> Result<bool> {
+        let mut binding = self.load()?.filter(|b| b.uid.is_some()).ok_or(FOREIGN)?;
+        Ok(self.get(&mut binding).await?.is_some())
+    }
+
     pub(super) async fn require(&self) -> Result<Value> {
         let mut binding = self.load()?.ok_or(FOREIGN)?;
         let value = self

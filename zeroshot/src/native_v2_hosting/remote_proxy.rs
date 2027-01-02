@@ -1,5 +1,7 @@
 //! Attempt-scoped CONNECT bridge for an outbound runner. The local password only opens
 //! this listener. Neither the runner bearer nor the remote grant enters child processes.
+#[cfg(unix)]
+pub(crate) mod cli;
 pub(crate) mod mcp;
 mod network;
 
@@ -43,6 +45,7 @@ pub(crate) struct Attempt {
     run: RunId,
     values: BTreeMap<String, String>,
     listener: JoinHandle<()>,
+    launcher: Option<tempfile::TempDir>,
 }
 impl Drop for Attempt {
     fn drop(&mut self) {
@@ -82,6 +85,45 @@ pub(crate) fn environment(run: &RunId) -> BTreeMap<String, String> {
         .filter(|a| &a.run == run)
         .map(|a| a.values.clone())
         .unwrap_or_default()
+}
+
+/// Contained processes change UID. Give only the allocated writer access
+/// to the login. Keep the executable and parent directory supervisor-owned.
+#[cfg(unix)]
+pub(super) fn authorize_writer(run: &RunId, uid: u32) -> io::Result<()> {
+    use std::os::unix::fs::{chown, PermissionsExt as _};
+    let guard = ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(root) = guard
+        .as_ref()
+        .filter(|a| &a.run == run)
+        .and_then(|a| a.launcher.as_ref())
+    {
+        chown(root.path().join("login.json"), Some(uid), None)?;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o711))?;
+    }
+    Ok(())
+}
+
+/// Prepend only to workload processes. A checkout or a network request
+/// must not have its executable search path replaced by the launcher.
+pub(crate) fn add_cli(run: &RunId, environment: &mut BTreeMap<String, String>) {
+    let guard = ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(path) = guard
+        .as_ref()
+        .filter(|a| &a.run == run)
+        .and_then(|a| a.launcher.as_ref())
+        .and_then(|d| d.path().to_str())
+    {
+        let previous = environment
+            .get("PATH")
+            .cloned()
+            .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".to_owned());
+        environment.insert("PATH".into(), format!("{path}:{previous}"));
+    }
 }
 
 pub(crate) fn finish(run: &RunId) {
@@ -125,6 +167,7 @@ impl Gateway {
 impl Gateway {
     pub(crate) fn worker_scope(&self, ticket: String) -> UpstreamProxy {
         UpstreamProxy {
+            cli: self.scope.cli.clone(),
             hosts: self.scope.hosts.clone(),
             grant: ticket,
             mcp: None,
@@ -171,6 +214,18 @@ impl Route {
     }
 }
 
+pub(super) async fn prepare_submission(
+    run: &RunId,
+    scope: Option<UpstreamProxy>,
+    mcp: Option<mcp::Bindings>,
+) -> Result<(Option<Attempt>, bool), ()> {
+    let Some(scope) = scope else {
+        return Ok((None, false));
+    };
+    let activate = scope.cli.is_some();
+    Ok((prepare(run, scope, mcp).await?, activate))
+}
+
 pub(crate) async fn prepare(
     run: &RunId,
     scope: UpstreamProxy,
@@ -184,6 +239,12 @@ pub(crate) async fn prepare(
     }
     if matches!(&*ACTIVE.lock().map_err(|_| ())?,Some(active) if active.run == *run) {
         return Ok(None);
+    }
+    #[cfg(unix)]
+    let login = cli::validated(&scope)?;
+    #[cfg(not(unix))]
+    if scope.cli.is_some() {
+        return Err(());
     }
     let bridge = Arc::new(Bridge {
         route: Route::new(run, scope)?,
@@ -205,6 +266,13 @@ pub(crate) async fn prepare(
     for key in ["NO_PROXY", "no_proxy"] {
         values.insert(key.into(), "localhost,127.0.0.1,::1".into());
     }
+    #[cfg(unix)]
+    let launcher = login
+        .map(|login| cli::install(login, proxy, file))
+        .transpose()
+        .map_err(|_| ())?;
+    #[cfg(not(unix))]
+    let launcher = None;
     let listener = tokio::spawn(async move {
         let _bundle = bundle;
         let mut streams = JoinSet::new();
@@ -221,6 +289,7 @@ pub(crate) async fn prepare(
     });
     Ok(Some(Attempt {
         mcp,
+        launcher,
         run: run.clone(),
         values,
         listener,

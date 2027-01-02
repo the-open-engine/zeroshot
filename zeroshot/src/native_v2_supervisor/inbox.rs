@@ -20,7 +20,10 @@ impl NativeV2Supervisor {
         dispatch: &Dispatch,
         boundary: Option<&crate::full_v1_reducer::ExecutionBoundary>,
     ) -> Result<(), NativeV2SupervisorError> {
-        let now = (self.wall_clock)();
+        let entry = uuid::Uuid::now_v7().to_string();
+        let Some(now) = self.entry_time(&entry).await? else {
+            return Ok(());
+        };
         let mut events = vec![RunEvent::NodeStarted {
             reference: dispatch.reference.clone(),
             occurrence: dispatch.occurrence.clone(),
@@ -65,7 +68,7 @@ impl NativeV2Supervisor {
                 node: dispatch.reference.node.clone(),
                 created_at: now,
                 inbox: Box::new(RunInboxWait {
-                    occurrence_id: IdempotencyKey::new(uuid::Uuid::now_v7().to_string())
+                    occurrence_id: IdempotencyKey::new(entry)
                         .map_err(|_| NativeV2SupervisorError::InvalidState)?,
                     from_run_id,
                     warm_until,
@@ -77,6 +80,7 @@ impl NativeV2Supervisor {
             Ok(hold) => events.push(RunEvent::BranchParked {
                 execution: dispatch.reference.execution,
                 checkpoint: Box::new(crate::full_v1_reducer::BranchCheckpoint {
+                    voided_wait: None,
                     received_files: false,
                     boundary: boundary
                         .ok_or(NativeV2SupervisorError::InvalidState)?
@@ -138,6 +142,19 @@ impl NativeV2Supervisor {
             return Ok(false);
         };
         let acknowledged = snapshot.inbox_acknowledged_cut == Some(cut);
+        if self.registered {
+            // The physical ledger is the registered gateway's durable outbox. No
+            // matching takes place here. A decision must name the same occurrence.
+            if !acknowledged {
+                self.ledger
+                    .append(
+                        &self.run_id,
+                        vec![RunEvent::InboxFrontierAcknowledged { ledger_cut: cut }],
+                    )
+                    .await?;
+            }
+            return Ok(false);
+        }
         if acknowledged && !poll {
             return Ok(false);
         }
@@ -272,17 +289,57 @@ fn inbox_events(
     reply: &requests::InboxWaitSyncResult,
 ) -> Result<(Vec<RunEvent>, bool), NativeV2SupervisorError> {
     let cut = frontier.ledger_cut;
-    let mut expected: BTreeMap<_, _> = frontier
-        .active_holds
+    let mut events = Vec::new();
+    if current.inbox_acknowledged_cut != Some(cut) {
+        events.push(RunEvent::InboxFrontierAcknowledged { ledger_cut: cut });
+    }
+    let completions = inbox_completions(current, &frontier.active_holds, reply, true)?;
+    let changed = !completions.is_empty();
+    events.extend(completions);
+    Ok((events, changed))
+}
+
+/// An ordered registered decision belongs to durable occurrence IDs. A sibling
+/// can open another wait after selection and before delivery. Its occurrence
+/// has no result in this batch, and this batch cannot acknowledge its cut.
+pub(crate) fn registered_inbox_events(
+    current: &RunSnapshot,
+    reply: &requests::InboxWaitSyncResult,
+) -> Result<Vec<RunEvent>, NativeV2SupervisorError> {
+    if reply
+        .outcomes
+        .iter()
+        .all(|item| matches!(item.outcome, InboxWaitOutcome::Pending))
+    {
+        return Err(InboxWaitSyncError::InvalidResponse.into());
+    }
+    inbox_completions(current, &requests::active_holds(current), reply, false)
+}
+
+fn inbox_completions(
+    current: &RunSnapshot,
+    holds: &[requests::InboxWaitHold],
+    reply: &requests::InboxWaitSyncResult,
+    require_complete: bool,
+) -> Result<Vec<RunEvent>, NativeV2SupervisorError> {
+    let mut expected: BTreeMap<_, _> = holds
         .iter()
         .map(|hold| (&hold.occurrence_id, hold))
         .collect();
     let mut pairs = BTreeSet::new();
     let mut events = Vec::new();
-    if current.inbox_acknowledged_cut != Some(cut) {
-        events.push(RunEvent::InboxFrontierAcknowledged { ledger_cut: cut });
+    let mut voided = BTreeSet::new();
+    if !require_complete {
+        for wait in current.voided_waits() {
+            if let crate::full_v1_reducer::VoidedWait::Inbox(id) = wait {
+                voided.insert(id);
+            }
+        }
     }
     for selection in &reply.outcomes {
+        if voided.remove(&selection.occurrence_id) {
+            continue;
+        }
         let hold = expected
             .remove(&selection.occurrence_id)
             .ok_or(InboxWaitSyncError::InvalidResponse)?;
@@ -311,12 +368,8 @@ fn inbox_events(
             None,
         )?);
     }
-    if !expected.is_empty() {
+    if require_complete && !expected.is_empty() {
         return Err(InboxWaitSyncError::InvalidResponse.into());
     }
-    let changed = reply
-        .outcomes
-        .iter()
-        .any(|selection| !matches!(selection.outcome, InboxWaitOutcome::Pending));
-    Ok((events, changed))
+    Ok(events)
 }

@@ -62,7 +62,7 @@ impl RunnerFiles {
     }
 }
 
-pub(super) fn staging_run(address: &FileAddress) -> Option<RunId> {
+pub(crate) fn staging_run(address: &FileAddress) -> Option<RunId> {
     if !matches!(address.scope, FileScope::Org) {
         return None;
     }
@@ -106,4 +106,61 @@ pub(crate) fn clear_staging(files: &WorkspaceFiles, run: Option<&RunId>) -> std:
         }
     }
     Ok(())
+}
+
+/// An upstream answer may consume only pins dedicated to this physical delivery.
+/// In particular, connection-level access cannot bypass a disabled library.
+pub(crate) fn answer_selection(selection: &FileSelection, run: &RunId, sequence: u64) -> bool {
+    let prefix = format!("{STAGING}/{}/{sequence}/accepted-", run.as_str());
+    selection.member.as_str().is_empty()
+        && staging_run(&selection.address).as_ref() == Some(run)
+        && selection
+            .address
+            .path
+            .as_str()
+            .strip_prefix(&prefix)
+            .is_some_and(|hash| {
+                hash.len() == 64
+                    && hash
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            })
+}
+
+pub(crate) fn answer_sources(
+    request: &inputs::InputAdmission<'_>,
+) -> Result<Vec<FileAddress>, String> {
+    let mut sources = Vec::new();
+    let sequence = request
+        .run_id
+        .as_str()
+        .strip_prefix(&format!("answer-{}-", request.owner.as_str()))
+        .and_then(|s| s.parse::<u64>().ok());
+    inputs::visit(
+        request.schema,
+        &mut request.value.clone(),
+        "",
+        &mut |_, value| {
+            let Ok(RunFileInput::Target { selection }) = serde_json::from_value(value.clone())
+            else {
+                return Err("expected staged answer file".into());
+            };
+            if !sequence.is_some_and(|n| n != 0 && answer_selection(&selection, request.owner, n)) {
+                return Err("answer file is outside this delivery".into());
+            }
+            sources.push(selection.address);
+            Ok(())
+        },
+    )?;
+    Ok(sources)
+}
+
+pub(crate) fn release_answers(files: &WorkspaceFiles, addresses: Vec<FileAddress>) {
+    let access = FileAccess {
+        target: &files.target,
+        identity: &files.identity,
+    };
+    for address in addresses {
+        let _ = files.host.remove(&access, &address);
+    }
 }

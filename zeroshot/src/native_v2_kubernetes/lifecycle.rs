@@ -129,6 +129,21 @@ impl Coordinator {
         command: &Command,
         seconds: u64,
     ) -> Result<Reply, Error> {
+        if self.policy.is_none() {
+            return self.worker_call(w, command, seconds).await;
+        }
+        let copies = self.stage_answer_files(w, command).await?;
+        let reply = self.worker_call(w, command, seconds).await?;
+        self.release_answer_copies(copies).await;
+        Ok(reply)
+    }
+
+    pub(super) async fn worker_call(
+        &self,
+        w: &Work,
+        command: &Command,
+        seconds: u64,
+    ) -> Result<Reply, Error> {
         tokio::time::timeout(
             Duration::from_secs(seconds),
             worker::call(
@@ -184,6 +199,9 @@ impl Coordinator {
         {
             return Err(Error::conflict("worker submission identity changed"));
         }
+        if self.policy.is_some() {
+            self.copy_publications(w, observation.publications).await?;
+        }
         observation
             .checkpoints
             .install(&crate::native_v2_hosting::worker_index(&self.storage, id))
@@ -214,7 +232,8 @@ impl Coordinator {
                 stored.snapshot.terminal,
                 Some(TerminalResult::Failed { .. })
             );
-            if failed && r.persistent && !stored.snapshot.force_stop_requested {
+            let suspended = stored.snapshot.phase == crate::v2_run_ledger::RunPhase::Suspended;
+            if (failed || suspended) && r.persistent && !stored.snapshot.force_stop_requested {
                 r.deadline = Some(
                     stored
                         .snapshot
@@ -359,6 +378,13 @@ impl Coordinator {
                     r.work = Some(w.clone());
                     self.publish(r).await;
                     match self.call(w, &command, 120).await {
+                        // The volume can still exist after its workspace was discarded.
+                        // Persist the loss and wait for teardown before replying.
+                        Ok(Reply::WorkspaceGone) => {
+                            r.recoverable = false;
+                            w.phase = Phase::Stopping;
+                            pending = Some(tx);
+                        }
                         Err(e) if e.kind() == TargetAuthorityErrorKind::Invalid => {
                             let _ = tx.send(Err(e));
                             w.phase = Phase::Stopping;

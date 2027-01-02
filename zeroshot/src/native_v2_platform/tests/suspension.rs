@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_v2_files::inputs;
 use openengine_cluster_testkit::assertions::AssertError;
 use crate::full_v1_reducer::{DurableExecution, ExecutionBoundary};
 use crate::native_v2_supervisor::checkpoints::{
@@ -9,6 +10,9 @@ use openengine_cluster_protocol::{
     RunVectorsParams, UnixTimestampMillis, WorkspaceRecovery,
 };
 use std::sync::atomic::AtomicU64;
+
+#[path = "suspension/registered.rs"]
+mod registered;
 
 #[path = "suspension/races.rs"]
 mod races;
@@ -46,6 +50,7 @@ mod rewind;
 
 #[derive(Default)]
 struct SuspensionStore {
+    registered: bool,
     file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
     live_files: Option<Arc<live_files::ReplayedFile>>,
     wake_answers: StdMutex<Vec<crate::native_v2_hosting::HostedRequestContinuation>>,
@@ -129,12 +134,16 @@ impl SuspensionAllocator {
 
 #[async_trait]
 impl CapsuleAllocator for SuspensionAllocator {
+    fn registered_workflows(&self) -> bool {
+        self.store.registered
+    }
+
     async fn accept_answer_files(
         &self,
-        request: crate::native_v2_files::inputs::InputAdmission<'_>,
-    ) -> Result<crate::native_v2_files::inputs::FrozenFileInputs, String> {
+        request: inputs::InputAdmission<'_>,
+    ) -> Result<inputs::FrozenFileInputs, String> {
         let mut value = request.value.clone();
-        crate::native_v2_files::inputs::visit(request.schema, &mut value, "", &mut |_, file| {
+        inputs::visit(request.schema, &mut value, "", &mut |_, file| {
             let replay = self
                 .store
                 .live_files
@@ -154,7 +163,7 @@ impl CapsuleAllocator for SuspensionAllocator {
             *file = json!("/frozen/report.csv");
             Ok(())
         })?;
-        Ok(crate::native_v2_files::inputs::FrozenFileInputs {
+        Ok(inputs::FrozenFileInputs {
             run_id: request.run_id.clone(),
             value,
             claim: None,

@@ -80,6 +80,10 @@ impl NativeV2Supervisor {
         let _ = started.wait_for(|ready| *ready).await;
     }
 
+    pub(crate) fn notify_branch_changed(&self) {
+        self.branch_changed.notify_one();
+    }
+
     pub(crate) async fn branch_answer_turn(&self) -> tokio::sync::OwnedMutexGuard<AdmittedAnswers> {
         self.branch_turn.clone().lock_owned().await
     }
@@ -112,6 +116,7 @@ impl NativeV2Supervisor {
         events.push(RunEvent::BranchParked {
             execution,
             checkpoint: Box::new(BranchCheckpoint {
+                voided_wait: None,
                 received_files: false,
                 boundary,
                 suspension: Some(suspension),
@@ -133,7 +138,7 @@ impl NativeV2Supervisor {
         let group = boundary.filter(|b| b.attempt == 0);
         // Park a single question just like a branch so the live answer path can settle
         // its execution under the same turn as automatic suspension.
-        let question = if self.request_grace.is_zero() {
+        let question = if self.request_grace.is_zero() && !self.registered {
             group
         } else {
             boundary
@@ -178,6 +183,16 @@ impl NativeV2Supervisor {
         Ok(had_dispatches)
     }
 
+    pub(super) async fn release_when_idle(&self) -> bool {
+        if self.registered {
+            return true;
+        }
+        match &self.request_inbox {
+            Some(storage) => storage.release_when_idle(&self.run_id).await,
+            None => false,
+        }
+    }
+
     pub(super) async fn await_branches(
         &self,
         snapshot: &RunSnapshot,
@@ -187,7 +202,19 @@ impl NativeV2Supervisor {
         if self.sync_inbox_frontier(snapshot, true).await? {
             return Ok(());
         }
-        let now = (self.wall_clock)();
+        let now = if self.registered
+            && snapshot
+                .branches
+                .values()
+                .any(|b| matches!(b.suspension, Some(RunSuspension::Wait { .. })))
+        {
+            let Some(now) = self.timer_time().await? else {
+                return Ok(());
+            };
+            now
+        } else {
+            (self.wall_clock)()
+        };
         let ParkedBranches {
             timer,
             request,
@@ -204,7 +231,7 @@ impl NativeV2Supervisor {
         turn.retain(|id| crate::native_v2_request::selected(snapshot, Some(id)).is_ok());
         if turn.is_empty()
             && active.is_quiescent(snapshot)
-            && (!keep_in_place || snapshot.suspend_requested)
+            && (!keep_in_place || snapshot.suspend_requested || self.release_when_idle().await)
         {
             let hold = timer
                 .map(|(_, hold, _)| hold)

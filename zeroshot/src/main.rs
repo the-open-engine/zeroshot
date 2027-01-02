@@ -2,6 +2,21 @@
 
 fn main() {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(unix)]
+    if let [flag, descriptor, arguments @ ..] = arguments.as_slice()
+        && flag == "__registered-cli"
+    {
+        match zeroshot_engine::native_v2_cli::run_registered_cli(
+            std::path::Path::new(descriptor),
+            arguments,
+        ) {
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(_) => {
+                eprintln!("Platform CLI bootstrap unavailable");
+                std::process::exit(1);
+            }
+        }
+    }
     if arguments
         .first()
         .is_some_and(|arg| arg == "__active-memory-hook")

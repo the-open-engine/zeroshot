@@ -43,6 +43,8 @@ pub mod files;
 mod oecp;
 pub(crate) mod queue;
 mod registry;
+#[cfg(unix)]
+pub(crate) use registry::seed_registered_cli;
 mod serve;
 
 use contract::{prepare_target, validate_bearer_token, validate_target_name};

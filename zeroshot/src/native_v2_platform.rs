@@ -56,6 +56,7 @@ pub(crate) mod hook_output;
 mod preparation;
 mod publication_recovery;
 mod recovery;
+mod registered;
 pub use recovery::HostedLiveAnswerAdmission;
 mod wake_answers;
 use preparation::{PreparationFailure, PreparationStart, PreparationTask, ResumePreparation};
@@ -110,6 +111,7 @@ pub struct NativeV2PlatformController {
     allocator: Arc<dyn CapsuleAllocator>,
     observability: NativeV2Observability,
     runtimes: Arc<Mutex<BTreeMap<RunId, RuntimeSlot>>>,
+    pub(crate) registered: Arc<registered::ActivationGates>,
     submission_turn: Arc<Mutex<()>>,
     control_turns: Arc<Mutex<BTreeMap<RunId, Weak<Mutex<()>>>>>,
     reconstructed_turn: Arc<Mutex<()>>,
@@ -181,6 +183,7 @@ impl NativeV2PlatformController {
             ledger,
             allocator,
             runtimes: Arc::new(Mutex::new(BTreeMap::new())),
+            registered: Default::default(),
             submission_turn: Arc::new(Mutex::new(())),
             control_turns: Arc::default(),
             reconstructed_turn: Arc::new(Mutex::new(())),
@@ -445,7 +448,8 @@ impl NativeV2PlatformController {
             self.delivery_policy,
         );
         admission.checkpointless_requests = self.checkpointless_requests;
-        admission.request_inbox = self.allocator.request_inbox_storage().is_some();
+        admission.request_inbox = self.allocator.registered_workflows()
+            || self.allocator.request_inbox_storage().is_some();
         admission.hosted_workspace_checkpoint_opt_out = self.hosted_workspace_checkpoint_opt_out;
         if let Some(catalog) = self.run_sizes.as_deref() {
             admission = admission.with_run_sizes(catalog);
@@ -693,6 +697,7 @@ impl NativeV2PlatformController {
         let mut runtimes = self.runtimes.lock().await;
         let engine = PortableRunEngine::start(PortableRunEngineBootstrap {
             wait_policy: self.allocator.suspension_policy().unwrap_or_default(),
+            registered: self.allocator.registered_workflows(),
             request_grace: self.allocator.request_grace(),
             request_inbox: self.allocator.request_inbox_storage(),
             run_id: run_id.clone(),

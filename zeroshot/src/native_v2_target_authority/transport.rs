@@ -318,8 +318,7 @@ impl NativeV2TargetServer {
                 // On registered recovery the gateway is the sole public history projector.
                 // It addresses each physical worker by its own ID and native cursor.
                 private_tasks: self.access.private_tasks()
-                    || (matches!(self.access, TargetServerAccess::Registered(_))
-                        && self.workspace_recovery()),
+                    || matches!(self.access, TargetServerAccess::Registered(_)),
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
                 script_bindings: self.target.factory.supports_script_bindings(),
@@ -348,12 +347,46 @@ impl NativeV2TargetServer {
         }
     }
 
+    async fn serve_publication(
+        &self,
+        store: crate::native_v2_files::captures::CaptureStore,
+        request: HttpRequest,
+    ) -> HttpResponse {
+        use std::io::ErrorKind;
+        if let Err(error) = self.authenticate_control(&request.head).await {
+            return authority_error_response(error);
+        }
+        let Ok(command) = openengine_cluster_protocol::bounded_json_from_slice(&request.body)
+        else {
+            return invalid_request_response("malformed publication operation");
+        };
+        match tokio::task::spawn_blocking(move || store.respond(command)).await {
+            Ok(Ok(bytes)) => HttpResponse::publication(bytes),
+            Ok(Err(e)) => HttpResponse::empty(match e.kind() {
+                ErrorKind::NotFound => 404,
+                ErrorKind::InvalidData => 400,
+                ErrorKind::PermissionDenied => 403,
+                _ => 503,
+            }),
+            Err(_) => HttpResponse::empty(503),
+        }
+    }
+
+    async fn registered_publication(&self, request: HttpRequest) -> HttpResponse {
+        if let Some(store) = self.target.factory.publication_store() {
+            return self.serve_publication(store, request).await;
+        }
+        not_found_response()
+    }
+
     async fn handle_post_http(&self, request: HttpRequest) -> HttpResponse {
-        #[cfg(feature = "kubernetes")]
+        if request.path == openengine_cluster_protocol::REGISTERED_PUBLICATION_PATH
+            && matches!(self.access, TargetServerAccess::Registered(_))
+        {
+            return self.registered_publication(request).await;
+        }
         if request.path == openengine_cluster_protocol::REGISTERED_RECOVERY_PATH
             && matches!(self.access, TargetServerAccess::Registered(_))
-            && self.workspace_recovery()
-            && let Some(coordinator) = &self.target.kubernetes
         {
             use openengine_cluster_protocol::{RegisteredRecoveryReply, bounded_json_from_slice};
             if let Err(error) = self.authenticate_control(&request.head).await {
@@ -362,7 +395,19 @@ impl NativeV2TargetServer {
             let Ok(command) = bounded_json_from_slice(&request.body) else {
                 return invalid_request_response("malformed recovery operation");
             };
-            let result = match coordinator.registered(command).await {
+            let reply = async {
+                #[cfg(feature = "kubernetes")]
+                if let Some(coordinator) = &self.target.kubernetes {
+                    return coordinator.registered(command).await;
+                }
+                self.target
+                    .controller()
+                    .await?
+                    .registered_command(command)
+                    .await
+            }
+            .await;
+            let result = match reply {
                 Ok(reply) => reply,
                 Err(e) => match e.kind() {
                     super::TargetAuthorityErrorKind::Busy => RegisteredRecoveryReply::Busy,
@@ -626,6 +671,17 @@ impl NativeV2TargetServer {
             .with_issue_references()
             .with_steering();
         if matches!(self.access, TargetServerAccess::Registered(_)) {
+            let checkpoints = self.workspace_checkpoints();
+            document.extensions.registered_workflows =
+                Some(openengine_cluster_protocol::RegisteredWorkflows {
+                    version: 1,
+                    platform_cli: cfg!(unix),
+                    artifact_storage: crate::native_v2_files::captures::artifact_storage(),
+                    request_ask: checkpoints,
+                    request_inbox: checkpoints,
+                    wait: checkpoints,
+                    answer_files: checkpoints,
+                });
             document.extensions.deferred_provider_access = Some(
                 openengine_cluster_protocol::TargetDeferredProviderAccessDiscovery {
                     kind: openengine_cluster_protocol::DEFERRED_PROVIDER_ACCESS_KIND.to_owned(),

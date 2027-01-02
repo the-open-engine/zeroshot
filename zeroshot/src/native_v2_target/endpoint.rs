@@ -77,6 +77,30 @@ impl TargetEndpoint {
         TargetClient::new(&self.connector, &self.connector.registry.0.name)
     }
 
+    async fn registered_extensions(
+        &self,
+    ) -> Result<openengine_cluster_protocol::TargetDiscoveryExtensions, NativeV2CliError> {
+        let target = &self.connector.registry.0;
+        let (_, wire) = self
+            .connector
+            .authority
+            .discovery(target)
+            .await
+            .map_err(|e| e.into_cli(target))?;
+        Ok(wire.extensions)
+    }
+
+    /// Query services on this connection. An older peer offers none.
+    pub async fn registered_workflows(
+        &self,
+    ) -> Result<Option<openengine_cluster_protocol::RegisteredWorkflows>, NativeV2CliError> {
+        if !self.reverse {
+            return Ok(None);
+        }
+        let extensions = self.registered_extensions().await?;
+        Ok(extensions.registered_workflows.filter(|v| v.version == 1))
+    }
+
     /// True when this authenticated registration owns each attempt and its native cursor.
     pub async fn supports_registered_recovery(&self) -> Result<bool, NativeV2CliError> {
         use openengine_cluster_protocol::REGISTERED_RECOVERY_KIND;
@@ -85,17 +109,15 @@ impl TargetEndpoint {
                 "registered connection required".into(),
             ));
         }
-        let target = &self.connector.registry.0;
-        let (_, wire) = self
-            .connector
-            .authority
-            .discovery(target)
-            .await
-            .map_err(|e| e.into_cli(target))?;
-        Ok(wire
-            .extensions
-            .registered_recovery
-            .is_some_and(|v| v.kind == REGISTERED_RECOVERY_KIND))
+        let extensions = self.registered_extensions().await?;
+        // Workflow v1 also identifies physical ledgers (including initial
+        // activation when failed-workspace recovery is not advertised).
+        Ok(extensions
+            .registered_workflows
+            .is_some_and(|v| v.version == 1)
+            || extensions
+                .registered_recovery
+                .is_some_and(|v| v.kind == REGISTERED_RECOVERY_KIND))
     }
 
     /// Negotiate recovery on the authenticated reverse tunnel. Legacy runners return None.

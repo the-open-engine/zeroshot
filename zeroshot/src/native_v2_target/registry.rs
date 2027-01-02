@@ -616,6 +616,19 @@ pub(super) fn lock_registry(
     }
 }
 
+#[cfg(unix)]
+pub(crate) fn seed_registered_cli(path: &Path, origin: &str) -> Result<(), TargetConnectorError> {
+    let platform = prepare_target(TargetAdd {
+        allow_offline: false,
+        name: "platform".to_owned(),
+        url: origin.to_owned(),
+        direct: false,
+    })?;
+    let mut registry = RegistryState::default();
+    registry.targets.insert(platform.name.clone(), platform);
+    write_registry(path, &registry)
+}
+
 fn initialize_registry(path: &Path) -> Result<(RegistryState, bool), TargetConnectorError> {
     let mut state = read_registry(path)?;
     let missing_platform = !state.targets.contains_key("platform");

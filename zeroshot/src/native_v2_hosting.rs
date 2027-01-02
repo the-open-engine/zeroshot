@@ -307,10 +307,11 @@ impl ProductionTargetControllerFactory {
         );
         let mut capsule_config = self.config.as_ref().clone();
         capsule_config.storage_root = root;
-        let allocator = ProductionCapsuleAllocator::new(
+        let mut allocator = ProductionCapsuleAllocator::new(
             Arc::new(capsule_config),
             self.operator_diagnostics.clone(),
         )?;
+        allocator.registered |= self.registered_contained.is_some();
         let allocator: Arc<dyn crate::native_v2_platform::CapsuleAllocator> =
             if self.registered_contained == Some(false) {
                 Arc::new(allocator::NativeAllocator::new(allocator))
@@ -336,6 +337,11 @@ impl ProductionTargetControllerFactory {
 
 #[async_trait]
 impl TargetControllerFactory for ProductionTargetControllerFactory {
+    fn publication_store(&self) -> Option<crate::native_v2_files::captures::CaptureStore> {
+        self.registered_contained
+            .map(|_| crate::native_v2_files::captures::CaptureStore::new(&self.config.storage_root))
+    }
+
     fn operator_diagnostics(
         &self,
         run_id: &RunId,
@@ -599,14 +605,19 @@ impl ProductionTargetControllerFactory {
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
         if (self.registered_contained.is_some() || kubernetes_worker())
+            && (!request.submission.runtime.workspace_checkpoints
+                || !self.supports_workspace_checkpoints())
             && crate::native_v2_admission::suspension_node(&request.submission.graph.root).is_some()
         {
             return Err(TargetAuthorityError::invalid(
-                "registered targets do not support wait or request nodes",
+                "registered workflow nodes require workspace checkpoints",
             ));
         }
         if crate::native_v2_request::inbox::required_by(&request.submission.graph.root)
-            && (!self.supports_request_inbox() || !request.submission.runtime.workspace_checkpoints)
+            && ((self.registered_contained.is_none()
+                && !kubernetes_worker()
+                && !self.supports_request_inbox())
+                || !request.submission.runtime.workspace_checkpoints)
         {
             return Err(TargetAuthorityError::invalid(
                 "inbox waits require host request-inbox support and workspaceCheckpoints: true",
@@ -919,15 +930,12 @@ impl ProductionTargetControllerFactory {
         // Proxy preparation can fail transiently. Do it before pinning files:
         // releasing a frozen workspace would retire the key and prevent retry.
         // A pending listener is dropped automatically on any subsequent refusal.
-        let pending_proxy = if let Some(scope) = upstream_proxy {
-            remote_proxy::prepare(&run_id, scope, mcp)
+        let (pending_proxy, requires_activation) =
+            remote_proxy::prepare_submission(&run_id, upstream_proxy, mcp)
                 .await
                 .map_err(|()| {
                     TargetAuthorityError::unavailable("upstream credential proxy unavailable")
-                })?
-        } else {
-            None
-        };
+                })?;
         let run_id = self.freeze_submission_files(run_id, &mut submission, &original_input)?;
         let original_input = (original_input != submission.initial_input).then_some(original_input);
         let run_id = self.freeze_workspace(run_id, &submission).await?;
@@ -981,6 +989,9 @@ impl ProductionTargetControllerFactory {
                 TargetAuthorityError::invalid("upstream proxy belongs to another attempt")
             })?;
         }
+        if requires_activation {
+            controller.registered.stage(&run_id, None)?;
+        }
         let receipt = controller
             .submit_hosted_with_exact_environment(
                 (
@@ -1009,6 +1020,7 @@ impl ProductionTargetControllerFactory {
             ),
         ) = &receipt
         {
+            controller.registered.remove(&run_id);
             crate::native_v2_hosting::remote_proxy::finish(&run_id);
             if let Some(files) = workspace_files {
                 files.release(&run_id).map_err(|_| {

@@ -68,6 +68,11 @@ pub struct HostedWorkspace {
 /// history and final output storage must remain independent of workspace snapshot storage.
 #[async_trait]
 pub trait HostedWorkspaceStorage: Send + Sync {
+    /// Release a quiescent mixed workflow even for short waits.
+    async fn release_when_idle(&self, _run_id: &RunId) -> bool {
+        false
+    }
+
     /// Enable only after authenticated routing, matching, fencing and continuation are available.
     fn supports_request_inbox(&self) -> bool {
         false

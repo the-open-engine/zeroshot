@@ -68,6 +68,11 @@ pub use definition::DefinitionErrors;
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
 mod registration;
+mod selected_target;
+pub use selected_target::selected_target;
+#[cfg(unix)]
+#[doc(hidden)]
+pub use crate::native_v2_hosting::remote_proxy::cli::launch as run_registered_cli;
 pub use registration::{OptionalCapability, RunnerPolicy};
 
 pub mod files;

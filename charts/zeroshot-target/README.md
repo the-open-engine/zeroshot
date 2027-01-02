@@ -79,6 +79,13 @@ Disabling the upstream proxy also disables managed MCP. For example, use
 `--set 'runner.hideProviders[0]=codex/openai'`. These options only reduce advertised support.
 The contained runner does not offer arbitrary named connections.
 
+The runner advertises one artifact destination for every job. With the default
+`runner.artifactStorage=runner`, reserve space on the coordinator volume for
+published files, including files from workers that have stopped. Choose
+`platform` for verified upstream imports or `disabled` to decline workloads
+requiring publication. A change applies to new placements. Download any
+runner-held files you need before rotating credentials or deleting the volume.
+
 For a shared ChatGPT subscription, run `kubectl exec -it deployment/runner -- codex login --device-auth`.
 Setup scripts can read the login on the PVC. Only accept trusted work.
 

@@ -121,6 +121,15 @@ pub struct PendingRequest {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RunSnapshot {
+    /// A registered occurrence awaiting a clock stamp, or its immutable reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_entry: Option<(
+        String,
+        Option<openengine_cluster_protocol::UnixTimestampMillis>,
+    )>,
+    /// Last authenticated gateway decision in this continuation chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_decision: Option<(u64, String)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inbox_retired: bool,
     /// Last committed change to the complete inbox frontier, even when it became empty.
@@ -177,6 +186,17 @@ fn no_reserved_instances(value: &u64) -> bool {
 }
 
 impl RunSnapshot {
+    pub(crate) fn voided_waits(&self) -> impl Iterator<Item = &crate::full_v1_reducer::VoidedWait> {
+        self.branches
+            .values()
+            .chain(
+                self.execution_seed
+                    .iter()
+                    .filter_map(|prior| prior.branch.as_ref()),
+            )
+            .filter_map(|checkpoint| checkpoint.voided_wait.as_ref())
+    }
+
     pub(crate) fn reserved_node_instance(&self) -> u64 {
         self.execution_seed
             .iter()
@@ -254,6 +274,8 @@ impl RunSnapshot {
     ) -> Self {
         Self {
             inbox_retired: false,
+            registered_entry: None,
+            registered_decision: None,
             inbox_frontier_cut: None,
             inbox_acknowledged_cut: None,
             answer_subjects: BTreeMap::new(),
@@ -409,6 +431,14 @@ pub enum NodeState {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum RunEvent {
+    RegisteredEntry {
+        entry: String,
+        entered_at: Option<openengine_cluster_protocol::UnixTimestampMillis>,
+    },
+    RegisteredDecisionApplied {
+        sequence: u64,
+        digest: String,
+    },
     InboxFrontierRetired,
     /// A host acknowledgment is durable independently of subsequent sibling work.
     InboxFrontierAcknowledged {

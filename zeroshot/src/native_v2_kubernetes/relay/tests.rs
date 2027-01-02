@@ -44,6 +44,7 @@ async fn serve_ca(platform: &TcpListener, run: &RunId, token: &str) {
 
 async fn bind(relay: &Relay, listener: &TcpListener, run: &RunId, grant: &str) -> Lease {
     let scope = UpstreamProxy {
+        cli: None,
         hosts: vec!["git.example".into()],
         grant: grant.to_owned(),
         mcp: None,

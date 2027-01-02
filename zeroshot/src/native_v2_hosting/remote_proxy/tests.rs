@@ -244,6 +244,7 @@ async fn test_bridge(upstream: Upstream) -> (Bridge, TcpStream, TcpStream) {
             endpoint: format!("{}/proxy/run", upstream.origin),
             upstream: Arc::new(upstream),
             scope: UpstreamProxy {
+                cli: None,
                 mcp: None,
                 grant: "grant".into(),
                 hosts: vec!["git.example".into()],

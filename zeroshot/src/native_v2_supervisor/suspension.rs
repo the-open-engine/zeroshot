@@ -1,5 +1,5 @@
 use super::*;
-use openengine_cluster_protocol::{RunSuspension, RunVectorContent, RunWait};
+use openengine_cluster_protocol::{RunSuspension, RunVectorContent, RunWait, UnixTimestampMillis};
 
 impl NativeV2Supervisor {
     /// Platform steering uses this fence when suspension publishes a separate host record.
@@ -122,6 +122,60 @@ impl NativeV2Supervisor {
         }
     }
 
+    /// Persist the occurrence before waiting for the authenticated gateway. Its
+    /// timestamp is independent of the operator's clock and survives a lost reply.
+    pub(super) async fn entry_time(
+        &self,
+        entry: &str,
+    ) -> Result<Option<UnixTimestampMillis>, NativeV2SupervisorError> {
+        if !self.registered {
+            return Ok(Some((self.wall_clock)()));
+        }
+        let mut stop = self.resolution_stop.subscribe();
+        self.ledger
+            .append(
+                &self.run_id,
+                vec![RunEvent::RegisteredEntry {
+                    entry: entry.to_owned(),
+                    entered_at: None,
+                }],
+            )
+            .await?;
+        loop {
+            if *stop.borrow() {
+                return Ok(None);
+            }
+            if let Some((id, Some(time))) = self.snapshot().await?.registered_entry
+                && id == entry
+            {
+                *self.registered_clock.lock().expect("registered clock") =
+                    Some((time.get(), std::time::Instant::now()));
+                return Ok(Some(time));
+            }
+            tokio::select! {
+                _=tokio::time::sleep(Duration::from_millis(150))=>{},
+                _=stop.changed()=>return Ok(None),
+            }
+        }
+    }
+
+    /// While siblings run, advance timers relative to the last committed stamp.
+    /// A resumed branch group takes a fresh sample before testing its timers.
+    pub(super) async fn timer_time(
+        &self,
+    ) -> Result<Option<UnixTimestampMillis>, NativeV2SupervisorError> {
+        if !self.registered {
+            return Ok(Some((self.wall_clock)()));
+        }
+        if let Some((time, instant)) = *self.registered_clock.lock().expect("registered clock") {
+            let now = time.saturating_add(instant.elapsed().as_millis() as u64);
+            return UnixTimestampMillis::new(now)
+                .map(Some)
+                .map_err(|_| NativeV2SupervisorError::InvalidState);
+        }
+        self.entry_time(&uuid::Uuid::now_v7().to_string()).await
+    }
+
     pub(super) async fn execute_wait(
         &self,
         dispatch: &Dispatch,
@@ -133,7 +187,9 @@ impl NativeV2Supervisor {
         {
             return Ok(());
         }
-        let now = (self.wall_clock)();
+        let Some(now) = self.entry_time(&uuid::Uuid::now_v7().to_string()).await? else {
+            return Ok(());
+        };
         let due_at = match crate::native_v2_wait::deadline(&dispatch.input, now) {
             Ok(due) => due,
             Err(reason) => {
@@ -210,11 +266,18 @@ impl NativeV2Supervisor {
             if *stop.borrow() {
                 return Ok(());
             }
-            let remaining = due_at.get().saturating_sub((self.wall_clock)().get());
+            let Some(clock) = self.timer_time().await? else {
+                return Ok(());
+            };
+            let remaining = due_at.get().saturating_sub(clock.get());
             if remaining == 0 {
                 return self.complete_wait(&dispatch.reference).await;
             }
-            if threshold_reached || *suspend.borrow() || self.snapshot().await?.suspend_requested {
+            if threshold_reached
+                || *suspend.borrow()
+                || self.snapshot().await?.suspend_requested
+                || self.release_when_idle().await
+            {
                 self.ledger
                     .append(
                         &self.run_id,
@@ -225,7 +288,11 @@ impl NativeV2Supervisor {
                     .await?;
                 self.suspend_at(RunSuspension::Wait {
                     node: dispatch.reference.node.clone(),
-                    created_at: (self.wall_clock)(),
+                    created_at: if self.registered {
+                        now
+                    } else {
+                        (self.wall_clock)()
+                    },
                     wait: RunWait { due_at },
                 })
                 .await?;
@@ -278,7 +345,10 @@ impl NativeV2Supervisor {
         let node =
             crate::native_v2_request::find(&program.admitted.graph.root, &dispatch.reference.node)
                 .ok_or(NativeV2SupervisorError::InvalidState)?;
-        let created_at = (self.wall_clock)();
+        let entry = uuid::Uuid::now_v7().to_string();
+        let Some(created_at) = self.entry_time(&entry).await? else {
+            return Ok(());
+        };
         let expires_at = crate::native_v2_request::deadline(
             created_at,
             node.timeout_ms.map(|timeout| timeout.get()),
@@ -292,7 +362,7 @@ impl NativeV2Supervisor {
             .to_owned();
         let request = openengine_cluster_protocol::RunRequest {
             artifacts: Default::default(),
-            id: openengine_cluster_protocol::VectorId::new(uuid::Uuid::now_v7().to_string())
+            id: openengine_cluster_protocol::VectorId::new(entry)
                 .map_err(|_| NativeV2SupervisorError::InvalidState)?,
             text,
             values: dispatch

@@ -86,6 +86,21 @@ zeroshot run --target platform --environment-ref user:0192af4c-7b8c-744f-92d3-21
 While the agent works, `zeroshot runner list` shows one slot in use. Look for
 `succeeded` in the final `terminalResult`. Inspect the run with `zeroshot logs RUN_ID --target platform`.
 
+## Let a job use the Platform CLI
+
+For a trusted runner, enable **Allow authenticated Platform CLI on runners**
+on the saved environment. The equivalent JSON is `"targetPool":{"platformCli":true}`.
+If the environment already has pool settings, add `platformCli` to that object.
+The default is off. Enable it only if you trust all current and future runners
+in that pool to exercise the job’s permissions.
+
+Use `zeroshot list --target platform` in a job with read access. The launcher
+uses the job’s identity and a temporary configuration. Your personal target
+login stays separate. Disabling the upstream proxy removes support for this
+login. On Kubernetes, set `runner.upstreamProxy` to `true` to provide the relay.
+Each worker uses its own login. The coordinator keeps the registration
+credential.
+
 ## Other deployments
 
 For [Docker](https://github.com/the-open-engine/zeroshot/blob/main/docker/zeroshot-target/README.md#connect-an-outbound-runner)

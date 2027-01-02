@@ -133,7 +133,8 @@ without Git. Two independent capabilities determine which files a submission can
 | `files`      | Named entries in the runner's org library, outside the reserved staging prefix. |
 | `fileInputs` | Temporary copies the gateway uploads before submission. Works with Git too.     |
 
-Only `fileInputs` opens the transfer route. Inside a normal reverse stream accept
+Both `fileInputs` and `answerFiles` can open the restricted staging route.
+The latter permits file answers even on runners without initial file support. Inside a normal reverse stream accept
 `POST /native-v2/files` with the [file tree framing and limits](target-files.md#transport-and-host-contract).
 Permit only `replace` and `remove` in org scope under
 `.zeroshot-staging/{runId}/{index}/{basename}`. Require a canonical UUIDv7, a
@@ -242,3 +243,55 @@ Use the same `code` and `message` problem format as submission. Return HTTP 404
 `run_not_found` for an unknown run, 400 `invalid_cursor` for malformed or future
 positions, 409 `history_gap` for missing events and 503 `history_unavailable` when
 the store cannot be read.
+
+## Publication reads
+
+Expose `POST /native-v2/registered-publications/v1` only on authenticated reverse
+streams. Use `PublicationRead` for the JSON request. The key pairs a physical
+producer with the exact question ID or a null request for the final output.
+The response body is private binary data.
+
+- `manifest` returns UTF-8 JSON for the immutable `PublicationManifest`. Each
+  field names a portable basename and the full ordered native tree index.
+- `read` selects a field, byte offset and a length up to 1 MiB in the captured
+  tree. Offsets include framing. Return exactly the requested bytes.
+- `imported` confirms a completed platform import using the SHA-256 of the
+  serialized manifest. Delete only the matching private staging bytes. Retain
+  the receipt for idempotent replay.
+
+Record a complete capture before exposing the corresponding question or success.
+In runner mode keep it readable independently of workspace and checkpoint cleanup.
+Never expose the worker filesystem, arbitrary library names or local disk paths.
+
+## Registered workflow control
+
+An authenticated reverse target advertises `extensions.registeredWorkflows`
+version 1 through discovery. The v1 WebSocket greeting stays compatible with
+existing gateways. Each connection supplies a new offer. The booleans
+`requestAsk`, `requestInbox`, `wait`, `answerFiles` and `platformCli` identify
+supported services. An optional `artifactStorage` value selects `runner` or
+`platform`. Authenticated CLI access also requires upstream proxy support and
+the environment owner's permission.
+
+Use `POST /native-v2/registered-recovery/v1` on the authenticated reverse stream.
+Use the public root for `runId` and the physical attempt for `part`. Keep every
+occurrence ID and the contiguous applied sequence across restarts.
+
+1. Use `activate` once the gateway owns the current attempt. Repeating it is safe.
+   Poll `workflow` for the physical cursor, full set of holds, Inbox frontier and
+   applied sequence. For a pending entry send `stamp` with its occurrence and the
+   gateway's durable millisecond timestamp. Retry with that same stamp.
+2. Send ordered `decide` batches to a running attempt. Each accepted effect and
+   its sequence belong in the same ledger append. Retry from the first
+   unacknowledged entry. Preserve original answer attribution and timestamps.
+3. Report `parked` only after the final snapshot is durable and the worker has
+   surrendered its slot. A disconnected transport alone cannot prove this.
+4. Restore with `wake`, naming the previous attempt, a fixed successor, the
+   exact saved cursor, new credentials and outstanding decisions. Keep the
+   graph stopped until the gateway has verified the successor and calls
+   `activate`. An unknown reply requires inspection before retrying. Return
+   `workspaceGone` if the retained state was discarded.
+
+The runner chooses how long to retain a workspace. A retained artifact can
+outlive the attempt that published it. Carry its original producer identity
+forward when a parallel branch resumes.

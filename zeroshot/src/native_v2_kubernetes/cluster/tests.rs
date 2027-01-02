@@ -272,6 +272,24 @@ async fn resolves_uncertain_launch_once_and_waits_for_proven_termination() {
 }
 
 #[tokio::test]
+async fn wake_only_reports_loss_for_a_missing_pinned_claim() {
+    let root = tempfile::tempdir().unwrap();
+    let (cluster, state) = test_cluster(root.path()).await;
+    assert!(cluster.retained_claim(RUN).await.is_err());
+    let claim = cluster.object(CLAIMS, RUN).unwrap();
+    claim.create(cluster.config.claim()).await.unwrap();
+    assert!(cluster.retained_claim(RUN).await.unwrap());
+    state.lock().unwrap().objects.get_mut(&claim.path).unwrap()["metadata"]["uid"] =
+        json!("foreign");
+    assert!(cluster.retained_claim(RUN).await.is_err());
+    state.lock().unwrap().objects.remove(&claim.path);
+    assert!(!cluster.retained_claim(RUN).await.unwrap());
+    std::fs::remove_file(root.path().join("token")).unwrap();
+    assert!(cluster.retained_claim(RUN).await.is_err());
+    assert_eq!(state.lock().unwrap().creates, 1);
+}
+
+#[tokio::test]
 async fn restarted_cleanup_tracks_late_create_without_retry_or_secret() {
     let root = tempfile::tempdir().unwrap();
     let (api, state) = fixture(root.path()).await;

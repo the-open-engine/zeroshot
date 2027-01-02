@@ -459,6 +459,7 @@ async fn forward_branch_checkpoint_keeps_the_entry_workspace_selectable() {
     let mut parked = settled("timer", 2);
     parked.state = DurableExecutionState::Active;
     parked.branch = Some(Box::new(crate::full_v1_reducer::BranchCheckpoint {
+        voided_wait: None,
         received_files: false,
         boundary: group,
         suspension: Some(

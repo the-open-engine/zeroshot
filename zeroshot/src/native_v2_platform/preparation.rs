@@ -152,6 +152,7 @@ impl NativeV2PlatformController {
                 .catch_unwind()
                 .await
                 .unwrap_or_else(|_| Err(PreparationFailure::unavailable("runtime_unavailable")));
+            controller.registered.remove(&run_id);
             if let Err(failure) = result {
                 *task.failure.lock().await = Some(failure);
                 let cleanup =
@@ -199,7 +200,22 @@ impl NativeV2PlatformController {
                     .await
                     .map_err(retained_failure)?;
             }
-            let _ = reserved.send(());
+            if let Some(mut gate) = self.registered.get(&start.stored.snapshot.run_id) {
+                if let Some(decisions) = gate.decisions.take() {
+                    self.apply_registered_decisions(&mut start.stored, decisions, None)
+                        .await
+                        .map_err(|_| {
+                            PreparationFailure::unavailable("registered_decision_failed")
+                        })?;
+                }
+                let _ = reserved.send(());
+                gate.activated
+                    .wait_for(|active| *active)
+                    .await
+                    .map_err(|_| PreparationFailure::unavailable("activation_cancelled"))?;
+            } else {
+                let _ = reserved.send(());
+            }
             self.prepare_capsule(&start, progress).await
         })
         .catch_unwind();
@@ -260,6 +276,14 @@ impl NativeV2PlatformController {
             )
             .await?;
             let run_id = &start.stored.snapshot.run_id;
+            if let Some((sequence, digest)) = source.snapshot.registered_decision.clone() {
+                self.ledger
+                    .append(
+                        run_id,
+                        vec![RunEvent::RegisteredDecisionApplied { sequence, digest }],
+                    )
+                    .await?;
+            }
             crate::v2_run_ledger::vectors::inherit(
                 self.ledger.as_ref(),
                 self.ledger.as_ref(),

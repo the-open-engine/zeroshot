@@ -95,6 +95,10 @@ impl TargetAuthorityError {
 /// environment, exact source checkout, and private capsule allocator for this target process.
 #[async_trait]
 pub trait TargetControllerFactory: Send + Sync {
+    fn publication_store(&self) -> Option<crate::native_v2_files::captures::CaptureStore> {
+        None
+    }
+
     fn exposes_history(&self) -> bool {
         true
     }

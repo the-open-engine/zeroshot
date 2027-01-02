@@ -385,13 +385,22 @@ pub(crate) fn settle_branch(
     branch: &mut crate::full_v1_reducer::BranchCheckpoint,
     outcome: Option<&WorkerOutcome>,
 ) {
-    if let (
-        Some(RunSuspension::Request { request, .. }),
-        Some(WorkerOutcome::Verifier { output, .. }),
-    ) = (branch.suspension.take(), outcome)
-    {
-        branch.received_files =
-            crate::native_v2_files::inputs::has_file_inputs(&request.output, output);
+    use crate::full_v1_reducer::VoidedWait;
+    match (branch.suspension.take(), outcome) {
+        (
+            Some(RunSuspension::Request { request, .. }),
+            Some(WorkerOutcome::Verifier { output, .. }),
+        ) => {
+            branch.received_files =
+                crate::native_v2_files::inputs::has_file_inputs(&request.output, output);
+        }
+        (Some(RunSuspension::Request { request, .. }), None) => {
+            branch.voided_wait = Some(VoidedWait::Request(request.id));
+        }
+        (Some(RunSuspension::Inbox { inbox, .. }), None) => {
+            branch.voided_wait = Some(VoidedWait::Inbox(inbox.occurrence_id));
+        }
+        _ => {}
     }
 }
 

@@ -95,6 +95,7 @@ pub struct TargetHttpControlAuthority {
     local: Option<LocalCredentials>,
     hosted_access: Arc<tokio::sync::Mutex<Option<CachedHostedAccess>>>,
     machine: Option<machine::MachineCredential>,
+    registered: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -132,6 +133,7 @@ impl TargetHttpControlAuthority {
             environment_ref: None,
             hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
             machine: machine::MachineCredential::from_environment()?,
+            registered: false,
         })
     }
 
@@ -174,6 +176,7 @@ impl TargetHttpControlAuthority {
             environment_ref: None,
             hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
             machine,
+            registered: relay.is_some(),
         })
     }
 
@@ -229,6 +232,7 @@ impl TargetHttpControlAuthority {
             environment_ref: None,
             hosted_access: Arc::new(tokio::sync::Mutex::new(None)),
             machine: None,
+            registered: false,
         }
     }
 
@@ -346,7 +350,19 @@ impl TargetHttpControlAuthority {
         target: &TargetRecord,
     ) -> Result<ControllerDescriptor, TargetAuthorityError> {
         let (origin, wire) = self.discovery(target).await?;
-        build_controller_descriptor(&origin, wire, target.access.authentication())
+        // The reverse controller owns requests. A registered worker can execute
+        // their nodes without exposing a standalone Inbox or answer service.
+        let workflows = wire.extensions.registered_workflows;
+        let mut descriptor =
+            build_controller_descriptor(&origin, wire, target.access.authentication())?;
+        if self.registered
+            && let Some(v) = workflows.filter(|v| v.version == 1)
+        {
+            descriptor.request_ask = v.request_ask;
+            descriptor.request_inbox = v.request_inbox;
+            descriptor.request_wait = v.wait;
+        }
+        Ok(descriptor)
     }
 
     async fn login_inner(&self, request: HostedLogin<'_>) -> Result<(), TargetAuthorityError> {

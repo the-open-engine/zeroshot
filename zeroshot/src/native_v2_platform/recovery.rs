@@ -206,13 +206,7 @@ impl NativeV2PlatformController {
             &run_id,
             &source.snapshot.cursor,
         )?;
-        if select_failed_checkpoint
-            && from.is_none()
-            && matches!(
-                source.snapshot.terminal,
-                Some(TerminalResult::Failed { .. })
-            )
-        {
+        if default_failed_checkpoint(&source, select_failed_checkpoint, from.as_ref()) {
             from = Some(self.newest_surviving_checkpoint(&family).await?);
         }
         let mut request_resolution = self
@@ -221,25 +215,17 @@ impl NativeV2PlatformController {
                 (from.as_ref(), public_answer.as_ref(), answer_actor.as_ref()),
                 &successor_run_id,
             )
-            .map_err(|error| match error {
-                NativeV2PlatformError::InvalidRequest(message) => {
-                    let prefix = "request suspension requires zeroshot answer RUN_ID ";
-                    NativeV2PlatformError::InvalidRequest(match message.strip_prefix(prefix) {
-                        Some(hint) => format!(
-                            "request suspension requires zeroshot answer {} {hint}",
-                            family.root().as_str()
-                        ),
-                        None => message,
-                    })
-                }
-                other => other,
-            })?;
+            .map_err(|error| resume_request_error(error, family.root()))?;
         let expired = matches!(
             request_resolution,
             Some(openengine_cluster_protocol::RequestResolution::Expiry { .. })
         );
-        self.check_suspended_selection(&source, from.as_ref(), request_resolution.is_some())
-            .await?;
+        self.check_suspended_selection(
+            &source,
+            from.as_ref(),
+            self.registered.is_wake(&successor_run_id) || request_resolution.is_some(),
+        )
+        .await?;
         let (submission_key, submission_digest) =
             retained_submission_identity(&run_id, &successor_run_id)?;
         let mut admitted = self
@@ -812,6 +798,9 @@ impl NativeV2PlatformController {
         ),
         successor_run_id: &RunId,
     ) -> Result<Option<openengine_cluster_protocol::RequestResolution>, NativeV2PlatformError> {
+        if self.registered.is_wake(successor_run_id) {
+            return Ok(None);
+        }
         if matches!(
             from,
             Some(
@@ -876,7 +865,7 @@ impl NativeV2PlatformController {
         Ok(request_resolution)
     }
 
-    async fn accept_request_files(
+    pub(super) async fn accept_request_files(
         &self,
         source: &StoredRun,
         successor_run_id: &RunId,
@@ -1011,4 +1000,33 @@ fn history_boundary_refusal(
     } else {
         error.into()
     }
+}
+
+fn resume_request_error(error: NativeV2PlatformError, root: &RunId) -> NativeV2PlatformError {
+    match error {
+        NativeV2PlatformError::InvalidRequest(message) => {
+            let prefix = "request suspension requires zeroshot answer RUN_ID ";
+            NativeV2PlatformError::InvalidRequest(match message.strip_prefix(prefix) {
+                Some(hint) => format!(
+                    "request suspension requires zeroshot answer {} {hint}",
+                    root.as_str()
+                ),
+                None => message,
+            })
+        }
+        other => other,
+    }
+}
+
+fn default_failed_checkpoint(
+    source: &StoredRun,
+    requested: bool,
+    from: Option<&openengine_cluster_protocol::RunResumeFrom>,
+) -> bool {
+    requested
+        && from.is_none()
+        && matches!(
+            source.snapshot.terminal,
+            Some(TerminalResult::Failed { .. })
+        )
 }
