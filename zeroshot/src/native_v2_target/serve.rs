@@ -195,7 +195,11 @@ async fn prepare_target(
     TargetServeError,
 > {
     if !crate::native_v2_hosting::kubernetes_coordinator()
-        && config.storage.join("kubernetes-runs").try_exists()?
+        && config
+            .storage
+            .join("kubernetes-runs")
+            .try_exists()
+            .map_err(|_| ProductionHostingError::Storage)?
     {
         return Err(TargetServeError::Registration(
             "Kubernetes storage requires the Kubernetes backend",
