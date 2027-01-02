@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=840" />
+    <title>Boreal flight game: without vs with zeroshot</title>
+    <style>
+      @font-face {
+        font-family: "Spline Sans";
+        src: url("assets/spline-sans.ttf") format("truetype");
+        font-weight: 400 700;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+      }
+      .sheet {
+        position: relative;
+        width: 840px;
+        border-radius: 8px;
+        background:
+          radial-gradient(
+            ellipse 420px 300px at 72% 56%,
+            rgba(255, 255, 255, 0.72),
+            rgba(255, 255, 255, 0) 70%
+          ),
+          #faf7f1;
+        border: 1px solid #d9d2c5;
+        padding: 24px 36px 30px;
+        overflow: hidden;
+        font-family: "Spline Sans", system-ui, sans-serif;
+        color: #171411;
+      }
+      .sheet::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.03;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      .stage {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .divider {
+        width: 1px;
+        height: 244px;
+        background: linear-gradient(
+          to bottom,
+          rgba(217, 210, 197, 0),
+          rgba(196, 188, 174, 0.85) 18%,
+          rgba(196, 188, 174, 0.85) 82%,
+          rgba(217, 210, 197, 0)
+        );
+        align-self: center;
+        flex: none;
+      }
+      .panel {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 11px;
+      }
+      .heading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        text-align: center;
+      }
+      .title {
+        font-size: 13.5px;
+        font-weight: 500;
+        line-height: 1.2;
+        color: #5b5349;
+        letter-spacing: -0.01em;
+      }
+      .panel.after .title {
+        font-size: 15.5px;
+        font-weight: 600;
+        color: #171411;
+      }
+      .note {
+        font-size: 11.5px;
+        font-weight: 400;
+        line-height: 1.2;
+        color: #7c7265;
+      }
+      .panel.after .note {
+        font-size: 12.5px;
+        color: #5b5349;
+      }
+      .device {
+        background: #3d3731;
+        padding: 4px;
+        border-radius: 10px;
+        box-shadow:
+          0 1px 0 rgba(255, 255, 255, 0.14) inset,
+          0 8px 20px rgba(23, 20, 17, 0.11),
+          0 2px 5px rgba(23, 20, 17, 0.06);
+      }
+      .panel.after .device {
+        background: #171411;
+        padding: 6px;
+        border-radius: 13px;
+        box-shadow:
+          0 1px 0 rgba(255, 255, 255, 0.18) inset,
+          0 22px 46px rgba(23, 20, 17, 0.24),
+          0 6px 14px rgba(23, 20, 17, 0.12);
+      }
+      .screen {
+        width: 286px;
+        aspect-ratio: 16 / 10;
+        border-radius: 6px;
+        overflow: hidden;
+        background: #12110e;
+      }
+      .panel.after .screen {
+        width: 416px;
+        border-radius: 7px;
+      }
+      .screen img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sheet" id="boreal">
+      <div class="stage">
+        <div class="panel before">
+          <div class="heading">
+            <span class="title">Without zeroshot</span>
+            <span class="note">Single Codex session</span>
+          </div>
+          <div class="device">
+            <div class="screen">
+              <img src="assets/boreal-original.jpg" alt="Original low-poly arctic flight game" />
+            </div>
+          </div>
+        </div>
+        <div class="divider" aria-hidden="true"></div>
+        <div class="panel after">
+          <div class="heading">
+            <span class="title">With zeroshot</span>
+            <span class="note">3-reviewer repair loop</span>
+          </div>
+          <div class="device">
+            <div class="screen">
+              <img src="assets/boreal-reviewed.jpg" alt="Upgraded arctic flight game after review loop" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

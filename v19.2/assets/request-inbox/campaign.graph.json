@@ -1,0 +1,486 @@
+{
+  "profile": "openengine.graph.full/v1",
+  "initialInput": {
+    "kind": "record",
+    "fields": {
+      "task": {
+        "type": {
+          "kind": "string"
+        },
+        "required": true
+      },
+      "target": {
+        "type": {
+          "kind": "string"
+        },
+        "required": true
+      }
+    }
+  },
+  "policy": {
+    "policy": "policy.native-v2@1",
+    "default": "deny"
+  },
+  "root": {
+    "kind": "seq",
+    "name": "campaign",
+    "state": {
+      "kind": "record",
+      "fields": {
+        "task": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "target": {
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        "children": {
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "record",
+              "fields": {
+                "runId": {
+                  "type": {
+                    "kind": "string"
+                  },
+                  "required": true
+                }
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "children": [
+      {
+        "kind": "step",
+        "name": "launch_children",
+        "worker": "campaign.launch_children@1",
+        "instructions": "Start exactly two ordinary hosted child runs for the task using the target input. Use the native CLI and --requests invoker on each launch, one with an inline graph/runtime and one using a saved profile. Each child must ask exactly one short decision question with builtin.request.ask@1. This running parent is their authenticated invoker. Keep submission keys and reconcile ambiguous launches using the same keys. Return each original logical runId in children. Never launch a Factory. Prepare the minimal child graph/profile as needed and record any created profile for cleanup.",
+        "input": {
+          "kind": "record",
+          "fields": {
+            "task": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "target": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            }
+          }
+        },
+        "output": {
+          "kind": "record",
+          "fields": {
+            "children": {
+              "type": {
+                "kind": "array",
+                "items": {
+                  "kind": "record",
+                  "fields": {
+                    "runId": {
+                      "type": {
+                        "kind": "string"
+                      },
+                      "required": true
+                    }
+                  }
+                }
+              },
+              "required": true
+            }
+          }
+        },
+        "inputBindings": [
+          {
+            "target": [
+              "task"
+            ],
+            "value": {
+              "source": "state",
+              "path": [
+                "task"
+              ]
+            }
+          },
+          {
+            "target": [
+              "target"
+            ],
+            "value": {
+              "source": "state",
+              "path": [
+                "target"
+              ]
+            }
+          }
+        ],
+        "writeBindings": [
+          {
+            "target": [
+              "children"
+            ],
+            "value": {
+              "node": "launch_children",
+              "channel": "out",
+              "path": [
+                "children"
+              ]
+            }
+          }
+        ],
+        "attempts": 1
+      },
+      {
+        "kind": "map",
+        "name": "children",
+        "state": {
+          "kind": "record",
+          "fields": {
+            "task": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "target": {
+              "type": {
+                "kind": "string"
+              },
+              "required": true
+            },
+            "children": {
+              "type": {
+                "kind": "array",
+                "items": {
+                  "kind": "record",
+                  "fields": {
+                    "runId": {
+                      "type": {
+                        "kind": "string"
+                      },
+                      "required": true
+                    }
+                  }
+                }
+              },
+              "required": true
+            }
+          }
+        },
+        "over": {
+          "source": "state",
+          "path": [
+            "children"
+          ]
+        },
+        "maxItems": 2,
+        "body": {
+          "kind": "seq",
+          "name": "one_child",
+          "state": {
+            "kind": "record",
+            "fields": {
+              "task": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "target": {
+                "type": {
+                  "kind": "string"
+                },
+                "required": true
+              },
+              "children": {
+                "type": {
+                  "kind": "array",
+                  "items": {
+                    "kind": "record",
+                    "fields": {
+                      "runId": {
+                        "type": {
+                          "kind": "string"
+                        },
+                        "required": true
+                      }
+                    }
+                  }
+                },
+                "required": true
+              }
+            }
+          },
+          "children": [
+            {
+              "kind": "verifier",
+              "name": "receive",
+              "worker": "builtin.request.inbox@1",
+              "input": {
+                "kind": "record",
+                "fields": {
+                  "fromRunId": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": false
+                  }
+                }
+              },
+              "output": {
+                "kind": "record",
+                "fields": {
+                  "runId": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": false
+                  },
+                  "requestId": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": false
+                  }
+                }
+              },
+              "signals": {
+                "inbox": [
+                  "received",
+                  "timeout"
+                ]
+              },
+              "diagnostic": {
+                "kind": "record",
+                "fields": {
+                  "message": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "inputBindings": [
+                {
+                  "target": [
+                    "fromRunId"
+                  ],
+                  "value": {
+                    "source": "item",
+                    "path": [
+                      "runId"
+                    ]
+                  }
+                }
+              ],
+              "writeBindings": [],
+              "timeoutMs": 120000,
+              "attempts": 1
+            },
+            {
+              "kind": "choice",
+              "name": "handle_request",
+              "state": {
+                "kind": "record",
+                "fields": {
+                  "task": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "target": {
+                    "type": {
+                      "kind": "string"
+                    },
+                    "required": true
+                  },
+                  "children": {
+                    "type": {
+                      "kind": "array",
+                      "items": {
+                        "kind": "record",
+                        "fields": {
+                          "runId": {
+                            "type": {
+                              "kind": "string"
+                            },
+                            "required": true
+                          }
+                        }
+                      }
+                    },
+                    "required": true
+                  }
+                }
+              },
+              "branches": [
+                {
+                  "when": {
+                    "kind": "in",
+                    "value": {
+                      "name": "receive",
+                      "source": "signal",
+                      "field": "inbox"
+                    },
+                    "labels": [
+                      "received"
+                    ]
+                  },
+                  "node": {
+                    "kind": "step",
+                    "name": "answer_question",
+                    "worker": "campaign.answer_question@1",
+                    "instructions": "Read this parent's public history with zeroshot history \"$ZEROSHOT_RUN_ID\" --target TARGET, using the target input and following nextCursor with --after until complete. Find this map item's completed receive verifier with inbox=received and output.runId equal to childRunId. Each child in this example asks exactly one question. Take both runId and requestId unchanged from that verifier output. Fail if the pair is missing or ambiguous; never substitute an omitted-ID inbox lookup. Use zeroshot inbox show RUN_ID --request-id REQUEST_ID --target TARGET to inspect that exact question and its attachments, then use zeroshot answer with the same explicit IDs. Record the actual question and decision. Receiving it grants no additional controls over the child. Replay the same addressed answer after an ambiguous response.",
+                    "input": {
+                      "kind": "record",
+                      "fields": {
+                        "target": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "childRunId": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        }
+                      }
+                    },
+                    "output": {
+                      "kind": "null"
+                    },
+                    "inputBindings": [
+                      {
+                        "target": [
+                          "target"
+                        ],
+                        "value": {
+                          "source": "state",
+                          "path": [
+                            "target"
+                          ]
+                        }
+                      },
+                      {
+                        "target": [
+                          "childRunId"
+                        ],
+                        "value": {
+                          "source": "item",
+                          "path": [
+                            "runId"
+                          ]
+                        }
+                      }
+                    ],
+                    "writeBindings": [],
+                    "attempts": 1
+                  }
+                },
+                {
+                  "when": {
+                    "kind": "in",
+                    "value": {
+                      "name": "receive",
+                      "source": "signal",
+                      "field": "inbox"
+                    },
+                    "labels": [
+                      "timeout"
+                    ]
+                  },
+                  "node": {
+                    "kind": "step",
+                    "name": "inspect_silence",
+                    "worker": "campaign.inspect_silence@1",
+                    "instructions": "The inbox wait timed out without a question. Inspect this authorized child with zeroshot status and zeroshot history using target. Record whether it failed, finished silently, or is still running. Continue the campaign; a child finishing or failing does not wake an inbox wait. Do not invent request IDs or attempt to answer a nonexistent question.",
+                    "input": {
+                      "kind": "record",
+                      "fields": {
+                        "target": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        },
+                        "childRunId": {
+                          "type": {
+                            "kind": "string"
+                          },
+                          "required": true
+                        }
+                      }
+                    },
+                    "output": {
+                      "kind": "null"
+                    },
+                    "inputBindings": [
+                      {
+                        "target": [
+                          "target"
+                        ],
+                        "value": {
+                          "source": "state",
+                          "path": [
+                            "target"
+                          ]
+                        }
+                      },
+                      {
+                        "target": [
+                          "childRunId"
+                        ],
+                        "value": {
+                          "source": "item",
+                          "path": [
+                            "runId"
+                          ]
+                        }
+                      }
+                    ],
+                    "writeBindings": [],
+                    "attempts": 1
+                  }
+                }
+              ],
+              "otherwise": {
+                "kind": "fail",
+                "name": "unexpected_inbox_signal",
+                "reason": "unexpected_inbox_signal"
+              },
+              "promotedStatePaths": []
+            }
+          ],
+          "promotedStatePaths": []
+        },
+        "promotedStatePaths": []
+      },
+      {
+        "kind": "succeed",
+        "name": "done",
+        "output": {
+          "kind": "null"
+        },
+        "bindings": []
+      }
+    ],
+    "promotedStatePaths": []
+  }
+}
