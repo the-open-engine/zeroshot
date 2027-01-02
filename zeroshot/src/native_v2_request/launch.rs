@@ -133,6 +133,19 @@ pub(crate) fn from_execution(
     visit(parent, &reference.public_execution()?, node, input)
 }
 
+fn accepts_empty_record(schema: &PayloadType) -> bool {
+    matches!(schema, PayloadType::Record { fields } if fields.values().all(|field| !field.required))
+}
+
+/// Materialize an omitted input before file staging and submission on either controller.
+pub fn child_input(schema: &PayloadType, input: &Value) -> Value {
+    if input.is_null() && accepts_empty_record(schema) {
+        serde_json::json!({})
+    } else {
+        input.clone()
+    }
+}
+
 pub fn visit(
     parent: &RunId,
     execution: &ExecutionRef,
@@ -280,8 +293,7 @@ pub fn validate_child(node: &VerifierNode, graph: &GraphSpec) -> Result<(), Stri
     if !input
         .unwrap_or(&PayloadType::Null)
         .is_subtype_of(&graph.initial_input)
-        && !(input.is_none()
-            && matches!(&graph.initial_input,PayloadType::Record{fields} if fields.values().all(|f|!f.required)))
+        && !(input.is_none() && accepts_empty_record(&graph.initial_input))
     {
         return Err("bound child input does not match its initialInput".into());
     }
@@ -359,5 +371,26 @@ fn collect_delivery(root: &GraphNode, out: &mut Vec<crate::native_v2_delivery::D
     }
     for child in graph_node_children(root) {
         collect_delivery(child, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn omitted_child_input_defaults_only_for_records_without_required_fields() {
+        let mut record =
+            json!({"kind":"record","fields":{"task":{"type":{"kind":"string"},"required":false}}});
+        let optional: PayloadType =
+            serde_json::from_value(record.clone()).expect("optional record");
+        assert_eq!(child_input(&optional, &Value::Null), json!({}));
+        let supplied = json!({"task":"test"});
+        assert_eq!(child_input(&optional, &supplied), supplied);
+        record["fields"]["task"]["required"] = json!(true);
+        let required: PayloadType = serde_json::from_value(record).expect("required record");
+        assert_eq!(child_input(&required, &Value::Null), Value::Null);
+        assert_eq!(child_input(&PayloadType::Null, &Value::Null), Value::Null);
     }
 }

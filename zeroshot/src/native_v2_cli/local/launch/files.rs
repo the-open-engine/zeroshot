@@ -16,11 +16,6 @@ pub(super) fn freeze_input(
     submission: &mut RunSubmission,
 ) -> ResultOf<Option<Value>> {
     let schema = &submission.graph.initial_input;
-    if submission.initial_input.is_null()
-        && matches!(schema,PayloadType::Record{fields} if fields.values().all(|f| !f.required))
-    {
-        submission.initial_input = serde_json::json!({});
-    }
     if !inputs::has_file_inputs(schema, &submission.initial_input) {
         return Ok(None);
     }

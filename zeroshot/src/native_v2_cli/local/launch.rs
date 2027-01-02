@@ -239,7 +239,10 @@ impl LocalController {
             environment_name: Some(visit.choice.environment.clone()),
             graph: profile.graph.clone(),
             runtime: profile.runtime.clone(),
-            initial_input: visit.input.clone(),
+            initial_input: crate::native_v2_request::launch::child_input(
+                &profile.graph.initial_input,
+                &visit.input,
+            ),
             source,
             workspace: None,
             environment: Some(environment.clone()),
