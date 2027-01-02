@@ -135,11 +135,13 @@ impl NativeV2PlatformController {
                     return Ok(Reply::Refused);
                 }
                 let current = family.current().clone();
-                let recovery = self.allocator.workspace_recovery(&current).await;
+                // Native registrations can wake a parked workspace but do
+                // not implement failed-run Resume. Kubernetes reports that
+                // separate capability through its coordinator's Inspect.
                 Ok(Reply::State(RegisteredRecoveryState {
                     run_id,
                     current,
-                    recoverable: recovery.recoverable,
+                    recoverable: false,
                     retained_until_ms: None,
                     pending: None,
                 }))

@@ -17,6 +17,14 @@ pub(in crate::native_v2_hosting) struct HostedPendingRestore {
 }
 
 impl CapsuleBuildRequest<'_> {
+    pub(super) fn continuing(&self, registered: bool) -> bool {
+        registered
+            && matches!(
+                &self.retained_restore,
+                Some((_, CheckpointRestoreSelection::Continue))
+            )
+    }
+
     pub(super) fn checkpoint_redactions(&self) -> Vec<String> {
         checkpoint_redactions(
             &self.preparation,

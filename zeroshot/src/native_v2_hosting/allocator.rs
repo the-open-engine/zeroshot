@@ -314,11 +314,7 @@ impl ProductionCapsuleAllocator {
         let active_process_pool = pending.process_pool;
         // A registered wake continues the initialized workspace. A failed-run
         // restart selects a new checkpoint and keeps ordinary hook semantics.
-        let continuing = self.registered
-            && matches!(
-                &request.retained_restore,
-                Some((_, CheckpointRestoreSelection::Continue))
-            );
+        let continuing = request.continuing(self.registered);
         if !continuing {
             self.run_environment_hook(
                 request,
@@ -391,7 +387,9 @@ impl ProductionCapsuleAllocator {
             &pending.state,
             workspace::FileInputPreparation {
                 process_pool: active_process_pool,
-                restored,
+                // A registered wake reuses existing input roots and materializes
+                // only missing roots for newly accepted answer pins.
+                restored: restored && !continuing,
             },
         )?;
         self.install_context_sources(request, &filesystem, active_process_pool)
