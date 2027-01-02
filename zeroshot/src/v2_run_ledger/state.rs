@@ -212,12 +212,53 @@ fn apply_inbox_frontier(
     }
 }
 
+fn apply_registered_event(
+    snapshot: &mut RunSnapshot,
+    event: &RunEvent,
+) -> Result<(), RunLedgerError> {
+    match event {
+        RunEvent::RegisteredEntry { entry, entered_at } => {
+            let pending = snapshot
+                .registered_entry
+                .as_ref()
+                .filter(|(_, stamp)| stamp.is_none());
+            if pending.map(|(id, _)| id) != entered_at.as_ref().map(|_| entry)
+                || snapshot.phase != RunPhase::Running
+            {
+                return Err(RunLedgerError::InvalidEvent(
+                    "unexpected registered clock stamp",
+                ));
+            }
+            snapshot.registered_entry = Some((entry.clone(), *entered_at));
+            Ok(())
+        }
+        RunEvent::RegisteredDecisionApplied { sequence, digest } => {
+            if *sequence == 0
+                || snapshot
+                    .registered_decision
+                    .as_ref()
+                    .is_some_and(|(last, _)| last.checked_add(1) != Some(*sequence))
+            {
+                return Err(RunLedgerError::InvalidEvent(
+                    "registered decision out of sequence",
+                ));
+            }
+            snapshot.registered_decision = Some((*sequence, digest.clone()));
+            Ok(())
+        }
+        _ => Err(RunLedgerError::InvalidEvent("expected registered event")),
+    }
+}
+
 fn apply_event_kind(
     snapshot: &mut RunSnapshot,
     event: &RunEvent,
     sequence: u64,
 ) -> Result<(), RunLedgerError> {
     match event {
+        RunEvent::RegisteredEntry { .. } | RunEvent::RegisteredDecisionApplied { .. } => {
+            apply_registered_event(snapshot, event)
+        }
         RunEvent::InboxFrontierRetired
         | RunEvent::InboxFrontierAcknowledged { .. }
         | RunEvent::InboxFrontierRefresh => apply_inbox_frontier(snapshot, event),

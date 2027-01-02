@@ -95,7 +95,8 @@ fn creation_uses_explicit_scope_and_a_create_only_guard() {
 fn show_to_set_preserves_placement_and_assignments_without_echoing_private_user_routes() {
     let mut source = resource();
     source["targetId"] = json!(FIRST);
-    source["targetPool"] = json!({"fallbackTargetIds":[SECOND],"hostedFallback":{"size":"medium"}});
+    source["targetPool"] =
+        json!({"fallbackTargetIds":[SECOND],"hostedFallback":{"size":"medium"},"platformCli":true});
     let doc = document::export(Scope::User, source.clone(), Some(ENV)).assert_value();
     assert_eq!(doc["scope"], "user");
     assert!(doc.get("repositoryFormat").is_none() && doc.get("privateAccess").is_none());

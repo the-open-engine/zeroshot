@@ -13,6 +13,7 @@ use openengine_cluster_protocol::{
 use openengine_cluster_server::identity::ConnectionIdentity;
 use serde::{Deserialize, Serialize};
 
+pub mod captures;
 mod disk;
 pub mod inputs;
 mod paths;

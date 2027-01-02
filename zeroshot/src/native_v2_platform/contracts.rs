@@ -250,6 +250,10 @@ pub trait CapsuleAllocator: Send + Sync {
     }
 
     /// Independent opt-in for human requests; requires suspension-capable checkpoint storage.
+    fn registered_workflows(&self) -> bool {
+        false
+    }
+
     fn supports_request_ask(&self) -> bool {
         false
     }

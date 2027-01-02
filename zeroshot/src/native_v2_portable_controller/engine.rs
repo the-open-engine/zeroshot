@@ -32,6 +32,7 @@ pub struct PortableRunEngine {
 }
 
 pub struct PortableRunEngineBootstrap {
+    pub(crate) registered: bool,
     pub request_inbox: Option<Arc<dyn crate::native_v2_hosting::HostedWorkspaceStorage>>,
     pub wait_policy: crate::native_v2_wait::WaitPolicy,
     pub(crate) request_grace: std::time::Duration,
@@ -51,6 +52,7 @@ impl PortableRunEngine {
     #[must_use]
     pub fn start(bootstrap: PortableRunEngineBootstrap) -> Arc<Self> {
         let PortableRunEngineBootstrap {
+            registered,
             request_inbox,
             wait_policy,
             request_grace,
@@ -74,6 +76,7 @@ impl PortableRunEngine {
                 Arc::new(environment),
             )
             .with_wait_threshold(wait_policy.in_place_threshold)
+            .with_registered_workflows(registered)
             .with_request_grace(request_grace)
             .with_request_inbox(request_inbox)
             .with_wall_clock(wait_policy.wall_clock)
@@ -179,6 +182,10 @@ impl PortableRunEngine {
             () = self.supervisor.wait_started() => {},
             _ = self.wait_removable() => {},
         }
+    }
+
+    pub(crate) fn notify_branch_changed(&self) {
+        self.supervisor.notify_branch_changed();
     }
 
     pub(crate) async fn branch_answer_turn(

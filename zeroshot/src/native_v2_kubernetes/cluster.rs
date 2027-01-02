@@ -275,6 +275,10 @@ impl Cluster {
         Ok(true)
     }
 
+    pub(super) async fn retained_claim(&self, run: &str) -> Result<bool> {
+        self.object(CLAIMS, run)?.pinned_exists().await
+    }
+
     pub(super) async fn discard(&self, run: &str) -> Result<bool> {
         self.object(CLAIMS, run)?.discard().await
     }

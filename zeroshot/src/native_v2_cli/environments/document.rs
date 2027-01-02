@@ -141,6 +141,7 @@ fn valid_placement(body: &Object) -> bool {
     };
     valid_id(primary)
         && pool.is_object()
+        && pool.get("platformCli").is_none_or(Value::is_boolean)
         && pool
             .get("fallbackTargetIds")
             .is_none_or(|ids| ids.as_array().is_some_and(|ids| ids.iter().all(valid_id)))

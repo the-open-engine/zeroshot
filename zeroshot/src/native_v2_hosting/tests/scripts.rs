@@ -181,13 +181,21 @@ async fn run_scripts(command: &str, cancel: bool) -> TerminalResult {
 }
 
 #[cfg(target_os = "linux")]
+fn registered_factory(
+    root: &TestDirectory,
+) -> (ProductionHostingConfig, ProductionTargetControllerFactory) {
+    let mut config = capsule_config(root.path().to_owned());
+    config.run_sizes = Some(host_run_sizes());
+    let factory = ProductionTargetControllerFactory::new(config.clone()).registered(false);
+    (config, factory)
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn registered_native_scripts_checkpoint_replay_and_reject_a_second_attempt() {
     use openengine_cluster_protocol::{RunCheckpointsParams, RunStatusParams, RunStatus};
     let root = TestDirectory::new("registered-native");
-    let mut config = capsule_config(root.path().to_owned());
-    config.run_sizes = Some(host_run_sizes());
-    let factory = ProductionTargetControllerFactory::new(config.clone()).registered(false);
+    let (config, factory) = registered_factory(&root);
     let controller = factory.create_controller().await.assert_value();
     let mut request = target_request(script_run(
         r#"set -eu
@@ -307,7 +315,7 @@ fn registered_native_login_preserves_authored_provider_bindings() {
 }
 
 #[test]
-fn registered_targets_reject_suspending_nodes_before_allocation() {
+fn registered_targets_require_checkpoints_for_suspending_nodes() {
     for worker in [
         crate::native_v2_wait::WAIT_WORKER_REF,
         crate::native_v2_request::ASK_WORKER_REF,
@@ -321,10 +329,17 @@ fn registered_targets_reject_suspending_nodes_before_allocation() {
             let factory =
                 ProductionTargetControllerFactory::new(ProductionHostingConfig::default())
                     .registered(contained);
+            request.submission.runtime.workspace_checkpoints = false;
             let refusal = factory
                 .prepare_submission_files(&mut request)
                 .assert_error();
-            assert!(refusal.message().contains("wait or request nodes"));
+            assert!(refusal.message().contains("require workspace checkpoints"));
+            request.submission.runtime.workspace_checkpoints = true;
+            if factory.supports_workspace_checkpoints() {
+                factory
+                    .prepare_submission_files(&mut request)
+                    .assert_value();
+            }
         }
     }
 }
@@ -418,6 +433,7 @@ async fn registered_native_workspace_seeds_and_filepath_inputs_are_available_bef
     // A failed proxy bootstrap must not pin inputs or consume the workspace key.
     let mut blocked = request.clone();
     blocked.upstream_proxy = Some(openengine_cluster_protocol::UpstreamProxy {
+        cli: None,
         grant: String::new(),
         hosts: vec!["docs.example".into()],
         mcp: None,
@@ -462,4 +478,159 @@ async fn registered_native_workspace_seeds_and_filepath_inputs_are_available_bef
     };
     files.host.list_members(&access, &seed).assert_value();
     assert!(files.host.list_members(&access, &input).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn registered_native_inbox_survives_restart_and_reuses_exact_workspace() {
+    use crate::native_v2_request::inbox;
+    use openengine_cluster_protocol::{
+        RegisteredDecision, RegisteredRecovery as Command, RegisteredRecoveryReply as Reply,
+        RunResumeParams, RunStatus, RunStatusParams,
+    };
+    let root = TestDirectory::new("registered-native-inbox");
+    let (config, factory) = registered_factory(&root);
+    if !factory.supports_workspace_checkpoints() {
+        return;
+    }
+    let mut request = target_request(script_run(
+        r#"set -eu
+        test "$(cat)" = null
+        test ! -f worker-home
+        printf 'first-worker' > worker-home
+        printf null"#,
+    ));
+    let hooks = root.child("hook-order");
+    request.submission.environment = Some(
+        serde_json::from_value(json!({
+            "variables": {"HOOK_LOG": hooks},
+            "setup": "echo setup >> \"$HOOK_LOG\"",
+            "startup": "echo startup >> \"$HOOK_LOG\"",
+            "teardown": "echo teardown >> \"$HOOK_LOG\""
+        }))
+        .unwrap(),
+    );
+    let mut graph = serde_json::to_value(&request.submission.graph).unwrap();
+    graph["root"]["children"].as_array_mut().unwrap().insert(1,json!({
+        "kind":"verifier","name":"inbox","worker":inbox::INBOX_WORKER_REF,
+        "input":inbox::input_schema().unwrap(),"output":inbox::output_schema().unwrap(),
+        "signals":inbox::signal_labels().unwrap(),"diagnostic":crate::native_v2_wait::diagnostic_schema().unwrap(),
+        "inputBindings":[],"writeBindings":[],"attempts":1
+    }));
+    request.submission.graph = serde_json::from_value(graph).unwrap();
+    let mut runtime = serde_json::to_value(&request.submission.runtime).unwrap();
+    runtime["nodes"]["inbox"] = json!({"kind":"request"});
+    request.submission.runtime = serde_json::from_value(runtime).unwrap();
+    request.connections =
+        serde_json::from_value(json!({"private":{"SCRIPT_TOKEN":"fixture-credential"}})).unwrap();
+    let run = request.run_id.clone();
+    let observe = || Command::Workflow {
+        run_id: run.clone(),
+        part: run.clone(),
+    };
+    let before = tokio::time::timeout(Duration::from_secs(45), async {
+        let controller = factory.create_controller().await.unwrap();
+        factory.submit(&controller, request).await.unwrap();
+        loop {
+            let Reply::Workflow(state) = controller.registered_command(observe()).await.unwrap()
+            else {
+                panic!()
+            };
+            if state.parked {
+                return state;
+            }
+            if let Some(entry) = state.entry {
+                controller
+                    .registered_command(Command::Stamp {
+                        run_id: run.clone(),
+                        part: run.clone(),
+                        entry,
+                        entered_at: crate::native_v2_runner::current_timestamp(),
+                    })
+                    .await
+                    .unwrap();
+            }
+            let status = controller
+                .status(RunStatusParams::new(run.clone()))
+                .await
+                .unwrap();
+            assert!(
+                !matches!(status.status, RunStatus::Finished { .. }),
+                "{status:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let attempt = "setup\nstartup\nteardown\n";
+    assert_eq!(fs::read_to_string(&hooks).unwrap(), attempt);
+    drop(factory);
+    let reopened = ProductionTargetControllerFactory::new(config)
+        .registered(false)
+        .create_controller()
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.registered_command(observe()).await.unwrap(),
+        Reply::Workflow(before.clone())
+    );
+    let successor = RunId::new(uuid::Uuid::now_v7().to_string());
+    let mut params = RunResumeParams::new(run.clone());
+    params.if_revision = Some(before.cursor);
+    params.connections =
+        serde_json::from_value(json!({"private":{"SCRIPT_TOKEN":"renewed"}})).unwrap();
+    let frontier = before.inbox.unwrap();
+    let decision = RegisteredDecision {
+        sequence: 1,
+        resolution: None,
+        revoked: false,
+        inbox: Some(json!({
+            "acceptedCut":frontier["ledgerCut"],"outcomes":[{"occurrenceId":frontier["activeHolds"][0]["occurrenceId"],"status":"timeout"}]
+        })),
+    };
+    let reply = reopened
+        .registered_command(Command::Wake {
+            previous: run.clone(),
+            successor: successor.clone(),
+            params: Box::new(params),
+            upstream_proxy: None,
+            decisions: vec![decision],
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        reply,
+        Reply::Accepted {
+            successor: successor.clone()
+        }
+    );
+    reopened
+        .registered_command(Command::Activate {
+            run_id: run,
+            part: successor.clone(),
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(45),
+        reopened.wait_runtime_settled(&successor),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fs::read_to_string(hooks).unwrap(), attempt.repeat(2));
+    let status = reopened
+        .status(RunStatusParams::new(successor))
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            status.status,
+            RunStatus::Finished {
+                terminal_result: TerminalResult::Succeeded { .. },
+                ..
+            }
+        ),
+        "{status:?}"
+    );
 }

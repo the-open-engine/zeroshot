@@ -12,6 +12,7 @@ fn runtime() -> RuntimePlan {
 
 fn scope() -> UpstreamProxy {
     UpstreamProxy {
+        cli: None,
         grant: "attempt".into(),
         hosts: vec!["docs.example".into()],
         mcp: Some(json!({

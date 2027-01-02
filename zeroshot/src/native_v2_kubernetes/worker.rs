@@ -21,8 +21,26 @@ use crate::{
 
 #[derive(Serialize, Deserialize)]
 pub(super) enum Command {
+    Publication(PublicationRead),
+    Stage(super::publications::Stage),
     Submit(Box<TargetRunRequest>),
+    Stamp {
+        run_id: RunId,
+        part: RunId,
+        entry: String,
+        entered_at: UnixTimestampMillis,
+    },
+    Activate {
+        run_id: RunId,
+        part: RunId,
+    },
+    Decide {
+        run_id: RunId,
+        part: RunId,
+        decisions: Vec<RegisteredDecision>,
+    },
     Resume {
+        decisions: Option<Vec<RegisteredDecision>>,
         params: Box<RunResumeParams>,
         previous: RunId,
         successor: RunId,
@@ -40,6 +58,7 @@ pub(super) enum Command {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Observation {
+    pub publications: Vec<PublicationKey>,
     pub page: serde_json::Value,
     pub recoverable: bool,
     pub checkpoints: crate::native_v2_supervisor::checkpoints::CheckpointIndex,
@@ -47,8 +66,11 @@ pub(super) struct Observation {
 
 #[derive(Serialize, Deserialize)]
 pub(super) enum Reply {
+    Manifest(PublicationManifest),
+    Chunk(Vec<u8>),
     Accepted,
     Missing,
+    WorkspaceGone,
     Page(Observation),
     Steered(Box<RunSteerResult>),
 }
@@ -60,85 +82,170 @@ struct Worker {
     key: TargetBootstrapKey,
 }
 
+async fn workflow(
+    controller: &crate::native_v2_platform::NativeV2PlatformController,
+    command: RegisteredRecovery,
+) -> Result<(), String> {
+    match controller
+        .registered_command(command)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        RegisteredRecoveryReply::Workflow(_) => Ok(()),
+        _ => Err("invalid workflow command".into()),
+    }
+}
+
+async fn resume(
+    controller: &crate::native_v2_platform::NativeV2PlatformController,
+    (previous, successor): (RunId, RunId),
+    mut params: RunResumeParams,
+    proxy: Option<UpstreamProxy>,
+) -> Result<(), String> {
+    let family = controller
+        .run_lineage(&params.run_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    if family.current() != &previous || family.root() != &params.run_id {
+        return Err("workspace owner changed".into());
+    }
+    params.run_id = previous.clone();
+    params.part_id = previous;
+    params.successor_run_id = successor.clone();
+    let activate = proxy.as_ref().is_some_and(|p| p.cli.is_some());
+    if let Some(scope) = proxy {
+        let pending = remote_proxy::prepare(&successor, scope, None)
+            .await
+            .map_err(|()| "proxy unavailable")?;
+        if let Some(proxy) = pending {
+            proxy
+                .activate(&successor)
+                .map_err(|()| "proxy binding rejected")?;
+        }
+    }
+    if activate {
+        controller
+            .registered
+            .stage(&successor, None)
+            .map_err(|e| e.to_string())?;
+    }
+    if let Err(error) = controller.resume_public(params).await {
+        controller.registered.remove(&successor);
+        remote_proxy::finish(&successor);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 impl Worker {
     async fn apply(&self, op: Command) -> Result<Reply, String> {
         let controller = self.target.controller().await.map_err(|e| e.to_string())?;
         match op {
             Command::Ready => (),
+            Command::Stage(upload) => {
+                let root = self.storage.clone();
+                return tokio::task::spawn_blocking(move || upload.accept(&root))
+                    .await
+                    .map_err(|_| "staging interrupted")?;
+            }
+            Command::Publication(read) => {
+                let store = crate::native_v2_files::captures::CaptureStore::new(&self.storage);
+                return tokio::task::spawn_blocking(move || {
+                    let manifest = matches!(read, PublicationRead::Manifest { .. });
+                    if matches!(read, PublicationRead::Imported { .. }) {
+                        return Err("invalid worker read".into());
+                    }
+                    let bytes = store.respond(read).map_err(|_| "publication unavailable")?;
+                    if manifest {
+                        serde_json::from_slice(&bytes)
+                            .map(Reply::Manifest)
+                            .map_err(|_| "invalid publication".into())
+                    } else {
+                        Ok(Reply::Chunk(bytes))
+                    }
+                })
+                .await
+                .map_err(|_| "read interrupted")?;
+            }
             Command::Submit(request) => {
                 self.target
                     .submit(*request)
                     .await
                     .map_err(|e| e.to_string())?;
             }
+            Command::Stamp {
+                run_id,
+                part,
+                entry,
+                entered_at,
+            } => {
+                workflow(
+                    &controller,
+                    RegisteredRecovery::Stamp {
+                        run_id,
+                        part,
+                        entry,
+                        entered_at,
+                    },
+                )
+                .await?;
+            }
+            Command::Activate { run_id, part } => {
+                workflow(&controller, RegisteredRecovery::Activate { run_id, part }).await?;
+            }
+            Command::Decide {
+                run_id,
+                part,
+                decisions,
+            } => {
+                workflow(
+                    &controller,
+                    RegisteredRecovery::Decide {
+                        run_id,
+                        part,
+                        decisions,
+                    },
+                )
+                .await?;
+            }
             Command::Resume {
-                mut params,
+                params,
+                previous,
+                successor,
+                proxy,
+                decisions: Some(decisions),
+            } => {
+                let reply = controller
+                    .registered_command(RegisteredRecovery::Wake {
+                        params,
+                        previous,
+                        successor,
+                        upstream_proxy: proxy,
+                        decisions,
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?;
+                match reply {
+                    RegisteredRecoveryReply::Accepted { .. } => (),
+                    RegisteredRecoveryReply::WorkspaceGone => return Ok(Reply::WorkspaceGone),
+                    _ => return Err("invalid wake".into()),
+                }
+            }
+            Command::Resume {
+                decisions: None,
+                params,
                 previous,
                 successor,
                 proxy,
             } => {
-                let family = controller
-                    .run_lineage(&params.run_id)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if family.current() != &previous || family.root() != &params.run_id {
-                    return Err("workspace owner changed".into());
-                }
-                params.run_id = previous.clone();
-                params.part_id = previous;
-                params.successor_run_id = successor.clone();
-                if let Some(scope) = proxy {
-                    let pending = remote_proxy::prepare(&successor, scope, None)
-                        .await
-                        .map_err(|()| "proxy unavailable")?;
-                    if let Some(proxy) = pending {
-                        proxy
-                            .activate(&successor)
-                            .map_err(|()| "proxy binding rejected")?;
-                    }
-                }
-                if let Err(error) = controller.resume_public(*params).await {
-                    remote_proxy::finish(&successor);
-                    return Err(error.to_string());
-                }
+                resume(&controller, (previous, successor), *params, proxy).await?;
             }
             Command::Observe {
                 id,
                 previous,
                 after,
             } => {
-                // A successor ledger can exist before the workspace rename commits.
-                // Start at the previous owner so an orphan cannot publish itself.
-                if let Some(previous) = previous {
-                    let family = controller
-                        .run_lineage(&previous)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    if family.current() != &id {
-                        return Ok(Reply::Missing);
-                    }
-                }
-                let Some(page) = self
-                    .ledger
-                    .export_page(&id, after)
-                    .await
-                    .map_err(|_| "ledger unavailable")?
-                else {
-                    return Ok(Reply::Missing);
-                };
-                let status = controller
-                    .status(RunStatusParams::new(id.clone()))
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let checkpoints = crate::native_v2_supervisor::checkpoints::export_index(
-                    &crate::native_v2_hosting::worker_index(&self.storage, &id),
-                )
-                .map_err(|_| "checkpoint catalog unavailable")?;
-                return Ok(Reply::Page(Observation {
-                    page,
-                    recoverable: status.workspace_recovery.recoverable,
-                    checkpoints,
-                }));
+                return self.observe(id, previous, after).await;
             }
             Command::Force(params) => {
                 controller.force(params).await.map_err(|e| e.to_string())?;
@@ -152,6 +259,57 @@ impl Worker {
             }
         }
         Ok(Reply::Accepted)
+    }
+
+    async fn observe(
+        &self,
+        id: RunId,
+        previous: Option<RunId>,
+        after: u64,
+    ) -> Result<Reply, String> {
+        let controller = self.target.controller().await.map_err(|e| e.to_string())?;
+        // A successor ledger can exist before the workspace rename commits.
+        // Start at the previous owner so an orphan cannot publish itself.
+        if let Some(previous) = previous {
+            let family = controller
+                .run_lineage(&previous)
+                .await
+                .map_err(|e| e.to_string())?;
+            if family.current() != &id {
+                return Ok(Reply::Missing);
+            }
+        }
+        let Some(page) = self
+            .ledger
+            .export_page(&id, after)
+            .await
+            .map_err(|_| "ledger unavailable")?
+        else {
+            return Ok(Reply::Missing);
+        };
+        let status = controller
+            .status(RunStatusParams::new(id.clone()))
+            .await
+            .map_err(|e| e.to_string())?;
+        if matches!(status.status, RunStatus::Suspended { .. }) {
+            controller.wait_runtime_settled(&id).await;
+        }
+        let recoverable = controller.retained_registered_workspace(&id).await;
+        let checkpoints = crate::native_v2_supervisor::checkpoints::export_index(
+            &crate::native_v2_hosting::worker_index(&self.storage, &id),
+        )
+        .map_err(|_| "checkpoint catalog unavailable")?;
+        let store = crate::native_v2_files::captures::CaptureStore::new(&self.storage);
+        let publications = tokio::task::spawn_blocking(move || store.pending(&id))
+            .await
+            .map_err(|_| "interrupted")?
+            .map_err(|_| "publication unavailable")?;
+        Ok(Reply::Page(Observation {
+            publications,
+            page,
+            recoverable,
+            checkpoints,
+        }))
     }
 
     async fn serve(&self, mut stream: TcpStream) -> io::Result<()> {

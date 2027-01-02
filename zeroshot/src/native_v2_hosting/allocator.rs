@@ -133,6 +133,7 @@ struct CleanupRunRequest<'a> {
 }
 
 pub(super) struct ProductionCapsuleAllocator {
+    pub(super) registered: bool,
     config: Arc<ProductionHostingConfig>,
     operator_diagnostics: Arc<OperatorDiagnosticStore>,
     process_pools: ActiveRunProcessPools,
@@ -163,6 +164,7 @@ impl ProductionCapsuleAllocator {
         reconcile_retained_allocations(&config.storage_root)
             .map_err(|_| ProductionHostingError::CapsuleConfiguration)?;
         Ok(Self {
+            registered: super::kubernetes_worker(),
             config,
             operator_diagnostics,
             process_pools,
@@ -232,6 +234,9 @@ impl ProductionCapsuleAllocator {
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let active_process_pool = process_pool.process_pool();
         let git_identity = self.prepare_git_identity(active_process_pool)?;
+        #[cfg(unix)]
+        super::remote_proxy::authorize_writer(request.run_id, git_identity.uid())
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let (loss_sender, _) = watch::channel(false);
         let state = Arc::new(ProductionCapsuleState {
             endpoint: OnceLock::new(),
@@ -307,6 +312,8 @@ impl ProductionCapsuleAllocator {
         }
         let filesystem = self.prepare_capsule_workspace(&pending, request, &paths)?;
         let active_process_pool = pending.process_pool;
+        // Teardown stops services on suspension. A retained workspace still
+        // needs a fresh setup and startup for each attempt.
         self.run_environment_hook(
             request,
             &filesystem,
@@ -377,13 +384,13 @@ impl ProductionCapsuleAllocator {
             &pending.state,
             workspace::FileInputPreparation {
                 process_pool: active_process_pool,
-                restored,
+                // A registered wake reuses existing input roots and materializes
+                // only missing roots for newly accepted answer pins.
+                restored: restored && !request.continuing(self.registered),
             },
         )?;
         self.install_context_sources(request, &filesystem, active_process_pool)
             .await?;
-        // Every attempt runs startup, also over kept or restored files: the services it starts end
-        // with their attempt. Only a first attempt captures the prepared root.
         self.run_environment_hook(
             request,
             &filesystem,
@@ -665,6 +672,10 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
         self.config.workspace_storage.is_none()
     }
 
+    fn registered_workflows(&self) -> bool {
+        self.registered
+    }
+
     fn supports_request_ask(&self) -> bool {
         self.config.supports_request_ask()
     }
@@ -682,12 +693,16 @@ impl CapsuleAllocator for ProductionCapsuleAllocator {
     }
 
     fn suspension_policy(&self) -> Option<crate::native_v2_wait::WaitPolicy> {
-        self.config.suspension.clone().or_else(|| {
+        let mut policy = self.config.suspension.clone().or_else(|| {
             self.config
                 .workspace_storage
                 .is_none()
                 .then(crate::native_v2_wait::WaitPolicy::default)
-        })
+        })?;
+        if self.registered {
+            policy.in_place_threshold = Some(Duration::ZERO);
+        }
+        Some(policy)
     }
 
     async fn claim_controller(

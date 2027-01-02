@@ -17,6 +17,14 @@ pub(in crate::native_v2_hosting) struct HostedPendingRestore {
 }
 
 impl CapsuleBuildRequest<'_> {
+    pub(super) fn continuing(&self, registered: bool) -> bool {
+        registered
+            && matches!(
+                &self.retained_restore,
+                Some((_, CheckpointRestoreSelection::Continue))
+            )
+    }
+
     pub(super) fn checkpoint_redactions(&self) -> Vec<String> {
         checkpoint_redactions(
             &self.preparation,
@@ -120,12 +128,19 @@ impl ProductionCapsuleAllocator {
                 .as_ref()
                 .and_then(|doc| doc.delivery_run_id.as_ref()),
         );
-        files
+        let staging = if self.registered || crate::native_v2_hosting::kubernetes_worker() {
+            crate::native_v2_files::registered::answer_sources(&request)?
+        } else {
+            Vec::new()
+        };
+        let frozen = files
             .freeze_answer_inputs(crate::native_v2_files::inputs::InputAdmission {
                 owner,
                 ..request
             })
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        crate::native_v2_files::registered::release_answers(files, staging);
+        Ok(frozen)
     }
 
     pub(super) fn release_refused_answer(
@@ -295,6 +310,23 @@ impl ProductionCapsuleAllocator {
             .map_err(|error| error.to_string())
     }
 
+    fn checkpoint_inputs(
+        &self,
+        owner: &RunId,
+        admitted: &AdmittedRun,
+    ) -> Result<Vec<PathBuf>, CapsuleAllocationUnavailable> {
+        let Some(files) = &self.config.workspace_files else {
+            return Ok(Vec::new());
+        };
+        let live = crate::native_v2_request::needs_live_file_inputs(
+            &admitted.graph.root,
+            self.registered || !self.request_grace().is_zero(),
+        );
+        files
+            .checkpoint_input_roots(owner, live)
+            .map_err(|_| CapsuleAllocationUnavailable::Runtime)
+    }
+
     pub(super) async fn prepare_hosted_workspace(
         &self,
         request: WorkspacePreparation<'_>,
@@ -307,18 +339,7 @@ impl ProductionCapsuleAllocator {
     > {
         let directory = checkpoint_directory(&self.config.storage_root, request.run_id);
         let writers = writer_nodes(request.admitted);
-        let inputs = match &self.config.workspace_files {
-            Some(files) => files
-                .checkpoint_input_roots(
-                    &request.state.file_input_owner,
-                    crate::native_v2_request::needs_live_file_inputs(
-                        &request.admitted.graph.root,
-                        !self.request_grace().is_zero(),
-                    ),
-                )
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
-            None => Vec::new(),
-        };
+        let inputs = self.checkpoint_inputs(&request.state.file_input_owner, request.admitted)?;
         if let Some(storage) = &self.config.workspace_storage {
             let storage_request = HostedWorkspaceRequest {
                 run_id: request.run_id,
@@ -536,18 +557,7 @@ impl ProductionCapsuleAllocator {
             .as_ref()
             .and_then(|doc| doc.delivery_run_id.as_ref());
         let owner = self.file_input_owner(run_id, lineage);
-        let inputs = match &self.config.workspace_files {
-            Some(files) => files
-                .checkpoint_input_roots(
-                    owner,
-                    crate::native_v2_request::needs_live_file_inputs(
-                        &stored.admitted.graph.root,
-                        !self.request_grace().is_zero(),
-                    ),
-                )
-                .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
-            None => Vec::new(),
-        };
+        let inputs = self.checkpoint_inputs(owner, &stored.admitted)?;
         let checkpoints = if let Some(storage) = &self.config.workspace_storage {
             storage
                 .reopen(HostedWorkspaceRequest {

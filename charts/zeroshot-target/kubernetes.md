@@ -153,6 +153,27 @@ coordinator ingress on TCP 8083 to the private `<release>-relay` Service only wh
 you accept that trust boundary. Ordinary egress still leaves from the worker. The
 default is off. Do not expose the relay publicly.
 
+## Registered waits and requests
+
+Set `checkpoints.enabled: true` and keep `workspaceCheckpoints` enabled on the run.
+A registered runner can then suspend on a timer, a question or a private inbox wait.
+For a parent that starts children with `--requests invoker`, enable
+`runner.upstreamProxy: true` and allow authenticated Platform CLI access in the
+environment. Start the child with `--detach` so that the parent can reach its inbox
+and release its slot.
+
+Once all branches are waiting, the coordinator mirrors the checkpoint and stops
+the pod. The slot becomes available after worker cleanup. The gateway retains
+decisions while the run is suspended. It sends them to a fresh worker on the
+same claim and authorizes execution after the worker records them. Each worker
+gets its own credentials. A coordinator restart interrupts a worker using the
+relay, while a suspended run can still wake with a fresh grant.
+
+The coordinator retains a suspended claim for up to 168 hours from suspension.
+If the claim or workspace is gone at wake time, the gateway reports the loss.
+Answering a request does not extend retention. Size the coordinator volume for
+[runner-held artifacts](README.md#outbound-runner) in addition to history.
+
 ## Recovery and maintenance
 
 Each durable run has one claim. Configure `checkpoints.size` (default 20Gi),

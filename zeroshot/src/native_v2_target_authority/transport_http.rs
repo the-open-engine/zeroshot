@@ -191,6 +191,15 @@ pub(super) struct HttpResponse {
 }
 
 impl HttpResponse {
+    pub(super) fn publication(body: Vec<u8>) -> Self {
+        Self {
+            status: 200,
+            content_type: Some("application/octet-stream"),
+            no_store: true,
+            body,
+        }
+    }
+
     pub(super) fn empty(status: u16) -> Self {
         Self {
             status,

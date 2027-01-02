@@ -13,6 +13,8 @@ runner:
   # Kubernetes only. Permit explicitly granted HTTPS destinations via the gateway.
   upstreamProxy: false
   # Optional features to withhold on connection. See the chart README.
+  # One advertised destination for explicit outputs and request attachments.
+  artifactStorage: runner
   disableCapabilities: []
   hideProviders: []
   # Public scheduling metadata. Declare only devices accessible inside the pod.

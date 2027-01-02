@@ -5,6 +5,7 @@
     "runner": {
       "type": "object",
       "properties": {
+        "artifactStorage": { "enum": ["runner", "platform", "disabled"] },
         "upstreamProxy": { "type": "boolean" }
       }
     },

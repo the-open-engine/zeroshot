@@ -127,8 +127,18 @@ pub struct DurableExecution {
     pub state: DurableExecutionState,
 }
 
+/// Only the identity survives when a parallel join voids an outstanding wait.
+/// A late upstream decision still needs its position in the ordered journal.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum VoidedWait {
+    Request(openengine_cluster_protocol::VectorId),
+    Inbox(openengine_cluster_protocol::IdempotencyKey),
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct BranchCheckpoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voided_wait: Option<VoidedWait>,
     pub boundary: super::ExecutionBoundary,
     /// A resolved file answer adds input bytes to the next workspace checkpoint.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

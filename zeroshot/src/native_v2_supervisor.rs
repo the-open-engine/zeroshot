@@ -51,6 +51,7 @@ pub(crate) mod publication_test_store;
 #[path = "native_v2_checkpoints.rs"]
 pub mod checkpoints;
 mod inbox;
+pub(crate) use inbox::registered_inbox_events;
 mod publication;
 
 pub(crate) fn pending_file_publication(
@@ -215,6 +216,8 @@ pub struct NativeV2Supervisor {
     suspend_signal: watch::Sender<bool>,
     wall_clock: crate::native_v2_wait::WallClock,
     wait_threshold: Option<Duration>,
+    registered: bool,
+    registered_clock: Arc<std::sync::Mutex<Option<(u64, std::time::Instant)>>>,
     request_grace: Duration,
     request_inbox: Option<Arc<dyn crate::native_v2_hosting::HostedWorkspaceStorage>>,
 }
@@ -254,6 +257,8 @@ impl NativeV2Supervisor {
             suspend_signal: watch::channel(false).0,
             wall_clock: Arc::new(crate::native_v2_runner::current_timestamp),
             wait_threshold: None,
+            registered: false,
+            registered_clock: Default::default(),
             request_grace: Duration::ZERO,
             request_inbox: None,
         }
@@ -357,6 +362,11 @@ impl NativeV2Supervisor {
     }
 
     #[must_use]
+    pub(crate) fn with_registered_workflows(mut self, enabled: bool) -> Self {
+        self.registered = enabled;
+        self
+    }
+
     pub(crate) fn with_request_grace(mut self, grace: Duration) -> Self {
         self.request_grace = grace;
         self

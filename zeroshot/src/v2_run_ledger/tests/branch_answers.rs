@@ -57,6 +57,7 @@ async fn acknowledged_force_stop_fences_late_answer_transaction() {
                 RunEvent::BranchParked {
                     execution: node.execution,
                     checkpoint: Box::new(BranchCheckpoint {
+                        voided_wait: None,
                         boundary,
                         received_files: false,
                         suspension: Some(hold),

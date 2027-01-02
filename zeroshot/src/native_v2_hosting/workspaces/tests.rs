@@ -405,6 +405,7 @@ fn restore_mapped_frontier() -> HostedWorkspace {
             item.input = json!({"durationMs":2000});
         }
         item.branch = Some(Box::new(BranchCheckpoint {
+            voided_wait: None,
             boundary: boundary.clone(),
             suspension: Some(hold),
             received_files: false,

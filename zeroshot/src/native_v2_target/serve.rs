@@ -60,7 +60,8 @@ pub async fn serve_direct_target(config: TargetServe) -> Result<(), TargetServeE
     if crate::native_v2_hosting::kubernetes_worker() {
         let key = bootstrap_key(&config)?
             .ok_or(TargetServeError::Registration("worker bootstrap required"))?;
-        let (target, _) = prepare_target(&config, None, None).await?;
+        let files = reverse::runner_files(&config.storage)?;
+        let (target, _) = prepare_target(&config, None, Some(files)).await?;
         let listener = TcpListener::bind(config.listen).await?;
         return tokio::select! {
             ()=shutdown=>Ok(()),
@@ -213,6 +214,7 @@ async fn prepare_target(
         ));
     }
     let direct = !crate::native_v2_hosting::kubernetes_coordinator()
+        && !crate::native_v2_hosting::kubernetes_worker()
         && config.bootstrap_key_file.is_none()
         && config.reverse.is_none();
     let file_store = if direct {
@@ -254,8 +256,19 @@ async fn prepare_target(
     let hosting = ProductionHostingConfig {
         subscription_wait: direct,
         direct_chatgpt,
-        file_store: file_store
-            .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity)),
+        file_store: if (config.reverse.is_some() || crate::native_v2_hosting::kubernetes_worker())
+            && crate::native_v2_files::captures::artifact_storage().is_some()
+        {
+            Some((
+                Arc::new(crate::native_v2_files::captures::CaptureStore::new(
+                    &config.storage,
+                )),
+                direct_identity(),
+            ))
+        } else {
+            file_store
+                .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity))
+        },
         workspace_files: workspace_files.or(registered_files),
         run_sizes: (direct
             || config.reverse.is_some()

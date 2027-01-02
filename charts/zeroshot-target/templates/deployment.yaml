@@ -80,6 +80,10 @@ spec:
             - --storage
             - /var/lib/zeroshot/native-v2
           env:
+            {{- if .Values.runner.connect }}
+            - name: ZEROSHOT_RUNNER_ARTIFACT_STORAGE
+              value: {{ .Values.runner.artifactStorage | quote }}
+            {{- end }}
             {{- if $kubernetes }}
             - name: ZEROSHOT_KUBERNETES_CONFIG
               value: /etc/zeroshot/kubernetes/config.json

@@ -200,7 +200,7 @@ fn prepare_storage(root: &Path, contained: bool) -> Result<std::path::PathBuf, E
     Ok(directory)
 }
 
-fn runner_files(storage: &Path) -> Result<WorkspaceFiles, Error> {
+pub(crate) fn runner_files(storage: &Path) -> Result<WorkspaceFiles, Error> {
     let (host, identity, _) = crate::native_v2_cli::files::local_file_store_at(storage)
         .map_err(|_| Error::Registration("cannot open registered file store"))?;
     let directory = storage.join("workspace-inputs");
@@ -251,13 +251,16 @@ pub(super) async fn serve(
     let mut scoped = config.clone();
     scoped.storage = identity.storage(&config.storage)?;
     let capabilities = RunnerFiles::new(&reverse.policy, reverse.contained);
-    let files = if crate::native_v2_hosting::kubernetes_coordinator() {
-        None
+    let answers = reverse
+        .policy
+        .offers(crate::native_v2_cli::OptionalCapability::Checkpoints);
+    let files = if answers {
+        Some(runner_files(&scoped.storage)?)
     } else {
         restore_runner_files(&scoped.storage, reverse)?
     };
     let (target, _controller) = prepare_target(&scoped, output, files.clone()).await?;
-    let staging = files.filter(|_| capabilities.inputs);
+    let staging = files.filter(|_| capabilities.inputs || answers);
     // Persist the marker before accepting work. Losing a previously active ledger must
     // never turn a retry into a second execution under the same runner credential.
     if !identity.initialized {

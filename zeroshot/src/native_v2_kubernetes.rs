@@ -2,6 +2,7 @@
 //! Only durable run facts cross back into the coordinator's observation ledger.
 mod cluster;
 mod lifecycle;
+mod publications;
 mod registered;
 pub(crate) mod relay;
 pub(crate) mod worker;
@@ -295,6 +296,13 @@ impl Coordinator {
             return Err(Error::invalid("invalid run id"));
         }
         let persistent = request.submission.runtime.workspace_checkpoints;
+        if crate::native_v2_admission::suspension_node(&request.submission.graph.root).is_some()
+            && (self.policy.is_none() || !persistent)
+        {
+            return Err(Error::invalid(
+                "wait and request nodes require a registered runner with workspace checkpoints",
+            ));
+        }
         let digest =
             submission_digest(&request.submission).map_err(|e| Error::invalid(e.to_string()))?;
         let key = request.submission.submission_key.clone();
@@ -412,7 +420,7 @@ impl Coordinator {
     pub(crate) async fn resume(
         self: &Arc<Self>,
         params: RunResumeParams,
-        route: Option<(RunId, RunId)>,
+        route: Option<(RunId, RunId, Option<Vec<RegisteredDecision>>)>,
         mut proxy: Option<UpstreamProxy>,
     ) -> Result<RunResumeResult, Error> {
         let root = params.run_id.clone();
@@ -423,17 +431,20 @@ impl Coordinator {
             .ok_or_else(|| Error::invalid("unknown Kubernetes run"))?;
         let binding = if route.is_some() {
             use sha2::{Sha256, Digest};
-            let data = serde_json::to_vec(&(
+            let mut data = serde_json::to_vec(&(
                 &params.if_revision,
                 &params.from,
                 params.discard_workspace_changes,
             ))
             .map_err(|_| unavailable())?;
+            if let Some((_, _, Some(decisions))) = &route {
+                data.extend(serde_json::to_vec(decisions).map_err(|_| unavailable())?);
+            }
             Some(format!("{:x}", Sha256::digest(data)))
         } else {
             None
         };
-        let successor = if let Some((expected, next)) = route {
+        let (successor, decisions) = if let Some((expected, next, decisions)) = route {
             if r.parts.windows(2).any(|p| p[0] == expected && p[1] == next) {
                 if r.receipts.get(&next) != binding.as_ref() {
                     return Err(Error::conflict(
@@ -449,14 +460,14 @@ impl Coordinator {
             if r.current() != Some(&expected) {
                 return Err(Error::conflict("run has already continued"));
             }
-            next
+            (next, decisions)
         } else {
             if self.policy.is_some() {
                 return Err(Error::invalid(
                     "registered recovery requires an attempt identity",
                 ));
             }
-            new_id()
+            (new_id(), None)
         };
         if r.work.is_some() {
             return Err(busy());
@@ -491,6 +502,7 @@ impl Coordinator {
         }
         r.work = Some(Work::new(successor.clone(), lease.is_some()));
         let command = Command::Resume {
+            decisions,
             params: Box::new(params),
             previous: previous.clone(),
             successor: successor.clone(),

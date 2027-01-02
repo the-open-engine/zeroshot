@@ -111,6 +111,7 @@ impl EnvironmentHooks {
             .extend(crate::native_v2_hosting::remote_proxy::environment(
                 request.run_id,
             ));
+        crate::native_v2_hosting::remote_proxy::add_cli(request.run_id, &mut shell.environment);
         if let Some(location) = inputs {
             shell.environment.insert(
                 "ZEROSHOT_INPUTS".into(),

@@ -861,3 +861,121 @@ mod publications;
 mod workspaces;
 
 mod inputs;
+
+#[test]
+fn registered_publication_replays_after_teardown_and_serves_bounded_verified_members() {
+    use super::captures::CaptureStore;
+    use super::publication::{FilePublication, ManagedPublicationStore};
+    use openengine_cluster_protocol::{
+        FieldName, PublicationKey, PublicationManifest, PublicationRead, PublishedFile,
+        UnixTimestampMillis, PUBLICATION_CHUNK,
+    };
+    let storage = tempdir();
+    let workspace = tempdir();
+    let root = workspace.path().join("results");
+    std::fs::create_dir_all(root.join("empty")).assert_value();
+    let bytes = vec![0xa5; PUBLICATION_CHUNK + 13];
+    std::fs::write(root.join("output"), &bytes).assert_value();
+    let store = CaptureStore::new(storage.path());
+    let id = identity("owner");
+    let run = RunId::new("018f8f1b-0000-7000-8000-000000000010");
+    let field = FieldName::new("report").assert_value();
+    let (_stop, stopping) = tokio::sync::watch::channel(false);
+    let cancellation = crate::execution::driver::DriverCancellation::new(stopping);
+    let mut request = FilePublication {
+        public_run_id: None,
+        owner: FilePublicationOwner::Final {
+            run_id: run.clone(),
+        },
+        paths: std::collections::BTreeMap::from([(field.clone(), "results".into())]),
+        inputs: Vec::new(),
+        now: UnixTimestampMillis::new(1).assert_value(),
+        cancellation,
+        preflight: Arc::new(|_| Ok(())),
+    };
+    let key = PublicationKey {
+        producer: run.clone(),
+        request: None,
+    };
+    let publication = store
+        .capture(&id, workspace.path(), &request)
+        .assert_value();
+    let PublishedFile::Managed { address, .. } = &publication[&field] else {
+        panic!("expected receipt");
+    };
+    assert_eq!(address.path.as_str(), "final/report/results");
+    drop(workspace);
+    let reopened = CaptureStore::new(storage.path());
+    assert_eq!(
+        reopened.committed_receipt(&id, &request).assert_value(),
+        Some(publication)
+    );
+    request.paths.insert(field.clone(), "other".into());
+    assert!(reopened.committed_receipt(&id, &request).is_err());
+    let data = reopened
+        .respond(PublicationRead::Manifest { key: key.clone() })
+        .assert_value();
+    let mut manifest: PublicationManifest = serde_json::from_slice(&data).assert_value();
+    let tree = manifest.fields.get_mut(&field).assert_value();
+    assert!(tree.valid_index());
+    assert_eq!(tree.entries.len(), 3);
+    let file = tree
+        .entries
+        .iter()
+        .find(|e| e.entry.path.as_str() == "output")
+        .assert_value();
+    assert_eq!(file.chunks.len(), 2);
+    let read = |offset, length| {
+        reopened.respond(PublicationRead::Read {
+            key: key.clone(),
+            field: field.clone(),
+            offset,
+            length,
+        })
+    };
+    assert_eq!(
+        read(file.offset + PUBLICATION_CHUNK as u64, 13).assert_value(),
+        vec![0xa5; 13]
+    );
+    assert!(read(0, PUBLICATION_CHUNK as u32 + 1).is_err());
+    assert!(read(u64::MAX, 2).is_err());
+    tree.entries[1].offset += 1;
+    assert!(!tree.valid_index());
+    let other = PublicationKey {
+        producer: run,
+        request: Some(operation("question")),
+    };
+    assert!(
+        reopened
+            .respond(PublicationRead::Manifest { key: other })
+            .is_err()
+    );
+}
+
+#[test]
+fn registered_answers_cannot_read_the_library_another_attempt_or_another_decision() {
+    let run = RunId::new("018f8f1b-0000-7000-8000-000000000010");
+    let mut selection = FileSelection {
+        address: FileAddress {
+            scope: FileScope::Org,
+            path: path(&format!(
+                ".zeroshot-staging/{}/4/accepted-{}",
+                run.as_str(),
+                "a".repeat(64)
+            )),
+        },
+        member: path(""),
+    };
+    assert!(registered::answer_selection(&selection, &run, 4));
+    assert!(!registered::answer_selection(&selection, &run, 5));
+    assert!(!registered::answer_selection(
+        &selection,
+        &RunId::new("018f8f1b-0000-7000-8000-000000000011"),
+        4
+    ));
+    selection.member = path("other");
+    assert!(!registered::answer_selection(&selection, &run, 4));
+    selection.member = path("");
+    selection.address.path = path("library/config");
+    assert!(!registered::answer_selection(&selection, &run, 4));
+}

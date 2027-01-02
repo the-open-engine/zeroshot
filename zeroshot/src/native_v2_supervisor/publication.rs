@@ -148,6 +148,7 @@ pub(super) fn request_preflight(
             record(&RunEvent::BranchParked {
                 execution: *execution,
                 checkpoint: Box::new(crate::full_v1_reducer::BranchCheckpoint {
+                    voided_wait: None,
                     received_files: false,
                     boundary: boundary.clone(),
                     suspension: Some(suspension.clone()),

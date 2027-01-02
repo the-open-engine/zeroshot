@@ -209,6 +209,9 @@ fn print_summary(output: &mut impl Write, item: &Value) -> Result<(), Error> {
             )?;
         }
     }
+    if pool["platformCli"] == true {
+        write!(output, "\n  Authenticated Platform CLI enabled on runners")?;
+    }
     let hosted = pool["hostedFallback"]["size"].as_str().unwrap_or("off");
     writeln!(output, "\n  Hosted fallback: {hosted}")?;
     Ok(())

@@ -10,7 +10,11 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 mod problem;
+mod publication;
 mod registered;
+mod workflows;
+pub use publication::*;
+pub use workflows::*;
 pub use registered::*;
 pub(crate) mod request_inbox;
 pub use request_inbox::*;
@@ -242,11 +246,23 @@ impl fmt::Debug for TargetConnectionResolver {
     }
 }
 
+/// Per-attempt login for the submitting host. The placeholder can be exchanged
+/// only through this run's authenticated CONNECT bridge.
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct UpstreamCli {
+    pub origin: String,
+    pub organization: String,
+    pub placeholder: String,
+}
+
 /// Ephemeral access to a credential service on the already authenticated upstream.
 /// Only the runner sees the grant. It is never part of the stored submission.
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UpstreamProxy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<UpstreamCli>,
     pub grant: String,
     pub hosts: Vec<String>,
     /// Authenticated per-attempt MCP bindings. This document contains only proxy handles.
@@ -846,6 +862,8 @@ pub struct TargetLogSelectionDiscovery {
 #[serde(default, rename_all = "snake_case")]
 pub struct TargetDiscoveryExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub registered_workflows: Option<RegisteredWorkflows>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub registered_recovery: Option<TargetWorkspaceRecoveryDiscovery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_selection: Option<TargetLogSelectionDiscovery>,
@@ -1017,6 +1035,7 @@ impl TargetDiscoveryExtensions {
             && self.hosted_inbox.is_none()
             && self.workspace_recovery.is_none()
             && self.registered_recovery.is_none()
+            && self.registered_workflows.is_none()
             && self.resume_runtime.is_none()
             && self.workspace_checkpoints.is_none()
             && self.workspace_checkpoint_opt_out.is_none()

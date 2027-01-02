@@ -122,6 +122,24 @@ named tree or member, never a host file path. The org prefix `.zeroshot-staging/
 for temporary transfers. Reconnection clears abandoned copies while preserving accepted
 pins. The reverse connection cannot list, download or administer the operator’s library.
 
+### Publish artifacts on a registered runner
+
+The operator chooses one destination for the runner with
+`ZEROSHOT_RUNNER_ARTIFACT_STORAGE` or the Helm value `runner.artifactStorage`.
+This covers explicit final outputs and request attachments, including directories.
+Publication works independently of initial file inputs and library access.
+
+| Value | Where files remain |
+| --- | --- |
+| `runner` (default) | In persistent storage for this registration. Downloads require a live connection with the original credentials. |
+| `platform` | On the upstream service after it verifies and accepts the complete capture. |
+| `disabled` | The runner advertises no support for publication. |
+
+On Kubernetes the coordinator keeps each capture before releasing its worker.
+Budget space for active transfers and retained files on the persistent volume.
+Changing the destination leaves existing receipts in place. Download runner-held
+files you need before rotating credentials or removing the registration.
+
 ### Select a saved environment
 
 On a target that advertises saved environments, add

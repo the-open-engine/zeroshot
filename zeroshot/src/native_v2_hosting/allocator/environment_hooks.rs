@@ -82,6 +82,7 @@ impl ProductionCapsuleAllocator {
             "PATH".to_owned(),
             environment::search_path(&state.run_root, &self.config.executable_search_path),
         );
+        crate::native_v2_hosting::remote_proxy::add_cli(request.run_id, &mut values);
         values.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
         values.insert("LANG".to_owned(), "C.UTF-8".to_owned());
         let (script, directory) = match phase {

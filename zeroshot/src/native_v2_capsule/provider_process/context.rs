@@ -36,7 +36,9 @@ pub(crate) fn apply_execution_environment(
         invocation,
         cfg!(windows),
         crate::native_v2_hosting::remote_proxy::environment,
-    )
+    )?;
+    crate::native_v2_hosting::remote_proxy::add_cli(&invocation.node.reference.run_id, environment);
+    Ok(())
 }
 
 fn apply_for_platform(
