@@ -56,6 +56,8 @@ pub struct RunnerCapabilities {
     #[serde(default)]
     pub run_launches: bool,
     #[serde(default)]
+    pub run_handoffs: bool,
+    #[serde(default)]
     pub run_workspaces: bool,
     #[serde(default)]
     pub file_inputs: bool,

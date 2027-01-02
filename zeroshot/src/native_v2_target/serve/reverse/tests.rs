@@ -282,6 +282,8 @@ fn registered_policy_can_only_reduce_discovered_features() {
             "upstreamProxy",
             "managedMcp",
             "checkpoints",
+            "runLaunches",
+            "runHandoffs",
         ] {
             assert_eq!(c[k], false, "{k}");
         }
@@ -358,6 +360,11 @@ fn registered_policy_reports_only_declared_resources() {
         serde_json::from_str::<serde_json::Value>(&body).assert_value()["capabilities"].clone()
     };
     let original = hello(&cfg);
+    assert_eq!(original["runHandoffs"], original["runLaunches"]);
+    assert_eq!(
+        original["runHandoffs"].as_bool(),
+        original["checkpoints"].as_bool()
+    );
     assert!(original.get("gpuCount").is_none() && original.get("labels").is_none());
     cfg.policy = policy(&[
         "--label",
@@ -437,4 +444,73 @@ fn oversized_advertisement_is_rejected_before_connecting() {
     assert!(
         matches!(greeting(&cfg),Err(Error::Registration(message)) if message.contains("frame size"))
     );
+}
+
+#[tokio::test]
+async fn registered_git_exchange_uses_assignment_and_fences_stale_grants() {
+    use crate::native_v2_request::handoff::hosted::GitLaunchRequest;
+    use crate::native_v2_request::launch::LaunchError;
+    use openengine_cluster_protocol::RunId;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let (_root, _, listener, origin) = enrollment_fixture().await;
+    let assignment = RunId::new(Uuid::now_v7().to_string());
+    let identity = Identity {
+        origin,
+        credential: Credential {
+            target_id: Uuid::now_v7().to_string(),
+            token: "runner-secret".into(),
+        },
+        initialized: true,
+    };
+    let client = Client::builder().no_proxy().build().assert_value();
+    let controller = launch::factory(client, &identity)(&assignment);
+    let server = async {
+        for (status, body) in [
+            ("200 OK", r#"{"accepted":true}"#),
+            ("410 Gone", ""),
+            ("503 Unavailable", ""),
+        ] {
+            let (socket, _) = listener.accept().await.assert_value();
+            let mut reader = BufReader::new(socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut headers).await.assert_value() > 0);
+            }
+            assert!(headers.starts_with(&format!(
+                "POST {API}/launch/{}/git HTTP",
+                assignment.as_str()
+            )));
+            assert!(
+                headers
+                    .to_lowercase()
+                    .contains("authorization: bearer runner-secret")
+            );
+            let mut bytes = [0; 16];
+            reader.read_exact(&mut bytes).await.assert_value();
+            assert_eq!(&bytes, br#"{"kind":"child"}"#);
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            reader
+                .get_mut()
+                .write_all(reply.as_bytes())
+                .await
+                .assert_value();
+        }
+    };
+    let client = async {
+        let request = GitLaunchRequest::Child;
+        assert!(controller.exchange(&request).await.assert_value().accepted);
+        assert_eq!(
+            controller.exchange(&request).await.unwrap_err(),
+            LaunchError::Obsolete
+        );
+        assert_eq!(
+            controller.exchange(&request).await.unwrap_err(),
+            LaunchError::Unavailable
+        );
+    };
+    tokio::join!(server, client);
 }

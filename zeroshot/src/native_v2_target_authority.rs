@@ -6,6 +6,7 @@
 pub(crate) mod browser;
 mod operator_diagnostics;
 mod private_access;
+pub(crate) mod registered;
 mod transport;
 
 use std::sync::Arc;
@@ -34,6 +35,16 @@ pub(crate) use operator_diagnostics::{
 };
 pub use transport::{NativeV2TargetServer, TargetFilesMount};
 pub use private_access::TargetBootstrapKey;
+
+pub(crate) const REGISTERED_RESUME_PATH: &str = "/native-v2/registered/resume";
+
+/// Ephemeral credentials and a single guarded continuation on the registered relay.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RegisteredResume {
+    pub params: openengine_cluster_protocol::RunResumeParams,
+    pub upstream_proxy: Option<openengine_cluster_protocol::UpstreamProxy>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetAuthorityErrorKind {
@@ -244,6 +255,17 @@ pub trait TargetControllerFactory: Send + Sync {
 
     async fn create(&self) -> Result<Arc<NativeV2PlatformController>, TargetAuthorityError>;
 
+    async fn resume_handoff(
+        &self,
+        _controller: &NativeV2PlatformController,
+        _params: openengine_cluster_protocol::RunResumeParams,
+        _proxy: Option<openengine_cluster_protocol::UpstreamProxy>,
+    ) -> Result<openengine_cluster_protocol::RunResumeResult, TargetAuthorityError> {
+        Err(TargetAuthorityError::invalid(
+            "registered handoff unsupported",
+        ))
+    }
+
     async fn submit(
         &self,
         controller: &NativeV2PlatformController,
@@ -356,16 +378,11 @@ impl NativeV2TargetAuthority {
     }
 
     /// Reads only an existing controller. History must never trigger reconciliation or recovery.
-    async fn history(&self) -> Option<crate::native_v2_observability::history::RunHistoryService> {
+    async fn history_controller(&self) -> Option<Arc<NativeV2PlatformController>> {
         if !self.factory.exposes_history() {
             return None;
         }
-        self.state
-            .lock()
-            .await
-            .controller
-            .as_ref()
-            .map(|controller| controller.observations().history())
+        self.state.lock().await.controller.clone()
     }
 
     /// Activates exactly one controller and returns the same authority for every target session.

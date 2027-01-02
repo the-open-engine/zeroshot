@@ -153,6 +153,23 @@ impl TargetControllerFactory for FakeFactory {
         test_controller().await
     }
 
+    async fn resume_handoff(
+        &self,
+        _controller: &NativeV2PlatformController,
+        params: RunResumeParams,
+        scope: Option<openengine_cluster_protocol::UpstreamProxy>,
+    ) -> Result<openengine_cluster_protocol::RunResumeResult, TargetAuthorityError> {
+        assert_eq!(params.run_id, run_id());
+        assert_eq!(params.if_revision.assert_value().as_str(), "suspended");
+        assert!(params.github_token.is_none());
+        assert_eq!(scope.assert_value().grant, "fresh-grant");
+        Ok(openengine_cluster_protocol::RunResumeResult {
+            run_id: params.run_id.clone(),
+            resumed_from: params.run_id,
+            current_part_id: other_run_id(),
+        })
+    }
+
     async fn submit(
         &self,
         _controller: &NativeV2PlatformController,

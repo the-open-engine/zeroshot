@@ -391,6 +391,9 @@ fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
         crate::native_v2_cli::local::connections::registered_keys().unwrap_or_default()
     };
     connection_fields.retain(|key, _| policy.connection(key));
+    let checkpoints = policy.offers(Cap::Checkpoints)
+        && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok();
+    let run_launches = policy.offers(Cap::History) && checkpoints;
     let capabilities = RunnerCapabilities {
         runner_version: env!("CARGO_PKG_VERSION").into(),
         contained: config.contained,
@@ -405,15 +408,13 @@ fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
         connections: connection_fields.keys().cloned().collect(),
         connection_fields,
         history: policy.offers(Cap::History),
-        checkpoints: policy.offers(Cap::Checkpoints)
-            && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(),
+        checkpoints,
         memory: policy.offers(Cap::Memory),
         upstream_proxy: policy.offers(Cap::UpstreamProxy),
         enforced_egress: false,
         managed_mcp: policy.offers(Cap::ManagedMcp),
-        run_launches: policy.offers(Cap::History)
-            && policy.offers(Cap::Checkpoints)
-            && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(),
+        run_launches,
+        run_handoffs: run_launches,
         run_workspaces: files.workspaces,
         file_inputs: files.inputs,
         files: files.library,

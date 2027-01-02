@@ -47,6 +47,14 @@ pub fn visit_branch(visit: &LaunchVisit) -> Result<SourceBranchId, String> {
     SourceBranchId::new(format!("zeroshot/visit-{}", super::digest(visit)?)).map_err(super::error)
 }
 
+/// A child starting from the parent's checkout must distinguish an ordinary
+/// push from a controller-authorized return to the reserved visit branch.
+#[must_use]
+pub fn requires_child_grant(root: &openengine_cluster_protocol::GraphNode) -> bool {
+    crate::native_v2_admission::delivery_mode(root)
+        == Some(crate::native_v2_delivery::DeliveryMode::Push)
+}
+
 /// Never release a branch that can become an independent publication or a PR base.
 pub fn checkout_only(visit: &LaunchVisit, graph: &openengine_cluster_protocol::GraphSpec) -> bool {
     matches!(
@@ -75,24 +83,29 @@ use std::{
 pub(crate) type RepairRunner =
     dyn Fn(&AdmittedRun, &Path) -> Result<Arc<dyn NodeRunner>, String> + Send + Sync;
 
-pub(crate) struct HostedController {
+pub(crate) struct Containment {
+    pub identity: crate::execution::process::HostedProcessIdentity,
+    pub repair: Box<RepairRunner>,
+    pub restore_writer: Box<dyn Fn() -> Result<(), LaunchError> + Send + Sync>,
+}
+
+pub(crate) struct GitController {
     pub inner: Arc<dyn RunLaunchController>,
     pub port: Arc<dyn GitLaunchPort>,
+    pub attempt: openengine_cluster_protocol::RunId,
     pub admitted: AdmittedRun,
     pub environment: RunEnvironment,
     pub workspace: PathBuf,
     pub storage: PathBuf,
     pub git: PathBuf,
-    pub identity: crate::execution::process::HostedProcessIdentity,
+    pub containment: Option<Containment>,
     pub network: BTreeMap<String, String>,
     pub token: Option<String>,
     pub credentials: Option<GitTransportCredentials>,
     pub validator: Option<TrustedDeliveryValidator>,
-    pub repair: Box<RepairRunner>,
-    pub restore_writer: Box<dyn Fn() -> Result<(), LaunchError> + Send + Sync>,
 }
 
-impl HostedController {
+impl GitController {
     fn transfer(&self, visit: &LaunchVisit) -> Result<LocalTransfer<'_>, LaunchError> {
         platform::ensure_private_directory(&self.storage).map_err(|_| LaunchError::Unsupported)?;
         let state = self
@@ -108,8 +121,11 @@ impl HostedController {
             self.credentials.as_ref(),
             self.validator.as_ref(),
         );
-        transfer.repair = Some(&self.repair);
-        transfer.store.checkout = Some((self.workspace.clone(), self.identity));
+        transfer.attempt = Some(&self.attempt);
+        if let Some(contained) = &self.containment {
+            transfer.repair = Some(&contained.repair);
+            transfer.store.checkout = Some((self.workspace.clone(), contained.identity));
+        }
         Ok(transfer)
     }
 
@@ -146,7 +162,11 @@ impl HostedController {
 }
 
 #[async_trait::async_trait]
-impl RunLaunchController for HostedController {
+impl RunLaunchController for GitController {
+    fn registered_files(&self) -> Option<&dyn crate::native_v2_files::launch::RegisteredFiles> {
+        self.inner.registered_files()
+    }
+
     async fn sync(&self, visit: &LaunchVisit) -> Result<LaunchReply, LaunchError> {
         if !matches!(
             visit.launch.workspace,
@@ -212,7 +232,9 @@ impl RunLaunchController for HostedController {
         }
         let result =
             super::reconcile(&transfers, &self.environment, &self.storage, cancellation).await;
-        (self.restore_writer)()?;
+        if let Some(contained) = &self.containment {
+            (contained.restore_writer)()?;
+        }
         result.map_err(|_| LaunchError::Unsupported)
     }
 

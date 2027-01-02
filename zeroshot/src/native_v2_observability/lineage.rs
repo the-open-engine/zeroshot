@@ -268,6 +268,18 @@ pub fn resolve_position(
 
 /// Match failure evidence to the same logical log cursor returned by replay.
 pub fn scope_diagnostic_cursors(root: &RunId, part: &RunId, status: &mut RunStatus) {
+    if let Some(context) = failure_context(status) {
+        for cursor in diagnostic_cursors(context) {
+            if crate::v2_run_ledger::cursor_sequence(cursor).is_ok() {
+                *cursor = run_position(root, part, cursor);
+            }
+        }
+    }
+}
+
+pub(crate) fn failure_context(
+    status: &mut RunStatus,
+) -> Option<&mut openengine_cluster_protocol::FailureContext> {
     let result = match status {
         RunStatus::Finished {
             terminal_result, ..
@@ -277,25 +289,21 @@ pub fn scope_diagnostic_cursors(root: &RunId, part: &RunId, status: &mut RunStat
         }
         _ => None,
     };
-    let Some(TerminalResult::Failed {
-        context: Some(context),
-        ..
-    }) = result
-    else {
-        return;
-    };
-    for diagnostic in context
+    match result {
+        Some(TerminalResult::Failed { context, .. }) => context.as_deref_mut(),
+        _ => None,
+    }
+}
+
+pub(crate) fn diagnostic_cursors(
+    context: &mut openengine_cluster_protocol::FailureContext,
+) -> impl Iterator<Item = &mut Cursor> {
+    context
         .primary
         .iter_mut()
         .chain(&mut context.recorded)
         .chain(&mut context.verifiers)
-    {
-        if let Some(cursor) = &mut diagnostic.cursor
-            && crate::v2_run_ledger::cursor_sequence(cursor).is_ok()
-        {
-            *cursor = run_position(root, part, cursor);
-        }
-    }
+        .filter_map(|diagnostic| diagnostic.cursor.as_mut())
 }
 
 #[cfg(test)]

@@ -44,7 +44,9 @@ pub(crate) fn first_agent<'a>(
         .find_map(|child| first_agent(child, bindings, verifiers))
 }
 
-pub(crate) fn publishing_node(root: &GraphNode, returning: bool) -> Option<&NodeName> {
+/// First node that publishes its parent's checkout, optionally restricted to returning handoffs.
+#[must_use]
+pub fn publishing_node(root: &GraphNode, returning: bool) -> Option<&NodeName> {
     if let GraphNode::Verifier(node) = root
         && let Some(launch) = &node.launch
         && let openengine_cluster_protocol::LaunchWorkspace::ParentCheckout { return_changes } =

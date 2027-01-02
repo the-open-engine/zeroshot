@@ -31,6 +31,11 @@ pub(crate) struct Bindings {
 }
 
 impl Bindings {
+    pub(super) fn for_attempt(mut self, run: &RunId) -> Self {
+        self.task = run.clone();
+        self
+    }
+
     fn resolve(
         &self,
         run: &RunId,

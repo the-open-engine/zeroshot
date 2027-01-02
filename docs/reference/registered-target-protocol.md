@@ -169,6 +169,12 @@ invocations. A runner must also meet the workspace, history, checkpoint and file
 requirements of its assignment. A fresh child requires `runWorkspaces`. A runner
 without that capability still accepts supported Git-backed work.
 
+A runner advertising `runHandoffs` alongside `runLaunches` can resume a waiting
+parent, publish a parent checkout and deliver a returning child’s changes. The controller reserves the
+repository, branch and commit for that invocation. The runner publishes the
+snapshot before submission, keeps it available while the child waits, and
+checks the returned commit against the child’s delivery receipt.
+
 A [Handoff](../guides/run-handoffs.md) parent retains its workspace on the original
 registration when suspended. Its execution slot is reusable. The controller
 resumes the current wait using the observed revision and fresh authorization.

@@ -95,14 +95,32 @@ impl RunnerPolicy {
     }
 
     pub(crate) fn validate(&self, request: &TargetRunRequest) -> Result<(), TargetAuthorityError> {
+        self.validate_execution(
+            &request.submission.runtime,
+            request.upstream_proxy.is_some(),
+            request.checkout_connection.iter().chain(
+                request
+                    .submission
+                    .connection_requirements()
+                    .keys()
+                    .filter(|key| !request.connections.contains_key(*key)),
+            ),
+        )
+    }
+
+    pub(crate) fn validate_execution<'a>(
+        &self,
+        runtime: &openengine_cluster_protocol::RuntimePlan,
+        proxy: bool,
+        local: impl Iterator<Item = &'a ConnectionKey>,
+    ) -> Result<(), TargetAuthorityError> {
         use OptionalCapability as Cap;
-        let runtime = &request.submission.runtime;
         let memory = runtime.active_memory();
         for (cap, required) in [
             (Cap::Memory, memory.graph || memory.repository),
             (Cap::Checkpoints, runtime.workspace_checkpoints),
             (Cap::ManagedMcp, !runtime.mcp_requirements().is_empty()),
-            (Cap::UpstreamProxy, request.upstream_proxy.is_some()),
+            (Cap::UpstreamProxy, proxy),
         ] {
             if required && !self.offers(cap) {
                 return Err(TargetAuthorityError::invalid(
@@ -110,14 +128,7 @@ impl RunnerPolicy {
                 ));
             }
         }
-        let hidden = |key: &ConnectionKey| !self.connection(key.as_str());
-        if request.checkout_connection.as_ref().is_some_and(hidden)
-            || request
-                .submission
-                .connection_requirements()
-                .keys()
-                .any(|key| !request.connections.contains_key(key) && hidden(key))
-        {
+        if local.into_iter().any(|key| !self.connection(key.as_str())) {
             return Err(TargetAuthorityError::invalid(
                 "local connection disabled by runner",
             ));

@@ -443,18 +443,27 @@ fn git_output(
 pub fn build_local_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
-    build_attributed_process_candidate(request, DeliveryAttribution::default(), None)
+    let delivery = DeliveryContext {
+        handoff_return: crate::native_v2_request::handoff::ReturnAuthority::load(
+            request.storage,
+            request.admitted,
+        )
+        .map_err(LocalCompositionError::CheckoutInspection)?,
+        ..Default::default()
+    };
+    build_attributed_process_candidate(request, delivery, None)
 }
 
 #[derive(Default)]
-pub(crate) struct DeliveryAttribution {
+pub(crate) struct DeliveryContext {
+    pub(crate) handoff_return: Option<crate::native_v2_request::handoff::ReturnAuthority>,
     pub(crate) author: Option<openengine_cluster_protocol::CommitIdentity>,
     pub(crate) co_author: Option<openengine_cluster_protocol::CommitIdentity>,
 }
 
 pub(crate) fn build_attributed_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
-    attribution: DeliveryAttribution,
+    attribution: DeliveryContext,
     mcp: Option<crate::harnesses::mcp::Inventory>,
 ) -> Result<Arc<dyn NodeRunner>, LocalCompositionError> {
     let admitted = request.admitted;
@@ -495,14 +504,14 @@ pub(crate) fn build_attributed_process_candidate(
 pub(crate) fn build_local_owner_process_candidate(
     request: LocalProcessCandidateRequest<'_>,
 ) -> Result<Arc<NativeNodeRunner>, LocalCompositionError> {
-    build_local_candidate_config(request, true, None, DeliveryAttribution::default()).map(Arc::new)
+    build_local_candidate_config(request, true, None, DeliveryContext::default()).map(Arc::new)
 }
 
 fn build_local_candidate_config(
     request: LocalProcessCandidateRequest<'_>,
     owner_scoped: bool,
     active_memory: Option<Arc<crate::active_memory::hooks::ActiveMemoryHooks>>,
-    attribution: DeliveryAttribution,
+    attribution: DeliveryContext,
 ) -> Result<NativeNodeRunner, LocalCompositionError> {
     validate_local_environment(request.admitted.environment.as_ref())?;
     if let Some(branch) = &request.local_branch {
@@ -666,11 +675,9 @@ fn build_local_candidate_config(
                     native_environment,
                 )?,
                 review_binding_recorder,
-                handoff_return: crate::native_v2_request::handoff::ReturnAuthority::load(
-                    storage, admitted,
-                )
-                .map_err(LocalCompositionError::CheckoutInspection)?
-                .map(|authority| authority.local(native_environment)),
+                handoff_return: attribution
+                    .handoff_return
+                    .map(|authority| authority.local(native_environment)),
                 recovered_review,
                 token: github_token.map(Arc::<str>::from),
                 token_file: github_token_file,

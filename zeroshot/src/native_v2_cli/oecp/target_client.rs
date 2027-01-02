@@ -405,20 +405,6 @@ impl<'a, C: TargetConnector> TargetClient<'a, C> {
             .await
     }
 
-    pub(crate) async fn resume_registered(
-        &self,
-        params: openengine_cluster_protocol::RunResumeParams,
-    ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
-        let transport = self
-            .connector
-            .connect(self.target, Some(params.run_id.clone()))
-            .await?;
-        ClusterClient::new(transport.as_ref())
-            .run_resume(params)
-            .await
-            .map_err(protocol_error)
-    }
-
     /// Use the direct or v1 hosted recovery route. For hosted v2 use [Self::hosted_resume_v2].
     /// A direct successor requires the caller's stored recovery authorization, even when it
     /// needs no secrets. [TargetEndpoint::direct] has no such store and refuses that operation.

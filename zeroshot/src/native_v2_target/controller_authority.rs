@@ -178,6 +178,26 @@ impl TargetHttpControlAuthority {
         })
     }
 
+    pub(super) async fn resume_registered(
+        &self,
+        origin: &str,
+        request: crate::native_v2_target_authority::RegisteredResume,
+    ) -> Result<openengine_cluster_protocol::RunResumeResult, TargetAuthorityError> {
+        let path = crate::native_v2_target_authority::REGISTERED_RESUME_PATH;
+        let route = Url::parse(&format!("{origin}{path}"))
+            .map_err(|_| authority_error("invalid handoff endpoint"))?;
+        let response = self
+            .client
+            .post(route.clone())
+            .json(&request)
+            .send()
+            .await
+            .map_err(|error| {
+                TargetAuthorityError::request_failed("handoff continuation", &error)
+            })?;
+        read_success_json(response, &route, "handoff continuation").await
+    }
+
     pub(super) async fn history_post(
         &self,
         origin: &str,

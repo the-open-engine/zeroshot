@@ -3,7 +3,7 @@
 use super::super::*;
 use crate::native_v2_request::handoff::{
     self, ReturnAuthority,
-    hosted::{GitLaunchRequest, HostedController},
+    hosted::{Containment, GitController, GitLaunchPort, GitLaunchRequest},
 };
 use crate::native_v2_request::launch::{LaunchError, RunLaunchController};
 use crate::native_v2_delivery::validation::TrustedDeliveryValidator;
@@ -18,6 +18,23 @@ pub(in crate::native_v2_hosting::allocator) struct FileContext<'a> {
 }
 
 impl ProductionCapsuleAllocator {
+    // A registered runner's private successor id is not a Cloud assignment.
+    // Installed hosts bind both callbacks to the currently assigned task.
+    fn launch_owner<'a>(&self, run: &'a RunId, admitted: &'a AdmittedRun) -> &'a RunId {
+        if self.config.registered_launches.is_some() {
+            admitted.public_run_id.as_ref().unwrap_or(run)
+        } else {
+            run
+        }
+    }
+
+    pub(super) fn git_port(&self, run: &RunId) -> Option<Arc<dyn GitLaunchPort>> {
+        if let Some(factory) = &self.config.registered_launches {
+            return Some(factory(run));
+        }
+        self.config.workspace_storage.as_ref()?.git_launch_port(run)
+    }
+
     pub(in crate::native_v2_hosting::allocator) fn launch_controller(
         &self,
         run: &RunId,
@@ -42,12 +59,7 @@ impl ProductionCapsuleAllocator {
             runner,
         }: FileContext<'_>,
     ) -> Option<Arc<dyn RunLaunchController>> {
-        let run_id = request.run_id;
-        let owner_id = if self.config.registered_launches.is_some() {
-            request.admitted.public_run_id.as_ref().unwrap_or(run_id)
-        } else {
-            run_id
-        };
+        let owner_id = self.launch_owner(request.run_id, request.admitted);
         let launch_controller = launch_controller.or_else(|| self.launch_controller(owner_id));
         launch_controller.map(|inner| {
             let Some(files) = self.config.workspace_files.clone() else {
@@ -81,7 +93,10 @@ impl ProductionCapsuleAllocator {
         })
     }
 
-    fn handoff_network(&self, run: &RunId) -> BTreeMap<String, String> {
+    pub(in crate::native_v2_hosting::allocator) fn handoff_network(
+        &self,
+        run: &RunId,
+    ) -> BTreeMap<String, String> {
         let mut network = self.config.forge_network.clone();
         network.extend(crate::native_v2_hosting::remote_proxy::environment(run));
         network
@@ -89,25 +104,19 @@ impl ProductionCapsuleAllocator {
 
     pub(in crate::native_v2_hosting::allocator) async fn handoff_return(
         &self,
-        request: &CapsuleBuildRequest<'_>,
-        pending: &PendingCapsule<'_>,
+        run: &RunId,
+        admitted: &AdmittedRun,
+        root: &Path,
     ) -> Result<Option<ReturnAuthority>, CapsuleAllocationUnavailable> {
-        if request
-            .admitted
+        if admitted
             .source
             .as_ref()
             .is_none_or(|s| !s.branch.as_str().starts_with("zeroshot/visit-"))
-            || crate::native_v2_admission::delivery_mode(&request.admitted.graph.root)
-                != Some(crate::native_v2_delivery::DeliveryMode::Push)
+            || !handoff::hosted::requires_child_grant(&admitted.graph.root)
         {
             return Ok(None);
         }
-        let Some(port) = self
-            .config
-            .workspace_storage
-            .as_ref()
-            .and_then(|host| host.git_launch_port(request.run_id))
-        else {
+        let Some(port) = self.git_port(self.launch_owner(run, admitted)) else {
             return Ok(None);
         };
         let grant = port
@@ -115,20 +124,14 @@ impl ProductionCapsuleAllocator {
             .await
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         let Some(source) = grant.source else {
+            // A checkout-only child keeps its ordinary independent delivery.
             return Ok(None);
         };
-        if request.admitted.source.as_ref() != Some(&source) {
-            return Err(CapsuleAllocationUnavailable::Runtime);
-        }
-        let state = pending.state.run_root.join("handoff-delivery");
+        let state = root.join("handoff-delivery");
         crate::execution::platform::ensure_private_directory(&state)
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-        handoff::authorize_return(&state, &source)
-            .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
-        ReturnAuthority::load(&state, request.admitted)
-            .map(|authority| {
-                authority.map(|grant| grant.local(&self.handoff_network(request.run_id)))
-            })
+        ReturnAuthority::granted(&state, admitted, source)
+            .map(Some)
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)
     }
 
@@ -139,13 +142,14 @@ impl ProductionCapsuleAllocator {
         (filesystem, validator): (&CapsuleFilesystem, Option<TrustedDeliveryValidator>),
     ) -> Option<Arc<dyn RunLaunchController>> {
         handoff::publishing_node(&request.admitted.graph.root, false)?;
-        let host = self.config.workspace_storage.as_ref()?;
-        let port = host.git_launch_port(request.run_id)?;
-        let inner = self.launch_controller(request.run_id)?;
+        let owner = self.launch_owner(request.run_id, request.admitted);
+        let port = self.git_port(owner)?;
+        let inner = self.launch_controller(owner)?;
         let config = self.config.clone();
         let pool = pending.process_pool;
         let workspace = filesystem.workspace.clone();
-        Some(Arc::new(HostedController {
+        Some(Arc::new(GitController {
+            attempt: request.run_id.clone(),
             inner,
             port,
             validator,
@@ -154,14 +158,18 @@ impl ProductionCapsuleAllocator {
             workspace: workspace.clone(),
             storage: pending.state.run_root.join("handoffs"),
             git: self.config.git_program.clone(),
-            identity: pending.git_identity,
             network: self.handoff_network(request.run_id),
             token: request.github_token.map(str::to_owned),
             credentials: request.git_credentials.cloned(),
-            repair: Box::new(move |admitted, dir| contained_repair(&config, pool, admitted, dir)),
-            restore_writer: Box::new(move || {
-                transfer_retained_workspace_to_writer(&workspace, pool)
-                    .map_err(|_| LaunchError::Unsupported)
+            containment: Some(Containment {
+                identity: pending.git_identity,
+                repair: Box::new(move |admitted, dir| {
+                    contained_repair(&config, pool, admitted, dir)
+                }),
+                restore_writer: Box::new(move || {
+                    transfer_retained_workspace_to_writer(&workspace, pool)
+                        .map_err(|_| LaunchError::Unsupported)
+                }),
             }),
         }))
     }

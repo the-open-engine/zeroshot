@@ -147,7 +147,7 @@ pub async fn reconcile(
         store: &store,
         parent,
         environment,
-        owner: parent.intent()?.owner,
+        owner: parent.repair_owner()?,
         cancellation: cancel.clone(),
     };
     fold(&mut journal, &path, &context).await?;

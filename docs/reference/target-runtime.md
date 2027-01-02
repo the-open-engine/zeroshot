@@ -61,6 +61,12 @@ The built-in runner has one execution slot and 32 [transport streams](registered
 Running an attempt does not hold a stream for its lifetime. If a reply is lost,
 [retry with the same submission key and input](runner-operations.md#lost-replies).
 
+A [Handoff](../guides/run-handoffs.md) can pass a Git checkout between registered
+and hosted runners in either direction. Enable history and checkpoints and keep
+the runner’s storage directory across restarts. When the parent wakes, the
+runner restores its existing workspace and obtains fresh authorization for
+the next attempt. A credential granted only for checkout cannot authorize a push.
+
 ### Limit what a registered runner offers
 
 A runner advertises detected features each time it connects. Restart the runner after changing
@@ -829,3 +835,9 @@ A suspended Handoff reports `reason: "handoff"`, `node`, `createdAt`, `childRunI
 and optional `handoffChildren`. These refer to public child runs. The controller
 can resume after the first retained child settles. A manual pause takes precedence
 over automatic wake-up.
+
+A registered runner keeps one assignment across automatic Handoff wake-ups.
+Its status, watch, logs and private history export share one continuous sequence
+backed by committed continuations. Reconnect with the last observed cursor to
+read strictly after it. The controller can verify subsequent Handoff and Trigger
+visits against that same history.

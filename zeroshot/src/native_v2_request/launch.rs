@@ -55,8 +55,14 @@ pub enum LaunchError {
     Obsolete,
 }
 
+/// Both private callbacks are bound to the same enrolled runner and Cloud assignment.
+pub trait RegisteredController:
+    RunLaunchController + super::handoff::hosted::GitLaunchPort
+{
+}
+
 pub type LaunchFactory =
-    std::sync::Arc<dyn Fn(&RunId) -> std::sync::Arc<dyn RunLaunchController> + Send + Sync>;
+    std::sync::Arc<dyn Fn(&RunId) -> std::sync::Arc<dyn RegisteredController> + Send + Sync>;
 
 #[async_trait]
 pub trait RunLaunchController: Send + Sync {

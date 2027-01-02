@@ -473,3 +473,131 @@ async fn each_conflicting_return_uses_the_accumulated_parent_once() {
 async fn unrelated_agent_edit_rejects_the_whole_batch() {
     repair_fixture(true).await;
 }
+
+use crate::native_v2_request::launch::{LaunchError, LaunchReply, RunLaunchController};
+use hosted::{GitController, GitLaunchPort, GitLaunchRequest, GitLaunchState};
+use std::sync::{Arc, Mutex};
+
+struct Assignment {
+    source: ResolvedSource,
+    state: Mutex<GitLaunchState>,
+}
+
+#[async_trait::async_trait]
+impl GitLaunchPort for Assignment {
+    async fn exchange(&self, request: &GitLaunchRequest) -> Result<GitLaunchState, LaunchError> {
+        let mut state = self.state.lock().unwrap();
+        if let GitLaunchRequest::Visit {
+            visit,
+            revision: Some(revision),
+        } = request
+        {
+            assert!(state.source.is_none());
+            state.source = Some(ResolvedSource {
+                revision: revision.clone(),
+                branch: hosted::visit_branch(visit).unwrap(),
+                ..self.source.clone()
+            });
+        }
+        Ok(state.clone())
+    }
+}
+
+#[async_trait::async_trait]
+impl RunLaunchController for Assignment {
+    async fn sync(&self, _visit: &LaunchVisit) -> Result<LaunchReply, LaunchError> {
+        let mut state = self.state.lock().unwrap();
+        let run_id = RunId::new("child");
+        assert!(state.source.is_some());
+        state.accepted = true;
+        Ok(if state.receipt.is_some() {
+            LaunchReply::Succeeded {
+                run_id,
+                output: Value::Null,
+            }
+        } else {
+            LaunchReply::Accepted { run_id }
+        })
+    }
+
+    async fn abandon(&self, _visit: &LaunchVisit) -> Result<(), LaunchError> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn registered_parent_keeps_its_offline_snapshot_and_applies_a_verified_return_once() {
+    let f = Fixture::new().await;
+    let repo = &f.repo;
+    let visit = f.visit("visit");
+    let assignment = Arc::new(Assignment {
+        source: f.parent.source.clone().unwrap(),
+        state: Mutex::new(GitLaunchState::default()),
+    });
+    let controller = |attempt: &str| GitController {
+        attempt: RunId::new(attempt.to_owned()),
+        inner: assignment.clone(),
+        port: assignment.clone(),
+        validator: None,
+        containment: None,
+        admitted: f.parent.clone(),
+        environment: RunEnvironment::without_credentials(),
+        workspace: repo.workspace.clone(),
+        storage: repo.root.child("handoffs"),
+        git: "/usr/bin/git".into(),
+        network: f.native.clone(),
+        token: None,
+        credentials: None,
+    };
+    fs::write(repo.workspace.join("dirty"), "before").unwrap();
+    assert!(matches!(
+        controller("parent").sync(&visit).await.unwrap(),
+        LaunchReply::Accepted { .. }
+    ));
+    let snapshot = assignment.state.lock().unwrap().source.clone().unwrap();
+    fs::write(repo.workspace.join("dirty"), "later").unwrap();
+    let successor = controller("successor");
+    assert!(matches!(
+        successor.sync(&visit).await.unwrap(),
+        LaunchReply::Accepted { .. }
+    ));
+    git(
+        repo.root.path(),
+        &[
+            "clone",
+            "--branch",
+            snapshot.branch.as_str(),
+            "remote.git",
+            "child",
+        ],
+    );
+    assert_eq!(repo.root.read("child/dirty"), "before");
+    fs::write(repo.root.child("child/result"), "returned").unwrap();
+    let receipt = f.returned("child", &snapshot, None).await.unwrap();
+    let mut wrong = receipt.clone();
+    wrong["headRevision"] = json!(snapshot.revision);
+    assignment.state.lock().unwrap().receipt = Some(wrong);
+    assert_eq!(
+        successor.sync(&visit).await.unwrap_err(),
+        LaunchError::Unsupported
+    );
+    assert!(!repo.workspace.join("result").exists());
+    assignment.state.lock().unwrap().receipt = Some(receipt);
+    assert!(matches!(
+        successor.sync(&visit).await.unwrap(),
+        LaunchReply::Succeeded { .. }
+    ));
+    let (_stop, cancel) = watch::channel(false);
+    successor
+        .reconcile(std::slice::from_ref(&visit), cancel.clone())
+        .await
+        .unwrap();
+    assert_eq!(repo.root.read("workspace/result"), "returned");
+    assert_eq!(repo.root.read("workspace/dirty"), "later");
+    fs::write(repo.workspace.join("result"), "after").unwrap();
+    controller("replay")
+        .reconcile(&[visit], cancel)
+        .await
+        .unwrap();
+    assert_eq!(repo.root.read("workspace/result"), "after");
+}

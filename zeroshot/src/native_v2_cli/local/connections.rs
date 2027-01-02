@@ -98,6 +98,18 @@ pub(crate) fn registered_github_token(
         })
 }
 
+pub(crate) fn resolve_registered_resume(
+    admitted: &crate::native_v2_contract::AdmittedRun,
+    explicit: RunConnectionValues,
+) -> Result<RunConnectionValues, NativeV2CliError> {
+    let requirements = admitted.connection_requirements();
+    if requirements.keys().all(|key| explicit.contains_key(key)) {
+        return Ok(explicit);
+    }
+    LocalConnectionStore::new(super::default_local_state_root()?)
+        .resolve_requirements(requirements, &explicit)
+}
+
 pub(crate) fn resolve_registered(
     submission: &openengine_cluster_protocol::RunSubmission,
     explicit: &RunConnectionValues,

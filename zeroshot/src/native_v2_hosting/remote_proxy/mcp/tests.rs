@@ -43,6 +43,10 @@ fn registered_mcp_accepts_only_the_authenticated_attempt_and_exact_selection() {
             .is_none()
     );
     assert!(bindings.resolve(&run, &Default::default()).is_none());
+    let successor = RunId::new("successor");
+    let restored = bindings.for_attempt(&successor);
+    assert!(restored.resolve(&run, &required).is_none());
+    assert!(restored.resolve(&successor, &required).is_some());
     assert!(bind(&run, &plan, None).is_err());
     assert!(bind(&run, &plan, Some(&mut proxy)).is_err());
     assert_eq!(mcp::discovery(&Registered).harnesses.len(), 5);

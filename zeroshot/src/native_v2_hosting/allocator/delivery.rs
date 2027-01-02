@@ -40,7 +40,10 @@ impl ProductionCapsuleAllocator {
                 )?,
                 issues: self.candidate_issue_delivery(request, pending).await?,
                 token: request.github_token.map(Arc::<str>::from),
-                handoff_return: self.handoff_return(request, pending).await?,
+                handoff_return: self
+                    .handoff_return(request.run_id, request.admitted, &pending.state.run_root)
+                    .await?
+                    .map(|grant| grant.local(&self.handoff_network(request.run_id))),
                 validator,
                 ..Default::default()
             },

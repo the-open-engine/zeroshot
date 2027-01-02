@@ -26,6 +26,7 @@ pub struct LocalTransfer<'a> {
     pub(super) native: &'a BTreeMap<String, String>,
     pub(super) state: PathBuf,
     pub(super) store: Store<'a>,
+    pub(super) attempt: Option<&'a RunId>,
     pub(super) repair: Option<&'a super::hosted::RepairRunner>,
     pub(super) validator: Option<&'a TrustedDeliveryValidator>,
     token: Option<&'a str>,
@@ -65,6 +66,7 @@ impl<'a> LocalTransfer<'a> {
             native,
             store: Store::new(program, state),
             state: state.to_owned(),
+            attempt: None,
             repair: None,
             validator: None,
             token: None,
@@ -123,6 +125,15 @@ impl<'a> LocalTransfer<'a> {
     pub(super) fn intent(&self) -> Result<Intent, String> {
         read(&self.state.join("publication.json"))?
             .ok_or_else(|| "hand-off publication missing".into())
+    }
+
+    // Use this attempt's live credential transport while the visit retains
+    // the identity of its original owner.
+    pub(super) fn repair_owner(&self) -> Result<RunId, String> {
+        match self.attempt {
+            Some(id) => Ok(id.clone()),
+            None => Ok(self.intent()?.owner),
+        }
     }
 
     fn record(&self, intent: &Intent) -> Result<(), String> {
@@ -499,19 +510,26 @@ impl ReturnAuthority {
         let Some(source) = read::<ResolvedSource>(&storage.join("handoff-return.json"))? else {
             return Ok(None);
         };
+        Self::granted(storage, parent, source).map(Some)
+    }
+
+    pub(crate) fn granted(
+        storage: &Path,
+        parent: &AdmittedRun,
+        source: ResolvedSource,
+    ) -> Result<Self, String> {
         if Some(&source) != parent.source.as_ref()
             || !source.branch.as_str().starts_with("zeroshot/visit-")
-            || crate::native_v2_admission::delivery_mode(&parent.graph.root)
-                != Some(DeliveryMode::Push)
+            || !super::hosted::requires_child_grant(&parent.graph.root)
         {
             return Err("hand-off delivery authority differs from admission".into());
         }
         let storage = storage.join("handoff-push");
         platform::ensure_private_directory(&storage).map_err(error)?;
-        Ok(Some(Self {
+        Ok(Self {
             source,
             storage,
             native: None,
-        }))
+        })
     }
 }

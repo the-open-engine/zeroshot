@@ -565,3 +565,187 @@ async fn direct_logs_select_snapshot_tail_and_follow_on_the_public_transport() {
     assert_eq!(event.record.message.as_str(), "live");
     server.abort();
 }
+
+async fn add_handoff_part(factory: &RequestFactory, parts: &[&RunId], index: usize, label: &str) {
+    let root = parts[0];
+    let part = parts[index];
+    let previous = parts[..index].last().copied();
+    let finished = index + 1 == parts.len();
+    let mut submission = request().submission;
+    submission.graph = full_graph(vec![success_node_named("worker")]);
+    submission.initial_input = Value::Null;
+    let mut admitted = NativeV2Admission
+        .admit_with_policy(submission, DeliveryPolicy::Optional)
+        .await
+        .assert_value();
+    admitted.public_run_id = Some(root.clone());
+    factory
+        .ledger
+        .create_or_get(CreateRun {
+            run_id: part.clone(),
+            submission_key: IdempotencyKey::new(part.as_str()).assert_value(),
+            submission_digest: Sha256Digest::new("f".repeat(64)).assert_value(),
+            admitted,
+        })
+        .await
+        .assert_value();
+    let mut events = Vec::new();
+    if let Some(previous) = previous {
+        events.push(
+            crate::v2_run_ledger::vector_event(
+                part,
+                RunVectorContent::Continuation {
+                    resumed_from: previous.clone(),
+                    checkpoint_id: None,
+                    history_through: None,
+                },
+            )
+            .assert_value(),
+        );
+    }
+    events.extend([
+        RunEvent::RunStarted,
+        started(part),
+        log(label),
+        completed(part),
+    ]);
+    events.push(if finished {
+        RunEvent::Terminal {
+            result: TerminalResult::Succeeded {
+                output: Value::Null,
+            },
+        }
+    } else {
+        RunEvent::Suspended {
+            suspension: RunSuspension::Handoff {
+                node: NodeName::new("worker").assert_value(),
+                created_at: UnixTimestampMillis::MIN,
+                child_run_id: RunId::new(uuid::Uuid::now_v7().to_string()),
+                handoff_children: vec![],
+            },
+        }
+    });
+    factory.ledger.append(part, events).await.assert_value();
+    if let Some(previous) = previous {
+        factory
+            .allocator
+            .claims
+            .lock()
+            .assert_value()
+            .insert(previous.clone(), part.clone());
+    }
+}
+
+#[tokio::test]
+async fn registered_handoff_streams_and_dispatch_pages_share_one_cursor_after_two_wakes() {
+    use crate::native_v2_cli::{CliSubscription, CliSubscriptionItem};
+    use crate::native_v2_observability::{history, run_position};
+    use crate::native_v2_target::TargetEndpoint;
+    use crate::v2_run_ledger::cursor_for;
+    let factory = Arc::new(RequestFactory {
+        ledger: Arc::new(FakeRunLedger::new()),
+        allocator: Arc::new(RequestAllocator::default()),
+    });
+    let target = Arc::new(NativeV2TargetAuthority::new(factory.clone()));
+    let controller = target.controller().await.assert_value();
+    let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let address = listener.local_addr().assert_value();
+    let server = NativeV2TargetServer::new_registered(
+        target,
+        identity(),
+        format!("ws://{address}{OECP_PATH}"),
+        None,
+    )
+    .assert_value();
+    let task = tokio::spawn(Arc::new(server).serve(listener));
+    let endpoint = TargetEndpoint::reverse(&format!("http://{address}"), "relay").assert_value();
+    let client = endpoint.client();
+    let root = run_id();
+    let second = other_run_id();
+    let third = RunId::new(uuid::Uuid::now_v7().to_string());
+    let position = |at| run_position(&root, &root, &cursor_for(at));
+    let parts = [&root, &second, &third];
+    add_handoff_part(&factory, &parts, 0, "initial").await;
+    let mut watch = client
+        .watch(RunWatchParams {
+            run_id: root.clone(),
+            part_id: None,
+            from_cursor: Some(position(5)),
+        })
+        .await
+        .assert_value();
+    add_handoff_part(&factory, &parts, 1, "second").await;
+    let parked = client
+        .status(RunStatusParams::new(root.clone()))
+        .await
+        .assert_value();
+    assert_eq!(parked.at_cursor, position(11));
+    let assignment =
+        crate::native_v2_target_authority::registered::Assignment::load(&controller, &root)
+            .await
+            .assert_value();
+    let mut guard = parked.at_cursor;
+    assignment.local(&mut guard).assert_value();
+    assert_eq!(guard, run_position(&root, &second, &cursor_for(6)));
+    assert!(assignment.local(&mut guard).is_err());
+    add_handoff_part(&factory, &parts, 2, "third").await;
+    let status = client
+        .status(RunStatusParams::new(root.clone()))
+        .await
+        .assert_value();
+    assert_eq!(status.at_cursor, position(17));
+    let receipt = client
+        .force(openengine_cluster_protocol::RunForceParams::new(
+            root.clone(),
+        ))
+        .await
+        .assert_value();
+    assert_eq!(receipt.at_cursor, status.at_cursor);
+    let mut last = None;
+    while let Some(CliSubscriptionItem::Event(event)) =
+        tokio::time::timeout(Duration::from_secs(3), watch.next())
+            .await
+            .assert_value()
+            .assert_value()
+    {
+        last = Some(event.cursor);
+    }
+    assert_eq!(last, Some(status.at_cursor));
+    let mut logs = client
+        .logs(RunLogsParams {
+            from_cursor: Some(position(9)),
+            ..RunLogsParams::new(root.clone())
+        })
+        .await
+        .assert_value();
+    let Some(CliSubscriptionItem::Event(event)) = logs.next().await.assert_value() else {
+        panic!("missing log after reconnect")
+    };
+    assert_eq!(event.record.message.as_str(), "third");
+    assert_eq!(event.cursor, position(15));
+    let definition = endpoint.history_definition(&root).await.assert_value();
+    assert_eq!(definition["cursor"], "v2:17");
+    assert_eq!(definition["runId"], json!(root));
+    let mut after = cursor_for(0);
+    for expected in [5, 11, 17] {
+        let page: history::HistoryPage = serde_json::from_value(
+            endpoint
+                .history_page(&root, Some(after.clone()))
+                .await
+                .assert_value(),
+        )
+        .assert_value();
+        history::validate_history_page(&page, &after).assert_value();
+        assert_eq!(page.next_cursor, cursor_for(expected));
+        assert_eq!(page.head_cursor, cursor_for(17));
+        assert_eq!(
+            page.events
+                .iter()
+                .filter(|r| r["event"]["kind"] == "node_started")
+                .count(),
+            1
+        );
+        after = page.next_cursor;
+    }
+    task.abort();
+}

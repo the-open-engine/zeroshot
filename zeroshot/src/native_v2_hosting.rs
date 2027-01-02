@@ -9,6 +9,7 @@ mod allocator;
 mod connections;
 mod delivery_validation;
 mod environment;
+mod registered_resume;
 pub(crate) mod remote_proxy;
 mod repository;
 mod workspaces;
@@ -519,6 +520,15 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
             .await
     }
 
+    async fn resume_handoff(
+        &self,
+        controller: &NativeV2PlatformController,
+        params: openengine_cluster_protocol::RunResumeParams,
+        proxy: Option<openengine_cluster_protocol::UpstreamProxy>,
+    ) -> Result<openengine_cluster_protocol::RunResumeResult, TargetAuthorityError> {
+        self.resume_registered(controller, params, proxy).await
+    }
+
     fn exposes_history(&self) -> bool {
         self.runner_policy
             .offers(crate::native_v2_cli::OptionalCapability::History)
@@ -774,18 +784,7 @@ impl ProductionTargetControllerFactory {
         let Some(contained) = self.registered_contained else {
             return Ok(());
         };
-        if controller
-            .list()
-            .await
-            .map_err(project_platform_error)?
-            .iter()
-            .any(|run| !run.phase.protocol_phase().is_terminal())
-        {
-            return Err(TargetAuthorityError::new(
-                crate::native_v2_target_authority::TargetAuthorityErrorKind::Busy,
-                "target busy",
-            ));
-        }
+        registered_resume::ensure_free(controller).await?;
         self.runner_policy.validate(request)?;
         if !contained {
             crate::native_v2_local::validate_registered_logins(
@@ -917,7 +916,7 @@ impl ProductionTargetControllerFactory {
         // releasing a frozen workspace would retire the key and prevent retry.
         // A pending listener is dropped automatically on any subsequent refusal.
         let pending_proxy = if let Some(scope) = upstream_proxy {
-            remote_proxy::prepare(&run_id, scope, mcp)
+            remote_proxy::prepare(&run_id, &run_id, scope, mcp)
                 .await
                 .map_err(|()| {
                     TargetAuthorityError::unavailable("upstream credential proxy unavailable")

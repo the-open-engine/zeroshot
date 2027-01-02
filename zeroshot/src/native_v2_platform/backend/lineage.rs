@@ -226,7 +226,7 @@ impl NativeV2PlatformController {
         Ok((family, part))
     }
 
-    pub(super) async fn read_history_target(
+    pub(crate) async fn read_history_target(
         &self,
         run: &RunId,
         selected: Option<&RunId>,
@@ -251,6 +251,31 @@ impl NativeV2PlatformController {
             None
         };
         Ok((family, part, timeline))
+    }
+
+    /// Validate an external runner wake against the latest public position before
+    /// resolving any credentials. Resume checks the position again under the control lock.
+    pub(crate) async fn handoff_source(
+        &self,
+        run: &RunId,
+        revision: Option<&openengine_cluster_protocol::Cursor>,
+    ) -> Result<(RunId, crate::native_v2_contract::AdmittedRun), NativeV2PlatformError> {
+        let family = self.run_lineage(run).await?;
+        let current = self.projected_status(&family, None).await?;
+        if family.root() != run
+            || Some(&current.at_cursor) != revision
+            || !matches!(
+                current.status,
+                openengine_cluster_protocol::RunStatus::Suspended {
+                    suspension: openengine_cluster_protocol::RunSuspension::Handoff { .. },
+                    ..
+                }
+            )
+        {
+            return Err(NativeV2PlatformError::StalePart(family.current().clone()));
+        }
+        let source = self.recoverable_resume_source(family.current()).await?;
+        Ok((family.current().clone(), source.admitted))
     }
 
     pub(super) async fn current_target(

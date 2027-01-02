@@ -147,6 +147,25 @@ async fn cached_failure_uses_verified_root_and_committed_current_execution_only(
     let attempts = harness.ledger.reads.attempts.load(Ordering::SeqCst);
     harness.ledger.reads.hold(true);
     let response = wire(&dispatcher, "run/status", json!({"runId":root})).await;
+    let mut cached = openengine_cluster_server::ClusterBackend::run_status(
+        &harness.controller,
+        &ConnectionContext::default(),
+        RunStatusParams::new(root.clone()),
+    )
+    .await
+    .assert_value();
+    let position = cached.at_cursor.clone();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        crate::native_v2_target_authority::registered::Assignment::project_status(
+            &harness.controller,
+            &mut cached,
+        ),
+    )
+    .await
+    .assert_value()
+    .assert_value();
+    assert_eq!(cached.at_cursor, position);
     assert_eq!(response["result"]["runId"], json!(root), "{response}");
     assert_eq!(
         response["result"]["status"]["terminalResult"]["reason"],

@@ -101,13 +101,14 @@ struct Bridge<'a> {
 
 pub(super) async fn prepare(
     run: &RunId,
+    assignment: &RunId,
     scope: UpstreamProxy,
     mcp: Option<mcp::Bindings>,
 ) -> Result<Option<Attempt>, ()> {
     let upstream = SERVER.get().ok_or(())?;
     if scope.hosts.is_empty()
         || scope.grant.is_empty()
-        || uuid::Uuid::parse_str(run.as_str()).is_err()
+        || uuid::Uuid::parse_str(assignment.as_str()).is_err()
     {
         return Err(());
     }
@@ -117,7 +118,7 @@ pub(super) async fn prepare(
     let endpoint = format!(
         "{}/api/v1/registered-targets/proxy/{}",
         upstream.origin,
-        run.as_str()
+        assignment.as_str()
     );
     let bridge = Arc::new(Bridge {
         endpoint,
@@ -156,7 +157,7 @@ pub(super) async fn prepare(
         }
     });
     Ok(Some(Attempt {
-        mcp,
+        mcp: mcp.map(|bindings| bindings.for_attempt(run)),
         run: run.clone(),
         values,
         listener,

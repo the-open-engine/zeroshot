@@ -447,9 +447,11 @@ impl NativeAllocator {
         if let Some(hooks) = &attempt.hooks {
             hooks.prepare(&request, loss.clone()).await?;
         }
-        let runner = self.runner(&request, &attempt, (&paths, &environment))?;
+        let runner = self
+            .runner(&request, &attempt, (&paths, &environment))
+            .await?;
         let mut capsule = AllocatedCapsule::new(runner, loss, attempt.clone());
-        self.bind_files(&request, (&paths, &attempt), &mut capsule);
+        self.bind_launches(&request, (&paths, &attempt, environment), &mut capsule)?;
         capsule.checkpoints = Some(
             self.checkpoints_for(&request, &attempt.owner, predecessor)
                 .await?,
@@ -457,7 +459,7 @@ impl NativeAllocator {
         Ok(capsule)
     }
 
-    fn runner(
+    async fn runner(
         &self,
         request: &CapsuleAllocationRequest<'_>,
         attempt: &NativeAttempt,
@@ -479,7 +481,11 @@ impl NativeAllocator {
                 git_credentials: request.git_credentials.cloned(),
                 native_environment: environment,
             },
-            local::DeliveryAttribution {
+            local::DeliveryContext {
+                handoff_return: self
+                    .host
+                    .handoff_return(request.run_id, request.admitted, &attempt.root)
+                    .await?,
                 author: request.commit_identity.cloned(),
                 co_author: request.commit_co_author.cloned(),
             },
@@ -496,23 +502,46 @@ impl NativeAllocator {
         Ok(runner)
     }
 
-    fn bind_files(
+    fn bind_launches(
         &self,
         request: &CapsuleAllocationRequest<'_>,
-        (paths, attempt): (&CapsuleBuildPaths, &NativeAttempt),
+        (paths, attempt, environment): (
+            &CapsuleBuildPaths,
+            &NativeAttempt,
+            BTreeMap<String, String>,
+        ),
         capsule: &mut AllocatedCapsule,
-    ) {
+    ) -> Result<(), Failure> {
         let public = request
             .admitted
             .public_run_id
             .as_ref()
             .unwrap_or(request.run_id);
 
-        if let Some(inner) = self.host.launch_controller(public) {
+        if let Some(mut inner) = self.host.launch_controller(public) {
             use crate::native_v2_files::launch::{LaunchFiles, RegisteredPublisher};
+            use crate::native_v2_request::handoff::{hosted::GitController, publishing_node};
+            if publishing_node(&request.admitted.graph.root, false).is_some() {
+                inner = Arc::new(GitController {
+                    attempt: request.run_id.clone(),
+                    inner,
+                    port: self.host.git_port(public).ok_or(Failure::Runtime)?,
+                    admitted: request.admitted.clone(),
+                    environment: request.preparation.environment.clone(),
+                    workspace: paths.workspace.clone(),
+                    storage: attempt.root.join("handoffs"),
+                    git: local::local_delivery_git(&environment, &paths.workspace)
+                        .map_err(|_| Failure::Runtime)?,
+                    network: environment,
+                    token: request.github_token.map(str::to_owned),
+                    credentials: request.git_credentials.cloned(),
+                    validator: None,
+                    containment: None,
+                });
+            }
             let Some(files) = self.host.config.workspace_files.clone() else {
                 capsule.launch_controller = Some(inner);
-                return;
+                return Ok(());
             };
             if let Some(publisher) = self.host.config.file_publisher(&paths.workspace) {
                 capsule.file_publisher = Some(Arc::new(RegisteredPublisher {
@@ -536,6 +565,7 @@ impl NativeAllocator {
                 }),
             }));
         }
+        Ok(())
     }
 
     async fn checkpoints_for(

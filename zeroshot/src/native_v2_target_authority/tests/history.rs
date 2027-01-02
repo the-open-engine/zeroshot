@@ -327,7 +327,13 @@ async fn launch_names_private_history_exports_legacy_definitions_and_bounded_pag
         .await
         .assert_value()
         .assert_value();
-    let service = fixture.target.history().await.assert_value();
+    let service = fixture
+        .target
+        .history_controller()
+        .await
+        .assert_value()
+        .observations()
+        .history();
     let response = fixture.post(DEFINITION, json!({"runId":run_id()})).await;
     assert_eq!(response.status, 200);
     let definition: RunDefinition = serde_json::from_slice(&response.body).assert_value();

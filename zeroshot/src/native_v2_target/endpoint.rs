@@ -84,7 +84,7 @@ impl TargetEndpoint {
         request: openengine_cluster_protocol::TargetRunRequest,
         revision: openengine_cluster_protocol::Cursor,
     ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
-        if !self.reverse || request.github_token_checkout_only {
+        if !self.reverse {
             return Err(NativeV2CliError::Target(
                 "handoff continuation requires a registered relay and resumable authority".into(),
             ));
@@ -93,11 +93,25 @@ impl TargetEndpoint {
         params.if_revision = Some(revision);
         params.connections = request.connections;
         params.connection_resolver = request.connection_resolver;
-        params.github_token = request.github_token;
+        // The workspace is retained. A checkout-only token is never a delivery grant.
+        params.github_token = request
+            .github_token
+            .filter(|_| !request.github_token_checkout_only);
         params.git_credentials = request.git_credentials;
         params.commit_identity = request.commit_identity;
         params.commit_co_author = request.commit_co_author;
-        self.client().resume_registered(params).await
+        let target = &self.connector.registry.0;
+        self.connector
+            .authority
+            .resume_registered(
+                &target.origin,
+                crate::native_v2_target_authority::RegisteredResume {
+                    params,
+                    upstream_proxy: request.upstream_proxy,
+                },
+            )
+            .await
+            .map_err(|e| e.into_cli(target))
     }
 
     /// Read the credential-free admitted definition over a registered connection.

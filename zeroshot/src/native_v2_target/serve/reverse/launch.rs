@@ -1,8 +1,12 @@
 //! Authenticated runner callbacks go only to the enrollment origin. The runner
 //! credential stays in the serving process and is never supplied to a worker.
 use super::{Client, Identity, API, TIMEOUT};
-use crate::native_v2_request::launch::{
-    LaunchError, LaunchVisit, LaunchReply, RunLaunchController, LaunchFactory,
+use crate::native_v2_request::{
+    handoff::hosted::{GitLaunchPort, GitLaunchRequest, GitLaunchState},
+    launch::{
+        LaunchError, LaunchVisit, LaunchReply, RunLaunchController, LaunchFactory,
+        RegisteredController,
+    },
 };
 use openengine_cluster_protocol::RunId;
 use std::sync::Arc;
@@ -23,23 +27,23 @@ pub(super) fn factory(client: Client, identity: &Identity) -> LaunchFactory {
             run: run.clone(),
             client: client.clone(),
             token: token.clone(),
-            endpoint: format!("{origin}{API}/launch"),
+            endpoint: format!("{origin}{API}/launch/{}", run.as_str()),
         })
     })
 }
 
 impl Controller {
-    async fn send(&self, visit: &LaunchVisit, abandon: bool) -> Result<LaunchReply, LaunchError> {
+    async fn send<T: serde::de::DeserializeOwned>(
+        &self,
+        url: &str,
+        request: &impl serde::Serialize,
+    ) -> Result<T, LaunchError> {
         let response = self
             .client
-            .post(format!(
-                "{}/{}",
-                self.endpoint,
-                visit.parent_run_id.as_str()
-            ))
+            .post(url)
             .timeout(TIMEOUT)
             .bearer_auth(self.token.as_ref())
-            .json(&serde_json::json!({"visit":visit,"abandon":abandon}))
+            .json(request)
             .send()
             .await
             .map_err(|_| LaunchError::Unavailable)?;
@@ -50,16 +54,34 @@ impl Controller {
     }
 }
 
+impl RegisteredController for Controller {}
+
+#[async_trait::async_trait]
+impl GitLaunchPort for Controller {
+    async fn exchange(&self, request: &GitLaunchRequest) -> Result<GitLaunchState, LaunchError> {
+        self.send(&format!("{}/git", self.endpoint), request).await
+    }
+}
+
 #[async_trait::async_trait]
 impl RunLaunchController for Controller {
     fn registered_files(&self) -> Option<&dyn RegisteredFiles> {
         Some(self)
     }
     async fn sync(&self, visit: &LaunchVisit) -> Result<LaunchReply, LaunchError> {
-        self.send(visit, false).await
+        self.send(
+            &self.endpoint,
+            &serde_json::json!({"visit":visit,"abandon":false}),
+        )
+        .await
     }
     async fn abandon(&self, visit: &LaunchVisit) -> Result<(), LaunchError> {
-        self.send(visit, true).await.map(drop)
+        self.send::<LaunchReply>(
+            &self.endpoint,
+            &serde_json::json!({"visit":visit,"abandon":true}),
+        )
+        .await
+        .map(drop)
     }
 }
 
@@ -71,7 +93,7 @@ use std::{collections::BTreeSet, io::Write, time::Duration};
 
 impl Controller {
     fn file_url(&self, key: &str) -> String {
-        format!("{}/{}/files/{key}", self.endpoint, self.run.as_str())
+        format!("{}/files/{key}", self.endpoint)
     }
     async fn transfer(
         &self,
@@ -89,9 +111,10 @@ impl Controller {
     fn checked(response: reqwest::Response) -> Result<reqwest::Response, LaunchError> {
         match response.status() {
             StatusCode::OK | StatusCode::NO_CONTENT => Ok(response),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
-                Err(LaunchError::Obsolete)
-            }
+            StatusCode::UNAUTHORIZED
+            | StatusCode::FORBIDDEN
+            | StatusCode::CONFLICT
+            | StatusCode::GONE => Err(LaunchError::Obsolete),
             StatusCode::TOO_MANY_REQUESTS | StatusCode::REQUEST_TIMEOUT => {
                 Err(LaunchError::Unavailable)
             }

@@ -436,3 +436,55 @@ async fn direct_target_keeps_authoritative_deadline_refusal_without_a_successor(
     ));
     task.abort();
 }
+
+#[tokio::test]
+async fn registered_handoff_requires_a_guarded_relay_and_renews_only_execution_credentials() {
+    use crate::native_v2_target::TargetEndpoint;
+    use openengine_cluster_protocol::{Cursor, UpstreamProxy};
+    let factory = Arc::new(FakeFactory {
+        workspace_checkpoints: true,
+        ..FakeFactory::default()
+    });
+    let (direct, _, direct_task) = direct_test_server(factory.clone()).await;
+    fn post(body: &[u8]) -> TestHttpRequest<'_> {
+        TestHttpRequest::body("POST", REGISTERED_RESUME_PATH, None, body)
+    }
+    assert_eq!(http(direct, post(b"{}")).await.status, 404);
+    direct_task.abort();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.assert_value();
+    let address = listener.local_addr().assert_value();
+    let server = NativeV2TargetServer::new_registered(
+        Arc::new(NativeV2TargetAuthority::new(factory.clone())),
+        identity(),
+        format!("ws://{address}{OECP_PATH}"),
+        None,
+    )
+    .assert_value();
+    let task = tokio::spawn(Arc::new(server).serve(listener));
+    for mut params in [
+        json!({}),
+        json!({"ifRevision":"x","discardWorkspaceChanges":true}),
+    ] {
+        params["runId"] = json!(run_id());
+        let body = serde_json::to_vec(&json!({"params":params})).assert_value();
+        assert_eq!(http(address, post(&body)).await.status, 400);
+    }
+    assert_eq!(factory.controllers.load(Ordering::SeqCst), 0);
+    let mut request = request();
+    request.github_token_checkout_only = true;
+    request.github_token = Some("checkout-only".into());
+    request.upstream_proxy = Some(UpstreamProxy {
+        grant: "fresh-grant".into(),
+        hosts: vec!["github.com".into()],
+        mcp: None,
+    });
+    let endpoint = TargetEndpoint::reverse(&format!("http://{address}"), "relay").assert_value();
+    let result = endpoint
+        .resume_handoff(request, Cursor::new("suspended"))
+        .await
+        .assert_value();
+    assert_eq!(result.run_id, run_id());
+    assert_ne!(result.current_part_id, other_run_id());
+    task.abort();
+}

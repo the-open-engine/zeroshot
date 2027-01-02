@@ -31,6 +31,7 @@ use super::{
     TargetOecpSession, TargetRunRequest, TargetSessionAuthority,
 };
 use crate::native_v2_platform::{NativeV2PlatformController, platform_backend_error};
+use super::registered::Assignment;
 use super::private_access::{PrivateTargetAccess, TargetBootstrapKey};
 
 #[path = "transport_files.rs"]
@@ -313,9 +314,8 @@ impl NativeV2TargetServer {
         let binding = ConnectionBinding::new(
             Arc::new(TargetOecpBackend {
                 controller,
-                registered_handoffs: matches!(self.access, TargetServerAccess::Registered(_))
-                    && self.workspace_checkpoints(),
                 private_tasks: self.access.private_tasks(),
+                registered: matches!(self.access, TargetServerAccess::Registered(_)),
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
                 script_bindings: self.target.factory.supports_script_bindings(),
@@ -356,6 +356,12 @@ impl NativeV2TargetServer {
             TARGET_PRIVATE_BOOTSTRAP_PATH => self.handle_private_bootstrap(request).await,
             history::DEFINITION_PATH | history::PAGE_PATH => self.handle_history(request).await,
             RUN_PATH => self.handle_run(request).await,
+            super::REGISTERED_RESUME_PATH
+                if matches!(self.access, TargetServerAccess::Registered(_))
+                    && self.workspace_checkpoints() =>
+            {
+                self.handle_registered_resume(request).await
+            }
             openengine_cluster_protocol::TARGET_RESOURCE_RESOLUTION_PATH => {
                 self.handle_resource_resolution(request).await
             }
@@ -463,6 +469,42 @@ impl NativeV2TargetServer {
                 not_found_response()
             }
             Err(error) => authority_error_response(error),
+        }
+    }
+
+    async fn handle_registered_resume(&self, request: HttpRequest) -> HttpResponse {
+        let Ok(super::RegisteredResume {
+            params,
+            upstream_proxy,
+        }) = openengine_cluster_protocol::bounded_json_from_slice(&request.body)
+        else {
+            return invalid_request_response("malformed registered continuation");
+        };
+        if !is_canonical_uuid_v7(&params.run_id)
+            || params.if_revision.is_none()
+            || params.from.is_some()
+            || params.runtime.is_some()
+            || params.discard_workspace_changes.is_some()
+            || params.answer_vector_id.is_some()
+        {
+            return invalid_request_response("expected a guarded handoff continuation");
+        }
+        let target = self.target.clone();
+        let turn = target.submission_turn().await;
+        // As with initial admission, a lost relay must not interrupt the claim.
+        match tokio::spawn(async move {
+            let _turn = turn;
+            let controller = target.controller().await?;
+            target
+                .factory
+                .resume_handoff(&controller, params, upstream_proxy)
+                .await
+        })
+        .await
+        {
+            Ok(Ok(receipt)) => HttpResponse::private_json(200, &receipt),
+            Ok(Err(error)) => run_error_response(error),
+            Err(_) => unavailable_response(),
         }
     }
 
@@ -777,7 +819,7 @@ enum BearerPurpose {
 struct TargetOecpBackend {
     controller: Arc<NativeV2PlatformController>,
     private_tasks: bool,
-    registered_handoffs: bool,
+    registered: bool,
     workspace_recovery: bool,
     workspace_checkpoints: bool,
     script_bindings: bool,
@@ -825,7 +867,14 @@ impl ClusterBackend for TargetOecpBackend {
         if self.private_tasks {
             return self.controller.list_private().await;
         }
-        ClusterBackend::run_list(self.controller.as_ref(), context, params).await
+        let mut result =
+            ClusterBackend::run_list(self.controller.as_ref(), context, params).await?;
+        if self.registered {
+            for status in &mut result.runs {
+                Assignment::project_status(&self.controller, status).await?;
+            }
+        }
+        Ok(result)
     }
 
     async fn run_status(
@@ -840,7 +889,8 @@ impl ClusterBackend for TargetOecpBackend {
                 .await
                 .map_err(platform_backend_error);
         }
-        ClusterBackend::run_status(self.controller.as_ref(), context, params).await
+        let result = ClusterBackend::run_status(self.controller.as_ref(), context, params).await?;
+        self.status_receipt(result).await
     }
 
     async fn run_watch(
@@ -851,7 +901,21 @@ impl ClusterBackend for TargetOecpBackend {
         if self.private_tasks {
             return self.controller.watch_private(params).await;
         }
-        ClusterBackend::run_watch(self.controller.as_ref(), context, params).await
+        if !self.registered {
+            return ClusterBackend::run_watch(self.controller.as_ref(), context, params).await;
+        }
+        let mut params = params;
+        let assignment =
+            Assignment::open(&self.controller, &params.run_id, &mut params.from_cursor).await?;
+        let (mut receipt, stream) =
+            ClusterBackend::run_watch(self.controller.as_ref(), context, params).await?;
+        assignment.project(&mut receipt.at_cursor)?;
+
+        let stream = assignment.stream(self.controller.clone(), stream, |assignment, event| {
+            assignment.project(&mut event.cursor)?;
+            assignment.status(&mut event.status)
+        });
+        Ok((receipt, stream))
     }
 
     async fn run_logs(
@@ -862,7 +926,29 @@ impl ClusterBackend for TargetOecpBackend {
         if self.private_tasks {
             return self.controller.logs_private(params).await;
         }
-        ClusterBackend::run_logs(self.controller.as_ref(), context, params).await
+        if !self.registered {
+            return ClusterBackend::run_logs(self.controller.as_ref(), context, params).await;
+        }
+        let mut params = params;
+        let assignment = Assignment::open(
+            &self.controller,
+            &params.run_id,
+            params
+                .from_cursor
+                .iter_mut()
+                .chain(&mut params.through_cursor),
+        )
+        .await?;
+        let (mut receipt, stream) =
+            ClusterBackend::run_logs(self.controller.as_ref(), context, params).await?;
+        assignment.project(&mut receipt.at_cursor)?;
+        if let Some(through) = &mut receipt.through_cursor {
+            assignment.project(through)?;
+        }
+        let stream = assignment.stream(self.controller.clone(), stream, |assignment, event| {
+            assignment.project(&mut event.cursor)
+        });
+        Ok((receipt, stream))
     }
 
     async fn run_attach(
@@ -888,7 +974,18 @@ impl ClusterBackend for TargetOecpBackend {
                 .await
                 .map_err(platform_backend_error);
         }
-        ClusterBackend::run_force(self.controller.as_ref(), context, params).await
+        let mut result =
+            ClusterBackend::run_force(self.controller.as_ref(), context, params).await?;
+        if self.registered {
+            Assignment::project_receipt(
+                &self.controller,
+                (&result.run_id, &result.part_id),
+                &mut result.at_cursor,
+                &mut result.status,
+            )
+            .await?;
+        }
+        Ok(result)
     }
 
     async fn run_steer(
@@ -925,7 +1022,8 @@ impl ClusterBackend for TargetOecpBackend {
                 .await
                 .map_err(platform_backend_error);
         }
-        ClusterBackend::run_suspend(self.controller.as_ref(), context, params).await
+        let result = ClusterBackend::run_suspend(self.controller.as_ref(), context, params).await?;
+        self.status_receipt(result).await
     }
 
     async fn run_vectors(
@@ -1052,29 +1150,6 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         mut params: RunResumeParams,
     ) -> Result<RunResumeResult, BackendError> {
-        if self.registered_handoffs
-            && params.from.is_none()
-            && params.runtime.is_none()
-            && params.discard_workspace_changes.is_none()
-            && params.if_revision.is_some()
-        {
-            let current = ClusterBackend::run_status(
-                self.controller.as_ref(),
-                context,
-                RunStatusParams::new(params.run_id.clone()),
-            )
-            .await?;
-            if matches!(
-                current.status,
-                openengine_cluster_protocol::RunStatus::Suspended {
-                    suspension: openengine_cluster_protocol::RunSuspension::Handoff { .. },
-                    ..
-                }
-            ) && Some(current.at_cursor) == params.if_revision
-            {
-                return ClusterBackend::run_resume(self.controller.as_ref(), context, params).await;
-            }
-        }
         if !self.workspace_recovery {
             return Err(workspace_recovery_unavailable());
         }
@@ -1147,6 +1222,16 @@ fn workspace_checkpoints_unavailable() -> BackendError {
 }
 
 impl TargetOecpBackend {
+    async fn status_receipt(
+        &self,
+        mut result: RunStatusResult,
+    ) -> Result<RunStatusResult, BackendError> {
+        if self.registered {
+            Assignment::project_status(&self.controller, &mut result).await?;
+        }
+        Ok(result)
+    }
+
     fn prepare_resume_runtime(
         &self,
         runtime: &mut openengine_cluster_protocol::RunResumeRuntime,
