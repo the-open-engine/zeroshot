@@ -98,7 +98,7 @@ impl NativeAllocator {
                 inputs = Some(files.input_location(owner).map_err(|_| Failure::Runtime)?);
             }
         }
-        let hooks = if fresh && request.admitted.environment.is_some() {
+        let hooks = if request.admitted.environment.is_some() {
             Some(EnvironmentHooks::registered(
                 (&paths.workspace, &paths.runtime_home),
                 environment,

@@ -500,6 +500,16 @@ async fn registered_native_inbox_survives_restart_and_reuses_exact_workspace() {
         printf 'first-worker' > worker-home
         printf null"#,
     ));
+    let hooks = root.child("hook-order");
+    request.submission.environment = Some(
+        serde_json::from_value(json!({
+            "variables": {"HOOK_LOG": hooks},
+            "setup": "echo setup >> \"$HOOK_LOG\"",
+            "startup": "echo startup >> \"$HOOK_LOG\"",
+            "teardown": "echo teardown >> \"$HOOK_LOG\""
+        }))
+        .unwrap(),
+    );
     let mut graph = serde_json::to_value(&request.submission.graph).unwrap();
     graph["root"]["children"].as_array_mut().unwrap().insert(1,json!({
         "kind":"verifier","name":"inbox","worker":inbox::INBOX_WORKER_REF,
@@ -553,6 +563,8 @@ async fn registered_native_inbox_survives_restart_and_reuses_exact_workspace() {
     })
     .await
     .unwrap();
+    let attempt = "setup\nstartup\nteardown\n";
+    assert_eq!(fs::read_to_string(&hooks).unwrap(), attempt);
     drop(factory);
     let reopened = ProductionTargetControllerFactory::new(config)
         .registered(false)
@@ -606,6 +618,7 @@ async fn registered_native_inbox_survives_restart_and_reuses_exact_workspace() {
     )
     .await
     .unwrap();
+    assert_eq!(fs::read_to_string(hooks).unwrap(), attempt.repeat(2));
     let status = reopened
         .status(RunStatusParams::new(successor))
         .await

@@ -312,21 +312,18 @@ impl ProductionCapsuleAllocator {
         }
         let filesystem = self.prepare_capsule_workspace(&pending, request, &paths)?;
         let active_process_pool = pending.process_pool;
-        // A registered wake continues the initialized workspace. A failed-run
-        // restart selects a new checkpoint and keeps ordinary hook semantics.
-        let continuing = request.continuing(self.registered);
-        if !continuing {
-            self.run_environment_hook(
-                request,
-                &filesystem,
-                HookContext {
-                    state: &pending.state,
-                    process_pool: active_process_pool,
-                    phase: HookPhase::Setup,
-                },
-            )
-            .await?;
-        }
+        // Teardown stops services on suspension. A retained workspace still
+        // needs a fresh setup and startup for each attempt.
+        self.run_environment_hook(
+            request,
+            &filesystem,
+            HookContext {
+                state: &pending.state,
+                process_pool: active_process_pool,
+                phase: HookPhase::Setup,
+            },
+        )
+        .await?;
         let restored_seed = if let Some((source_run_id, selection)) = &request.retained_restore {
             let seed = self
                 .restore_retained_workspace(
@@ -389,23 +386,21 @@ impl ProductionCapsuleAllocator {
                 process_pool: active_process_pool,
                 // A registered wake reuses existing input roots and materializes
                 // only missing roots for newly accepted answer pins.
-                restored: restored && !continuing,
+                restored: restored && !request.continuing(self.registered),
             },
         )?;
         self.install_context_sources(request, &filesystem, active_process_pool)
             .await?;
-        if !continuing {
-            self.run_environment_hook(
-                request,
-                &filesystem,
-                HookContext {
-                    state: &pending.state,
-                    process_pool: active_process_pool,
-                    phase: HookPhase::Startup,
-                },
-            )
-            .await?;
-        }
+        self.run_environment_hook(
+            request,
+            &filesystem,
+            HookContext {
+                state: &pending.state,
+                process_pool: active_process_pool,
+                phase: HookPhase::Startup,
+            },
+        )
+        .await?;
         if !restored && request.admitted.runtime.workspace_checkpoints {
             hosted_workspace
                 .checkpoints
