@@ -77,12 +77,46 @@ impl TargetEndpoint {
         TargetClient::new(&self.connector, &self.connector.registry.0.name)
     }
 
+    /// Negotiate recovery on the authenticated reverse tunnel. Legacy runners return None.
+    pub async fn registered_recovery(
+        &self,
+        request: &openengine_cluster_protocol::RegisteredRecovery,
+    ) -> Result<Option<openengine_cluster_protocol::RegisteredRecoveryReply>, NativeV2CliError>
+    {
+        use openengine_cluster_protocol::{REGISTERED_RECOVERY_KIND, REGISTERED_RECOVERY_PATH};
+        if !self.reverse {
+            return Err(NativeV2CliError::Target(
+                "registered connection required".into(),
+            ));
+        }
+        let target = &self.connector.registry.0;
+        let (_, wire) = self
+            .connector
+            .authority
+            .discovery(target)
+            .await
+            .map_err(|e| e.into_cli(target))?;
+        if !wire
+            .extensions
+            .registered_recovery
+            .is_some_and(|v| v.kind == REGISTERED_RECOVERY_KIND)
+        {
+            return Ok(None);
+        }
+        let body = serde_json::to_value(request)
+            .map_err(|_| NativeV2CliError::Protocol("invalid recovery request".into()))?;
+        let value = self.registered_post(REGISTERED_RECOVERY_PATH, body).await?;
+        serde_json::from_value(value)
+            .map(Some)
+            .map_err(|_| NativeV2CliError::Protocol("invalid recovery receipt".into()))
+    }
+
     /// Read the credential-free admitted definition over a registered connection.
     pub async fn history_definition(
         &self,
         run_id: &RunId,
     ) -> Result<serde_json::Value, NativeV2CliError> {
-        self.history_post(
+        self.registered_post(
             "/native-v2/history/definition",
             serde_json::json!({"runId": run_id}),
         )
@@ -95,14 +129,14 @@ impl TargetEndpoint {
         run_id: &RunId,
         after: Option<openengine_cluster_protocol::Cursor>,
     ) -> Result<serde_json::Value, NativeV2CliError> {
-        self.history_post(
+        self.registered_post(
             "/native-v2/history/page",
             serde_json::json!({"runId": run_id, "after": after}),
         )
         .await
     }
 
-    async fn history_post(
+    async fn registered_post(
         &self,
         path: &'static str,
         body: serde_json::Value,

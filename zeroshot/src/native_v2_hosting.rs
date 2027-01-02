@@ -384,7 +384,8 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_run_suspension(&self) -> bool {
-        self.registered_contained.is_none()
+        !kubernetes_coordinator()
+            && self.registered_contained.is_none()
             && (self.config.workspace_storage.is_none() || self.config.suspension.is_some())
     }
 
@@ -488,15 +489,18 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_workspace_checkpoint_opt_out(&self) -> bool {
-        self.registered_contained.is_some()
+        kubernetes_worker()
+            || kubernetes_coordinator()
+            || self.registered_contained.is_some()
             || (self.config.workspace_checkpoint_opt_out && self.config.workspace_storage.is_some())
     }
 
     fn supports_run_workspaces(&self) -> bool {
-        self.registered_contained.is_none_or(|contained| {
-            crate::native_v2_files::registered::RunnerFiles::new(&self.runner_policy, contained)
-                .workspaces
-        })
+        !kubernetes_coordinator()
+            && self.registered_contained.is_none_or(|contained| {
+                crate::native_v2_files::registered::RunnerFiles::new(&self.runner_policy, contained)
+                    .workspaces
+            })
     }
 
     fn supports_git_transport(&self) -> bool {
@@ -594,7 +598,7 @@ impl ProductionTargetControllerFactory {
         &self,
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
-        if self.registered_contained.is_some()
+        if (self.registered_contained.is_some() || kubernetes_worker())
             && crate::native_v2_admission::suspension_node(&request.submission.graph.root).is_some()
         {
             return Err(TargetAuthorityError::invalid(
@@ -814,7 +818,7 @@ impl ProductionTargetControllerFactory {
         request: &mut TargetRunRequest,
     ) -> Result<Option<remote_proxy::mcp::Bindings>, TargetAuthorityError> {
         let runtime = &request.submission.runtime;
-        if self.registered_contained.is_some() {
+        if self.registered_contained.is_some() || kubernetes_worker() {
             return remote_proxy::mcp::bind(
                 &request.run_id,
                 runtime,
@@ -839,7 +843,7 @@ impl ProductionTargetControllerFactory {
         digest: Option<openengine_cluster_protocol::Sha256Digest>,
     ) -> Result<Option<openengine_cluster_protocol::Sha256Digest>, TargetAuthorityError> {
         // Bind replay to the authored request before selecting any runner-local login.
-        if self.registered_contained.is_none() || digest.is_some() {
+        if (self.registered_contained.is_none() && !kubernetes_worker()) || digest.is_some() {
             return Ok(digest);
         }
         submission_digest(&request.submission)
@@ -1314,4 +1318,17 @@ pub fn host_run_sizes() -> TargetRunSizesDiscovery {
     .expect("the host size description is bounded");
     TargetRunSizesDiscovery::new(Some(id), vec![descriptor])
         .expect("the host catalog contains its unique default")
+}
+
+#[cfg(feature = "kubernetes")]
+pub(crate) fn worker_index(root: &std::path::Path, id: &RunId) -> PathBuf {
+    allocator::checkpoint_directory(root, id)
+}
+
+pub(crate) fn kubernetes_coordinator() -> bool {
+    cfg!(feature = "kubernetes") && std::env::var_os("ZEROSHOT_KUBERNETES_CONFIG").is_some()
+}
+
+pub(crate) fn kubernetes_worker() -> bool {
+    cfg!(feature = "kubernetes") && std::env::var_os("ZEROSHOT_KUBERNETES_WORKER").is_some()
 }

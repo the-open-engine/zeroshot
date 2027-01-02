@@ -96,7 +96,7 @@ attempt. Omit unknown resource values. Names and metadata are public to the sche
 | `upstreamProxy`, `enforcedEgress`                                 | Booleans for handling proxy grants and enforcing network restrictions respectively. Proxy support alone supplies no network isolation.                                         |
 | `contained`, `managedMcp`, `runWorkspaces`, `fileInputs`, `files` | Optional booleans, default `false`. Respectively declare contained execution, authenticated MCP through the proxy, Git-free workspaces, staged input and a local file library. |
 
-Refresh capabilities by reconnecting. The stock runner offers one execution slot,
+Refresh capabilities by reconnecting. The default backend offers one execution slot,
 32 streams and 16 credits per stream. Platform caps streams at 512 and reserves
 `max(2, ceil(effective limit / 8))` for control. At 32, ordinary opens stop at 28
 active streams. The runner needs to accept up to 32, including control traffic.
@@ -161,3 +161,23 @@ Reconnect with the stored token, send a fresh greeting and start with an empty s
 table. The stock runner doubles retry delays from 1 to 30 seconds and resets on
 connection. A stream close or socket loss never means stop. Recover uncertain starts
 by [run ID and submission key](runner-operations.md#lost-replies).
+
+## Recovery on the original registration
+
+A runner with durable workspaces can offer `extensions.registered_recovery.kind` equal
+to `openengine.registered-recovery/v1` in target discovery on the authenticated tunnel.
+The greeting and its checkpoint bit stay unchanged. Hosts that only capture checkpoints
+can omit this extension.
+
+Send `POST /native-v2/registered-recovery/v1` over the same tunnel. The request and reply
+types are [RegisteredRecovery and RegisteredRecoveryReply](https://github.com/the-open-engine/zeroshot/blob/main/crates/openengine-cluster-protocol/src/native_v2_target/registered.rs).
+Inspect uses the original run ID and returns the current execution ID, pending successor,
+recovery eligibility and retention deadline in Unix milliseconds. Resume supplies that
+current ID as `previous`, a fresh UUIDv7 as `successor` and the usual resume parameters.
+Bind new credentials to that successor. Keep its ID stable for all retries. After a lost
+reply inspect the original run and compare IDs before resending. A terminal predecessor
+alone cannot confirm acceptance. Discard also requires the expected current ID.
+
+The gateway must keep the request on the same registration. The runner owns history
+and projects surviving events through the original public run. Execution IDs are private
+routing data. Keep them out of user-facing links and logs.

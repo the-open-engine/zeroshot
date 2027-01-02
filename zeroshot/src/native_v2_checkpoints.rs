@@ -1440,3 +1440,41 @@ impl ResticCheckpointStore {
         Ok(())
     }
 }
+
+/// Only the catalog and history cut are observation data. Never transfer seeds, files or
+/// the repository password to the coordinator.
+#[cfg(feature = "kubernetes")]
+#[derive(Serialize, Deserialize)]
+pub(crate) struct CheckpointIndex {
+    entries: Vec<RunCheckpoint>,
+    cuts: Vec<Option<openengine_cluster_protocol::Cursor>>,
+}
+
+#[cfg(feature = "kubernetes")]
+pub(crate) fn export_index(directory: &Path) -> Result<CheckpointIndex, CheckpointError> {
+    let entries = catalog::index(directory)?;
+    let cuts = entries
+        .iter()
+        .map(|entry| catalog::point(directory, &entry.checkpoint_id).map(|p| p.history_through))
+        .collect::<Result<_, _>>()?;
+    Ok(CheckpointIndex { entries, cuts })
+}
+
+#[cfg(feature = "kubernetes")]
+impl CheckpointIndex {
+    pub(crate) fn install(&self, directory: &Path) -> Result<(), CheckpointError> {
+        if self.entries.len() != self.cuts.len() {
+            return Err(catalog::invalid("invalid checkpoint inventory"));
+        }
+        for (entry, cut) in self.entries.iter().zip(&self.cuts) {
+            let path = catalog::point_path(directory, &entry.checkpoint_id);
+            if !path.try_exists()? {
+                catalog::write_atomic(&path, cut)?;
+            }
+        }
+        if catalog::index(directory)? != self.entries {
+            catalog::write_atomic(&directory.join("index.json"), &self.entries)?;
+        }
+        Ok(())
+    }
+}

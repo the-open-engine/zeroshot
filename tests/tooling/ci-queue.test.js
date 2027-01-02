@@ -465,7 +465,14 @@ it('runs bounded v5 conformance on all native OSes and preserves owned prefixes'
       assert.match(step.uses, /@[0-9a-f]{40}$/, step.uses);
     }
   }
-  for (const prefix of ['crates/', 'docker/zeroshot-target/', 'protocol/', 'ui/', 'zeroshot/']) {
+  for (const prefix of [
+    'charts/zeroshot-target/',
+    'crates/',
+    'docker/zeroshot-target/',
+    'protocol/',
+    'ui/',
+    'zeroshot/',
+  ]) {
     assert.equal(classifyPaths([prefix + 'regression']).native, true, prefix);
   }
 });

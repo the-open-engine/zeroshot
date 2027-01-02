@@ -38,7 +38,7 @@ struct Upstream {
     client: reqwest::Client,
     network: Matcher,
 }
-pub(super) struct Attempt {
+pub(crate) struct Attempt {
     mcp: Option<mcp::Bindings>,
     run: RunId,
     values: BTreeMap<String, String>,
@@ -49,12 +49,13 @@ impl Drop for Attempt {
         self.listener.abort();
     }
 }
-static SERVER: OnceLock<Upstream> = OnceLock::new();
-// Outbound mode has exactly one slot. A different run id can never inherit this context.
+static SERVER: OnceLock<Arc<Upstream>> = OnceLock::new();
+// This is worker-local. Kubernetes has one worker process per attempt and
+// the coordinator never installs a worker bridge here.
 static ACTIVE: Mutex<Option<Attempt>> = Mutex::new(None);
 
 pub(crate) fn is_runner() -> bool {
-    SERVER.get().is_some()
+    SERVER.get().is_some() || ACTIVE.lock().is_ok_and(|active| active.is_some())
 }
 
 pub(crate) fn init_remote_proxy(
@@ -63,12 +64,12 @@ pub(crate) fn init_remote_proxy(
     client: reqwest::Client,
 ) -> Result<(), String> {
     SERVER
-        .set(Upstream {
+        .set(Arc::new(Upstream {
             origin: origin.trim_end_matches('/').into(),
             token: runner_token.into(),
             client,
             network: Matcher::from_env(),
-        })
+        }))
         .map_err(|_| "runner transport already configured".to_owned())
 }
 
@@ -92,19 +93,89 @@ pub(crate) fn finish(run: &RunId) {
     }
 }
 
-struct Bridge<'a> {
+pub(crate) struct Gateway {
     endpoint: String,
-    upstream: &'a Upstream,
+    upstream: Arc<Upstream>,
     scope: UpstreamProxy,
+}
+
+impl Gateway {
+    pub(crate) fn new(run: &RunId, scope: UpstreamProxy) -> Result<Self, ()> {
+        let upstream = SERVER.get().ok_or(())?.clone();
+        Self::from_runner(run, scope, upstream)
+    }
+
+    fn from_runner(run: &RunId, scope: UpstreamProxy, upstream: Arc<Upstream>) -> Result<Self, ()> {
+        if uuid::Uuid::parse_str(run.as_str()).is_err() {
+            return Err(());
+        }
+        Ok(Self {
+            endpoint: format!(
+                "{}/api/v1/registered-targets/proxy/{}",
+                upstream.origin,
+                run.as_str()
+            ),
+            upstream,
+            scope,
+        })
+    }
+}
+
+#[cfg(feature = "kubernetes")]
+impl Gateway {
+    pub(crate) fn worker_scope(&self, ticket: String) -> UpstreamProxy {
+        UpstreamProxy {
+            hosts: self.scope.hosts.clone(),
+            grant: ticket,
+            mcp: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture(run: &RunId, scope: UpstreamProxy, origin: String) -> Result<Self, ()> {
+        let upstream = Arc::new(Upstream {
+            origin,
+            token: "coordinator-only".into(),
+            network: Matcher::builder().build(),
+            client: reqwest::Client::builder()
+                .http1_only()
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .build()
+                .map_err(|_| ())?,
+        });
+        Self::from_runner(run, scope, upstream)
+    }
+}
+
+enum Route {
+    Gateway(Gateway),
+    #[cfg(feature = "kubernetes")]
+    Relay(Box<crate::native_v2_kubernetes::relay::Worker>),
+}
+
+struct Bridge {
+    route: Route,
     password: String,
 }
 
-pub(super) async fn prepare(
+impl Route {
+    fn new(run: &RunId, scope: UpstreamProxy) -> Result<Self, ()> {
+        #[cfg(feature = "kubernetes")]
+        if SERVER.get().is_none() {
+            return crate::native_v2_kubernetes::relay::Worker::from_env(run, scope)
+                .map(Box::new)
+                .map(Self::Relay);
+        }
+        Gateway::new(run, scope).map(Self::Gateway)
+    }
+}
+
+pub(crate) async fn prepare(
     run: &RunId,
     scope: UpstreamProxy,
     mcp: Option<mcp::Bindings>,
 ) -> Result<Option<Attempt>, ()> {
-    let upstream = SERVER.get().ok_or(())?;
     if scope.hosts.is_empty()
         || scope.grant.is_empty()
         || uuid::Uuid::parse_str(run.as_str()).is_err()
@@ -114,15 +185,8 @@ pub(super) async fn prepare(
     if matches!(&*ACTIVE.lock().map_err(|_| ())?,Some(active) if active.run == *run) {
         return Ok(None);
     }
-    let endpoint = format!(
-        "{}/api/v1/registered-targets/proxy/{}",
-        upstream.origin,
-        run.as_str()
-    );
     let bridge = Arc::new(Bridge {
-        endpoint,
-        upstream,
-        scope,
+        route: Route::new(run, scope)?,
         password: uuid::Uuid::now_v7().simple().to_string(),
     });
     let bundle = bridge.trust_bundle().await?;
@@ -164,7 +228,7 @@ pub(super) async fn prepare(
 }
 
 impl Attempt {
-    pub(super) fn activate(self, run: &RunId) -> Result<(), ()> {
+    pub(crate) fn activate(self, run: &RunId) -> Result<(), ()> {
         if self.run != *run {
             return Err(());
         }
@@ -254,7 +318,7 @@ fn destination(headers: &str, password: &str) -> Option<(String, u16)> {
         .then_some((host, port))
 }
 
-impl Bridge<'_> {
+impl Gateway {
     // Use the control client's network settings and redirect policy for both requests.
     fn credentials(&self) -> Result<HeaderMap, ()> {
         let mut headers = HeaderMap::new();
@@ -268,7 +332,7 @@ impl Bridge<'_> {
         Ok(headers)
     }
 
-    async fn trust_bundle(&self) -> Result<tempfile::NamedTempFile, ()> {
+    pub(crate) async fn ca(&self) -> Result<Vec<u8>, ()> {
         let response = self
             .upstream
             .client
@@ -284,7 +348,40 @@ impl Bridge<'_> {
         let ca = crate::http_body::bounded_body(response, 1024 * 1024)
             .await
             .map_err(|_| ())?;
-        reqwest::Certificate::from_pem(&ca).map_err(|_| ())?;
+        public_certificates(&ca)
+    }
+}
+
+// Only a public CA bundle is suitable for the contained process or a worker
+// relay. Do not pass through PEM headers, comments, or private key material.
+fn public_certificates(bytes: &[u8]) -> Result<Vec<u8>, ()> {
+    let blocks = pem::parse_many(bytes).map_err(|_| ())?;
+    if blocks.is_empty() || blocks.iter().any(|block| block.tag() != "CERTIFICATE") {
+        return Err(());
+    }
+    let mut result = Vec::new();
+    for block in blocks {
+        let cert = pem::Pem::new("CERTIFICATE", block.into_contents());
+        result.extend_from_slice(pem::encode(&cert).as_bytes());
+    }
+    reqwest::Certificate::from_pem(&result).map_err(|_| ())?;
+    Ok(result)
+}
+
+fn granted(scope: &UpstreamProxy, host: &str) -> bool {
+    scope
+        .hosts
+        .iter()
+        .any(|s| s.trim_end_matches('.').eq_ignore_ascii_case(host))
+}
+
+impl Bridge {
+    async fn trust_bundle(&self) -> Result<tempfile::NamedTempFile, ()> {
+        let ca = match &self.route {
+            Route::Gateway(gateway) => gateway.ca().await?,
+            #[cfg(feature = "kubernetes")]
+            Route::Relay(relay) => relay.ca().await?,
+        };
         let configured = CA_SETTINGS
             .into_iter()
             .filter_map(std::env::var_os)
@@ -310,18 +407,17 @@ impl Bridge<'_> {
             client.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"run\"\r\nConnection: close\r\n\r\n").await.map_err(|_|())?;
             return Ok(());
         };
-        if port != 443
-            || !self
-                .scope
-                .hosts
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(&host))
-        {
+        let (scope, network) = match &self.route {
+            Route::Gateway(gateway) => (&gateway.scope, &gateway.upstream.network),
+            #[cfg(feature = "kubernetes")]
+            Route::Relay(relay) => (&relay.scope, &relay.network),
+        };
+        if port != 443 || !granted(scope, &host) {
             // Only the runner's original network settings apply outside the grant.
             let destination = format!("https://{host}:{port}/").parse().map_err(|_| ())?;
             let mut direct = tokio::time::timeout(
                 Duration::from_secs(30),
-                network::connect(&self.upstream.network, destination),
+                network::connect(network, destination),
             )
             .await
             .map_err(|_| ())??;
@@ -333,6 +429,30 @@ impl Bridge<'_> {
                 .await
                 .map_err(|_| ())?;
             return Ok(());
+        }
+        match &self.route {
+            Route::Gateway(gateway) => gateway.tunnel(client, &host).await,
+            #[cfg(feature = "kubernetes")]
+            Route::Relay(relay) => relay.tunnel(client, &host).await,
+        }
+    }
+}
+
+impl Gateway {
+    pub(crate) async fn tunnel(
+        &self,
+        mut client: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+        host: &str,
+    ) -> Result<(), ()> {
+        // Verify on the credential owner, even when the request comes from a
+        // separate worker. Never expose the ordinary network path to a relay.
+        if !granted(&self.scope, host)
+            || host.is_empty()
+            || !host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b':' | b'[' | b']'))
+        {
+            return Err(());
         }
         let mut request = self
             .endpoint
@@ -351,7 +471,10 @@ impl Bridge<'_> {
         .await
         .map_err(|_| ())?
         .map_err(|_| ())?;
-        let mut ws = WebSocketStream::from_raw_socket(connection, Role::Client, None).await;
+        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_frame_size(Some(65536))
+            .max_message_size(Some(65536));
+        let mut ws = WebSocketStream::from_raw_socket(connection, Role::Client, Some(config)).await;
         // Construct a clean request so the listener password never leaves the host.
         let connect = format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n");
         ws.send(Message::binary(connect.into_bytes()))

@@ -42,8 +42,16 @@ memory. The runner stores the reusable credential unencrypted in an owner-only
 `registered/identity.json` file there. To rotate it, pass `--rotate` with a fresh
 one-use code for the same registration. On a new machine, omit `--rotate`.
 
-The runner opens an outbound HTTPS connection and serves one attempt at a time.
-It exposes no incoming public listener, editor or login management. HTTP is allowed
+The runner opens an outbound HTTPS connection. By default it serves one attempt at a time.
+The [Kubernetes backend](https://github.com/the-open-engine/zeroshot/blob/main/charts/zeroshot-target/kubernetes.md)
+runs each Git attempt in a separate pod, up to the configured slot count. The same Helm
+release can instead accept direct submissions on its private Service. Keep the coordinator
+volume across upgrades. It owns the run history and the identities of the worker pods and claims.
+A failed run with checkpoints enabled retains its workspace for seven days. Success releases
+the claim once the worker stops. A storage class with reclaim policy `Retain` can keep the
+underlying volume after claim deletion.
+
+A registered runner exposes no incoming public listener, editor or login management. HTTP is allowed
 only on loopback for development.
 
 Run each harness's normal login as the service account, or configure named connections

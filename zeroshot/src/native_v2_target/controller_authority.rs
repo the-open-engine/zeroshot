@@ -301,7 +301,7 @@ impl TargetHttpControlAuthority {
         Ok(())
     }
 
-    async fn discovery(
+    pub(super) async fn discovery(
         &self,
         target: &TargetRecord,
     ) -> Result<(Url, TargetDiscoveryDocument), TargetAuthorityError> {

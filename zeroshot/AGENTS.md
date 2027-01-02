@@ -117,3 +117,12 @@ write at its destination. Local, direct and embedded targets use the same graph 
   Interpolate only generated command hints; preserve authored field names in validation errors.
   Seek vector reconnects through the vector index; use the steering index to deduplicate carried
   actions without decoding unrelated payloads before the requested position.
+
+## Kubernetes execution
+
+Keep pod creation, the worker channel and storage collection in
+[`native_v2_kubernetes`](src/native_v2_kubernetes.rs) behind the target image feature.
+The worker owns execution and workspace recovery. The coordinator mirrors durable facts
+for observation and must never reconcile a remote runtime as a missing local engine.
+Verify the [chart lifecycle](../charts/zeroshot-target/kubernetes.md) before changing
+the worker entrypoint, claim layout or ownership checks.

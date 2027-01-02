@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: PodTemplate
+metadata:
+  name: restricted-build
+  namespace: zeroshot-workers
+template:
+  metadata:
+    labels:
+      security-zone: sandbox
+  spec:
+    automountServiceAccountToken: false
+    restartPolicy: Never
+    nodeSelector:
+      kubernetes.io/os: linux
+      kubernetes.io/arch: amd64
+    containers:
+      - name: target
+        # Use the exact target image and tag selected by Helm.
+        image: ghcr.io/the-open-engine/zeroshot-target:REPLACE_ME
+        resources:
+          requests:
+            cpu: '1'
+            memory: 2Gi
+          limits:
+            cpu: '2'
+            memory: 4Gi

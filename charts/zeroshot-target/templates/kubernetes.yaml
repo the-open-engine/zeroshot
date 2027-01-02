@@ -1,0 +1,80 @@
+{{- $execution := .Values.execution | default dict }}
+{{- $k := $execution.kubernetes | default dict }}
+{{- $proxy := .Values.runner.upstreamProxy }}
+{{- if eq $execution.backend "kubernetes" }}
+{{- if not (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) }}
+{{- fail "Kubernetes workers require Kubernetes 1.30 or later for pod scheduling gates" }}
+{{- end }}
+{{- if or (not $k.namespace) (eq $k.namespace .Release.Namespace) }}
+{{- fail "execution.kubernetes.namespace must be a dedicated worker namespace different from the release namespace" }}
+{{- end }}
+{{- if and $k.podTemplateRef $k.podTemplate }}
+{{- fail "choose only one of execution.kubernetes.podTemplate and execution.kubernetes.podTemplateRef" }}
+{{- end }}
+{{- if and $proxy (or (not .Values.runner.connect) (has "upstream-proxy" .Values.runner.disableCapabilities)) }}
+{{- fail "runner.upstreamProxy requires runner.connect and conflicts with disabling upstream-proxy" }}
+{{- end }}
+{{- $name := printf "%s-executor" .Release.Name }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  config.json: {{ include "zeroshot.kubernetesConfig" . | quote }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $k.namespace | quote }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets", "persistentvolumeclaims"]
+    verbs: ["get", "create", "delete"]
+  {{- with $k.podTemplateRef }}
+  - apiGroups: [""]
+    resources: ["podtemplates"]
+    resourceNames: [{{ .name | quote }}]
+    verbs: ["get"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $k.namespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace | quote }}
+{{- if $proxy }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-relay" .Release.Name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: zeroshot-target
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  ports:
+    - name: relay
+      port: 8083
+{{- end }}
+{{- else if or $proxy $k.namespace $k.podTemplate $k.podTemplateRef (ne (int (default 1 $execution.maxConcurrentRuns)) 1) (and .Values.checkpoints (not .Values.checkpoints.enabled)) }}
+{{- fail "worker settings require execution.backend=kubernetes" }}
+{{- end }}

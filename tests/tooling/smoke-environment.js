@@ -39,7 +39,7 @@ function logCollector() {
   return { logs, receive };
 }
 
-async function connect(origin) {
+async function connect(origin, rpcTimeout = 20_000) {
   await until(
     async () => {
       try {
@@ -81,7 +81,7 @@ async function connect(origin) {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`${method} timed out`));
-      }, 20_000);
+      }, rpcTimeout);
       pending.set(id, { resolve, reject, timer });
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     });
@@ -340,4 +340,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { resume, logCollector };
+module.exports = { connect, logCollector, resume, submission, terminal, until };

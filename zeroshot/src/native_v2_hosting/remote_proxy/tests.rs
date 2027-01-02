@@ -46,6 +46,10 @@ fn bundle_includes_runner_cas_once_and_never_copies_private_keys() {
     )
     .assert_value();
     let path = configured.path().to_owned();
+    assert!(public_certificates(&std::fs::read(&path).assert_value()).is_err());
+    let with_comment = format!("not public\n{}", cert.cert.pem());
+    let ca = public_certificates(with_comment.as_bytes()).assert_value();
+    assert!(!String::from_utf8_lossy(&ca).contains("not public"));
     let bundle = trust_bundle(b"managed-ca", [path.clone(), path]).assert_value();
     let bytes = std::fs::read(bundle.path()).assert_value();
     assert!(bytes.ends_with(b"managed-ca"));
@@ -80,7 +84,7 @@ async fn managed_connect_authenticates_the_upgrade_and_strips_local_headers() {
             .build()
             .assert_value(),
     };
-    let (bridge, mut client, stream) = test_bridge(&upstream).await;
+    let (bridge, mut client, stream) = test_bridge(upstream).await;
     let proxy = async {
         serve_ca(&platform).await;
         let (socket, _) = platform.accept().await.assert_value();
@@ -176,7 +180,7 @@ async fn unrelated_https_uses_the_runners_proxy_without_forwarding_grants() {
         client: reqwest::Client::new(),
         network: Matcher::builder().https(proxy_url).build(),
     };
-    let (bridge, mut client, stream) = test_bridge(&upstream).await;
+    let (bridge, mut client, stream) = test_bridge(upstream).await;
     let proxy = async {
         let (socket, _) = forward.accept().await.assert_value();
         let mut socket = BufReader::new(socket);
@@ -233,16 +237,18 @@ async fn only_explicit_bypass_allows_direct_access_when_forward_proxy_is_down() 
     assert!(network::connect(&bypass, uri).await.is_ok());
 }
 
-async fn test_bridge(upstream: &Upstream) -> (Bridge<'_>, TcpStream, TcpStream) {
+async fn test_bridge(upstream: Upstream) -> (Bridge, TcpStream, TcpStream) {
     let local = TcpListener::bind("127.0.0.1:0").await.assert_value();
     let bridge = Bridge {
-        endpoint: format!("{}/proxy/run", upstream.origin),
-        upstream,
-        scope: UpstreamProxy {
-            mcp: None,
-            grant: "grant".into(),
-            hosts: vec!["git.example".into()],
-        },
+        route: Route::Gateway(Gateway {
+            endpoint: format!("{}/proxy/run", upstream.origin),
+            upstream: Arc::new(upstream),
+            scope: UpstreamProxy {
+                mcp: None,
+                grant: "grant".into(),
+                hosts: vec!["git.example".into()],
+            },
+        }),
         password: "local".into(),
     };
     let client = TcpStream::connect(local.local_addr().assert_value())

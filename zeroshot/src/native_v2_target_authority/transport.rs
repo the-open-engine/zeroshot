@@ -312,8 +312,14 @@ impl NativeV2TargetServer {
         .map_err(io::Error::other)?;
         let binding = ConnectionBinding::new(
             Arc::new(TargetOecpBackend {
+                #[cfg(feature = "kubernetes")]
+                kubernetes: self.target.kubernetes.clone(),
                 controller,
-                private_tasks: self.access.private_tasks(),
+                // On registered recovery the gateway is the sole public history projector.
+                // It addresses each physical worker by its own ID and native cursor.
+                private_tasks: self.access.private_tasks()
+                    || (matches!(self.access, TargetServerAccess::Registered(_))
+                        && self.workspace_recovery()),
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
                 script_bindings: self.target.factory.supports_script_bindings(),
@@ -343,6 +349,31 @@ impl NativeV2TargetServer {
     }
 
     async fn handle_post_http(&self, request: HttpRequest) -> HttpResponse {
+        #[cfg(feature = "kubernetes")]
+        if request.path == openengine_cluster_protocol::REGISTERED_RECOVERY_PATH
+            && matches!(self.access, TargetServerAccess::Registered(_))
+            && self.workspace_recovery()
+            && let Some(coordinator) = &self.target.kubernetes
+        {
+            use openengine_cluster_protocol::{RegisteredRecoveryReply, bounded_json_from_slice};
+            if let Err(error) = self.authenticate_control(&request.head).await {
+                return authority_error_response(error);
+            }
+            let Ok(command) = bounded_json_from_slice(&request.body) else {
+                return invalid_request_response("malformed recovery operation");
+            };
+            let result = match coordinator.registered(command).await {
+                Ok(reply) => reply,
+                Err(e) => match e.kind() {
+                    super::TargetAuthorityErrorKind::Busy => RegisteredRecoveryReply::Busy,
+                    super::TargetAuthorityErrorKind::Unavailable => {
+                        return authority_error_response(e);
+                    }
+                    _ => RegisteredRecoveryReply::Refused,
+                },
+            };
+            return HttpResponse::private_json(200, &result);
+        }
         if request.path == openengine_cluster_protocol::MEMORY_EXPORT_PATH {
             return self.handle_memory_export(request).await;
         }
@@ -656,6 +687,16 @@ impl NativeV2TargetServer {
 
         if self.workspace_recovery() {
             document = document.with_workspace_recovery().with_resume_runtime();
+            #[cfg(feature = "kubernetes")]
+            if self.target.kubernetes.is_some()
+                && matches!(self.access, TargetServerAccess::Registered(_))
+            {
+                document.extensions.registered_recovery = Some(
+                    openengine_cluster_protocol::TargetWorkspaceRecoveryDiscovery {
+                        kind: openengine_cluster_protocol::REGISTERED_RECOVERY_KIND.to_owned(),
+                    },
+                );
+            }
         }
         if self.target.supports_request_ask() {
             document = document.with_request_ask().with_request_ids();
@@ -767,6 +808,8 @@ enum BearerPurpose {
 /// accepts an initial caller-assigned run identity, exact source, and bounded environment. Recovery
 /// selects a successor internally. Only the authenticated private listener addresses exact tasks.
 struct TargetOecpBackend {
+    #[cfg(feature = "kubernetes")]
+    kubernetes: Option<Arc<crate::native_v2_kubernetes::Coordinator>>,
     controller: Arc<NativeV2PlatformController>,
     private_tasks: bool,
     workspace_recovery: bool,
@@ -872,6 +915,13 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: RunForceParams,
     ) -> Result<RunForceResult, BackendError> {
+        #[cfg(feature = "kubernetes")]
+        if let Some(k) = &self.kubernetes {
+            return k
+                .force(params)
+                .await
+                .map_err(|e| BackendError::application(RUN_CONFLICT, e.to_string(), None));
+        }
         if self.private_tasks {
             return self
                 .controller
@@ -887,6 +937,13 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         params: openengine_cluster_protocol::RunSteerParams,
     ) -> Result<openengine_cluster_protocol::RunSteerResult, BackendError> {
+        #[cfg(feature = "kubernetes")]
+        if let Some(k) = &self.kubernetes {
+            return k
+                .steer(params)
+                .await
+                .map_err(|e| BackendError::application(RUN_CONFLICT, e.to_string(), None));
+        }
         if self.private_tasks {
             return self
                 .controller
@@ -1010,6 +1067,10 @@ impl ClusterBackend for TargetOecpBackend {
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
         }
+        #[cfg(feature = "kubernetes")]
+        if self.kubernetes.is_some() {
+            return ClusterBackend::run_checkpoints(self.controller.as_ref(), context, params).await;
+        }
         if self.private_tasks {
             return self
                 .controller
@@ -1068,6 +1129,13 @@ impl ClusterBackend for TargetOecpBackend {
         if let Some(runtime) = &mut params.runtime {
             self.prepare_resume_runtime(runtime)?;
         }
+        #[cfg(feature = "kubernetes")]
+        if let Some(k) = &self.kubernetes {
+            return k
+                .resume(params, None, None)
+                .await
+                .map_err(|e| BackendError::application(RUN_CONFLICT, e.to_string(), None));
+        }
         if self.private_tasks {
             let task = params.run_id.clone();
             params.answer_actor = crate::native_v2_request::actor(context);
@@ -1094,6 +1162,13 @@ impl ClusterBackend for TargetOecpBackend {
         }
         if !is_canonical_uuid_v7(&params.run_id) {
             return Err(workspace_recovery_invalid_run_id());
+        }
+        #[cfg(feature = "kubernetes")]
+        if let Some(k) = &self.kubernetes {
+            return k
+                .discard(params.run_id, None)
+                .await
+                .map_err(|e| BackendError::application(RUN_CONFLICT, e.to_string(), None));
         }
         if self.private_tasks {
             return self

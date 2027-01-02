@@ -40,7 +40,26 @@ pub enum TargetServeError {
 }
 
 pub async fn serve_direct_target(config: TargetServe) -> Result<(), TargetServeError> {
+    if !cfg!(feature = "kubernetes")
+        && (std::env::var_os("ZEROSHOT_KUBERNETES_CONFIG").is_some()
+            || std::env::var_os("ZEROSHOT_KUBERNETES_WORKER").is_some())
+    {
+        return Err(TargetServeError::Registration(
+            "this binary lacks the Kubernetes backend",
+        ));
+    }
     let shutdown = shutdown_signal()?;
+    #[cfg(feature = "kubernetes")]
+    if crate::native_v2_hosting::kubernetes_worker() {
+        let key = bootstrap_key(&config)?
+            .ok_or(TargetServeError::Registration("worker bootstrap required"))?;
+        let (target, _) = prepare_target(&config, None, None).await?;
+        let listener = TcpListener::bind(config.listen).await?;
+        return tokio::select! {
+            ()=shutdown=>Ok(()),
+            result=crate::native_v2_kubernetes::worker::serve(listener,target,config.storage,key)=>result.map_err(Into::into),
+        };
+    }
     let (output, collector) = diagnostic_output(config.operator_diagnostics_json)?;
     let result = if let Some(reverse) = &config.reverse {
         tokio::select! {
@@ -128,6 +147,10 @@ async fn prepare_server_with_output(
     let (target, controller) = prepare_target(config, output, None).await?;
     #[cfg(not(feature = "ui"))]
     let _ = controller;
+    if crate::native_v2_hosting::kubernetes_coordinator() {
+        let server = NativeV2TargetServer::new_direct(target, direct_identity(), endpoint)?;
+        return Ok((Arc::new(server), listener));
+    }
     let server = match bootstrap_key {
         Some(key) => NativeV2TargetServer::new_private(target, direct_identity(), endpoint, key)?,
         None => {
@@ -171,7 +194,16 @@ async fn prepare_target(
     ),
     TargetServeError,
 > {
-    let direct = config.bootstrap_key_file.is_none() && config.reverse.is_none();
+    if !crate::native_v2_hosting::kubernetes_coordinator()
+        && config.storage.join("kubernetes-runs").try_exists()?
+    {
+        return Err(TargetServeError::Registration(
+            "Kubernetes storage requires the Kubernetes backend",
+        ));
+    }
+    let direct = !crate::native_v2_hosting::kubernetes_coordinator()
+        && config.bootstrap_key_file.is_none()
+        && config.reverse.is_none();
     let file_store = if direct {
         Some((
             Arc::new(
@@ -214,8 +246,11 @@ async fn prepare_target(
         file_store: file_store
             .map(|(store, identity)| (store as Arc<dyn ManagedPublicationStore>, identity)),
         workspace_files: workspace_files.or(registered_files),
-        run_sizes: (direct || config.reverse.is_some())
-            .then(zeroshot_engine::native_v2_hosting::host_run_sizes),
+        run_sizes: (direct
+            || config.reverse.is_some()
+            || crate::native_v2_hosting::kubernetes_coordinator()
+            || crate::native_v2_hosting::kubernetes_worker())
+        .then(zeroshot_engine::native_v2_hosting::host_run_sizes),
         memory_storage: config
             .reverse
             .as_ref()
@@ -229,17 +264,32 @@ async fn prepare_target(
         forge_network: zeroshot_engine::native_v2_hosting::process_forge_network(),
         ..ProductionHostingConfig::default()
     };
-    let target = Arc::new(if let Some(reverse) = &config.reverse {
+    let target = if let Some(reverse) = &config.reverse {
         zeroshot_engine::native_v2_hosting::ProductionTargetControllerFactory::new(hosting)
             .registered(reverse.contained)
             .with_runner_policy(reverse.policy.clone())
             .target_authority()
     } else {
         build_production_target_authority(hosting).await?
-    });
+    };
     // Establish target ownership and recovery before any reader observes the ledger.
     let controller = target.controller().await?;
-    Ok((target, controller))
+    #[cfg(feature = "kubernetes")]
+    let target = if crate::native_v2_hosting::kubernetes_coordinator() {
+        let mut target = target;
+        target.kubernetes = Some(
+            crate::native_v2_kubernetes::Coordinator::start(
+                &config.storage,
+                controller.clone(),
+                config.reverse.as_ref().map(|r| r.policy.clone()),
+            )
+            .await?,
+        );
+        target
+    } else {
+        target
+    };
+    Ok((Arc::new(target), controller))
 }
 
 #[cfg(feature = "ui")]

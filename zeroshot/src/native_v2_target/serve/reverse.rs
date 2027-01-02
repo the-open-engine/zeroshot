@@ -251,7 +251,11 @@ pub(super) async fn serve(
     let mut scoped = config.clone();
     scoped.storage = identity.storage(&config.storage)?;
     let capabilities = RunnerFiles::new(&reverse.policy, reverse.contained);
-    let files = restore_runner_files(&scoped.storage, reverse)?;
+    let files = if crate::native_v2_hosting::kubernetes_coordinator() {
+        None
+    } else {
+        restore_runner_files(&scoped.storage, reverse)?
+    };
     let (target, _controller) = prepare_target(&scoped, output, files.clone()).await?;
     let staging = files.filter(|_| capabilities.inputs);
     // Persist the marker before accepting work. Losing a previously active ledger must
@@ -271,7 +275,12 @@ pub(super) async fn serve(
         if let Some(files) = staging.clone() {
             reset_staging(&target, files).await?;
         }
-        let hello = greeting(reverse)?;
+        let hello = advertise(reverse, |_capabilities| {
+            #[cfg(feature = "kubernetes")]
+            if let Some(k) = &target.kubernetes {
+                k.advertise(_capabilities);
+            }
+        })?;
         if let Ok(socket) = connect(&client, &identity).await {
             delay = 1;
             eprintln!(
@@ -356,7 +365,15 @@ fn memory_mib() -> Option<u64> {
     (mib > 0).then_some(mib)
 }
 
+#[cfg(test)]
 fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
+    advertise(config, |_| {})
+}
+
+fn advertise(
+    config: &ReverseTargetConfig,
+    configure: impl FnOnce(&mut crate::target_client::RunnerCapabilities),
+) -> Result<Message, Error> {
     use crate::target_client::{
         RunnerAdvertisement, RunnerCapabilities, RUNNER_ADVERTISEMENT_VERSION, RUNNER_FRAME_BYTES,
     };
@@ -382,7 +399,7 @@ fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
         crate::native_v2_cli::local::connections::registered_keys().unwrap_or_default()
     };
     connection_fields.retain(|key, _| policy.connection(key));
-    let capabilities = RunnerCapabilities {
+    let mut capabilities = RunnerCapabilities {
         runner_version: env!("CARGO_PKG_VERSION").into(),
         contained: config.contained,
         os: std::env::consts::OS.into(),
@@ -412,6 +429,7 @@ fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
         #[cfg(not(target_os = "linux"))]
         memory_mib: None,
     };
+    configure(&mut capabilities);
     let hello = serde_json::to_string(&RunnerAdvertisement {
         version: RUNNER_ADVERTISEMENT_VERSION,
         transport: crate::target_client::RunnerTransport {

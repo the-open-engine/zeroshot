@@ -79,7 +79,7 @@ COPY docs/assets/code-review/runtime.json ./docs/assets/code-review/runtime.json
 COPY docs/assets/pr-review/runtime.json ./docs/assets/pr-review/runtime.json
 COPY --from=ui-builder /src/ui/dist ./ui/dist
 
-RUN cargo build --locked --release --package zeroshot --bin zeroshot --no-default-features --features ui
+RUN cargo build --locked --release --package zeroshot --bin zeroshot --no-default-features --features ui,kubernetes
 
 # Keep focused ownership and delivery regressions on the canonical image build's dependency path.
 RUN apt-get update \
