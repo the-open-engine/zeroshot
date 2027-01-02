@@ -1,27 +1,19 @@
-use std::time::Duration;
-use tokio::process::Command;
 use crate::source_code_provider::*;
-use crate::native_v2_delivery::command::{
-    capture, capture_sensitive, delivery_identity, identity_configuration,
-};
+use crate::native_v2_delivery::command::{ConfinedCommand, delivery_identity, identity_configuration};
 use super::GitTransport;
 
 pub(super) async fn bounded_status(
-    mut command: Command,
-    deadline: Duration,
+    mut command: ConfinedCommand,
 ) -> Result<(), SourceDeliveryError> {
-    capture(&mut command, deadline).await?.require_success()?;
+    command.capture().await?.require_success()?;
     Ok(())
 }
 
 pub(super) async fn bounded_git_output(
-    command: &mut Command,
-    deadline: Duration,
+    mut command: ConfinedCommand,
     maximum: usize,
 ) -> Result<String, SourceDeliveryError> {
-    let output = capture_sensitive(command, deadline, &[])
-        .await?
-        .require_success()?;
+    let output = command.capture_sensitive().await?.require_success()?;
     if output.stdout_truncated() || output.stdout().len() > maximum {
         return Err(SourceDeliveryError::identity(
             "Git inspection exceeded its byte bound",
@@ -55,23 +47,13 @@ pub(crate) async fn observe_review_base(
         return Err(SourceDeliveryError::Rejected);
     }
     transport.fetch_exact(target_revision, credential).await?;
-    let result = capture_sensitive(
-        transport
-            .command(workspace)
-            .args(["merge-base", "--all", "HEAD", target_revision]),
-        transport.config().deadline,
-        &[],
-    )
-    .await?;
+    let mut bases = transport.workspace_command(workspace).await?;
+    bases.args(["merge-base", "--all", "HEAD", target_revision]);
+    let result = bases.capture_sensitive().await?;
     if result.diagnostic().exit_status == Some(1) && result.stdout().is_empty() {
-        let shallow = bounded_git_output(
-            transport
-                .command(workspace)
-                .args(["rev-parse", "--is-shallow-repository"]),
-            transport.config().deadline,
-            16,
-        )
-        .await?;
+        let mut shallow = transport.workspace_command(workspace).await?;
+        shallow.args(["rev-parse", "--is-shallow-repository"]);
+        let shallow = bounded_git_output(shallow, 16).await?;
         if shallow.trim() == "true" {
             return Ok(None);
         }
@@ -129,7 +111,7 @@ async fn merge_target(
     target_revision: &str,
     candidate: &str,
 ) -> Result<SourceConflictOutcome, SourceDeliveryError> {
-    let mut command = local_command(context);
+    let mut command = local_command(context).await?;
     let [name, email] = identity_configuration(context.transport.commit_identity());
     command.args([
         "-c",
@@ -146,7 +128,7 @@ async fn merge_target(
         "--no-verify",
         target_revision,
     ]);
-    let output = capture(&mut command, context.transport.config().deadline).await?;
+    let output = command.capture().await?;
     if output.exit_status == Some(0) {
         require_completed_integration(context, target_revision, candidate).await?;
         return Ok(SourceConflictOutcome::Integrated {
@@ -202,12 +184,9 @@ async fn has_exact_merge_heads(
     candidate: &str,
 ) -> Result<bool, SourceDeliveryError> {
     for (reference, expected) in [("HEAD", candidate), ("MERGE_HEAD", target_revision)] {
-        let value = bounded_git_output(
-            local_command(context).args(["rev-parse", "--verify", reference]),
-            context.transport.config().deadline,
-            128,
-        )
-        .await?;
+        let mut value = local_command(context).await?;
+        value.args(["rev-parse", "--verify", reference]);
+        let value = bounded_git_output(value, 128).await?;
         if value.trim() != expected {
             return Ok(false);
         }
@@ -220,11 +199,9 @@ async fn is_ancestor(
     ancestor: &str,
     descendant: &str,
 ) -> Result<bool, SourceDeliveryError> {
-    let output = capture(
-        local_command(context).args(["merge-base", "--is-ancestor", ancestor, descendant]),
-        context.transport.config().deadline,
-    )
-    .await?;
+    let mut command = local_command(context).await?;
+    command.args(["merge-base", "--is-ancestor", ancestor, descendant]);
+    let output = command.capture().await?;
     if output.exit_status == Some(1) {
         return Ok(false);
     }
@@ -232,8 +209,8 @@ async fn is_ancestor(
     Ok(true)
 }
 
-fn local_command(context: TargetContext<'_>) -> Command {
-    context.transport.command(context.workspace)
+async fn local_command(context: TargetContext<'_>) -> Result<ConfinedCommand, GitCommandFailure> {
+    context.transport.workspace_command(context.workspace).await
 }
 
 pub(super) async fn configure_delivery_identity(
@@ -247,9 +224,11 @@ pub(super) async fn configure_delivery_identity(
     }
     let (name, email) = delivery_identity(transport.commit_identity());
     for (key, value) in [("user.name", name), ("user.email", email)] {
-        let mut command = transport.command(&transport.config().workspace);
+        let mut command = transport
+            .workspace_command(&transport.config().workspace)
+            .await?;
         command.args(["config", "--local", "--replace-all", key, value]);
-        bounded_status(command, transport.config().deadline).await?;
+        bounded_status(command).await?;
     }
     Ok(())
 }
