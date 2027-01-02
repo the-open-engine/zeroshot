@@ -509,6 +509,27 @@ pub(super) fn prepare_supervisor(
     Ok(false)
 }
 
+/// Trusted workspace commands need the local subreaper's lease lifetime without
+/// publishing a provider identity. Other commands retain their normal containment.
+pub(crate) fn prepare_workspace_supervisor(
+    command: &mut Command,
+    registration: &mut ProcessTreeRegistration,
+    workspace: Option<&std::path::Path>,
+) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    if let Some(workspace) = workspace
+        && registration.containment == ProcessContainment::ProcessGroup
+        && let Some(supervisor) =
+            super::tree_supervisor::Registration::for_leased_workspace(workspace)?
+    {
+        supervisor.configure(command);
+        registration.supervisor = Some(supervisor);
+        return Ok(true);
+    }
+    let _ = (command, registration, workspace);
+    Ok(false)
+}
+
 pub(super) fn command_exit_status(
     handle: &ProcessTreeHandle,
     status: std::process::ExitStatus,

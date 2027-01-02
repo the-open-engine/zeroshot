@@ -5,7 +5,7 @@ use openengine_cluster_protocol::{
     TargetRunRequest, is_canonical_uuid_v7,
 };
 use super::{FileAccess, WorkspaceFiles, inputs};
-use crate::native_v2_cli::{OptionalCapability as Cap, RunnerPolicy};
+use crate::native_v2_cli::{OptionalCapability as Cap, TargetPolicy};
 
 const STAGING: &str = ".zeroshot-staging";
 
@@ -17,7 +17,7 @@ pub(crate) struct RunnerFiles {
 }
 
 impl RunnerFiles {
-    pub(crate) fn new(policy: &RunnerPolicy, contained: bool) -> Self {
+    pub(crate) fn new(policy: &TargetPolicy, contained: bool) -> Self {
         Self {
             workspaces: !contained && policy.offers(Cap::RunWorkspaces),
             inputs: !contained && policy.offers(Cap::FileInputs),

@@ -64,7 +64,10 @@ impl NativeV2PlatformController {
         let result = self
             .resume_successor(&params, select_failed_checkpoint)
             .await;
-        if !matches!(result, Err(NativeV2PlatformError::StalePart(_))) {
+        if !matches!(
+            result,
+            Err(NativeV2PlatformError::StalePart(_) | NativeV2PlatformError::Busy)
+        ) {
             self.release_answer_uploads(&params.run_id, params.from.as_ref())
                 .await;
         }
@@ -80,6 +83,16 @@ impl NativeV2PlatformController {
         if let Some(receipt) = self.replay_committed_answer(params, false).await? {
             return Ok(receipt);
         }
+        self.require_capacity().await?;
+        self.resume_in_turn(params, select_failed_checkpoint).await
+    }
+
+    /// The caller has resolved replays and reserved capacity under the submission turn.
+    pub(super) async fn resume_in_turn(
+        &self,
+        params: &RunResumeParams,
+        select_failed_checkpoint: bool,
+    ) -> Result<RunResumeResult, NativeV2PlatformError> {
         let mut input_claim = None;
         let result = self
             .resume_with_files(params.clone(), &mut input_claim, select_failed_checkpoint)
@@ -168,6 +181,22 @@ impl NativeV2PlatformController {
         Ok(())
     }
 
+    fn validate_resume_policy(&self, admitted: &AdmittedRun) -> Result<(), NativeV2PlatformError> {
+        if let Some(policy) = &self.target_policy {
+            if admitted.workspace.is_some()
+                && !policy.offers(crate::native_v2_cli::OptionalCapability::RunWorkspaces)
+            {
+                return Err(NativeV2PlatformError::InvalidRequest(
+                    "target workspaces are disabled".into(),
+                ));
+            }
+            policy
+                .validate_runtime(&admitted.runtime, false)
+                .map_err(|error| NativeV2PlatformError::InvalidRequest(error.to_string()))?;
+        }
+        Ok(())
+    }
+
     async fn resume_with_files(
         &self,
         params: RunResumeParams,
@@ -239,6 +268,7 @@ impl NativeV2PlatformController {
                 .unwrap_or_else(|| family.root().clone()),
         );
         admitted.original_input = source.admitted.original_input.clone();
+        self.validate_resume_policy(&admitted)?;
         self.allocator
             .preflight_resume_mcp(&successor_run_id, &admitted)
             .map_err(NativeV2PlatformError::InvalidRequest)?;

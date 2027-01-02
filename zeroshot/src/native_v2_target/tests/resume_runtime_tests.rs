@@ -19,7 +19,7 @@ async fn direct_resume_runtime_authorizes_new_declarations_and_preserves_source_
         requirements,
         BTreeMap::from([(key.clone(), vec![field.clone()])])
     );
-    let params = RunResumeParams {
+    let mut params = RunResumeParams {
         if_revision: None,
         public_answer: None,
         answer_actor: None,
@@ -44,6 +44,8 @@ async fn direct_resume_runtime_authorizes_new_declarations_and_preserves_source_
         answer_vector_id: None,
         commit_co_author: None,
     };
+    // A target-owned binding has a declaration but no values in the transient request.
+    params.connections.clear();
     let previous_connections = fixture
         .connector
         .prepare_workspace_recovery_resume("vm", &params)

@@ -9,6 +9,8 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
+mod execution;
+pub use execution::{TargetExecutionCapabilities, TARGET_EXECUTION_CAPABILITIES_KIND};
 mod problem;
 mod publication;
 mod registered;
@@ -31,7 +33,8 @@ pub use run_sizes::{
 
 pub use problem::{
     MAX_TARGET_HTTP_PROBLEM_CODE_BYTES, MAX_TARGET_HTTP_PROBLEM_DETAILS_BYTES,
-    MAX_TARGET_HTTP_PROBLEM_MESSAGE_BYTES, TARGET_RUN_REJECTED_CODE, TargetHttpProblem,
+    MAX_TARGET_HTTP_PROBLEM_MESSAGE_BYTES, TARGET_REQUEST_CONFLICT_CODE, TARGET_RUN_REJECTED_CODE,
+    TargetHttpProblem,
 };
 
 use crate::{
@@ -861,6 +864,12 @@ pub struct TargetLogSelectionDiscovery {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "snake_case")]
 pub struct TargetDiscoveryExtensions {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "execution::deserialize_capability"
+    )]
+    pub execution_capabilities: Option<TargetExecutionCapabilities>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registered_workflows: Option<RegisteredWorkflows>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1003,6 +1012,7 @@ impl TargetDiscoveryExtensions {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.world.is_none()
+            && self.execution_capabilities.is_none()
             && self.log_selection.is_none()
             && self.memory_export.is_none()
             && self.run_launch_names.is_none()

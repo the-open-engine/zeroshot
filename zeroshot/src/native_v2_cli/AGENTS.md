@@ -13,6 +13,10 @@
   successor, match ordinary recovery requests to the exact recorded grant. With a replacement
   runtime, allow only recorded or caller-declared fields and require all original source fields.
   [Recovery authorization](../native_v2_target.rs) · [Target access](../../../docs/concepts/targets.md)
+- Project direct discovery and the registered greeting from the target's filtered execution
+  capabilities. Keep registration identity separate from mutable inventory. Queue frozen inputs
+  and exact credential references only. Revalidate the original routes before materializing
+  fresh values. [Queue](../native_v2_target/queue.rs) · [Resolution](execution/credential_routing.rs)
 - Try the current user's saved login before requesting a device code. For an existing run, check
   access with `zeroshot status RUN_ID --target TARGET`. Request a login if the CLI reports
   `target login required` or the target rejects the saved refresh token. Diagnose network and

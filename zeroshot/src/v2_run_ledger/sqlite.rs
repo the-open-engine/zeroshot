@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS v2_runs (
     cursor INTEGER NOT NULL,
     stored_json TEXT NOT NULL
 ) STRICT;
+CREATE INDEX IF NOT EXISTS v2_occupied_attempts ON v2_runs(run_id)
+    WHERE json_extract(stored_json, '$.snapshot.phase') IS NOT 'finished'
+      AND json_extract(stored_json, '$.snapshot.phase') IS NOT 'suspended';
 CREATE TABLE IF NOT EXISTS v2_run_events (
     run_id TEXT NOT NULL,
     sequence INTEGER NOT NULL,
@@ -257,6 +260,23 @@ impl RunLedger for SqliteRunLedger {
         self.with_connection(move |connection| {
             load_by_submission(connection, submission_key.as_str())
                 .map(|stored| stored.map(|(_, _, stored)| stored))
+        })
+        .await
+    }
+
+    async fn occupied_slots(&self) -> Result<usize, RunLedgerError> {
+        // Use the partial index. Reading every historical graph here serializes
+        // unrelated submissions behind a full ledger scan.
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM v2_runs INDEXED BY v2_occupied_attempts
+                 WHERE json_extract(stored_json, '$.snapshot.phase') IS NOT 'finished'
+                   AND json_extract(stored_json, '$.snapshot.phase') IS NOT 'suspended'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(sqlite_error)
         })
         .await
     }

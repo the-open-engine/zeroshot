@@ -7,6 +7,9 @@ fn pending() -> Job {
         target: direct_target("http://127.0.0.1:8080"),
         request: exact_run_request(),
         state: State::Waiting,
+        credentials: None,
+        accepted: None,
+        blocked: None,
     }
 }
 
@@ -69,11 +72,13 @@ fn registered_queue_cancellation_supersedes_an_unknown_start_on_restart() {
     assert_eq!(uncertain.state, State::Unconfirmed);
     // A removed or changed registration does not prove the prior send was refused.
     restarted
-        .settle(&uncertain, Outcome::Blocked)
+        .settle(&uncertain, Outcome::Blocked(Block::Registration))
         .assert_value();
     let stopping = restarted.cancel(id.as_str()).assert_value();
     assert_eq!(stopping["state"], "stopping");
-    restarted.settle(&first, Outcome::Accepted).assert_value();
+    restarted
+        .settle(&first, Outcome::Accepted(id.clone()))
+        .assert_value();
     assert!(!restarted.begin_submit(&uncertain).assert_value());
     let stop = claim_one(&restarted);
     assert_eq!(stop.state, State::Stopping);
@@ -112,7 +117,7 @@ fn registered_queue_missing_stop_checks_for_late_acceptance_without_blocking_fif
     }
 
     let batch = restarted.claim().assert_value().pop().assert_value();
-    assert_eq!(batch.len(), 2);
+    assert_eq!(batch.len(), 3);
     let (stop, next) = (&batch[0], &batch[1]);
     assert_eq!(stop.state, State::Stopping);
     assert!(!restarted.settle(stop, Outcome::Unknown).assert_value());
@@ -128,8 +133,9 @@ fn registered_queue_missing_stop_checks_for_late_acceptance_without_blocking_fif
     assert_eq!(batch[0].state, State::Stopping);
     assert_eq!(batch[1].request.run_id, next.request.run_id);
     assert_eq!(batch[1].state, State::Waiting);
-    assert!(!restarted.settle(&batch[0], Outcome::Stopped).assert_value());
-    assert_eq!(claim_one(&restarted).request.run_id, next.request.run_id);
+    assert!(restarted.settle(&batch[0], Outcome::Stopped).assert_value());
+    let batch = restarted.claim().assert_value().pop().assert_value();
+    assert_eq!(batch[0].request.run_id, next.request.run_id);
 }
 
 #[test]
@@ -146,7 +152,9 @@ fn unconfirmed_queue_removal_requires_stopping_and_no_live_send() {
     assert!(queue.confirm_stopped(id.as_str()).is_err());
     queue.cancel(id.as_str()).assert_value();
     let stopped = claim_one(&queue);
-    queue.settle(&stopped, Outcome::Blocked).assert_value();
+    queue
+        .settle(&stopped, Outcome::Blocked(Block::Registration))
+        .assert_value();
     assert!(check_removal(&registry, &job.target).is_err());
     let sending = queue.send_lock(&job.target).assert_value();
     FileExt::lock_shared(&sending).assert_value();
@@ -172,4 +180,54 @@ fn queue_append_requires_the_original_registration() {
     drop(registry.lock_registration(&target).assert_value());
     target.id = uuid::Uuid::now_v7().to_string();
     assert!(registry.lock_registration(&target).is_err());
+}
+
+#[test]
+fn busy_and_credential_loss_cannot_clear_an_unconfirmed_send() {
+    let (_dir, queue, id) = pending_queue();
+    assert!(queue.begin_submit(&claim_one(&queue)).assert_value());
+    let uncertain = claim_one(&queue);
+    queue.settle(&uncertain, Outcome::Wait).assert_value();
+    assert_eq!(claim_one(&queue).state, State::Unconfirmed);
+    queue
+        .settle(&uncertain, Outcome::Blocked(Block::Credentials))
+        .assert_value();
+    assert!(queue.claim().assert_value().is_empty());
+    assert_eq!(
+        queue.cancel(id.as_str()).assert_value()["state"],
+        "stopping"
+    );
+    assert_eq!(claim_one(&queue).state, State::Stopping);
+}
+
+#[test]
+fn cancellation_keeps_the_canonical_receipt_when_it_races_replay() {
+    let (_dir, queue, id) = pending_queue();
+    let first = claim_one(&queue);
+    assert!(queue.begin_submit(&first).assert_value());
+    assert_eq!(
+        queue.cancel(id.as_str()).assert_value()["state"],
+        "stopping"
+    );
+    let admitted = RunId::new(uuid::Uuid::now_v7().to_string());
+    queue
+        .settle(&first, Outcome::Accepted(admitted.clone()))
+        .assert_value();
+    let stop = claim_one(&queue);
+    assert_eq!(stop.state, State::Stopping);
+    assert_eq!(stop.public()["acceptedRunId"], admitted.as_str());
+    assert!(!queue.begin_submit(&stop).assert_value());
+}
+
+#[test]
+fn only_explicit_remote_conflicts_release_the_queue() {
+    let conflict = |code: &str, status: u16| Error::Remote {
+        code: code.into(),
+        message: String::new(),
+        details: Some(serde_json::json!({"httpStatus":status})),
+    };
+    assert!(!conflict("request_conflict", 409).is_run_rejected());
+    assert!(!conflict("target.busy", 409).is_run_rejected());
+    assert!(!conflict("request.conflict", 502).is_run_rejected());
+    assert!(conflict("request.conflict", 409).is_run_rejected());
 }

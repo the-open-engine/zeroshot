@@ -34,7 +34,88 @@ use crate::native_v2_target::{
     TargetAccess, TargetAuthorityError, TargetControlAuthority, TargetOecpAccess, TargetRecord,
 };
 
+/// Discovery, authorization and materialization have completed. No run POST has
+/// been issued. A queue can still cancel locally up to this boundary.
+pub(in super::super) struct RunPost<'a> {
+    authority: &'a TargetHttpControlAuthority,
+    post: reqwest::RequestBuilder,
+    url: reqwest::Url,
+    access: Option<AccessToken>,
+}
+
+impl RunPost<'_> {
+    pub(in super::super) async fn send(self) -> Result<RunSubmitResult, TargetAuthorityError> {
+        let response = self.post.send().await.map_err(|error| {
+            TargetAuthorityError::request_failed("target run request", &error).submission()
+        })?;
+        require_response_route(&response, &self.url).map_err(TargetAuthorityError::receipt)?;
+        self.authority
+            .invalidate_rejected_access(&response, self.access.as_ref())
+            .await;
+        let receipt: TargetRunReceipt = read_success_json(response, &self.url, "target run")
+            .await
+            .map_err(TargetAuthorityError::receipt)?;
+        Ok(RunSubmitResult {
+            current_part_id: receipt.current_part_id,
+            run_id: receipt.run_id,
+        })
+    }
+}
+
 impl TargetHttpControlAuthority {
+    pub(in super::super) async fn prepare_submission(
+        &self,
+        target: &TargetRecord,
+        request: &TargetRunRequest,
+        credentials: Option<&crate::native_v2_cli::DirectCredentials>,
+    ) -> Result<RunPost<'_>, TargetAuthorityError> {
+        let (controller, access) = self
+            .controller_access_for_submission(target, request)
+            .await?;
+        // Older targets keep their closed request format. Names are optional display metadata.
+        let mut request = request.clone();
+        if let Some(credentials) = credentials {
+            if !matches!(target.access, TargetAccess::Direct) || self.registered {
+                return Err(authority_error("expected a direct target"));
+            }
+            credentials
+                .materialize(
+                    &mut request,
+                    &controller.execution_capabilities.unwrap_or_default(),
+                )
+                .map_err(|error| authority_error(error.to_string()))?;
+        }
+        if !controller.run_launch_names {
+            request.submission.profile_name = None;
+            request.submission.environment_name = None;
+        }
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Submission<'a> {
+            #[serde(flatten)]
+            request: &'a TargetRunRequest,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            environment_ref: Option<&'a zeroshot_engine::native_v2_cli::SavedEnvironment>,
+        }
+        let request = Submission {
+            request: &request,
+            environment_ref: self.environment_ref.as_ref(),
+        };
+        let post = self
+            .with_access(
+                self.client.post(controller.run_url.clone()),
+                access.as_deref(),
+            )?
+            .header(ACCEPT, "application/json")
+            .json(&request);
+        Ok(RunPost {
+            authority: self,
+            post,
+            access,
+            url: controller.run_url,
+        })
+    }
+
     async fn issue_oecp_session(
         &self,
         target: &TargetRecord,
@@ -141,12 +222,20 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         self.resolve_review_request(target, request, access).await
     }
 
-    async fn discover(&self, target: &TargetRecord) -> Result<(), TargetAuthorityError> {
+    async fn discover(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<
+        Option<openengine_cluster_protocol::TargetExecutionCapabilities>,
+        TargetAuthorityError,
+    > {
         match target.access {
-            TargetAccess::Hosted { .. } => self.descriptors(target).await.map(|_| ()),
+            TargetAccess::Hosted { .. } => self.descriptors(target).await.map(|_| None),
             TargetAccess::Direct => {
                 self.require_no_machine_for_direct()?;
-                self.controller_descriptor(target).await.map(|_| ())
+                self.controller_descriptor(target)
+                    .await
+                    .map(|c| c.execution_capabilities)
             }
         }
     }
@@ -250,50 +339,19 @@ impl TargetControlAuthority for TargetHttpControlAuthority {
         target: &TargetRecord,
         request: &TargetRunRequest,
     ) -> Result<RunSubmitResult, TargetAuthorityError> {
-        let (controller, access) = self
-            .controller_access_for_submission(target, request)
-            .await?;
-        // Older targets keep their closed request format. Names are optional display metadata.
-        let mut request = request.clone();
-        if !controller.run_launch_names {
-            request.submission.profile_name = None;
-            request.submission.environment_name = None;
-        }
-        #[derive(serde::Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Submission<'a> {
-            #[serde(flatten)]
-            request: &'a TargetRunRequest,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            environment_ref: Option<&'a zeroshot_engine::native_v2_cli::SavedEnvironment>,
-        }
-        let request = Submission {
-            request: &request,
-            environment_ref: self.environment_ref.as_ref(),
-        };
-        let response = self
-            .with_access(
-                self.client.post(controller.run_url.clone()),
-                access.as_deref(),
-            )?
-            .header(ACCEPT, "application/json")
-            .json(&request)
+        self.submit_planned(target, request, None).await
+    }
+
+    async fn submit_planned(
+        &self,
+        target: &TargetRecord,
+        request: &TargetRunRequest,
+        credentials: Option<&crate::native_v2_cli::DirectCredentials>,
+    ) -> Result<RunSubmitResult, TargetAuthorityError> {
+        self.prepare_submission(target, request, credentials)
+            .await?
             .send()
             .await
-            .map_err(|error| {
-                TargetAuthorityError::request_failed("target run request", &error).submission()
-            })?;
-        require_response_route(&response, &controller.run_url)?;
-        self.invalidate_rejected_access(&response, access.as_ref())
-            .await;
-        let receipt: TargetRunReceipt =
-            read_success_json(response, &controller.run_url, "target run")
-                .await
-                .map_err(TargetAuthorityError::submission)?;
-        Ok(RunSubmitResult {
-            current_part_id: receipt.current_part_id,
-            run_id: receipt.run_id,
-        })
     }
 
     async fn oecp_session(

@@ -77,3 +77,70 @@ pub struct RunnerCapabilities {
     pub managed_mcp: bool,
     pub enforced_egress: bool,
 }
+
+use openengine_cluster_protocol::{TargetExecutionCapabilities, TARGET_EXECUTION_CAPABILITIES_KIND};
+
+// Only the envelope fields differ. Keep the wire defaults explicit on each type.
+macro_rules! project_execution {
+    ($source:ident, $($key:ident: $value:expr),+ $(,)?) => {
+        Self {
+            $($key: $value,)+
+            os: $source.os,
+            architecture: $source.architecture,
+            cpu: $source.cpu,
+            memory_mib: $source.memory_mib,
+            gpu_count: $source.gpu_count,
+            labels: $source.labels,
+            contained: $source.contained,
+            native_login: $source.native_login,
+            native_providers: $source.native_providers,
+            connections: $source.connections,
+            connection_fields: $source.connection_fields,
+            history: $source.history,
+            checkpoints: $source.checkpoints,
+            memory: $source.memory,
+            upstream_proxy: $source.upstream_proxy,
+            enforced_egress: $source.enforced_egress,
+            managed_mcp: $source.managed_mcp,
+            run_workspaces: $source.run_workspaces,
+            file_inputs: $source.file_inputs,
+            files: $source.files,
+        }
+    };
+}
+
+impl TryFrom<TargetExecutionCapabilities> for RunnerCapabilities {
+    type Error = &'static str;
+
+    fn try_from(c: TargetExecutionCapabilities) -> Result<Self, Self::Error> {
+        c.validate()?;
+        let slots = c.slots.ok_or("registered targets require a slot limit")?;
+        Ok(project_execution!(c,
+            runner_version: env!("CARGO_PKG_VERSION").into(),
+            execution: true,
+            slots: slots as i16,
+        ))
+    }
+}
+
+impl TryFrom<RunnerCapabilities> for TargetExecutionCapabilities {
+    type Error = &'static str;
+
+    fn try_from(c: RunnerCapabilities) -> Result<Self, Self::Error> {
+        if c.runner_version.is_empty()
+            || c.runner_version.len() > 128
+            || c.runner_version.chars().any(char::is_control)
+        {
+            return Err("invalid runner version");
+        }
+        if !c.execution || c.slots <= 0 {
+            return Err("invalid registered execution capacity");
+        }
+        let result = project_execution!(c,
+            kind: TARGET_EXECUTION_CAPABILITIES_KIND.into(),
+            slots: Some(c.slots as u16),
+        );
+        result.validate()?;
+        Ok(result)
+    }
+}

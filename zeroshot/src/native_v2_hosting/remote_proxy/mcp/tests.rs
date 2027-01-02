@@ -81,3 +81,49 @@ fn registered_mcp_is_optional_for_existing_proxy_envelopes() {
     assert!(proxy.mcp.is_none());
     assert_eq!(serde_json::to_value(proxy).assert_value(), original);
 }
+
+#[tokio::test]
+async fn registered_siblings_keep_independent_proxy_mcp_and_cli_logins() {
+    use super::super::{Attempt, add_cli, environment, finish};
+    let a = RunId::new(uuid::Uuid::now_v7().to_string());
+    let b = RunId::new(uuid::Uuid::now_v7().to_string());
+    let plan = runtime();
+    let required = plan.mcp_requirements();
+    let make = |id: &RunId| {
+        let mut grant = scope();
+        grant.mcp.as_mut().assert_value()["taskId"] = json!(id);
+        let launcher = tempfile::tempdir().assert_value();
+        let path = launcher.path().to_owned();
+        let attempt = Attempt {
+            run: id.clone(),
+            values: BTreeMap::from([("HTTPS_PROXY".into(), id.as_str().to_owned())]),
+            listener: tokio::spawn(std::future::pending()),
+            launcher: Some(launcher),
+            mcp: bind(id, &plan, Some(&mut grant)).assert_value(),
+        };
+        (attempt, path)
+    };
+    let (first, first_path) = make(&a);
+    let (second, second_path) = make(&b);
+    first.activate(&a).assert_value();
+    second.activate(&b).assert_value();
+    assert!(make(&a).0.activate(&a).is_err());
+    let check = |run: &RunId, path: &std::path::Path| {
+        let mut vars = environment(run);
+        assert_eq!(vars["HTTPS_PROXY"], run.as_str());
+        add_cli(run, &mut vars);
+        assert!(vars["PATH"].starts_with(path.to_str().assert_value()));
+        assert!(Registered.resolve(run, &required).is_some());
+        assert!(path.exists());
+    };
+    check(&a, &first_path);
+    check(&b, &second_path);
+    finish(&a);
+    finish(&a);
+    assert!(environment(&a).is_empty());
+    assert!(Registered.resolve(&a, &required).is_none());
+    assert!(!first_path.exists());
+    check(&b, &second_path);
+    finish(&b);
+    assert!(!second_path.exists());
+}

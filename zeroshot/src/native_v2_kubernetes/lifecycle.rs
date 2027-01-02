@@ -129,7 +129,7 @@ impl Coordinator {
         command: &Command,
         seconds: u64,
     ) -> Result<Reply, Error> {
-        if self.policy.is_none() {
+        if !self.registered {
             return self.worker_call(w, command, seconds).await;
         }
         let copies = self.stage_answer_files(w, command).await?;
@@ -199,7 +199,7 @@ impl Coordinator {
         {
             return Err(Error::conflict("worker submission identity changed"));
         }
-        if self.policy.is_some() {
+        if self.registered {
             self.copy_publications(w, observation.publications).await?;
         }
         observation

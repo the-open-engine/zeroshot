@@ -92,7 +92,13 @@ pub trait TargetControlAuthority: Send + Sync {
         ))
     }
 
-    async fn discover(&self, target: &TargetRecord) -> Result<(), TargetAuthorityError>;
+    async fn discover(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<
+        Option<openengine_cluster_protocol::TargetExecutionCapabilities>,
+        TargetAuthorityError,
+    >;
     async fn run_sizes(
         &self,
         _target: &TargetRecord,
@@ -137,6 +143,20 @@ pub trait TargetControlAuthority: Send + Sync {
         target: &TargetRecord,
         request: &TargetRunRequest,
     ) -> Result<RunSubmitResult, TargetAuthorityError>;
+    /// Revalidate the selected direct routes against the same discovery used for submission.
+    async fn submit_planned(
+        &self,
+        target: &TargetRecord,
+        request: &TargetRunRequest,
+        credentials: Option<&crate::native_v2_cli::DirectCredentials>,
+    ) -> Result<RunSubmitResult, TargetAuthorityError> {
+        if credentials.is_some() {
+            return Err(TargetAuthorityError::new(
+                "direct credential routing is unavailable",
+            ));
+        }
+        self.submit(target, request).await
+    }
     async fn oecp_session(
         &self,
         target: &TargetRecord,

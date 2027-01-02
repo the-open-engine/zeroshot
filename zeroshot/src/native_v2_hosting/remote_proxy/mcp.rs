@@ -59,7 +59,7 @@ impl McpResolver for Registered {
         required: &McpRequirements,
     ) -> Option<BTreeMap<ConnectionKey, McpEndpoint>> {
         let guard = super::ACTIVE.lock().ok()?;
-        let active = guard.as_ref().filter(|attempt| &attempt.run == run)?;
+        let active = guard.get(run)?;
         active.mcp.as_ref()?.resolve(run, required)
     }
 }

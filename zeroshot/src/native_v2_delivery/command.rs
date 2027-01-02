@@ -141,6 +141,27 @@ pub(crate) async fn capture_sensitive_until_stopped(
     .await
 }
 
+/// The supervisor installs descriptor-specific pre-exec hooks, so consume the
+/// command here. Hosted Git uses its existing writer domain instead.
+pub(super) async fn capture_workspace_git(
+    (mut command, workspace): (Command, Option<&Path>),
+    deadline: Duration,
+    private_secrets: &[String],
+    stopping: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<GitCommandOutput, GitCommandFailure> {
+    capture_exchange(
+        &mut command,
+        deadline,
+        private_secrets,
+        CaptureOptions {
+            workspace,
+            stopping,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
 /// Sends bounded private request bytes concurrently with output and confirmed process cleanup.
 pub(crate) async fn capture_sensitive_with_input(
     command: &mut Command,
@@ -181,6 +202,7 @@ pub(crate) async fn capture_sensitive_with_stdout_limit(
 
 #[derive(Default)]
 struct CaptureOptions<'a> {
+    workspace: Option<&'a Path>,
     input: Option<&'a [u8]>,
     stdout_limit: Option<usize>,
     stopping: Option<tokio::sync::watch::Receiver<bool>>,
@@ -205,10 +227,12 @@ async fn capture_exchange(
         return Err(diagnostic);
     }
     configure_capture(command, input.is_some());
-    let (mut child, process_group) = spawn_contained(command).map_err(|error| {
-        diagnostic.context = format!("could not start contained command: {error}").into_boxed_str();
-        diagnostic.clone()
-    })?;
+    let (mut child, process_group) =
+        spawn_contained(command, options.workspace).map_err(|error| {
+            diagnostic.context =
+                format!("could not start contained command: {error}").into_boxed_str();
+            diagnostic.clone()
+        })?;
     let (stdout, stderr, stdin) = take_pipes(&mut child).ok_or_else(|| diagnostic.clone())?;
     let mut captured_stdout = CapturedBytes::default();
     let mut captured_stderr = CapturedBytes::default();
@@ -341,7 +365,11 @@ async fn wait_and_cleanup(
             "Git process cleanup is unconfirmed".to_owned()
         })));
     }
-    status
+    status?;
+    // A Linux supervisor exits successfully after reporting Git's actual wait status.
+    cleanup
+        .exit_status
+        .ok_or_else(|| std::io::Error::other("Git exit status unavailable"))
 }
 
 fn command_diagnostic(command: &Command, secrets: &[String]) -> GitCommandFailure {
@@ -614,15 +642,20 @@ pub(crate) fn local_git_command_with_identity(
 
 fn spawn_contained(
     command: &mut Command,
+    workspace: Option<&Path>,
 ) -> std::io::Result<(tokio::process::Child, ProcessGroup)> {
-    let registration = platform::register_process_tree_for(ProcessContainment::ProcessGroup)?;
+    let mut registration = platform::register_process_tree_for(ProcessContainment::ProcessGroup)?;
     platform::configure_process(command, ProcessContainment::ProcessGroup);
+    let supervised = platform::prepare_workspace_supervisor(command, &mut registration, workspace)?;
+    // Closing the owner socket asks the subreaper to stop and reap even detached
+    // helpers. Killing the subreaper itself would release its leases too early.
+    command.kill_on_drop(!supervised);
     let mut child = command.spawn()?;
     let tree = platform::capture_process_tree(registration, &mut child)?;
     let process_group = ProcessGroup {
         tree,
         #[cfg(unix)]
-        pid: child.id(),
+        pid: if supervised { None } else { child.id() },
     };
     Ok((child, process_group))
 }

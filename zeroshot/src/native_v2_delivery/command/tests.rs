@@ -5,6 +5,33 @@ use super::*;
 /// five seconds on the hosted macOS runners.
 const GIT_FIXTURE_DEADLINE: Duration = Duration::from_secs(60);
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn supervised_git_preserves_nonzero_status_output_and_redaction() {
+    use crate::native_v2_portable_controller::ControllerLease;
+    let temporary = tempfile::tempdir().unwrap();
+    let workspace = temporary.path().canonicalize().unwrap();
+    let _lease =
+        ControllerLease::acquire_workspace(&workspace.join("git.lock"), &workspace).unwrap();
+    let mut command = Command::new("/bin/sh");
+    command.args([
+        "-c",
+        "printf revision; printf private-test-value >&2; exit 37",
+    ]);
+    let output = capture_workspace_git(
+        (command, Some(&workspace)),
+        GIT_FIXTURE_DEADLINE,
+        &["private-test-value".to_owned()],
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(output.stdout(), "revision");
+    assert_eq!(output.diagnostic().exit_status, Some(37));
+    assert_eq!(output.diagnostic().stderr, "[REDACTED]");
+    assert!(!output.diagnostic().cleanup_unconfirmed);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn private_input_and_early_output_drain_concurrently() {
@@ -404,7 +431,7 @@ async fn cleanup_accepts_a_process_group_whose_only_member_has_exited() {
         .args(["-c", "exit 17"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let (mut child, group) = spawn_contained(&mut command).expect("contained command starts");
+    let (mut child, group) = spawn_contained(&mut command, None).expect("contained command starts");
     let pid = child.id().expect("unreaped child has a PID");
     // Wait for the exit without reaping the child: its group then holds one exited member.
     let mut exited = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();

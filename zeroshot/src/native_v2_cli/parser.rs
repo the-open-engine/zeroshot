@@ -665,7 +665,7 @@ struct TargetSizesArgs {
 #[command(group(ArgGroup::new("enrollment").args(["enrollment_file", "enrollment_code"])))]
 struct TargetServeArgs {
     #[command(flatten)]
-    policy: super::RunnerPolicy,
+    policy: super::TargetPolicy,
 
     /// IP socket address on which the target listens.
     #[arg(

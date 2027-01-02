@@ -12,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use zeroshot_engine::native_v2_cli::oecp::{BoxedSubscription, TargetConnector};
+use zeroshot_engine::native_v2_cli::oecp::{BoxedSubscription, TargetConnector, RecoveryTransition};
 use zeroshot_engine::native_v2_cli::{
     CliRunForceResult, CliRunListResult, CliRunStatusResult, CliRunWatchEventNotification,
     NativeV2CliError, PreparedStackRequest, PreparedRunRequest, TargetAdd,
@@ -35,6 +35,7 @@ use openengine_cluster_protocol::{
 mod access;
 mod authority;
 mod authority_error;
+mod capabilities;
 mod contract;
 mod controller_authority;
 mod endpoint;
@@ -290,11 +291,15 @@ where
 
     async fn add(&self, request: TargetAdd) -> Result<(), NativeV2CliError> {
         let target = prepare_target(request).map_err(cli_target_error)?;
-        self.authority
+        let capabilities = self
+            .authority
             .discover(&target)
             .await
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))?;
-        self.registry.insert(target).map_err(cli_target_error)
+        self.registry
+            .insert(target.clone())
+            .map_err(cli_target_error)?;
+        self.cache_execution_capabilities(&target, &capabilities.unwrap_or_default())
     }
 
     async fn login(&self, name: &str) -> Result<(), NativeV2CliError> {
@@ -456,6 +461,21 @@ where
             .map_err(|error| self.authority.redact_error(error).into_cli(&target))
     }
 
+    async fn execution_capabilities(
+        &self,
+        target: &str,
+    ) -> Result<Option<crate::native_v2_cli::DirectTarget>, NativeV2CliError> {
+        self.direct_execution_capabilities(target).await
+    }
+
+    fn direct_credentials_for_resume(
+        &self,
+        target: &str,
+        run_id: &openengine_cluster_protocol::RunId,
+    ) -> Result<Option<crate::native_v2_cli::DirectCredentials>, NativeV2CliError> {
+        self.resume_credentials(target, run_id)
+    }
+
     async fn defers_provider_access(&self, name: &str) -> Result<bool, NativeV2CliError> {
         let target = self.target(name)?;
         if matches!(target.access, TargetAccess::Direct) {
@@ -608,6 +628,14 @@ where
     ) -> Result<RunSubmitResult, NativeV2CliError> {
         validate_target_name(name).map_err(cli_target_error)?;
         let target = self.registry.get(name).map_err(cli_target_error)?;
+        if let Some(plan) = &request.direct_credentials
+            && (plan.registration_id() != target.id
+                || target.access != TargetAccess::Direct
+                || request.profile.is_some()
+                || request.environment_ref.is_some())
+        {
+            return Err(cli_target_error(TargetConnectorError::RegistrationChanged));
+        }
         let source = request
             .source
             .as_ref()
@@ -628,8 +656,16 @@ where
                 .await
                 .map_err(|error| self.authority.redact_error(error).into_cli(&target))?;
         }
-        let recovery_requirements =
-            self.record_initial_recovery_authorization(&target, &request)?;
+        let recovery_requirements = Self::initial_recovery_authorization(&target, &request)?;
+        let record = |id: &openengine_cluster_protocol::RunId| {
+            if let Some(grant) = &recovery_requirements {
+                self.registry
+                    .record_recovery_authorization_with_source(&target.id, id, grant)
+                    .map_err(cli_target_error)?;
+            }
+            Ok::<_, NativeV2CliError>(())
+        };
+        let direct_credentials = request.direct_credentials;
         let scoped = request
             .environment_ref
             .map(|environment| self.authority.with_saved_environment(environment))
@@ -637,6 +673,7 @@ where
             .map_err(|error| error.into_cli(&target))?;
         let authority = scoped.as_ref().unwrap_or(&self.authority);
         let receipt = if let Some(profile) = request.profile {
+            record(&request.run_id)?;
             let request = RunProfileRunRequest {
                 requests: request.requests,
                 profile_name: request.intent.profile_name,
@@ -685,19 +722,29 @@ where
                 commit_co_author: None,
                 git_credentials: request.git_credentials,
             };
+            let local_queue = scoped.is_none()
+                && self.registry.local_queue_enabled()
+                && matches!(target.access, TargetAccess::Direct);
+            let _turn = if local_queue {
+                Some(queue::submission_turn(&target, &request, direct_credentials.as_ref()).await?)
+            } else {
+                None
+            };
+            record(&request.run_id)?;
             let result = self
                 .submit_with_replays(&target, &request.submission.submission_key, || {
-                    authority.submit(&target, &request)
+                    authority.submit_planned(&target, &request, direct_credentials.as_ref())
                 })
                 .await;
             match result {
                 Ok(receipt) => receipt,
-                Err(error)
-                    if scoped.is_none()
-                        && self.registry.local_queue_enabled()
-                        && matches!(target.access, TargetAccess::Direct) =>
-                {
-                    return Err(queue::after_failure(&target, request, error));
+                Err(error) if local_queue => {
+                    return Err(queue::after_failure(
+                        &target,
+                        request,
+                        direct_credentials,
+                        error,
+                    ));
                 }
                 Err(error) => return Err(error),
             }
@@ -914,7 +961,7 @@ where
         &self,
         name: &str,
         params: &RunResumeParams,
-    ) -> Result<Option<RunConnectionRequirements>, NativeV2CliError> {
+    ) -> Result<Option<RecoveryTransition>, NativeV2CliError> {
         let target = self.direct_recovery_target(name)?;
         // An addressed answer without new credentials uses the existing authority. A parked
         // answer may need fresh authorized credentials; the server decides its live state.
@@ -958,26 +1005,32 @@ where
                 )
                 .map_err(cli_target_error)?;
         }
-        Ok(previous_connections)
+        Ok(previous_connections.map(|previous| RecoveryTransition {
+            registration_id: target.id,
+            previous,
+            replacement: trusted.connections,
+        }))
     }
 
     async fn workspace_recovery_resumed(
         &self,
         name: &str,
         params: &RunResumeParams,
-        previous_connections: Option<RunConnectionRequirements>,
+        transition: Option<RecoveryTransition>,
     ) -> Result<(), NativeV2CliError> {
-        let Some(previous) = previous_connections else {
+        let Some(transition) = transition else {
             return Ok(());
         };
         let target = self.direct_recovery_target(name)?;
-        let replacement = params
-            .connections
-            .iter()
-            .map(|(key, values)| (key.clone(), values.field_names()))
-            .collect();
+        if transition.registration_id != target.id {
+            return Err(cli_target_error(TargetConnectorError::RegistrationChanged));
+        }
         self.registry
-            .replace_recovery_connections(&target.id, &params.run_id, (&previous, &replacement))
+            .replace_recovery_connections(
+                &target.id,
+                &params.run_id,
+                (&transition.previous, &transition.replacement),
+            )
             .map_err(cli_target_error)
     }
 
@@ -1347,8 +1400,7 @@ impl<R, A, D> NativeV2TargetConnector<R, A, D>
 where
     R: TargetRegistry,
 {
-    fn record_initial_recovery_authorization(
-        &self,
+    fn initial_recovery_authorization(
         target: &TargetRecord,
         request: &PreparedRunRequest,
     ) -> Result<Option<RecoveryConnectionAuthorization>, NativeV2CliError> {
@@ -1365,9 +1417,6 @@ where
                 TargetConnectorError::RecoveryAuthorizationMismatch,
             ));
         }
-        self.registry
-            .record_recovery_authorization_with_source(&target.id, &request.run_id, &requirements)
-            .map_err(cli_target_error)?;
         Ok(Some(requirements))
     }
 
@@ -1407,69 +1456,11 @@ where
     }
 }
 
-fn prepared_recovery_authorization(
-    request: &PreparedRunRequest,
-) -> RecoveryConnectionAuthorization {
-    let source_connections: RunConnectionRequirements = request
-        .source
-        .as_ref()
-        .and_then(|source| source.resolved.remote.as_ref())
-        .map(|remote| {
-            remote
-                .connection_requirements()
-                .into_iter()
-                .map(|(key, fields)| (key, fields.into_iter().collect()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let connections = openengine_cluster_protocol::run_connection_requirements_with_source(
-        &request.intent.runtime,
-        request.intent.environment.as_ref(),
-        request.source.as_ref().map(|source| &source.resolved),
-    )
-    .into_iter()
-    .map(|(key, fields)| (key, fields.into_iter().collect()))
-    .collect();
-    RecoveryConnectionAuthorization {
-        connections,
-        source_connections,
-    }
-}
-
-fn git_credentials_match_source_authority(
-    credentials: Option<&openengine_cluster_protocol::GitTransportCredentials>,
-    connections: &openengine_cluster_protocol::RunConnectionValues,
-    authorization: &RecoveryConnectionAuthorization,
-) -> bool {
-    let Some(credentials) = credentials else {
-        return true;
-    };
-    let Ok(values) = credentials.connection_values() else {
-        return false;
-    };
-    authorization
-        .source_connections
-        .iter()
-        .any(|(key, fields)| {
-            values.field_names() == *fields
-                && connections.get(key).is_some_and(|supplied| {
-                    fields
-                        .iter()
-                        .all(|field| supplied.as_map().get(field) == values.as_map().get(field))
-                })
-        })
-}
-
-fn connection_values_match_requirements(
-    values: &openengine_cluster_protocol::RunConnectionValues,
-    requirements: &RunConnectionRequirements,
-) -> bool {
-    values.iter().all(|(key, values)| {
-        requirements
-            .get(key)
-            .is_some_and(|fields| values.as_map().keys().all(|name| fields.contains(name)))
-    })
-}
+mod recovery_grant;
+use recovery_grant::{
+    prepared_recovery_authorization, git_credentials_match_source_authority,
+    connection_values_match_requirements,
+};
 
 fn cli_target_error(error: TargetConnectorError) -> NativeV2CliError {
     error.to_cli_error()

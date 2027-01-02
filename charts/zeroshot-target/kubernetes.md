@@ -7,7 +7,9 @@ workers in either case. No cloud account, custom resource or cluster-wide contro
 
 Use the [default backend](README.md) for shared target logins, local file libraries or persistent
 memory. Kubernetes workers require a resolved Git source. Supply credentials with the request
-or through the gateway's supported credential routes. Disable graph and repository memory in
+or through the gateway's supported credential routes. For a trusted direct target, the
+[CLI queue](../../docs/reference/target-runtime.md#queue-a-direct-submission-on-the-cli-machine)
+can read saved local connection fields when a slot becomes available. Disable graph and repository memory in
 the runtime. The workers do not inherit operator logins, enrollment credentials or the
 coordinator's volume. Managed MCP is unavailable.
 

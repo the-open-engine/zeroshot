@@ -502,6 +502,7 @@ async fn service_dispatch_preserves_public_listener_and_origin_refusals() {
             public_origin: "https://target.example/private".to_owned(),
             storage: root.path("storage"),
             operator_diagnostics_json: false,
+            policy: Default::default(),
             reverse: None,
             bootstrap_key_file: None,
         },

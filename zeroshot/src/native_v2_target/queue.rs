@@ -14,7 +14,7 @@ use futures_util::{StreamExt, TryStreamExt};
 use openengine_cluster_protocol::{RunForceParams, RunId, RunStatusParams, TargetRunRequest};
 use serde::{Deserialize, Serialize};
 
-use crate::native_v2_cli::{NativeV2CliError as Error, TargetQueueCommand};
+use crate::native_v2_cli::{DirectCredentials, NativeV2CliError as Error, TargetQueueCommand};
 use super::{
     FileTargetRegistry, TargetAccess, TargetEndpoint, TargetRecord, TargetRegistry,
     cli_target_error, default_target_registry_path, registry,
@@ -29,6 +29,15 @@ enum State {
     Unconfirmed,
     Stopping,
     Blocked,
+    Accepted,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Block {
+    Registration,
+    Credentials,
+    Rejected,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -37,15 +46,27 @@ struct Job {
     target: TargetRecord,
     request: TargetRunRequest,
     state: State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credentials: Option<DirectCredentials>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocked: Option<Block>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accepted: Option<RunId>,
 }
 
 impl Job {
-    // Replay the very same credential-free request. The registered target may resolve
-    // named requirements. Retrying never authorizes a read of this CLI user's secrets.
+    // Only the secret-free envelope and the original selection can cross the durable boundary.
+    // Older entries have no grant and must never acquire one on replay.
     fn replay(&self) -> Result<&TargetRunRequest, Error> {
         let request = &self.request;
         if matches!(self.target.access, TargetAccess::Direct)
+            && self
+                .credentials
+                .as_ref()
+                .is_none_or(|plan| plan.registration_id() == self.target.id)
             && request.github_token.is_none()
+            && !request.github_token_checkout_only
+            && request.checkout_connection.is_none()
             && request.connections.is_empty()
             && request.git_credentials.is_none()
             && request.connection_resolver.is_none()
@@ -64,19 +85,56 @@ impl Job {
             Ok(request)
         } else {
             Err(Error::Usage(
-                "queueing requires a complete submission without forwarded secrets or staged files"
+                "queueing requires a complete submission without forwarded secrets or staged files. Save connections with zeroshot connection set and omit shell credentials"
                     .into(),
             ))
         }
     }
 
+    fn ready(&self) -> bool {
+        matches!(self.state, State::Stopping)
+            || (matches!(self.state, State::Waiting | State::Unconfirmed) && self.blocked.is_none())
+    }
+
     fn public(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut record = serde_json::json!({
             "target": self.target.name,
             "runId": self.request.run_id,
             "state": self.state,
             "submissionKey": self.request.submission.submission_key,
-        })
+        });
+        if let Some(block) = self.blocked {
+            record["reason"] = match block {
+                Block::Credentials => "restore the original connection or target capabilities, then run target queue list",
+                Block::Registration => "original target registration unavailable",
+                Block::Rejected => "submission rejected by target",
+            }.into();
+        }
+        if let Some(id) = &self.accepted {
+            record["acceptedRunId"] = id.as_str().into();
+        }
+        record
+    }
+
+    fn matches(
+        &self,
+        request: &TargetRunRequest,
+        credentials: Option<&DirectCredentials>,
+    ) -> Result<RunId, Error> {
+        if self.request.submission != request.submission
+            || self.credentials.as_ref() != credentials
+            || !request.connections.is_empty()
+            || request.github_token.is_some()
+            || request.git_credentials.is_some()
+        {
+            return Err(Error::SubmissionConflict {
+                existing_run_id: self.request.run_id.as_str().to_owned(),
+            });
+        }
+        Ok(self
+            .accepted
+            .clone()
+            .unwrap_or_else(|| self.request.run_id.clone()))
     }
 }
 
@@ -95,13 +153,50 @@ pub(super) fn check_removal(
             .map_err(super::TargetConnectorError::RegistryIo)?
     {
         let pending = queue
-            .edit(|jobs| Ok(jobs.iter().any(|j| j.target.id == target.id)))
+            .edit(|jobs| {
+                Ok(jobs
+                    .iter()
+                    .any(|j| j.target.id == target.id && j.state != State::Accepted))
+            })
             .map_err(|_| super::TargetConnectorError::PendingQueue)?;
         if pending {
             return Err(super::TargetConnectorError::PendingQueue);
         }
     }
     Ok(())
+}
+
+/// Serialize foreground retries of the same key across CLI processes. Lock striping bounds
+/// the number of lock files without holding a queue or registry lock across the network.
+pub(super) async fn submission_turn(
+    target: &TargetRecord,
+    request: &TargetRunRequest,
+    credentials: Option<&DirectCredentials>,
+) -> Result<File, Error> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    (
+        target.id.as_str(),
+        request.submission.submission_key.as_str(),
+    )
+        .hash(&mut hash);
+    let queue = Queue::open()?;
+    let file = queue.lock(&format!("submit-{:02x}.lock", hash.finish() % 256))?;
+    let file = tokio::task::spawn_blocking(move || file.lock_exclusive().map(|()| file))
+        .await
+        .map_err(|_| Error::Local("submission lock unavailable".into()))??;
+    queue.edit(|jobs| {
+        if let Some(job) = jobs.iter().find(|job| {
+            job.target.id == target.id
+                && job.request.submission.submission_key == request.submission.submission_key
+                && job.state != State::Accepted
+        }) {
+            return Err(Error::QueuedLocally {
+                run_id: job.matches(request, credentials)?,
+            });
+        }
+        Ok(file)
+    })
 }
 
 impl Queue {
@@ -121,6 +216,11 @@ impl Queue {
         let lock = self.lock("queue.lock")?;
         lock.lock_exclusive()?;
         let path = self.0.join("submissions.json");
+        if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_QUEUE_BYTES as u64) {
+            return Err(Error::Local(
+                "local target queue exceeds its size limit".into(),
+            ));
+        }
         let stored = match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => b"[]".to_vec(),
@@ -148,12 +248,7 @@ impl Queue {
                     && entry.request.submission.submission_key
                         == job.request.submission.submission_key
             }) {
-                if existing.request.submission != job.request.submission {
-                    return Err(Error::SubmissionConflict {
-                        existing_run_id: existing.request.run_id.as_str().to_owned(),
-                    });
-                }
-                return Ok(existing.request.run_id.clone());
+                return existing.matches(&job.request, job.credentials.as_ref());
             }
             let id = job.request.run_id.clone();
             jobs.push(job);
@@ -167,8 +262,14 @@ impl Queue {
                 .iter()
                 .position(|job| job.request.run_id.as_str() == id)
                 .ok_or_else(|| Error::RunNotFound { run_id: id.into() })?;
+            if jobs[index].state == State::Accepted {
+                return Err(Error::Usage(
+                    "submission already accepted, use the accepted run ID".into(),
+                ));
+            }
             if matches!(jobs[index].state, State::Unconfirmed | State::Stopping) {
                 jobs[index].state = State::Stopping;
+                jobs[index].blocked = None;
                 return Ok(jobs[index].public());
             }
             jobs.remove(index);
@@ -210,15 +311,12 @@ impl Queue {
     fn claim(&self) -> Result<Vec<Vec<Job>>, Error> {
         self.edit(|jobs| {
             let mut selected = BTreeMap::<_, Vec<Job>>::new();
-            for job in jobs.iter().filter(|job| job.state != State::Blocked) {
-                // Check pending stops in order, then allow at most one start per target.
-                let batch = selected.entry(&job.target.id).or_default();
-                if batch
-                    .last()
-                    .is_none_or(|last| last.state == State::Stopping)
-                {
-                    batch.push(job.clone());
-                }
+            for job in jobs.iter().filter(|job| job.ready()) {
+                // A confirmed start frees the dispatcher to fill the next slot immediately.
+                selected
+                    .entry(&job.target.id)
+                    .or_default()
+                    .push(job.clone());
             }
             Ok(selected.into_values().collect())
         })
@@ -252,23 +350,41 @@ impl Queue {
                 return Ok(false);
             };
             let current = &mut jobs[index];
-            match (current.state, outcome) {
-                // A delayed start could still arrive. Keep checking its stop, but a
-                // missing run need not block the next job from trying the target's slot.
-                (State::Stopping, Outcome::Absent) => return Ok(true),
-                (_, Outcome::Blocked) if job.state != State::Waiting => {
-                    // Lost authority to contact the target cannot settle an earlier send.
+            match outcome {
+                Outcome::Accepted(id) => {
+                    if id != current.request.run_id {
+                        current.accepted = Some(id);
+                        if current.state != State::Stopping {
+                            // Surface a canonical receipt obtained from a prior keyed submission.
+                            current.state = State::Accepted;
+                        }
+                    } else if current.state != State::Stopping {
+                        jobs.remove(index);
+                    }
+                    return Ok(true);
                 }
-                (_, Outcome::Stopped) | (State::Stopping, Outcome::Wait | Outcome::Blocked) => {
+                Outcome::Stopped => {
+                    jobs.remove(index);
+                    return Ok(true);
+                }
+                Outcome::Absent => return Ok(true),
+                Outcome::Wait | Outcome::Blocked(_) if job.state != State::Waiting => {
+                    // A busy retry, missing secret or rejected replay cannot settle a prior send.
+                    if let Outcome::Blocked(reason) = outcome {
+                        current.blocked = Some(reason);
+                        return Ok(current.state != State::Stopping);
+                    }
+                }
+                Outcome::Wait | Outcome::Blocked(_) if current.state == State::Stopping => {
                     jobs.remove(index);
                 }
-                (State::Stopping, _) => {}
-                (_, Outcome::Accepted) => {
-                    jobs.remove(index);
+                Outcome::Blocked(reason) => {
+                    current.state = State::Blocked;
+                    current.blocked = Some(reason);
+                    return Ok(true);
                 }
-                (_, Outcome::Blocked) => current.state = State::Blocked,
-                (_, Outcome::Wait) => current.state = State::Waiting,
-                (_, Outcome::Unknown | Outcome::Absent) => {}
+                Outcome::Wait => current.state = State::Waiting,
+                Outcome::Unknown => {}
             }
             Ok(false)
         })
@@ -276,12 +392,42 @@ impl Queue {
 }
 
 enum Outcome {
-    Accepted,
+    Accepted(RunId),
     Wait,
     Unknown,
     Absent,
     Stopped,
-    Blocked,
+    Blocked(Block),
+}
+
+async fn reconcile(endpoint: &TargetEndpoint, job: &Job) -> Result<Option<Outcome>, Error> {
+    let client = endpoint.client();
+    let id = job.accepted.as_ref().unwrap_or(&job.request.run_id).clone();
+    if matches!(job.state, State::Unconfirmed | State::Stopping) {
+        match client.status(RunStatusParams::new(id.clone())).await {
+            Ok(status) if status.run_id != id => return Ok(Some(Outcome::Unknown)),
+            Ok(status) if job.state == State::Stopping => {
+                if matches!(
+                    status.status,
+                    openengine_cluster_protocol::HostedRunStatus::Target(
+                        openengine_cluster_protocol::RunStatus::Finished { .. }
+                    )
+                ) {
+                    return Ok(Some(Outcome::Stopped));
+                }
+                client.force(RunForceParams::new(id)).await?;
+                return Ok(Some(Outcome::Unknown));
+            }
+            Ok(_) => return Ok(Some(Outcome::Accepted(id))),
+            Err(error) if error.is_run_not_found() => {
+                if job.state == State::Stopping {
+                    return Ok(Some(Outcome::Absent));
+                }
+            }
+            Err(_) => return Ok(Some(Outcome::Unknown)),
+        }
+    }
+    Ok(None)
 }
 
 async fn deliver(queue: &Queue, job: &Job) -> Result<Outcome, Error> {
@@ -290,39 +436,61 @@ async fn deliver(queue: &Queue, job: &Job) -> Result<Outcome, Error> {
     if !matches!(job.target.access, TargetAccess::Direct)
         || registry.get(&job.target.name).ok().as_ref() != Some(&job.target)
     {
-        return Ok(Outcome::Blocked);
+        return Ok(Outcome::Blocked(Block::Registration));
     }
     let endpoint = TargetEndpoint::direct(&job.target.origin)?;
-    let client = endpoint.client();
-    let id = job.request.run_id.clone();
-    if matches!(job.state, State::Unconfirmed | State::Stopping) {
-        match client.status(RunStatusParams::new(id.clone())).await {
-            Ok(_) if job.state == State::Stopping => {
-                client.force(RunForceParams::new(id)).await?;
-                return Ok(Outcome::Stopped);
-            }
-            Ok(_) => return Ok(Outcome::Accepted),
-            Err(error) if error.is_run_not_found() => {
-                if job.state == State::Stopping {
-                    return Ok(Outcome::Absent);
-                }
-            }
-            Err(_) => return Ok(Outcome::Unknown),
-        }
+    if let Some(result) = reconcile(&endpoint, job).await? {
+        return Ok(result);
     }
+    let id = job.request.run_id.clone();
     let Ok(request) = job.replay() else {
-        return Ok(Outcome::Blocked);
+        return Ok(Outcome::Blocked(Block::Rejected));
+    };
+    let authorization = registry
+        .recovery_authorization_with_source(&job.target.id, &id)
+        .ok();
+    if authorization
+        .as_ref()
+        .and_then(|auth| auth.direct_credentials.as_ref())
+        != job.credentials.as_ref()
+    {
+        return Ok(Outcome::Blocked(Block::Credentials));
+    }
+    let post = match endpoint
+        .prepare_queued(request, job.credentials.as_ref())
+        .await
+    {
+        Ok(post) => post,
+        Err(Error::TargetTransport { .. }) => return Ok(Outcome::Wait),
+        Err(_) => return Ok(Outcome::Blocked(Block::Credentials)),
     };
     let sending = queue.send_lock(&job.target)?;
     FileExt::lock_shared(&sending)?;
     if !queue.begin_submit(job)? {
         return Ok(Outcome::Unknown);
     }
-    match client.submit(request).await {
-        Ok(_) => Ok(Outcome::Accepted),
+    let result = match post.send().await {
+        Err(error) if error.is_unconfirmed_submission() => return Ok(Outcome::Unknown),
+        result => result.map_err(|error| error.into_cli(&job.target)),
+    };
+    match result {
+        Ok(receipt) => {
+            if receipt.run_id != id
+                && let Some(auth) = authorization
+            {
+                registry
+                    .record_recovery_authorization_with_source(
+                        &job.target.id,
+                        &receipt.run_id,
+                        &auth,
+                    )
+                    .map_err(cli_target_error)?;
+            }
+            Ok(Outcome::Accepted(receipt.run_id))
+        }
         Err(error) if error.is_target_busy() => Ok(Outcome::Wait),
-        Err(Error::TargetTransport { .. }) if job.state == State::Waiting => Ok(Outcome::Wait),
-        Err(error) if error.is_run_rejected() => Ok(Outcome::Blocked),
+        Err(Error::TargetTransport { .. }) => Ok(Outcome::Wait),
+        Err(error) if error.is_run_rejected() => Ok(Outcome::Blocked(Block::Rejected)),
         Err(_) => Ok(Outcome::Unknown),
     }
 }
@@ -340,14 +508,14 @@ async fn dispatch(queue: &Queue) -> Result<(), Error> {
         if jobs.is_empty() {
             // Release ownership before the final read so a concurrent enqueue cannot miss us.
             FileExt::unlock(&owner)?;
-            if !queue.edit(|jobs| Ok(jobs.iter().any(|job| job.state != State::Blocked)))?
+            if !queue.edit(|jobs| Ok(jobs.iter().any(Job::ready)))?
                 || owner.try_lock_exclusive().is_err()
             {
                 return Ok(());
             }
             continue;
         }
-        // One attempt per target per round. An unavailable host cannot block a live one.
+        // Drain each target in FIFO order up to its first busy or uncertain start.
         futures_util::stream::iter(jobs)
             .map(|batch| async move {
                 for job in batch {
@@ -409,6 +577,7 @@ fn wake() -> Result<(), Error> {
 pub(super) fn after_failure(
     target: &TargetRecord,
     request: TargetRunRequest,
+    credentials: Option<DirectCredentials>,
     error: Error,
 ) -> Error {
     let state = match error {
@@ -420,7 +589,10 @@ pub(super) fn after_failure(
     let job = Job {
         target: target.clone(),
         request,
+        credentials,
         state,
+        accepted: None,
+        blocked: None,
     };
     if let Err(refusal) = job.replay() {
         return if state == State::Unconfirmed {
@@ -458,8 +630,19 @@ pub(crate) async fn execute(
     let queue = Queue::open()?;
     let result = match command {
         TargetQueueCommand::List => {
-            let pending =
-                queue.edit(|jobs| Ok(jobs.iter().map(Job::public).collect::<Vec<_>>()))?;
+            let pending = queue.edit(|jobs| {
+                let records = jobs.iter().map(Job::public).collect::<Vec<_>>();
+                jobs.retain(|job| job.state != State::Accepted);
+                for job in jobs {
+                    if job.blocked == Some(Block::Credentials) {
+                        if job.state == State::Blocked {
+                            job.state = State::Waiting;
+                        }
+                        job.blocked = None;
+                    }
+                }
+                Ok(records)
+            })?;
             if !pending.is_empty() {
                 wake()?;
             }

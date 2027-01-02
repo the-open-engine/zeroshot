@@ -209,6 +209,7 @@ async fn wave6_cli_contract_source_selection_obeys_explicit_upstream_and_local_p
         command.validate_only = validate_only;
         let selected = resolve(
             NamedSourceRequest {
+                store: None,
                 run: &command,
                 token: None,
                 provided: &RunConnectionValues::new(),
@@ -426,6 +427,7 @@ async fn explicit_github_shorthand_retains_source_connection_without_matching_lo
 
     let resolved = resolve(
         NamedSourceRequest {
+            store: None,
             run: &command,
             token: None,
             provided: &provided,
@@ -476,6 +478,7 @@ async fn unsupported_forge_capability_is_rejected_before_source_credential_reads
     for capability in [SourceCapability::PullRequest, SourceCapability::Merge] {
         let error = resolve(
             NamedSourceRequest {
+                store: None,
                 run: &command,
                 token: None,
                 provided: &provided,
@@ -588,6 +591,7 @@ async fn ordinary_named_source_discovers_registered_forges_before_secrets_or_net
             let provided = RunConnectionValues::new();
             let selected = resolve(
                 NamedSourceRequest {
+                    store: None,
                     run: &command,
                     token: None,
                     provided: &provided,
@@ -639,6 +643,7 @@ async fn ambiguous_registered_forge_stops_source_selection_before_credentials() 
         }
         let error = resolve(
             NamedSourceRequest {
+                store: None,
                 run: &command,
                 token: None,
                 provided: &provided,
@@ -698,6 +703,7 @@ async fn named_source_uses_remote_upstream_tip_and_preserves_dirty_selected_work
 
     let selected = resolve(
         NamedSourceRequest {
+            store: None,
             run: &command,
             token: None,
             provided: &RunConnectionValues::new(),
@@ -738,6 +744,7 @@ async fn github_shorthand_fallback_resolves_remote_tip_and_distinguishes_missing
     command.source_connection = None;
     let provided = RunConnectionValues::new();
     let request = |run| NamedSourceRequest {
+        store: None,
         run,
         token: None,
         provided: &provided,
@@ -802,6 +809,7 @@ async fn detached_named_sources_require_both_repository_and_branch_before_creden
         command.branch = branch;
         let error = resolve(
             NamedSourceRequest {
+                store: None,
                 run: &command,
                 token: None,
                 provided: &provided,
@@ -822,6 +830,7 @@ async fn detached_named_sources_require_both_repository_and_branch_before_creden
     command.branch = Some(SourceBranchId::new("main").assert_value());
     let selected = resolve(
         NamedSourceRequest {
+            store: None,
             run: &command,
             token: None,
             provided: &provided,
@@ -926,6 +935,25 @@ fn long_remote_identities_remain_bounded_stable_and_distinct() {
     );
 }
 
+async fn github_transport(
+    run: &RunCommand,
+    provided: &RunConnectionValues,
+) -> NamedSourceResolution {
+    resolve(
+        NamedSourceRequest {
+            store: None,
+            run,
+            token: None,
+            provided,
+            required_capabilities: &[crate::source_code_provider::SourceCapability::PullRequest],
+        },
+        &|name| panic!("unexpected transport field read: {name}"),
+    )
+    .await
+    .assert_value()
+    .assert_value()
+}
+
 #[tokio::test]
 async fn github_remote_matching_preserves_legacy_and_explicit_source_authority() {
     let root = initialized_repository("github-source-authority");
@@ -940,18 +968,7 @@ async fn github_remote_matching_preserves_legacy_and_explicit_source_authority()
     let key = command.source_connection.clone().assert_value();
     command.source_connection = None;
     let provided = RunConnectionValues::new();
-    let public = resolve(
-        NamedSourceRequest {
-            run: &command,
-            token: None,
-            provided: &provided,
-            required_capabilities: &[crate::source_code_provider::SourceCapability::PullRequest],
-        },
-        &|name| panic!("legacy GitHub source read a transport field: {name}"),
-    )
-    .await
-    .assert_value()
-    .assert_value();
+    let public = github_transport(&command, &provided).await;
     assert_eq!(public.source.resolved.repository.as_str(), "owner/project");
     assert!(public.source.resolved.remote.is_none());
     assert!(public.git_credentials.is_none());
@@ -963,18 +980,7 @@ async fn github_remote_matching_preserves_legacy_and_explicit_source_authority()
     let provided =
         RunConnectionValues::from([(key.clone(), credentials.connection_values().assert_value())]);
     command.source_connection = Some(key.clone());
-    let private = resolve(
-        NamedSourceRequest {
-            run: &command,
-            token: None,
-            provided: &provided,
-            required_capabilities: &[crate::source_code_provider::SourceCapability::PullRequest],
-        },
-        &|name| panic!("captured SSH transport field was read again: {name}"),
-    )
-    .await
-    .assert_value()
-    .assert_value();
+    let private = github_transport(&command, &provided).await;
     let metadata = private.source.resolved.remote.as_ref().assert_value();
     assert_eq!(metadata.url.as_str(), remote_url);
     assert_eq!(metadata.connection.as_ref(), Some(&key));
@@ -1091,6 +1097,7 @@ async fn inferred_named_remote_resolves_local_branch_through_native_ssh_configur
 
     let selected = resolve(
         NamedSourceRequest {
+            store: None,
             run: &command,
             token: None,
             provided: &RunConnectionValues::new(),
@@ -1204,6 +1211,7 @@ async fn explicit_instance_selection_derives_repository_from_its_bound_remote() 
         let command = explicit_forge_command(remote, provider, base);
         let (selected, _, metadata) = selected_repository(
             &NamedSourceRequest {
+                store: None,
                 run: &command,
                 token: None,
                 provided: &RunConnectionValues::new(),
@@ -1313,6 +1321,7 @@ async fn context_sources_pin_explicit_and_default_branches_and_name_missing_repo
         .materialize(TemplateDelivery::None)
         .assert_value();
     let mut request = PreparedRunRequest {
+        direct_credentials: None,
         environment_ref: None,
         requests: None,
         run_id: openengine_cluster_protocol::RunId::new("context-cli"),

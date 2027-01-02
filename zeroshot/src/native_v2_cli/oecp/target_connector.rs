@@ -18,6 +18,14 @@ use crate::native_v2_cli::{
     NativeV2CliError, PreparedStackRequest, PreparedRunRequest, TargetAdd,
 };
 
+/// Exact declarations staged before a recovery request. Some are owned by the
+/// target and consequently absent from the transient credential payload.
+pub struct RecoveryTransition {
+    pub registration_id: String,
+    pub previous: RunConnectionRequirements,
+    pub replacement: RunConnectionRequirements,
+}
+
 /// Named-target authority. The CLI does not interpret login credentials or runtime configuration.
 #[async_trait]
 pub trait TargetConnector: Send + Sync {
@@ -305,6 +313,21 @@ pub trait TargetConnector: Send + Sync {
             "target does not advertise workspace recovery".to_owned(),
         ))
     }
+    fn direct_credentials_for_resume(
+        &self,
+        _target: &str,
+        _run_id: &openengine_cluster_protocol::RunId,
+    ) -> Result<Option<crate::native_v2_cli::DirectCredentials>, NativeV2CliError> {
+        Ok(None)
+    }
+
+    async fn execution_capabilities(
+        &self,
+        _target: &str,
+    ) -> Result<Option<crate::native_v2_cli::DirectTarget>, NativeV2CliError> {
+        Ok(None)
+    }
+
     fn authorize_workspace_recovery_requirements(
         &self,
         _name: &str,
@@ -338,7 +361,7 @@ pub trait TargetConnector: Send + Sync {
         &self,
         _name: &str,
         _params: &RunResumeParams,
-    ) -> Result<Option<RunConnectionRequirements>, NativeV2CliError> {
+    ) -> Result<Option<RecoveryTransition>, NativeV2CliError> {
         Err(NativeV2CliError::Target(
             "local authorization for workspace recovery is unavailable".to_owned(),
         ))
@@ -347,7 +370,7 @@ pub trait TargetConnector: Send + Sync {
         &self,
         _name: &str,
         _params: &RunResumeParams,
-        _previous_connections: Option<RunConnectionRequirements>,
+        _transition: Option<RecoveryTransition>,
     ) -> Result<(), NativeV2CliError> {
         Ok(())
     }

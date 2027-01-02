@@ -124,7 +124,8 @@ pub(crate) struct Coordinator {
     storage: PathBuf,
     ledger: SqliteRunLedger,
     controller: Arc<NativeV2PlatformController>,
-    policy: Option<crate::native_v2_cli::RunnerPolicy>,
+    policy: crate::native_v2_cli::TargetPolicy,
+    registered: bool,
     master: hmac::Key,
     admission: Mutex<()>,
     records: Mutex<Inventory>,
@@ -184,7 +185,8 @@ impl Coordinator {
     pub(crate) async fn start(
         storage: &Path,
         controller: Arc<NativeV2PlatformController>,
-        policy: Option<crate::native_v2_cli::RunnerPolicy>,
+        policy: crate::native_v2_cli::TargetPolicy,
+        registered: bool,
     ) -> Result<Arc<Self>, Error> {
         let cluster = Cluster::load(storage).await.map_err(Error::invalid)?;
         let dir = directory(storage);
@@ -232,6 +234,7 @@ impl Coordinator {
         };
         let coordinator = Arc::new(Self {
             policy,
+            registered,
             cluster,
             storage: storage.to_owned(),
             controller,
@@ -253,22 +256,32 @@ impl Coordinator {
 
     pub(crate) fn checkpoints(&self) -> bool {
         self.cluster.checkpoints
+            && self
+                .policy
+                .offers(crate::native_v2_cli::OptionalCapability::Checkpoints)
     }
 
-    pub(crate) fn advertise(&self, c: &mut crate::target_client::RunnerCapabilities) {
+    pub(crate) fn capabilities(
+        &self,
+        mut c: openengine_cluster_protocol::TargetExecutionCapabilities,
+    ) -> openengine_cluster_protocol::TargetExecutionCapabilities {
         c.cpu = self.cluster.cpu;
         c.memory_mib = self.cluster.memory_mib;
-        c.slots = self.cluster.max_concurrent_runs as i16;
+        c.slots = Some(self.cluster.max_concurrent_runs as u16);
+        c.contained = true;
         c.gpu_count = None;
         c.native_login = false;
         c.native_providers.clear();
+        c.connections.clear();
+        c.connection_fields.clear();
         c.memory = false;
         c.run_workspaces = false;
         c.file_inputs = false;
         c.files = false;
-        c.upstream_proxy &= self.cluster.upstream_proxy;
+        c.upstream_proxy &= self.registered && self.cluster.upstream_proxy;
         c.managed_mcp = false;
-        c.checkpoints &= self.cluster.checkpoints;
+        c.checkpoints = self.checkpoints();
+        c
     }
 
     fn capacity(&self, records: &Inventory) -> Result<(), Error> {
@@ -297,7 +310,7 @@ impl Coordinator {
         }
         let persistent = request.submission.runtime.workspace_checkpoints;
         if crate::native_v2_admission::suspension_node(&request.submission.graph.root).is_some()
-            && (self.policy.is_none() || !persistent)
+            && (!self.registered || !persistent)
         {
             return Err(Error::invalid(
                 "wait and request nodes require a registered runner with workspace checkpoints",
@@ -314,15 +327,13 @@ impl Coordinator {
             }
             return r.receipt();
         }
-        if persistent && !self.cluster.checkpoints {
+        if persistent && !self.checkpoints() {
             return Err(Error::invalid("workspace checkpoints are disabled"));
         }
-        if let Some(policy) = &self.policy {
-            policy.validate(&request)?;
-        }
+        self.policy.validate(&request)?;
         let runtime = &request.submission.runtime;
         Self::validate_worker(runtime)?;
-        if self.policy.is_none() && request.upstream_proxy.is_some() {
+        if !self.registered && request.upstream_proxy.is_some() {
             return Err(Error::invalid(
                 "an upstream proxy requires an authenticated runner",
             ));
@@ -417,6 +428,27 @@ impl Coordinator {
 }
 
 impl Coordinator {
+    fn validate_resume_runtime(
+        &self,
+        params: &RunResumeParams,
+        proxied: bool,
+    ) -> Result<(), Error> {
+        if let Some(runtime) = &params.runtime {
+            let plan = match runtime {
+                RunResumeRuntime::Exact { runtime } => runtime.clone(),
+                RunResumeRuntime::Uniform { runtime } => {
+                    crate::native_v2_runtime_config::uniform_access_plan(runtime)
+                }
+            };
+            self.policy.validate_runtime(&plan, proxied)?;
+            Self::validate_worker(&plan)?;
+            if !plan.workspace_checkpoints {
+                return Err(Error::invalid("continuation requires durable checkpoints"));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn resume(
         self: &Arc<Self>,
         params: RunResumeParams,
@@ -462,7 +494,7 @@ impl Coordinator {
             }
             (next, decisions)
         } else {
-            if self.policy.is_some() {
+            if self.registered {
                 return Err(Error::invalid(
                     "registered recovery requires an attempt identity",
                 ));
@@ -479,18 +511,7 @@ impl Coordinator {
         self.capacity(&records)?;
         let previous = r.current().ok_or_else(unavailable)?.clone();
         drop(records);
-        if let Some(runtime) = &params.runtime {
-            let plan = match runtime {
-                RunResumeRuntime::Exact { runtime } => runtime.clone(),
-                RunResumeRuntime::Uniform { runtime } => {
-                    crate::native_v2_runtime_config::uniform_access_plan(runtime)
-                }
-            };
-            Self::validate_worker(&plan)?;
-            if !plan.workspace_checkpoints {
-                return Err(Error::invalid("continuation requires durable checkpoints"));
-            }
-        }
+        self.validate_resume_runtime(&params, proxy.is_some())?;
         let lease = self.bind(&successor, &mut proxy).await?;
         let mut records = self.records.lock().await;
         let mut r = records.get(&root).cloned().ok_or_else(unavailable)?;
@@ -524,7 +545,7 @@ impl Coordinator {
         root: RunId,
         previous: Option<RunId>,
     ) -> Result<RunDiscardWorkspaceResult, Error> {
-        if self.policy.is_some() && previous.is_none() {
+        if self.registered && previous.is_none() {
             return Err(Error::invalid(
                 "registered discard requires the current attempt",
             ));
@@ -555,7 +576,7 @@ impl Coordinator {
 
     async fn active(&self, root: &RunId) -> Result<Work, Error> {
         let records = self.records.lock().await;
-        let r = if self.policy.is_some() {
+        let r = if self.registered {
             records.values().find(|r| r.current() == Some(root))
         } else {
             records.get(root)

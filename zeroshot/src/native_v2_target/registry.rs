@@ -22,6 +22,7 @@ const MAX_RECOVERY_AUTHORIZATION_BYTES: u64 = 1024 * 1024;
 /// pre-admission value as a compare-and-swap guard.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RecoveryConnectionAuthorization {
+    pub direct_credentials: Option<crate::native_v2_cli::DirectCredentials>,
     pub connections: RunConnectionRequirements,
     pub source_connections: RunConnectionRequirements,
 }
@@ -30,6 +31,9 @@ pub struct RecoveryConnectionAuthorization {
 pub trait TargetRegistry: Send + Sync {
     fn local_queue_enabled(&self) -> bool {
         false
+    }
+    fn capability_cache(&self, _target: &TargetRecord) -> Option<PathBuf> {
+        None
     }
     fn insert(&self, target: TargetRecord) -> Result<(), TargetConnectorError>;
     fn get(&self, name: &str) -> Result<TargetRecord, TargetConnectorError>;
@@ -73,6 +77,7 @@ pub trait TargetRegistry: Send + Sync {
         run_id: &RunId,
     ) -> Result<RecoveryConnectionAuthorization, TargetConnectorError> {
         Ok(RecoveryConnectionAuthorization {
+            direct_credentials: None,
             connections: self.recovery_authorization(target_id, run_id)?,
             source_connections: RunConnectionRequirements::new(),
         })
@@ -183,6 +188,14 @@ impl FileTargetRegistry {
 
 #[async_trait]
 impl TargetRegistry for FileTargetRegistry {
+    fn capability_cache(&self, target: &TargetRecord) -> Option<PathBuf> {
+        Some(
+            self.path
+                .with_extension("recovery")
+                .join(&target.id)
+                .join("capabilities.json"),
+        )
+    }
     fn local_queue_enabled(&self) -> bool {
         true
     }
@@ -270,6 +283,7 @@ impl TargetRegistry for FileTargetRegistry {
             target_id,
             run_id,
             &RecoveryConnectionAuthorization {
+                direct_credentials: None,
                 connections: requirements.clone(),
                 source_connections: RunConnectionRequirements::new(),
             },
@@ -300,6 +314,7 @@ impl TargetRegistry for FileTargetRegistry {
             }
             let authorization = RecoveryAuthorization {
                 version: RECOVERY_AUTHORIZATION_VERSION,
+                direct_credentials: authorized.direct_credentials.clone(),
                 target_id: target_id.to_owned(),
                 run_id: run_id.clone(),
                 connection_requirements: authorized.connections.clone(),
@@ -332,6 +347,7 @@ impl TargetRegistry for FileTargetRegistry {
             return Err(TargetConnectorError::RecoveryAuthorizationInvalid);
         }
         Ok(RecoveryConnectionAuthorization {
+            direct_credentials: authorization.direct_credentials,
             connections: authorization.connection_requirements,
             source_connections: authorization.source_connections,
         })
@@ -452,6 +468,8 @@ impl FileTargetRegistry {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct RecoveryAuthorization {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    direct_credentials: Option<crate::native_v2_cli::DirectCredentials>,
     target_id: String,
     run_id: RunId,
     connection_requirements: RunConnectionRequirements,
@@ -467,13 +485,19 @@ impl RecoveryAuthorization {
     fn matches_identity(&self, target_id: &str, run_id: &RunId) -> bool {
         self.version == RECOVERY_AUTHORIZATION_VERSION
             && self.target_id == target_id
+            && self
+                .direct_credentials
+                .as_ref()
+                .is_none_or(|grant| grant.registration_id() == target_id)
             && self.run_id == *run_id
             && valid_authorization(&RecoveryConnectionAuthorization {
+                direct_credentials: None,
                 connections: self.connection_requirements.clone(),
                 source_connections: self.source_connections.clone(),
             })
             && self.pending_connections.iter().all(|connections| {
                 valid_authorization(&RecoveryConnectionAuthorization {
+                    direct_credentials: None,
                     connections: connections.clone(),
                     source_connections: self.source_connections.clone(),
                 })
@@ -487,6 +511,7 @@ impl RecoveryAuthorization {
         authorization: &RecoveryConnectionAuthorization,
     ) -> bool {
         self.matches_identity(target_id, run_id)
+            && self.direct_credentials == authorization.direct_credentials
             && self.connection_requirements == authorization.connections
             && self.source_connections == authorization.source_connections
     }
@@ -666,7 +691,7 @@ fn read_registry(path: &Path) -> Result<RegistryState, TargetConnectorError> {
     Ok(state)
 }
 
-fn open_registry(path: &Path) -> Result<Option<File>, TargetConnectorError> {
+pub(super) fn open_registry(path: &Path) -> Result<Option<File>, TargetConnectorError> {
     match File::open(path) {
         Ok(file) => Ok(Some(file)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),

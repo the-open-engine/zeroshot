@@ -143,7 +143,7 @@ pub(crate) fn registered_providers() -> Vec<String> {
 
 pub(crate) fn validate_registered_logins(
     runtime: &RuntimePlan,
-    policy: &crate::native_v2_cli::RunnerPolicy,
+    policy: &crate::native_v2_cli::TargetPolicy,
 ) -> Result<(), TargetAuthorityError> {
     let registry = HarnessRegistry::local();
     let mut available = None;

@@ -2,6 +2,7 @@ mod access;
 mod connections;
 mod contract;
 mod control;
+pub(super) use control::RunPost;
 pub(super) mod credentials;
 #[cfg(feature = "world")]
 mod factories;

@@ -11,8 +11,7 @@ use crate::native_v2_target_authority::{NewOperatorDiagnostic, OperatorDiagnosti
 use crate::source_code_provider::adapters::core::network::ForgeNetwork;
 use crate::source_code_provider::{SourceDeliveryCredential, SourceDeliveryError, valid_git_revision};
 use super::command::{
-    GitCommandContext, GitCommandFailure, GitCommandOutput, capture_sensitive_until_stopped,
-    git_command,
+    GitCommandContext, GitCommandFailure, GitCommandOutput, capture_workspace_git, git_command,
 };
 
 mod authentication;
@@ -526,8 +525,13 @@ impl GitTransport {
             authentication.configure(&mut command);
         }
         command.args(arguments);
-        capture_sensitive_until_stopped(
-            &mut command,
+        let workspace = self
+            .config
+            .identity
+            .is_none()
+            .then_some(self.config.workspace.as_path());
+        capture_workspace_git(
+            (command, workspace),
             deadline,
             authentication.secrets(),
             self.stopping.clone(),

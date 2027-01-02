@@ -126,6 +126,16 @@ async fn only_a_run_request_that_may_have_reached_the_target_is_unconfirmed() {
     assert!(!failure(&refused).submission().is_unconfirmed_submission());
     // Requests before the run request, such as discovery, cannot admit a run.
     assert!(!failure(&timed_out).is_unconfirmed_submission());
+    assert!(
+        TargetAuthorityError::new("invalid success receipt")
+            .receipt()
+            .is_unconfirmed_submission()
+    );
+    assert!(
+        !TargetAuthorityError::remote("target.busy", "full", None)
+            .receipt()
+            .is_unconfirmed_submission()
+    );
 }
 
 #[tokio::test]

@@ -735,6 +735,15 @@ async fn failed_cleanup_keeps_failure_visible_without_claiming_a_durable_termina
     assert_eq!(harness.cleanup.terminal_seen(), vec![false]);
     let stored = harness.retained().await;
     assert!(stored.snapshot.terminal.is_none());
+    // Unconfigured direct admission stays unrestricted. A configured limit still
+    // accounts for this attempt after a failed cleanup and engine removal.
+    let mut controller = harness.controller.clone();
+    controller.require_capacity().await.assert_value();
+    controller.max_concurrent_runs = Some(1);
+    assert!(matches!(
+        controller.require_capacity().await,
+        Err(NativeV2PlatformError::Busy)
+    ));
     harness.assert_storage_diagnostic();
     harness.assert_recovery_diagnostic(
         &crate::native_v2_supervisor::RuntimeCleanupUnavailable.to_string(),

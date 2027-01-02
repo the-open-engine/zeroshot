@@ -390,10 +390,14 @@ impl SystemGit {
         workspace: &Path,
         arguments: &[&str],
     ) -> Result<command::GitCommandOutput, GitError> {
-        command::capture_sensitive(
-            &mut self.command(workspace, arguments),
+        command::capture_workspace_git(
+            (
+                self.command(workspace, arguments),
+                self.identity.is_none().then_some(workspace),
+            ),
             Duration::from_secs(10 * 60),
             &[],
+            None,
         )
         .await
         .map_err(Into::into)

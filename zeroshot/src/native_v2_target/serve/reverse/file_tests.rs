@@ -163,9 +163,8 @@ async fn registered_transfer_is_write_only_and_drops_stale_names_without_losing_
     assert!(result.starts_with("HTTP/1.1 200"), "{result}");
     let result = transmit(&mut service, &mut output, &upload, &input).await;
     assert!(result.starts_with("HTTP/1.1 200"), "{result}");
-    let mut disabled = config("https://platform.example");
-    disabled.policy = policy(&["--disable-capability", "files,file-inputs"]);
-    let restored = restore_runner_files(&storage, &disabled)
+    let disabled = policy(&["--disable-capability", "files,file-inputs"]);
+    let restored = restore_runner_files(&storage, RunnerFiles::new(&disabled, false), false)
         .assert_value()
         .assert_value();
     assert!(restored.host.list_members(&access, &selection).is_err());

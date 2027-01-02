@@ -1207,6 +1207,8 @@ async fn cleanup_state(
     state.environment.finish_output().await?;
     state.reclaim_file_inputs()?;
     state.cleanup_owned_directory(run_id, shutdown)?;
+    // Remove the per-writer CLI login before the numeric identity can be reused.
+    crate::native_v2_hosting::remote_proxy::finish(run_id);
     active.lock().await.remove(run_id);
     process_pool.take();
     *cleaned = true;

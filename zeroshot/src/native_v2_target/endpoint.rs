@@ -90,6 +90,19 @@ impl TargetEndpoint {
         Ok(wire.extensions)
     }
 
+    pub(super) async fn prepare_queued(
+        &self,
+        request: &openengine_cluster_protocol::TargetRunRequest,
+        credentials: Option<&crate::native_v2_cli::DirectCredentials>,
+    ) -> Result<super::controller_authority::RunPost<'_>, NativeV2CliError> {
+        let target = &self.connector.registry.0;
+        self.connector
+            .authority
+            .prepare_submission(target, request, credentials)
+            .await
+            .map_err(|error| error.into_cli(target))
+    }
+
     /// Query services on this connection. An older peer offers none.
     pub async fn registered_workflows(
         &self,

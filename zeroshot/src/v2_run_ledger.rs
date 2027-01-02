@@ -730,6 +730,16 @@ pub trait RunLedger: Send + Sync {
 
     async fn list(&self) -> Result<Vec<RunSummary>, RunLedgerError>;
 
+    /// Count physical attempts still holding capacity, including unfinished cleanup.
+    async fn occupied_slots(&self) -> Result<usize, RunLedgerError> {
+        Ok(self
+            .list()
+            .await?
+            .into_iter()
+            .filter(|run| !matches!(run.phase, RunPhase::Suspended | RunPhase::Finished))
+            .count())
+    }
+
     /// Atomically appends a non-empty batch in its supplied order.
     async fn append(
         &self,

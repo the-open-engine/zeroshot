@@ -24,6 +24,16 @@ pub(super) struct Registration {
 }
 impl Registration {
     pub(super) fn new(workspace: &Path) -> io::Result<Self> {
+        Self::with_leases(leases::capture(workspace)?)
+    }
+    pub(super) fn for_leased_workspace(workspace: &Path) -> io::Result<Option<Self>> {
+        let leases = leases::capture(workspace)?;
+        if leases.is_empty() {
+            return Ok(None);
+        }
+        Self::with_leases(leases).map(Some)
+    }
+    fn with_leases(leases: Vec<File>) -> io::Result<Self> {
         let (owner, child) = UnixStream::pair()?;
         // Command installs its stdio after registration, so retained descriptors must never be
         // 0/1/2 even when the embedding application started with standard streams closed.
@@ -33,7 +43,7 @@ impl Registration {
         Ok(Self {
             owner,
             child,
-            leases: leases::capture(workspace)?,
+            leases,
         })
     }
     pub(super) fn retain(&mut self, file: File) {

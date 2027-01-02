@@ -56,6 +56,8 @@ pub(super) struct HostedAuthDescriptor {
 }
 
 pub(super) struct ControllerDescriptor {
+    pub(super) execution_capabilities:
+        Option<openengine_cluster_protocol::TargetExecutionCapabilities>,
     pub(super) run_profiles: Option<RunProfilesDescriptor>,
     pub(super) run_url: Url,
     pub(super) session_url: Url,
@@ -165,6 +167,7 @@ pub(super) fn build_controller_descriptor(
         .transpose()?;
     let run_profiles = build_profiles_descriptor(origin, &wire.extensions)?;
     Ok(ControllerDescriptor {
+        execution_capabilities: wire.extensions.execution_capabilities,
         run_profiles,
         run_url: same_origin_path(origin, &wire.run_path)?,
         session_url: same_origin_path(origin, &wire.session_path)?,

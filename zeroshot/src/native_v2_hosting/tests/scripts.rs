@@ -634,3 +634,114 @@ async fn registered_native_inbox_survives_restart_and_reuses_exact_workspace() {
         "{status:?}"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn registered_native_two_slots_keep_workspaces_and_cancellation_separate() {
+    use openengine_cluster_protocol::{IdempotencyKey, RunForceParams, RunStatus, RunStatusParams};
+    let root = TestDirectory::new("registered-native-slots");
+    let (_, factory) = registered_factory(&root);
+    let mut policy = factory.target_policy.clone();
+    policy.max_concurrent_runs = Some(2);
+    let factory = factory.with_target_policy(policy);
+    let controller = factory.create_controller().await.assert_value();
+    let request = |key: &str| {
+        let mut request = target_request(script_run(
+            r#"set -eu
+            cat >/dev/null
+            test ! -e worker-home
+            printf '%s' "$SCRIPT_TOKEN" > worker-home
+            pwd > "../../../ready-$SCRIPT_TOKEN"
+            timeout=600
+            while [ ! -f ../../../release ]; do
+                timeout=$((timeout - 1))
+                test "$timeout" -gt 0
+                sleep 0.05
+            done
+            test "$(cat worker-home)" = "$SCRIPT_TOKEN"
+            printf null"#,
+        ));
+        request.run_id = RunId::new(uuid::Uuid::now_v7().to_string());
+        request.submission.submission_key = IdempotencyKey::new(key).assert_value();
+        request.submission.runtime.workspace_checkpoints = false;
+        request.submission.environment = None;
+        request.connections =
+            serde_json::from_value(json!({"private":{"SCRIPT_TOKEN":key}})).assert_value();
+        request
+    };
+    let first = request("first");
+    let second = request("second");
+    let third = request("third");
+    let first_run = factory
+        .submit(&controller, first.clone())
+        .await
+        .assert_value();
+    let (second_result, third_result) = tokio::join!(
+        factory.submit(&controller, second.clone()),
+        factory.submit(&controller, third.clone()),
+    );
+    let (sibling, queued, busy) = match (second_result, third_result) {
+        (Ok(run), Err(error)) => (run, third, error),
+        (Err(error), Ok(run)) => (run, second, error),
+        other => panic!("expected exactly one free slot, got {other:?}"),
+    };
+    assert_eq!(busy.kind(), TargetAuthorityErrorKind::Busy);
+    let mut replay = first.clone();
+    replay.connections.clear();
+    assert_eq!(
+        factory
+            .submit(&controller, replay)
+            .await
+            .assert_value()
+            .run_id,
+        first_run.run_id
+    );
+    let mut conflict = first;
+    conflict.submission.title =
+        openengine_cluster_protocol::RunTitle::new("Changed").assert_value();
+    assert_eq!(
+        factory
+            .submit(&controller, conflict)
+            .await
+            .assert_error()
+            .kind(),
+        TargetAuthorityErrorKind::Conflict
+    );
+    assert_eq!(controller.list().await.assert_value().len(), 2);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let sibling_ready = if queued.submission.submission_key.as_str() == "third" {
+            "ready-second"
+        } else {
+            "ready-third"
+        };
+        while !root.child("ready-first").exists() || !root.child(sibling_ready).exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_ne!(root.read("ready-first"), root.read(sibling_ready));
+        controller
+            .force(RunForceParams::new(first_run.run_id))
+            .await
+            .assert_value();
+        let next = factory.submit(&controller, queued).await.assert_value();
+        root.write("release", "go");
+        for run in [sibling.run_id, next.run_id] {
+            controller.wait_runtime_settled(&run).await;
+            let status = controller
+                .status(RunStatusParams::new(run))
+                .await
+                .assert_value();
+            assert!(
+                matches!(
+                    status.status,
+                    RunStatus::Finished {
+                        terminal_result: TerminalResult::Succeeded { .. },
+                        ..
+                    }
+                ),
+                "{status:?}"
+            );
+        }
+    })
+    .await
+    .assert_value();
+}

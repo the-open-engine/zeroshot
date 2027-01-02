@@ -43,6 +43,37 @@ pub(crate) fn read_named(
         .ok_or_else(|| local_message(format!("unknown resource connection {key}")))
 }
 
+/// Read one immutable projection for a direct submission. The queue carries only field names.
+pub(crate) fn read_selected(
+    root: &Path,
+    requirements: BTreeMap<ConnectionKey, BTreeSet<EnvironmentVariableName>>,
+) -> Result<RunConnectionValues, NativeV2CliError> {
+    LocalConnectionStore::new(root.to_owned())
+        .resolve_requirements(requirements, &RunConnectionValues::new())
+}
+
+/// A public checkout without a saved credential remains anonymous. Never interpret an unreadable
+/// store as absent, and do not create state for a public checkout.
+pub(crate) fn optional_github_token(root: &Path) -> Result<Option<String>, NativeV2CliError> {
+    if !root.join(CONNECTIONS_FILE).try_exists().map_err(local_io)? {
+        return Ok(None);
+    }
+    let store = LocalConnectionStore::new(root.to_owned());
+    let lock = store.lock()?;
+    FileExt::lock_shared(&lock).map_err(local_io)?;
+    let values = store.read()?;
+    Ok(values
+        .iter()
+        .find(|(key, _)| key.as_str() == "github")
+        .and_then(|(_, values)| {
+            values
+                .as_map()
+                .iter()
+                .find(|(field, _)| field.as_str() == "GH_TOKEN")
+        })
+        .map(|(_, token)| token.clone()))
+}
+
 /// A registered native process exports only connection and field names. Values stay here.
 pub(crate) fn registered_keys()
 -> Result<BTreeMap<String, Vec<EnvironmentVariableName>>, NativeV2CliError> {

@@ -92,7 +92,11 @@ impl EnvironmentHooks {
     }
 
     pub(crate) fn registered(
-        (workspace, runtime): (&std::path::Path, &std::path::Path),
+        (workspace, runtime, workspace_lease): (
+            &std::path::Path,
+            &std::path::Path,
+            Arc<ControllerLease>,
+        ),
         environment: &std::collections::BTreeMap<String, String>,
         request: &CapsuleAllocationRequest<'_>,
         inputs: Option<&std::path::Path>,
@@ -118,17 +122,11 @@ impl EnvironmentHooks {
                 location.to_string_lossy().into_owned(),
             );
         }
-        let lease = ControllerLease::acquire_workspace_for_run(
-            &runtime.join("environment.lock"),
-            workspace,
-            request.run_id,
-        )
-        .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
         Ok(Arc::new(Self {
             shell,
             workspace_identity: WorkspaceIdentity::capture(workspace)
                 .map_err(|_| CapsuleAllocationUnavailable::Runtime)?,
-            workspace_lease: Arc::new(lease),
+            workspace_lease,
             job: OnceLock::new(),
         }))
     }

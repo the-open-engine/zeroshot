@@ -96,8 +96,9 @@ attempt. Omit unknown resource values. Names and metadata are public to the sche
 | `upstreamProxy`, `enforcedEgress`                                 | Booleans for handling proxy grants and enforcing network restrictions respectively. Proxy support alone supplies no network isolation.                                         |
 | `contained`, `managedMcp`, `runWorkspaces`, `fileInputs`, `files` | Optional booleans, default `false`. Respectively declare contained execution, authenticated MCP through the proxy, Git-free workspaces, staged input and a local file library. |
 
-Refresh capabilities by reconnecting. The default backend offers one execution slot,
-32 streams and 16 credits per stream. Platform caps streams at 512 and reserves
+Refresh capabilities by reconnecting. Native runners default to one execution slot.
+Use [`--max-concurrent-runs`](target-runtime.md) to set the total. A slot is occupied
+through attempt cleanup. The transport defaults to 32 streams and 16 credits per stream. Platform caps streams at 512 and reserves
 `max(2, ceil(effective limit / 8))` for control. At 32, ordinary opens stop at 28
 active streams. The runner needs to accept up to 32, including control traffic.
 

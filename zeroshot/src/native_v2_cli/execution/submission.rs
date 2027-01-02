@@ -32,7 +32,11 @@ mod named_source;
 pub(super) use profiles::{load_profile, require_supported_placement, validate_profile};
 use profiles::{ResolvedRunProfile, materialize_profile, resolve_run_profile};
 
+#[path = "submission/direct.rs"]
+mod direct;
+
 struct SubmissionInput {
+    direct: Option<direct::Selection>,
     deferred_provider_access: bool,
     /// Input prepared from `--task-from`. A review also fixes its source; a change does not.
     initial_input: Option<serde_json::Value>,
@@ -43,6 +47,7 @@ struct SubmissionInput {
 impl SubmissionInput {
     fn capture(run: &RunCommand) -> Result<Self, NativeV2CliError> {
         Ok(Self {
+            direct: None,
             deferred_provider_access: false,
             initial_input: None,
             review_source: None,
@@ -233,7 +238,7 @@ fn prepare_submission_with_environment<F>(
     mut resolved: ResolvedRunProfile,
     available: F,
     input: SubmissionInput,
-) -> Result<PreparedRunRequest, NativeV2CliError>
+) -> Result<(PreparedRunRequest, Option<direct::Selection>), NativeV2CliError>
 where
     F: Fn(&str) -> Option<OsString>,
 {
@@ -252,7 +257,7 @@ where
             "ChatGPT authentication requires a direct Docker or Helm target".into(),
         ));
     }
-    if !input.deferred_provider_access {
+    if !input.deferred_provider_access && input.direct.is_none() {
         materialize_provider_access(&mut resolved.runtime, placement)
             .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
     }
@@ -271,8 +276,10 @@ where
         crate::native_v2_local::validate_local_environment(intent.environment.as_ref())
             .map_err(|error| NativeV2CliError::Usage(error.to_string()))?;
     }
-    let (connections, github_token) = submission_credentials(run, &intent, &available)?;
-    Ok(PreparedRunRequest {
+    let (connections, github_token) =
+        submission_credentials(run, &intent, &available, input.direct.is_some())?;
+    let request = PreparedRunRequest {
+        direct_credentials: None,
         environment_ref: match &run.environment {
             Some(crate::native_v2_cli::RunEnvironmentInput::Saved(value)) => Some(value.clone()),
             _ => None,
@@ -294,13 +301,15 @@ where
                 dirty: false,
             }),
         profile,
-    })
+    };
+    Ok((request, input.direct))
 }
 
 fn submission_credentials<F>(
     run: &RunCommand,
     intent: &TargetRunIntent,
     available: &F,
+    direct: bool,
 ) -> Result<(RunConnectionValues, Option<String>), NativeV2CliError>
 where
     F: Fn(&str) -> Option<OsString>,
@@ -311,7 +320,12 @@ where
     if run.validate_only {
         return Ok((RunConnectionValues::new(), None));
     }
-    let connections = select_connections(&intent.runtime, intent.environment.as_ref(), available)?;
+    // Direct routing uses the final union of runtime, environment, source and delivery fields.
+    let connections = if direct {
+        RunConnectionValues::new()
+    } else {
+        select_connections(&intent.runtime, intent.environment.as_ref(), available)?
+    };
     // A source-free publisher uses its declared node connection. There is no Git transport.
     Ok((
         connections,
@@ -332,7 +346,8 @@ where
     let outbound =
         GitHubTokenScope::new(run.target.is_some(), run.forward_github_token).outbound(&available);
     let review = input.review_source.is_some();
-    let mut params = prepare_submission_with_environment(run, resolved, &outbound, input)?;
+    let (mut params, direct) =
+        prepare_submission_with_environment(run, resolved, &outbound, input)?;
     if run.target.is_none() && review {
         review_input::validate_local(&mut params).await?;
     }
@@ -375,8 +390,12 @@ where
     }
     crate::native_v2_cli::local::native_forge::select_local_source(run, &mut params)?;
     validate_local_only_workspace(run, &params)?;
-    resolve_named_source(run, &mut params, &outbound, &available).await?;
-    materialize_named_delivery_access(run, &mut params, &outbound)?;
+    resolve_named_source(run, &mut params, (&outbound, &available), direct.as_ref()).await?;
+    if let Some(selection) = direct {
+        selection.finish(&mut params, &outbound)?;
+    } else {
+        materialize_named_delivery_access(run, &mut params, &outbound)?;
+    }
     Ok(params)
 }
 
@@ -440,14 +459,15 @@ fn branch_tip_lookup_token(
 
 /// Resolves the named run's source. `outbound` supplies values sent to the target; `shell` is
 /// read only for the local branch-tip lookup, whose token never leaves this process.
-async fn resolve_named_source<F>(
+async fn resolve_named_source<F, S>(
     run: &RunCommand,
     params: &mut PreparedRunRequest,
-    outbound: &F,
-    shell: &dyn Fn(&str) -> Option<OsString>,
+    (outbound, shell): (&F, &S),
+    direct: Option<&direct::Selection>,
 ) -> Result<(), NativeV2CliError>
 where
     F: Fn(&str) -> Option<OsString>,
+    S: Fn(&str) -> Option<OsString>,
 {
     if params.intent.workspace.is_some() {
         return Ok(());
@@ -456,6 +476,18 @@ where
         crate::native_v2_admission::delivery_capabilities(&params.intent.graph.root);
     let lookup_token = branch_tip_lookup_token(run, params, shell)?;
     if let Some(source) = &params.source {
+        if direct.is_some()
+            && source
+                .resolved
+                .remote
+                .as_ref()
+                .and_then(|r| r.connection.as_ref())
+                != run.source_connection.as_ref()
+        {
+            return Err(NativeV2CliError::Usage(
+                "resolved Git credentials differ from the selected source connection".into(),
+            ));
+        }
         params.git_credentials = named_source::source_credentials(
             source.resolved.remote.as_ref(),
             &params.connections,
@@ -466,6 +498,7 @@ where
     if params.source.is_none()
         && let Some(selected) = named_source::resolve(
             named_source::NamedSourceRequest {
+                store: direct.map(|d| d.store.as_path()),
                 run,
                 token: lookup_token.as_deref(),
                 provided: &params.connections,
@@ -482,7 +515,46 @@ where
             .map_err(NativeV2CliError::InvalidRun)?;
         select_source_connections(params)?;
     }
-    named_source::resolve_context_sources(run, params, lookup_token.as_deref()).await
+    let context_token = match direct {
+        Some(selection) => context_credentials(params, &selection.store, lookup_token)?,
+        None => lookup_token,
+    };
+    named_source::resolve_context_sources(run, params, context_token.as_deref()).await
+}
+
+// Context refs need local read access even when the primary revision was already pinned.
+// This lookup grants no forwarding authority. Context sources must share the primary origin.
+fn context_credentials(
+    params: &mut PreparedRunRequest,
+    store: &Path,
+    token: Option<String>,
+) -> Result<Option<String>, NativeV2CliError> {
+    use super::credential_routing::{github_checkout, lookup_git};
+    let Some(source) = &params.source else {
+        return Ok(None);
+    };
+    if params
+        .intent
+        .environment
+        .as_ref()
+        .is_none_or(|env| env.context_repositories.is_empty())
+    {
+        return Ok(None);
+    }
+    if github_checkout(&source.resolved) {
+        if token.is_some() {
+            return Ok(token);
+        }
+        return crate::native_v2_cli::local::connections::optional_github_token(store)?
+            .map(validate_github_token)
+            .transpose();
+    }
+    if params.git_credentials.is_none()
+        && let Some(remote) = &source.resolved.remote
+    {
+        params.git_credentials = lookup_git(store, remote)?;
+    }
+    Ok(None)
 }
 
 fn validate_local_only_workspace(
@@ -561,7 +633,7 @@ where
         () = detach.as_mut() => return Ok(RunSubmission::Interrupted),
         result = async {
             let retry = profiles::ProfileRetry::open(run, context.backend).await?;
-            let resolved = match retry.as_ref().map(|retry| retry.read()).transpose()?.flatten() {
+            let mut resolved = match retry.as_ref().map(|retry| retry.read()).transpose()?.flatten() {
                 Some(resolved) => resolved,
                 None => resolve_run_profile(run, context.backend).await?,
             };
@@ -570,13 +642,17 @@ where
                 review_input::resolve(run, &resolved, context.backend, context.environment)
                     .await?;
             // Validation of a portable profile needs no provider credentials or target registry.
-            if !run.validate_only
-                && let Some(target) = run.target.as_deref()
-                && resolved.runtime.execution_bindings().any(|binding| {
+            if !run.validate_only && let Some(target) = run.target.as_deref() {
+                if resolved.remote_selector.is_none()
+                    && !matches!(run.environment, Some(crate::native_v2_cli::RunEnvironmentInput::Saved(_)))
+                    && let Some(capabilities) = context.backend.execution_capabilities(target).await?
+                {
+                    input.direct = Some(direct::Selection::prepare(capabilities, &mut resolved.runtime, input.environment.as_ref())?);
+                } else if resolved.runtime.execution_bindings().any(|binding| {
                     matches!(binding, openengine_cluster_protocol::NodeRuntimeBinding::Agent { .. })
-                })
-            {
-                input.deferred_provider_access = context.backend.defers_provider_access(target).await?;
+                }) {
+                    input.deferred_provider_access = context.backend.defers_provider_access(target).await?;
+                }
             }
             let params = prepare_validated_submission_with_environment(
                 run,

@@ -31,6 +31,7 @@ async fn relative_storage_has_an_initialized_ledger_before_accepting_connections
         public_origin: "http://127.0.0.1:8080".to_owned(),
         storage: storage.0.clone(),
         operator_diagnostics_json: false,
+        policy: Default::default(),
         reverse: None,
         bootstrap_key_file: None,
     };
@@ -45,18 +46,16 @@ async fn relative_storage_has_an_initialized_ledger_before_accepting_connections
     use zeroshot_engine::v2_run_ledger::RunLedger;
     assert!(ledger.list().await.assert_value().is_empty());
     drop(ledger);
-    let address = listener.local_addr().assert_value();
-    let (stop, stopped) = tokio::sync::oneshot::channel();
-    let serving = tokio::spawn(serve_prepared(server, listener, async {
-        let _ = stopped.await;
-    }));
-    let discovery: serde_json::Value =
-        reqwest::get(format!("http://{address}/.well-known/zeroshot-native-v2"))
-            .await
-            .assert_value()
-            .json()
-            .await
+    let discovery: serde_json::Value = discovery(server, listener).await;
+    let caps: openengine_cluster_protocol::TargetExecutionCapabilities =
+        serde_json::from_value(discovery["extensions"]["execution_capabilities"].clone())
             .assert_value();
+    caps.validate().assert_value();
+    assert!(caps.contained && caps.run_workspaces && caps.files && caps.file_inputs);
+    assert!(caps.history && caps.memory && caps.checkpoints);
+    assert!(caps.connections.is_empty() && caps.connection_fields.is_empty());
+    assert!(!caps.upstream_proxy && !caps.managed_mcp);
+    assert_eq!(caps.slots, None);
     for (key, kind) in [
         ("request_wait", "openengine.request-wait/v1"),
         ("run_suspension", "openengine.run-suspension/v1"),
@@ -68,8 +67,6 @@ async fn relative_storage_has_an_initialized_ledger_before_accepting_connections
             serde_json::json!({"kind":kind})
         );
     }
-    stop.send(()).assert_value();
-    serving.await.assert_value().assert_value();
 }
 
 #[test]
@@ -122,6 +119,7 @@ async fn direct_serve_rejects_an_invalid_public_origin_before_preparing_storage(
             public_origin: origin.to_owned(),
             storage: path.clone(),
             operator_diagnostics_json: false,
+            policy: Default::default(),
             reverse: None,
             bootstrap_key_file: None,
         })
@@ -144,6 +142,7 @@ async fn direct_serve_shuts_down_cleanly_on_process_signal() {
             public_origin: "http://127.0.0.1:8080".to_owned(),
             storage: storage.into(),
             operator_diagnostics_json: false,
+            policy: Default::default(),
             reverse: None,
             bootstrap_key_file: None,
         })
@@ -248,6 +247,7 @@ async fn direct_serve_surfaces_hosting_preparation_failures() {
         public_origin: "http://127.0.0.1:8080".to_owned(),
         storage,
         operator_diagnostics_json: false,
+        policy: Default::default(),
         reverse: None,
         bootstrap_key_file: None,
     })
@@ -275,6 +275,7 @@ async fn preparation_fails_closed_before_hosting_for_invalid_private_inputs() {
                 public_origin: "http://127.0.0.1:8080".to_owned(),
                 storage: root.path("missing-key-storage"),
                 operator_diagnostics_json: false,
+                policy: Default::default(),
                 reverse: None,
                 bootstrap_key_file: Some(root.path("missing-bootstrap-key")),
             },
@@ -286,6 +287,7 @@ async fn preparation_fails_closed_before_hosting_for_invalid_private_inputs() {
                 public_origin: "http://127.0.0.1:8080".to_owned(),
                 storage: root.path("occupied-listener-storage"),
                 operator_diagnostics_json: false,
+                policy: Default::default(),
                 reverse: None,
                 bootstrap_key_file: None,
             },
@@ -297,6 +299,7 @@ async fn preparation_fails_closed_before_hosting_for_invalid_private_inputs() {
                 public_origin: "ftp://127.0.0.1:8080".to_owned(),
                 storage: root.path("invalid-endpoint-storage"),
                 operator_diagnostics_json: false,
+                policy: Default::default(),
                 reverse: None,
                 bootstrap_key_file: None,
             },
@@ -332,6 +335,7 @@ async fn private_preparation_consumes_the_bootstrap_key_before_serving() {
         public_origin: "http://127.0.0.1:8080".to_owned(),
         storage: root.path("storage"),
         operator_diagnostics_json: false,
+        policy: Default::default(),
         reverse: None,
         bootstrap_key_file: Some(bootstrap_key.clone()),
     };
@@ -351,6 +355,7 @@ pub(super) fn loopback_config(storage: std::path::PathBuf) -> TargetServe {
         public_origin: "http://127.0.0.1:8080".to_owned(),
         storage,
         operator_diagnostics_json: false,
+        policy: Default::default(),
         reverse: None,
         bootstrap_key_file: None,
     }
@@ -474,4 +479,74 @@ async fn direct_target_keeps_ui_profiles_private_to_the_target_account() {
     );
     drop(listener);
     drop(server);
+}
+
+#[tokio::test]
+async fn direct_target_policy_limits_both_discovery_and_mounted_services() {
+    use crate::native_v2_cli::{NativeV2CliCommand, parse_native_v2_args};
+    let root = tempfile::tempdir().assert_value();
+    let args = [
+        "target",
+        "serve",
+        "--listen",
+        "127.0.0.1:0",
+        "--public-origin",
+        "http://127.0.0.1:8080",
+        "--storage",
+        root.path().to_str().assert_value(),
+        "--max-concurrent-runs",
+        "3",
+        "--disable-capability",
+        "checkpoints,files,run-workspaces,history,memory",
+        "--hide-provider",
+        "codex/openai",
+        "--label",
+        "pool=lab",
+        "--gpu-count",
+        "2",
+    ];
+    let NativeV2CliCommand::TargetServe(config) =
+        parse_native_v2_args(args.map(std::ffi::OsString::from)).assert_value()
+    else {
+        panic!("expected target serve")
+    };
+    assert!(config.reverse.is_none());
+    let (server, listener) = prepare_server(&config, &config.public_origin)
+        .await
+        .assert_value();
+    let doc: openengine_cluster_protocol::TargetDiscoveryDocument =
+        discovery(server, listener).await;
+    let ext = doc.extensions;
+    assert!(ext.files.is_none() && ext.memory_export.is_none());
+    assert!(ext.run_workspaces.is_none() && ext.workspace_checkpoints.is_none());
+    assert!(ext.workspace_recovery.is_none() && ext.run_suspension.is_none());
+    assert!(ext.workspace_checkpoint_opt_out.is_some());
+    let caps = ext.execution_capabilities.assert_value();
+    assert_eq!(caps.slots, Some(3));
+    assert_eq!(caps.gpu_count, Some(2));
+    assert_eq!(caps.labels["pool"], "lab");
+    assert!(caps.contained && caps.connections.is_empty());
+    assert!(!caps.run_workspaces && !caps.files && !caps.file_inputs);
+    assert!(!caps.history && !caps.memory && !caps.checkpoints);
+    assert!(!caps.native_login && caps.native_providers.is_empty());
+}
+
+async fn discovery<T: serde::de::DeserializeOwned>(
+    server: Arc<NativeV2TargetServer>,
+    listener: TcpListener,
+) -> T {
+    let address = listener.local_addr().assert_value();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let serving = tokio::spawn(serve_prepared(server, listener, async {
+        let _ = stopped.await;
+    }));
+    let discovery = reqwest::get(format!("http://{address}/.well-known/zeroshot-native-v2"))
+        .await
+        .assert_value()
+        .json()
+        .await
+        .assert_value();
+    stop.send(()).assert_value();
+    serving.await.assert_value().assert_value();
+    discovery
 }

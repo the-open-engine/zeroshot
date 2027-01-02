@@ -704,6 +704,11 @@ pub(crate) fn platform_backend_error(error: NativeV2PlatformError) -> BackendErr
                 Some(serde_json::json!({ "runId": existing_run_id })),
             )
         }
+        NativeV2PlatformError::Busy => BackendError::application(
+            openengine_cluster_protocol::RUN_CONFLICT,
+            error.to_string(),
+            Some(serde_json::json!({"reason":"target.busy"})),
+        ),
         NativeV2PlatformError::NeedsContinuation => BackendError::application(
             openengine_cluster_protocol::RUN_CONFLICT,
             error.to_string(),

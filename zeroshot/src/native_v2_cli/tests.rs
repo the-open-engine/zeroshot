@@ -994,3 +994,24 @@ async fn status_json_retains_pinned_context_sources_beside_source() {
         serde_json::to_value(vec![pin]).assert_value()
     );
 }
+
+impl PreparedRunRequest {
+    pub(super) fn fixture(run_id: RunId, intent: TargetRunIntent) -> Self {
+        Self {
+            direct_credentials: None,
+            environment_ref: None,
+            run_id,
+            intent,
+            requests: None,
+            connections: Default::default(),
+            github_token: None,
+            git_credentials: None,
+            cwd: None,
+            worktree: None,
+            source_connection: None,
+            source: None,
+            context_sources: Vec::new(),
+            profile: None,
+        }
+    }
+}

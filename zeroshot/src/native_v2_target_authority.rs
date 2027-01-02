@@ -95,6 +95,16 @@ impl TargetAuthorityError {
 /// environment, exact source checkout, and private capsule allocator for this target process.
 #[async_trait]
 pub trait TargetControllerFactory: Send + Sync {
+    /// Workload facts the operator makes available to the submitting controller.
+    fn execution_capabilities(
+        &self,
+    ) -> Result<
+        Option<openengine_cluster_protocol::TargetExecutionCapabilities>,
+        TargetAuthorityError,
+    > {
+        Ok(None)
+    }
+
     fn publication_store(&self) -> Option<crate::native_v2_files::captures::CaptureStore> {
         None
     }
@@ -290,6 +300,20 @@ pub struct NativeV2TargetAuthority {
 }
 
 impl NativeV2TargetAuthority {
+    pub(crate) fn execution_capabilities(
+        &self,
+    ) -> Result<
+        Option<openengine_cluster_protocol::TargetExecutionCapabilities>,
+        TargetAuthorityError,
+    > {
+        let facts = self.factory.execution_capabilities()?;
+        #[cfg(feature = "kubernetes")]
+        if let Some(coordinator) = &self.kubernetes {
+            return Ok(facts.map(|c| coordinator.capabilities(c)));
+        }
+        Ok(facts)
+    }
+
     fn run_sizes(&self) -> Option<openengine_cluster_protocol::TargetRunSizesDiscovery> {
         self.factory.run_sizes()
     }

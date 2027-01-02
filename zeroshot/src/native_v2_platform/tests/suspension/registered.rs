@@ -432,3 +432,54 @@ async fn registered_late_decisions_for_voided_waits_do_not_block_other_branches(
         ));
     }
 }
+
+#[tokio::test]
+async fn registered_park_releases_a_slot_and_wake_must_reacquire_it() {
+    let mut c = controller(Arc::new(FakeDriver::new(Behavior::Complete))).await;
+    c.max_concurrent_runs = Some(1);
+    let parked = park(&c, requests::ask_request()).await;
+    let mut sibling = request(Value::Null);
+    sibling.run_id = id();
+    sibling.submission.submission_key = IdempotencyKey::new("sibling").unwrap();
+    let part = sibling.run_id.clone();
+    c.registered.stage(&part, None).unwrap();
+    submit_test_request(&c, sibling.clone()).await.unwrap();
+    let successor = id();
+    let command = || {
+        let mut params = resume_params(&parked.run_id);
+        params.if_revision = Some(parked.cursor.clone());
+        Command::Wake {
+            previous: parked.part.clone(),
+            successor: successor.clone(),
+            params: Box::new(params),
+            upstream_proxy: None,
+            decisions: vec![answer(&parked.holds[0], 1)],
+        }
+    };
+    assert_eq!(c.registered_command(command()).await.unwrap(), Reply::Busy);
+    assert!(c.ledger.get(&successor).await.unwrap().is_none());
+    assert!(c.registered.get(&successor).is_none());
+    let mut direct = resume_params(&parked.run_id);
+    direct.successor_run_id = id();
+    assert!(matches!(
+        c.resume_public(direct).await,
+        Err(NativeV2PlatformError::Busy)
+    ));
+    assert!(submit_test_request(&c, sibling).await.unwrap().deduped);
+    activate(&c, &part, &part).await;
+    c.wait_runtime_settled(&part).await;
+    for _ in 0..2 {
+        assert_eq!(
+            c.registered_command(command()).await.unwrap(),
+            Reply::Accepted {
+                successor: successor.clone()
+            }
+        );
+    }
+    assert!(matches!(
+        c.require_capacity().await,
+        Err(NativeV2PlatformError::Busy)
+    ));
+    finish_wake(&c, &parked.run_id, &successor).await;
+    c.require_capacity().await.unwrap();
+}

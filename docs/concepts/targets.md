@@ -297,7 +297,11 @@ Contained targets do not inherit your Git login. `--source-connection KEY` selec
 credentials: `GIT_USERNAME` and `GIT_PASSWORD` for HTTPS, or `GIT_SSH_PRIVATE_KEY` and
 `GIT_SSH_KNOWN_HOSTS` for SSH. These credentials are separate from agent model connections.
 
-Named targets normally resolve GitHub access from their stored `github` connection. To forward
+For direct GitHub.com HTTPS checkout the CLI prefers the target's `github.GH_TOKEN`,
+then the submitting account's saved `github.GH_TOKEN`. This automatic checkout grant covers
+only the primary source. A delivery step needs its own access. See
+[direct queueing](../reference/target-runtime.md#queue-a-direct-submission-on-the-cli-machine)
+for saved provider credentials and dispatch. To forward
 local `GH_TOKEN` for GitHub.com checkout and delivery, pass `--forward-gh-token` to `run`, `resume`
 or `stack submit`. The flag fails if the token is unset and does not apply it to another Git host.
 It can also fill a declared `GH_TOKEN` connection field and support direct-target `--task-from`

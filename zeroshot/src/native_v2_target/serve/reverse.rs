@@ -215,10 +215,10 @@ pub(crate) fn runner_files(storage: &Path) -> Result<WorkspaceFiles, Error> {
 
 fn restore_runner_files(
     storage: &Path,
-    reverse: &ReverseTargetConfig,
+    capabilities: RunnerFiles,
+    contained: bool,
 ) -> Result<Option<WorkspaceFiles>, Error> {
-    let capabilities = RunnerFiles::new(&reverse.policy, reverse.contained);
-    if reverse.contained
+    if contained
         || (!capabilities.inputs && !capabilities.library && !storage.join("files").try_exists()?)
     {
         return Ok(None);
@@ -250,14 +250,14 @@ pub(super) async fn serve(
     let mut identity = identity(&client, &config.storage, reverse).await?;
     let mut scoped = config.clone();
     scoped.storage = identity.storage(&config.storage)?;
-    let capabilities = RunnerFiles::new(&reverse.policy, reverse.contained);
-    let answers = reverse
+    let capabilities = RunnerFiles::new(&config.policy, reverse.contained);
+    let answers = config
         .policy
         .offers(crate::native_v2_cli::OptionalCapability::Checkpoints);
     let files = if answers {
         Some(runner_files(&scoped.storage)?)
     } else {
-        restore_runner_files(&scoped.storage, reverse)?
+        restore_runner_files(&scoped.storage, capabilities, reverse.contained)?
     };
     let (target, _controller) = prepare_target(&scoped, output, files.clone()).await?;
     let staging = files.filter(|_| capabilities.inputs || answers);
@@ -278,13 +278,20 @@ pub(super) async fn serve(
         if let Some(files) = staging.clone() {
             reset_staging(&target, files).await?;
         }
-        let hello = advertise(reverse, |_capabilities| {
-            #[cfg(feature = "kubernetes")]
-            if let Some(k) = &target.kubernetes {
-                k.advertise(_capabilities);
+        let hello = match greeting(&target) {
+            Ok(hello) => Some(hello),
+            Err(Error::Authority(error))
+                if error.kind()
+                    == crate::native_v2_target_authority::TargetAuthorityErrorKind::Unavailable =>
+            {
+                eprintln!("Target inventory unavailable. Check the runner connection store.");
+                None
             }
-        })?;
-        if let Ok(socket) = connect(&client, &identity).await {
+            Err(error) => return Err(error),
+        };
+        if let Some(hello) = hello
+            && let Ok(socket) = connect(&client, &identity).await
+        {
             delay = 1;
             eprintln!(
                 "Connected registered target {}",
@@ -330,109 +337,13 @@ async fn connect(client: &Client, identity: &Identity) -> Result<Socket, Error> 
     Ok(WebSocketStream::from_raw_socket(connection, Role::Client, Some(config)).await)
 }
 
-// Memory is an optional placement hint. On Linux, account for the runner's
-// cgroup and its parents so an image does not advertise all of the node's RAM.
-#[cfg(target_os = "linux")]
-fn memory_mib() -> Option<u64> {
-    let mut bytes = std::fs::read_to_string("/proc/meminfo")
-        .ok()?
-        .lines()
-        .find_map(|line| line.strip_prefix("MemTotal:"))?
-        .split_whitespace()
-        .next()?
-        .parse::<u64>()
-        .ok()?
-        .checked_mul(1024)?;
-    let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    for entry in groups.lines() {
-        let mut parts = entry.splitn(3, ':');
-        let (_, controllers, group) = (parts.next()?, parts.next()?, parts.next()?);
-        let (base, filename) = if controllers.is_empty() {
-            ("/sys/fs/cgroup", "memory.max")
-        } else if controllers.split(',').any(|item| item == "memory") {
-            ("/sys/fs/cgroup/memory", "memory.limit_in_bytes")
-        } else {
-            continue;
-        };
-        let relative = Path::new(group.strip_prefix('/')?);
-        for parent in relative.ancestors() {
-            let path = Path::new(base).join(parent).join(filename);
-            if let Ok(limit) = std::fs::read_to_string(path)
-                && let Ok(limit) = limit.trim().parse::<u64>()
-            {
-                bytes = bytes.min(limit);
-            }
-        }
-    }
-    let mib = bytes / (1024 * 1024);
-    (mib > 0).then_some(mib)
-}
-
-#[cfg(test)]
-fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
-    advertise(config, |_| {})
-}
-
-fn advertise(
-    config: &ReverseTargetConfig,
-    configure: impl FnOnce(&mut crate::target_client::RunnerCapabilities),
-) -> Result<Message, Error> {
-    use crate::target_client::{
-        RunnerAdvertisement, RunnerCapabilities, RUNNER_ADVERTISEMENT_VERSION, RUNNER_FRAME_BYTES,
-    };
-    use crate::native_v2_cli::OptionalCapability as Cap;
-    let policy = &config.policy;
-    let files = RunnerFiles::new(policy, config.contained);
-    let mut providers = if !policy.offers(Cap::NativeLogin) {
-        Vec::new()
-    } else if config.contained {
-        crate::native_v2_codex::DirectChatGpt::for_target_image()
-            .ok()
-            .flatten()
-            .filter(|login| login.has_credentials())
-            .map(|_| vec!["codex/openai".to_owned()])
-            .unwrap_or_default()
-    } else {
-        crate::native_v2_local::registered_providers()
-    };
-    providers.retain(|name| policy.provider(name));
-    let mut connection_fields = if config.contained || !policy.offers(Cap::Connections) {
-        std::collections::BTreeMap::new()
-    } else {
-        crate::native_v2_cli::local::connections::registered_keys().unwrap_or_default()
-    };
-    connection_fields.retain(|key, _| policy.connection(key));
-    let mut capabilities = RunnerCapabilities {
-        runner_version: env!("CARGO_PKG_VERSION").into(),
-        contained: config.contained,
-        os: std::env::consts::OS.into(),
-        architecture: std::env::consts::ARCH.into(),
-        cpu: std::thread::available_parallelism()
-            .map_or(1, |n| n.get().try_into().unwrap_or(u32::MAX)),
-        slots: 1,
-        execution: true,
-        native_login: !providers.is_empty(),
-        native_providers: providers,
-        connections: connection_fields.keys().cloned().collect(),
-        connection_fields,
-        history: policy.offers(Cap::History),
-        checkpoints: policy.offers(Cap::Checkpoints)
-            && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(),
-        memory: policy.offers(Cap::Memory),
-        upstream_proxy: policy.offers(Cap::UpstreamProxy),
-        enforced_egress: false,
-        managed_mcp: policy.offers(Cap::ManagedMcp),
-        run_workspaces: files.workspaces,
-        file_inputs: files.inputs,
-        files: files.library,
-        gpu_count: policy.gpu_count,
-        labels: policy.labels.iter().cloned().collect(),
-        #[cfg(target_os = "linux")]
-        memory_mib: memory_mib(),
-        #[cfg(not(target_os = "linux"))]
-        memory_mib: None,
-    };
-    configure(&mut capabilities);
+fn greeting(target: &NativeV2TargetAuthority) -> Result<Message, Error> {
+    use crate::target_client::{RunnerAdvertisement, RUNNER_ADVERTISEMENT_VERSION, RUNNER_FRAME_BYTES};
+    let capabilities = target
+        .execution_capabilities()?
+        .ok_or(Error::Registration("missing target capabilities"))?
+        .try_into()
+        .map_err(Error::Registration)?;
     let hello = serde_json::to_string(&RunnerAdvertisement {
         version: RUNNER_ADVERTISEMENT_VERSION,
         transport: crate::target_client::RunnerTransport {

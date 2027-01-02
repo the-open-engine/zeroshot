@@ -582,6 +582,7 @@ fn local_selection_request(
 ) -> crate::native_v2_cli::PreparedRunRequest {
     let submission = comment_submission("github.com", &["GH_TOKEN"]);
     crate::native_v2_cli::PreparedRunRequest {
+        direct_credentials: None,
         environment_ref: None,
         requests: None,
         context_sources: Vec::new(),

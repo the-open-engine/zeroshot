@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use crate::NativeV2RunValueError;
 
+pub const TARGET_REQUEST_CONFLICT_CODE: &str = "request.conflict";
 pub const TARGET_RUN_REJECTED_CODE: &str = "run.rejected";
 pub const MAX_TARGET_HTTP_PROBLEM_CODE_BYTES: usize = 128;
 pub const MAX_TARGET_HTTP_PROBLEM_MESSAGE_BYTES: usize = 1_024;

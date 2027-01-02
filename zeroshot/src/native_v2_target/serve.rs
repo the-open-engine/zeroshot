@@ -7,10 +7,10 @@ use openengine_cluster_server::identity::{
 use thiserror::Error;
 use tokio::net::TcpListener;
 use url::Url;
-use zeroshot_engine::native_v2_cli::TargetServe;
+use zeroshot_engine::native_v2_cli::{OptionalCapability as Cap, TargetServe};
 use zeroshot_engine::native_v2_files::publication::ManagedPublicationStore;
 use zeroshot_engine::native_v2_hosting::{
-    ProductionHostingConfig, ProductionHostingError, build_production_target_authority,
+    ProductionHostingConfig, ProductionHostingError, build_target_with_policy,
 };
 use zeroshot_engine::native_v2_target_authority::{
     NativeV2TargetServer, OECP_PATH, OperatorDiagnosticJsonLines, OperatorDiagnosticOutput,
@@ -28,6 +28,8 @@ pub enum TargetServeError {
     Hosting(#[from] ProductionHostingError),
     #[error(transparent)]
     Authority(#[from] TargetAuthorityError),
+    #[error("target configuration: {0}")]
+    Configuration(&'static str),
     #[error("outbound target registration: {0}")]
     Registration(&'static str),
     #[error("direct target server I/O failed: {0}")]
@@ -54,6 +56,22 @@ pub async fn serve_direct_target(config: TargetServe) -> Result<(), TargetServeE
         return Err(TargetServeError::Registration(
             "Kubernetes coordinator conflicts with worker mode or a private bootstrap key",
         ));
+    }
+    if let Some(limit) = config.policy.max_concurrent_runs {
+        if crate::native_v2_hosting::kubernetes_coordinator()
+            || crate::native_v2_hosting::kubernetes_worker()
+        {
+            return Err(TargetServeError::Configuration(
+                "use execution.maxConcurrentRuns to configure Kubernetes capacity",
+            ));
+        }
+        if config.reverse.as_ref().is_none_or(|r| r.contained)
+            && !crate::native_v2_hosting::supports_contained_capacity(limit)
+        {
+            return Err(TargetServeError::Configuration(
+                "--max-concurrent-runs exceeds the contained target's process identity range",
+            ));
+        }
     }
     let shutdown = shutdown_signal()?;
     #[cfg(feature = "kubernetes")]
@@ -162,14 +180,22 @@ async fn prepare_server_with_output(
     let server = match bootstrap_key {
         Some(key) => NativeV2TargetServer::new_private(target, direct_identity(), endpoint, key)?,
         None => {
-            let server = NativeV2TargetServer::new_direct(target, direct_identity(), endpoint)?
-                .with_memory_export()?;
+            let server = NativeV2TargetServer::new_direct(target, direct_identity(), endpoint)?;
+            let server = if config.policy.offers(Cap::Memory) {
+                server.with_memory_export()?
+            } else {
+                server
+            };
             #[cfg(feature = "ui")]
-            let server = with_ui(server, config, public_origin, &controller)?;
+            let server = if config.policy.offers(Cap::History) {
+                with_ui(server, config, public_origin, &controller)?
+            } else {
+                server
+            };
             server
         }
     };
-    let server = if config.bootstrap_key_file.is_none() {
+    let server = if config.bootstrap_key_file.is_none() && config.policy.offers(Cap::Files) {
         let host = zeroshot_engine::native_v2_files::DiskFileStore::open(
             config.storage.join("files"),
             "direct-target".to_owned(),
@@ -243,11 +269,9 @@ async fn prepare_target(
             directory: config.storage.join("workspace-inputs"),
         }
     });
-    let direct_chatgpt = if direct
-        || config
-            .reverse
-            .as_ref()
-            .is_some_and(|r| r.contained && r.policy.provider("codex/openai"))
+    let direct_chatgpt = if config.policy.provider("codex/openai")
+        && !crate::native_v2_hosting::kubernetes_coordinator()
+        && (direct || config.reverse.as_ref().is_some_and(|r| r.contained))
     {
         zeroshot_engine::native_v2_codex::DirectChatGpt::for_target_image()?.map(Arc::new)
     } else {
@@ -275,14 +299,9 @@ async fn prepare_target(
             || crate::native_v2_hosting::kubernetes_coordinator()
             || crate::native_v2_hosting::kubernetes_worker())
         .then(zeroshot_engine::native_v2_hosting::host_run_sizes),
-        memory_storage: config
-            .reverse
-            .as_ref()
-            .is_none_or(|r| {
-                r.policy
-                    .offers(crate::native_v2_cli::OptionalCapability::Memory)
-            })
-            .then(|| config.storage.join("active-memory").join("lessons.sqlite3")),
+        memory_storage: (config.policy.offers(Cap::Memory)
+            && !crate::native_v2_hosting::kubernetes_coordinator())
+        .then(|| config.storage.join("active-memory").join("lessons.sqlite3")),
         storage_root: config.storage.clone(),
         operator_diagnostic_output: output,
         forge_network: zeroshot_engine::native_v2_hosting::process_forge_network(),
@@ -291,10 +310,10 @@ async fn prepare_target(
     let target = if let Some(reverse) = &config.reverse {
         zeroshot_engine::native_v2_hosting::ProductionTargetControllerFactory::new(hosting)
             .registered(reverse.contained)
-            .with_runner_policy(reverse.policy.clone())
+            .with_target_policy(config.policy.clone())
             .target_authority()
     } else {
-        build_production_target_authority(hosting).await?
+        build_target_with_policy(hosting, config.policy.clone())?
     };
     // Establish target ownership and recovery before any reader observes the ledger.
     let controller = target.controller().await?;
@@ -305,7 +324,8 @@ async fn prepare_target(
             crate::native_v2_kubernetes::Coordinator::start(
                 &config.storage,
                 controller.clone(),
-                config.reverse.as_ref().map(|r| r.policy.clone()),
+                config.policy.clone(),
+                config.reverse.is_some(),
             )
             .await?,
         );

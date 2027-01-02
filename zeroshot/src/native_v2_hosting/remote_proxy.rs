@@ -53,12 +53,12 @@ impl Drop for Attempt {
     }
 }
 static SERVER: OnceLock<Arc<Upstream>> = OnceLock::new();
-// This is worker-local. Kubernetes has one worker process per attempt and
-// the coordinator never installs a worker bridge here.
-static ACTIVE: Mutex<Option<Attempt>> = Mutex::new(None);
+// Execution credentials belong to the physical attempt. The upstream registration is
+// shared across reconnects, but a retry or sibling cannot replace an existing bridge.
+static ACTIVE: Mutex<BTreeMap<RunId, Attempt>> = Mutex::new(BTreeMap::new());
 
 pub(crate) fn is_runner() -> bool {
-    SERVER.get().is_some() || ACTIVE.lock().is_ok_and(|active| active.is_some())
+    SERVER.get().is_some() || ACTIVE.lock().is_ok_and(|active| !active.is_empty())
 }
 
 pub(crate) fn init_remote_proxy(
@@ -80,11 +80,7 @@ pub(crate) fn environment(run: &RunId) -> BTreeMap<String, String> {
     let guard = ACTIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    guard
-        .as_ref()
-        .filter(|a| &a.run == run)
-        .map(|a| a.values.clone())
-        .unwrap_or_default()
+    guard.get(run).map(|a| a.values.clone()).unwrap_or_default()
 }
 
 /// Contained processes change UID. Give only the allocated writer access
@@ -95,11 +91,7 @@ pub(super) fn authorize_writer(run: &RunId, uid: u32) -> io::Result<()> {
     let guard = ACTIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(root) = guard
-        .as_ref()
-        .filter(|a| &a.run == run)
-        .and_then(|a| a.launcher.as_ref())
-    {
+    if let Some(root) = guard.get(run).and_then(|a| a.launcher.as_ref()) {
         chown(root.path().join("login.json"), Some(uid), None)?;
         std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o711))?;
     }
@@ -113,8 +105,7 @@ pub(crate) fn add_cli(run: &RunId, environment: &mut BTreeMap<String, String>) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(path) = guard
-        .as_ref()
-        .filter(|a| &a.run == run)
+        .get(run)
         .and_then(|a| a.launcher.as_ref())
         .and_then(|d| d.path().to_str())
     {
@@ -130,9 +121,9 @@ pub(crate) fn finish(run: &RunId) {
     let mut guard = ACTIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if guard.as_ref().is_some_and(|a| &a.run == run) {
-        *guard = None;
-    }
+    let retired = guard.remove(run);
+    drop(guard);
+    drop(retired);
 }
 
 pub(crate) struct Gateway {
@@ -237,7 +228,7 @@ pub(crate) async fn prepare(
     {
         return Err(());
     }
-    if matches!(&*ACTIVE.lock().map_err(|_| ())?,Some(active) if active.run == *run) {
+    if ACTIVE.lock().map_err(|_| ())?.contains_key(run) {
         return Ok(None);
     }
     #[cfg(unix)]
@@ -304,7 +295,10 @@ impl Attempt {
         let mut guard = ACTIVE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = Some(self);
+        let std::collections::btree_map::Entry::Vacant(entry) = guard.entry(run.clone()) else {
+            return Err(());
+        };
+        entry.insert(self);
         Ok(())
     }
 }

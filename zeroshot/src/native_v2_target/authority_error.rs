@@ -87,6 +87,15 @@ impl TargetAuthorityError {
         self
     }
 
+    /// Once the server reports success an unreadable receipt is ambiguous, even for
+    /// a syntactically complete HTTP response.
+    pub(super) fn receipt(mut self) -> Self {
+        if self.remote.is_none() {
+            self.transport = Some(TransportFailure::UnconfirmedSubmission);
+        }
+        self
+    }
+
     pub(super) fn is_unconfirmed_submission(&self) -> bool {
         self.transport == Some(TransportFailure::UnconfirmedSubmission)
     }

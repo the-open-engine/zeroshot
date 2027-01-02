@@ -793,13 +793,18 @@ Direct mode is unauthenticated. Bind or publish it only on trusted networks.
 Usage: zeroshot target serve [OPTIONS]
 
 Options:
+      --max-concurrent-runs <N>
+          Limit concurrent run attempts (1–32767, subject to backend limits).
+
+          Defaults to one for --connect. Direct listeners retain their existing admission behavior when omitted. Kubernetes uses execution.maxConcurrentRuns.
+
       --disable-capability <DISABLED>
-          Withhold an optional runner capability. Repeat to disable more than one
+          Withhold an optional target capability. Repeat to disable more than one
 
           [possible values: native-login, connections, history, checkpoints, memory, upstream-proxy, managed-mcp, run-workspaces, file-inputs, files]
 
       --hide-connection <KEY>
-          Exclude a named local connection from runner resolution. Repeat for more keys
+          Exclude a named local connection from target resolution. Repeat for more keys
 
       --hide-provider <HARNESS/PROVIDER>
           Exclude one login from native provider discovery. Repeat for more providers

@@ -23,6 +23,8 @@ mod attach;
 mod connections;
 #[path = "execution/context.rs"]
 mod context;
+#[path = "execution/credential_routing.rs"]
+pub(super) mod credential_routing;
 #[path = "execution/export_workspace.rs"]
 mod export_workspace;
 #[path = "execution/failure.rs"]
@@ -56,9 +58,7 @@ pub use submission::{
     try_execute_native_v2_preflight, try_execute_native_v2_static,
     try_execute_native_v2_static_with_terminal,
 };
-use submission::{
-    GitHubTokenScope, RunSubmission, read_github_token, select_connection_requirements, submit_run,
-};
+use submission::{RunSubmission, read_github_token, submit_run};
 use status::outcome_for_status;
 use reconnect::Reconnect;
 
@@ -586,7 +586,12 @@ async fn resume_native<B: NativeV2CliBackend>(
         } else {
             requirements
         };
-        resume_credentials(&command, requirements, status.source.as_ref(), context)?
+        credential_routing::resume_credentials(
+            &command,
+            requirements,
+            status.source.as_ref(),
+            context,
+        )?
     };
     let selected_checkpoint = command.from.as_ref().and_then(|from| match from {
         openengine_cluster_protocol::RunResumeFrom::Checkpoint { checkpoint_id } => {
@@ -699,47 +704,6 @@ fn check_resume_status(
         ));
     }
     Ok(())
-}
-
-fn resume_credentials<B: NativeV2CliBackend>(
-    command: &RunResumeCommand,
-    requirements: openengine_cluster_protocol::RunConnectionRequirements,
-    source: Option<&openengine_cluster_protocol::ResolvedSource>,
-    context: &CliExecutionContext<'_, B>,
-) -> Result<
-    (
-        openengine_cluster_protocol::RunConnectionValues,
-        Option<String>,
-    ),
-    NativeV2CliError,
-> {
-    let scope = GitHubTokenScope::new(command.run.target.is_some(), command.forward_github_token);
-    // Direct targets require the effective authorized declarations. Name the forwarding
-    // flag before selecting credentials when those declarations include GH_TOKEN.
-    if scope == GitHubTokenScope::Withheld
-        && requirements
-            .values()
-            .flatten()
-            .any(|field| field.as_str() == "GH_TOKEN")
-    {
-        return Err(NativeV2CliError::Usage(
-            "this run's retained connections need GH_TOKEN; pass --forward-gh-token to send it"
-                .to_owned(),
-        ));
-    }
-    let connections =
-        select_connection_requirements(requirements, scope.outbound(context.environment))?;
-    let github_token = if scope == GitHubTokenScope::Local {
-        read_github_token(context.environment)?
-    } else {
-        let github_com = source.is_some_and(crate::native_v2_candidate::is_github_com_source);
-        // The opt-in always requires a valid GH_TOKEN; only GitHub.com sources carry it in the
-        // legacy request field.
-        scope
-            .forwarded_token(context.environment)?
-            .filter(|_| github_com)
-    };
-    Ok((connections, github_token))
 }
 
 async fn execute_checkpoints<B, W>(

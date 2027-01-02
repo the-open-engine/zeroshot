@@ -4,7 +4,9 @@
 use super::super::*;
 use crate::native_v2_files::{WorkspaceFiles, inputs, publication::FilePublication};
 use crate::native_v2_local::{self as local, LocalProcessCandidateRequest};
-use crate::native_v2_portable_controller::EnvironmentHooks;
+use crate::native_v2_portable_controller::{ControllerLease, EnvironmentHooks};
+#[cfg(target_os = "linux")]
+use crate::execution::process::tree_supervisor::WorkspaceLease;
 
 type Failure = CapsuleAllocationUnavailable;
 
@@ -17,6 +19,9 @@ struct NativeAttempt {
     run_id: RunId,
     owner: RunId,
     storage: PathBuf,
+    workspace_lease: Arc<ControllerLease>,
+    #[cfg(target_os = "linux")]
+    processes: ProcessLease,
     hooks: Option<Arc<EnvironmentHooks>>,
     files: Option<WorkspaceFiles>,
     input_roots: Vec<PathBuf>,
@@ -24,6 +29,47 @@ struct NativeAttempt {
     identity: WorkspaceIdentity,
     lost: watch::Sender<bool>,
     active: Weak<Mutex<BTreeMap<RunId, Arc<Self>>>>,
+}
+
+// A controller lease is explicitly unlocked on drop, including any inherited
+// copies. This second lock closes only with the last supervisor. It also lets
+// an active controller confirm cancellation before deleting a checkout.
+#[cfg(target_os = "linux")]
+struct ProcessLease {
+    registration: Mutex<Option<WorkspaceLease>>,
+    path: PathBuf,
+    identity: crate::execution::platform::FileIdentity,
+}
+
+#[cfg(target_os = "linux")]
+impl ProcessLease {
+    fn retain(paths: &CapsuleBuildPaths) -> std::io::Result<Self> {
+        use crate::execution::platform::{FileAccess, file_identity, private_file};
+        let path = paths.runtime_home.join("processes.lock");
+        let file = private_file(&path, FileAccess::ReadWrite)?;
+        file.try_lock_exclusive()?;
+        Ok(Self {
+            registration: Mutex::new(Some(WorkspaceLease::retain(&file, &paths.workspace)?)),
+            path,
+            identity: file_identity(&file)?,
+        })
+    }
+
+    async fn wait_for_cleanup(&self) -> Result<(), CapsuleCleanupUnavailable> {
+        use crate::native_v2_portable_controller::ControllerLeaseError;
+        self.registration.lock().await.take();
+        let deadline = tokio::time::Instant::now()
+            + crate::execution::process::CONTAINED_PROCESS_CLEANUP_BUDGET;
+        loop {
+            match ControllerLease::acquire_existing(&self.path, self.identity) {
+                Ok(_) => return Ok(()),
+                Err(ControllerLeaseError::Held) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(_) => return Err(CapsuleCleanupUnavailable),
+            }
+        }
+    }
 }
 
 impl NativeAllocator {
@@ -82,6 +128,19 @@ impl NativeAllocator {
             crate::execution::platform::private_directory(directory)
                 .map_err(|_| Failure::Runtime)?;
         }
+        // Every native subprocess, including a hook-free script or checkout, must hold
+        // the same lease until the process tree has stopped. Keep the pre-existing path
+        // so a replacement runner also observes a lease held by an older hook process.
+        let workspace_lease = Arc::new(
+            ControllerLease::acquire_workspace_for_run(
+                &paths.runtime_home.join("environment.lock"),
+                &paths.workspace,
+                request.run_id,
+            )
+            .map_err(|_| Failure::Runtime)?,
+        );
+        #[cfg(target_os = "linux")]
+        let processes = ProcessLease::retain(paths).map_err(|_| Failure::Runtime)?;
         let files = self.host.config.workspace_files.as_ref();
         let mut input_roots = Vec::new();
         let mut inputs = None;
@@ -100,7 +159,11 @@ impl NativeAllocator {
         }
         let hooks = if request.admitted.environment.is_some() {
             Some(EnvironmentHooks::registered(
-                (&paths.workspace, &paths.runtime_home),
+                (
+                    &paths.workspace,
+                    &paths.runtime_home,
+                    workspace_lease.clone(),
+                ),
                 environment,
                 request,
                 inputs.as_deref(),
@@ -112,6 +175,9 @@ impl NativeAllocator {
             run_id: request.run_id.clone(),
             owner: owner.clone(),
             storage: self.host.config.storage_root.clone(),
+            workspace_lease,
+            #[cfg(target_os = "linux")]
+            processes,
             hooks,
             files: files.cloned(),
             input_roots,
@@ -120,10 +186,13 @@ impl NativeAllocator {
             lost: watch::channel(false).0,
             active: Arc::downgrade(&self.active),
         });
-        self.active
-            .lock()
-            .await
-            .insert(request.run_id.clone(), attempt.clone());
+        let mut active = self.active.lock().await;
+        let std::collections::btree_map::Entry::Vacant(entry) =
+            active.entry(request.run_id.clone())
+        else {
+            return Err(Failure::Runtime);
+        };
+        entry.insert(attempt.clone());
         Ok(attempt)
     }
 }
@@ -153,6 +222,40 @@ fn release_files(
     Ok(())
 }
 
+fn park_workspace(
+    storage: &Path,
+    run: &RunId,
+    owner: &RunId,
+) -> Result<(), CapsuleCleanupUnavailable> {
+    // Preserve only the workspace and its pinned inputs. The next attempt gets fresh
+    // credentials and an independent runtime home.
+    remove_run_directory(&run_directory(storage, run).join("runtime"))?;
+    let path = recovery_path(storage, run);
+    let mut document = read_recovery(&path).unwrap_or_default();
+    document.run_id = Some(run.clone());
+    document.delivery_run_id = Some(owner.clone());
+    document.recoverable = true;
+    write_recovery(&path, &document)
+}
+
+/// A restarted controller has no in-memory attempt. Fence any prior process tree before
+/// deleting or transferring the workspace and the lineage's input pins.
+fn reclaim_lease(root: &Path) -> Result<Option<ControllerLease>, CapsuleCleanupUnavailable> {
+    for path in [root.to_owned(), root.join("runtime")] {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            _ => return Err(CapsuleCleanupUnavailable),
+        }
+    }
+    let owner = ControllerLease::acquire(root.join("runtime/environment.lock"))
+        .map_err(|_| CapsuleCleanupUnavailable)?;
+    #[cfg(target_os = "linux")]
+    ControllerLease::acquire(root.join("runtime/processes.lock"))
+        .map_err(|_| CapsuleCleanupUnavailable)?;
+    Ok(Some(owner))
+}
+
 #[async_trait]
 impl CapsuleCleanup for NativeAttempt {
     async fn destroy_or_confirm_absent(
@@ -163,21 +266,21 @@ impl CapsuleCleanup for NativeAttempt {
             hooks.cleanup().await?;
         }
         let active = self.active.upgrade().ok_or(CapsuleCleanupUnavailable)?;
+        #[cfg(target_os = "linux")]
+        if active.lock().await.contains_key(&self.run_id) {
+            // A stopped helper in one slot must never block the other slots' map.
+            self.processes.wait_for_cleanup().await?;
+        }
         let mut guard = active.lock().await;
-        if guard.contains_key(&self.run_id) {
-            if !self.identity.is_current(&self.root) {
+        if let Some(current) = guard.get(&self.run_id) {
+            if !std::ptr::eq(current.as_ref(), self)
+                || !self.identity.is_current(&self.root)
+                || !self.workspace_lease.is_intact()
+            {
                 return Err(CapsuleCleanupUnavailable);
             }
             if exit == RunRuntimeExit::Suspended {
-                // Preserve only the workspace and its pinned inputs. Runtime homes
-                // contain per-attempt credentials and must never be inherited.
-                remove_run_directory(&self.root.join("runtime"))?;
-                let path = recovery_path(&self.storage, &self.run_id);
-                let mut document = read_recovery(&path).unwrap_or_default();
-                document.run_id = Some(self.run_id.clone());
-                document.delivery_run_id = Some(self.owner.clone());
-                document.recoverable = true;
-                write_recovery(&path, &document)?;
+                park_workspace(&self.storage, &self.run_id, &self.owner)?;
             } else {
                 release_files(self.files.as_ref(), &self.owner)?;
                 remove_run_directory(&self.root)?;
@@ -339,8 +442,19 @@ impl CapsuleAllocator for NativeAllocator {
         if let Some(attempt) = attempt {
             return attempt.destroy_or_confirm_absent(exit).await;
         }
-        remove_run_directory(&run_directory(&self.host.config.storage_root, run_id))?;
-        release_files(self.host.config.workspace_files.as_ref(), run_id)?;
+        let storage = &self.host.config.storage_root;
+        let root = run_directory(storage, run_id);
+        let _lease = reclaim_lease(&root)?;
+        let owner = read_recovery(&recovery_path(storage, run_id))
+            .filter(|doc| doc.run_id.as_ref() == Some(run_id) && doc.successor_run_id.is_none())
+            .and_then(|doc| doc.delivery_run_id)
+            .unwrap_or_else(|| run_id.clone());
+        if exit == RunRuntimeExit::Suspended {
+            park_workspace(storage, run_id, &owner)?;
+        } else {
+            remove_run_directory(&root)?;
+            release_files(self.host.config.workspace_files.as_ref(), &owner)?;
+        }
         crate::native_v2_hosting::remote_proxy::finish(run_id);
         Ok(CapsuleDestroyed::confirmed())
     }
@@ -458,3 +572,7 @@ impl NativeAllocator {
         Ok(capsule)
     }
 }
+
+#[cfg(test)]
+#[path = "registered_tests.rs"]
+mod tests;

@@ -75,6 +75,8 @@ pub type PlatformRunSubmission = RunSubmission;
 
 #[derive(Debug, Error)]
 pub enum NativeV2PlatformError {
+    #[error("target busy")]
+    Busy,
     #[error("run preparation deadline elapsed before admission")]
     PreparationTimeout,
     #[error("{0}")]
@@ -113,6 +115,9 @@ pub struct NativeV2PlatformController {
     runtimes: Arc<Mutex<BTreeMap<RunId, RuntimeSlot>>>,
     pub(crate) registered: Arc<registered::ActivationGates>,
     submission_turn: Arc<Mutex<()>>,
+    max_concurrent_runs: Option<u16>,
+    target_policy: Option<Arc<crate::native_v2_cli::TargetPolicy>>,
+    native_registration: bool,
     control_turns: Arc<Mutex<BTreeMap<RunId, Weak<Mutex<()>>>>>,
     reconstructed_turn: Arc<Mutex<()>>,
     delivery_policy: DeliveryPolicy,
@@ -162,6 +167,8 @@ struct AllocatedRunStart {
     wake_preparation: Option<preparation::WakePreparation>,
 }
 
+mod admission;
+
 impl NativeV2PlatformController {
     /// Claims exclusive target authority, reconciles durable nonterminal runs, then constructs
     /// the target adapter. Each submitted run carries its own immutable runtime plan.
@@ -185,6 +192,9 @@ impl NativeV2PlatformController {
             runtimes: Arc::new(Mutex::new(BTreeMap::new())),
             registered: Default::default(),
             submission_turn: Arc::new(Mutex::new(())),
+            max_concurrent_runs: None,
+            target_policy: None,
+            native_registration: false,
             control_turns: Arc::default(),
             reconstructed_turn: Arc::new(Mutex::new(())),
             delivery_policy,
@@ -229,6 +239,17 @@ impl NativeV2PlatformController {
         self.harnesses
             .validate_runtime(runtime)
             .map_err(|error| NativeV2AdmissionError::InvalidRuntime(error.to_string()))
+    }
+
+    pub(crate) fn with_target_policy(
+        mut self,
+        policy: crate::native_v2_cli::TargetPolicy,
+        registered_contained: Option<bool>,
+    ) -> Self {
+        self.max_concurrent_runs = policy.max_concurrent_runs(registered_contained.is_some());
+        self.native_registration = registered_contained == Some(false);
+        self.target_policy = Some(Arc::new(policy));
+        self
     }
 
     /// Selects the host's enabled implementations before serving submissions.
@@ -467,87 +488,23 @@ impl NativeV2PlatformController {
         secrets: RunSecretEnvelope,
         preparation_deadline: Option<tokio::time::Instant>,
     ) -> Result<PlatformRunReceipt, NativeV2PlatformError> {
-        let _turn = self.submission_turn.lock().await;
-        let RunSecretEnvelope {
-            environment,
-            source_credentials,
-        } = secrets;
-        let (RunSubmitParams { run_id, submission }, identity, origin) = request;
-        if !self.allocator.supports_environment_teardown() {
-            crate::native_v2_admission::validate_teardown_support(submission.environment.as_ref())?;
-        }
-        let digest = match identity {
+        let digest = match request.1 {
             Some(digest) => digest,
-            None => submission_digest(&submission)?,
+            None => submission_digest(&request.0.submission)?,
         };
-        let submission_key = submission.submission_key.clone();
-        if let Some(receipt) = self
-            .existing_submission(&submission_key, &digest, None)
+        let turn = self.admission_turn().await;
+        if let Some(receipt) = turn
+            .resolve(&request.0.submission.submission_key, &digest)
             .await?
         {
             return Ok(receipt);
         }
-        if !self.allocator.supports_request_ask() {
-            if let Some(node) = find_request_node(&submission.graph.root) {
-                return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
-                    node: node.clone(),
-                    detail: "host does not enable openengine.request-ask/v1".to_owned(),
-                }
-                .into());
-            }
-        }
-        self.validate_harnesses(&submission.runtime)?;
-        // File-store adapters resolve selectors before crossing the durable admission boundary.
-        submission
-            .graph
-            .initial_input
-            .validate_value(&submission.initial_input)
-            .map_err(NativeV2AdmissionError::InitialInput)?;
-        let mut admitted = NativeV2Admission
-            .admit_with_context(submission, self.admission_context())
-            .await?;
-        // Portable bootstrap already proved the original admission independently of this
-        // private worker. Revalidation must preserve that identity and author-facing input.
-        let origin = origin.unwrap_or_else(|| RunAdmissionOrigin {
-            run_id: run_id.clone(),
-            original_input: None,
-        });
-        admitted.public_run_id = Some(origin.run_id);
-        admitted.original_input = origin.original_input;
-        let environment = environment.for_admitted(&admitted)?;
-        if preparation_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-            return Err(NativeV2PlatformError::PreparationTimeout);
-        }
-        // Admission has begun: let the durable write settle rather than drop its future.
-        let created = self
-            .ledger
-            .create_or_get(CreateRun {
-                run_id,
-                submission_key,
-                submission_digest: digest,
-                admitted: admitted.clone(),
-            })
-            .await?;
-
-        match created {
-            CreateRunOutcome::Existing(stored) => {
-                self.fail_orphaned_runtime(&stored).await?;
-                Ok(PlatformRunReceipt {
-                    run_id: stored.snapshot.run_id,
-                    deduped: true,
-                })
-            }
-            CreateRunOutcome::Created(stored) => {
-                self.start_created(
-                    stored,
-                    RunSecretEnvelope {
-                        environment: Arc::new(environment),
-                        source_credentials,
-                    },
-                )
-                .await
-            }
-        }
+        turn.commit(
+            (request.0, digest, request.2),
+            secrets,
+            preparation_deadline,
+        )
+        .await
     }
 
     pub(crate) async fn require_unused_run_id(

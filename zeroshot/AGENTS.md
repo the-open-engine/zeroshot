@@ -7,6 +7,10 @@ For run startup, follow the [local](src/native_v2_local.rs), [named target](src/
 or [Platform](src/native_v2_platform.rs) entry point. Rust owns the CLI and engine. Keep retired
 Node.js commands, state migrations and compatibility aliases out of the product.
 
+- Resolve keyed replays before checking the target's configured attempt limit. Serialize new
+  admissions and continuations under the [controller turn](src/native_v2_platform/admission.rs).
+  Scope workspace leases, proxy state and cleanup to the physical attempt.
+
 ## Graphs and execution
 
 - [Admission](src/native_v2_admission/) expands saved profiles from one authorized snapshot. Freeze

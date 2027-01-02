@@ -336,9 +336,10 @@ impl NativeV2TargetServer {
 
     async fn handle_http(&self, request: HttpRequest) -> HttpResponse {
         match (request.method.as_str(), request.path.as_str()) {
-            ("GET", DISCOVERY_PATH) if request.body.is_empty() => {
-                HttpResponse::json(200, &self.discovery_document())
-            }
+            ("GET", DISCOVERY_PATH) if request.body.is_empty() => match self.discovery_document() {
+                Ok(document) => HttpResponse::json(200, &document),
+                Err(error) => authority_error_response(error),
+            },
             ("GET", path) if is_operator_diagnostics_path(path) => {
                 self.handle_operator_diagnostics(request).await
             }
@@ -400,11 +401,23 @@ impl NativeV2TargetServer {
                 if let Some(coordinator) = &self.target.kubernetes {
                     return coordinator.registered(command).await;
                 }
-                self.target
-                    .controller()
-                    .await?
-                    .registered_command(command)
+                let controller = self.target.controller().await?;
+                use openengine_cluster_protocol::RegisteredRecovery;
+                if matches!(
+                    command,
+                    RegisteredRecovery::Wake { .. } | RegisteredRecovery::Decide { .. }
+                ) {
+                    // Both commands can consume staged answer files. A lost relay must not
+                    // interrupt acceptance or race the next connection's staging cleanup.
+                    let turn = self.target.submission_turn().await;
+                    return tokio::spawn(async move {
+                        let _turn = turn;
+                        controller.registered_command(command).await
+                    })
                     .await
+                    .map_err(|_| TargetAuthorityError::unavailable("admission interrupted"))?;
+                }
+                controller.registered_command(command).await
             }
             .await;
             let result = match reply {
@@ -663,13 +676,17 @@ impl NativeV2TargetServer {
             && self.target.supports_workspace_checkpoints()
     }
 
-    fn discovery_document(&self) -> TargetDiscoveryDocument {
+    fn discovery_document(&self) -> Result<TargetDiscoveryDocument, TargetAuthorityError> {
         let mut document = TargetDiscoveryDocument::direct(self.access.authentication())
             .with_run_launch_names()
             .with_node_runtime_lanes()
             .with_decision_models()
             .with_issue_references()
             .with_steering();
+        // Registered targets carry the same facts in the authenticated v1 greeting.
+        if matches!(self.access, TargetServerAccess::Direct(_)) {
+            document.extensions.execution_capabilities = self.target.execution_capabilities()?;
+        }
         if matches!(self.access, TargetServerAccess::Registered(_)) {
             let checkpoints = self.workspace_checkpoints();
             document.extensions.registered_workflows =
@@ -785,7 +802,7 @@ impl NativeV2TargetServer {
                 .as_ref()
                 .and_then(crate::profile_ui::UiService::run_history_timeline_discovery);
         }
-        document
+        Ok(document)
     }
 
     async fn authenticate_oecp(

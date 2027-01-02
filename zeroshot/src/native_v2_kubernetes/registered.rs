@@ -74,8 +74,7 @@ impl Coordinator {
         if upstream_proxy.is_some()
             && !self
                 .policy
-                .as_ref()
-                .is_some_and(|p| p.offers(crate::native_v2_cli::OptionalCapability::UpstreamProxy))
+                .offers(crate::native_v2_cli::OptionalCapability::UpstreamProxy)
         {
             return Ok(RegisteredRecoveryReply::Refused);
         }

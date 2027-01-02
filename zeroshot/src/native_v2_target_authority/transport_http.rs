@@ -1,5 +1,6 @@
 use std::io;
 
+use openengine_cluster_protocol::TARGET_REQUEST_CONFLICT_CODE as CONFLICT_CODE;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -12,7 +13,6 @@ use super::{MAX_HEADER_BYTES, MAX_PRIVATE_REQUEST_BYTES, valid_issued_bearer};
 const INVALID_REQUEST_CODE: &str = "request.invalid";
 const UNAUTHORIZED_CODE: &str = "request.unauthorized";
 const NOT_FOUND_CODE: &str = "request.not_found";
-const CONFLICT_CODE: &str = "request.conflict";
 const REQUEST_TIMEOUT_CODE: &str = "request.timeout";
 const TARGET_UNAVAILABLE_CODE: &str = "target.unavailable";
 const TARGET_INTERNAL_ERROR_CODE: &str = "target.internal_error";

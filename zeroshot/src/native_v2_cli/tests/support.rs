@@ -851,6 +851,7 @@ impl NativeV2CliBackend for FakeBackend {
         request: PreparedRunRequest,
     ) -> Result<RunSubmitResult, NativeV2CliError> {
         let PreparedRunRequest {
+            direct_credentials: _,
             environment_ref: _,
             requests: _,
             intent,

@@ -277,12 +277,18 @@ impl TargetControlAuthority for FakeAuthority {
         }
     }
 
-    async fn discover(&self, target: &TargetRecord) -> Result<(), TargetAuthorityError> {
+    async fn discover(
+        &self,
+        target: &TargetRecord,
+    ) -> Result<
+        Option<openengine_cluster_protocol::TargetExecutionCapabilities>,
+        TargetAuthorityError,
+    > {
         self.calls
             .lock()
             .assert_value()
             .push(AuthorityCall::Discover(target.clone()));
-        Ok(())
+        Ok(None)
     }
 
     async fn login(&self, target: &TargetRecord) -> Result<(), TargetAuthorityError> {
@@ -291,6 +297,21 @@ impl TargetControlAuthority for FakeAuthority {
             .assert_value()
             .push(AuthorityCall::Login(target.clone()));
         Ok(())
+    }
+
+    async fn submit_planned(
+        &self,
+        target: &TargetRecord,
+        request: &TargetRunRequest,
+        credentials: Option<&crate::native_v2_cli::DirectCredentials>,
+    ) -> Result<RunSubmitResult, TargetAuthorityError> {
+        let mut request = request.clone();
+        if let Some(credentials) = credentials {
+            credentials
+                .materialize(&mut request, &Default::default())
+                .map_err(|error| TargetAuthorityError::new(error.to_string()))?;
+        }
+        self.submit(target, &request).await
     }
 
     async fn submit(
@@ -546,6 +567,7 @@ pub(super) fn run_intent() -> TargetRunIntent {
 
 pub(super) fn run_request() -> PreparedRunRequest {
     PreparedRunRequest {
+        direct_credentials: None,
         environment_ref: None,
         requests: None,
         context_sources: Vec::new(),

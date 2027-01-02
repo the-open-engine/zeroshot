@@ -16,7 +16,6 @@ async fn enrollment_fixture() -> (tempfile::TempDir, std::path::PathBuf, TcpList
 
 fn config(origin: &str) -> ReverseTargetConfig {
     ReverseTargetConfig {
-        policy: Default::default(),
         origin: origin.to_owned(),
         registration: None,
         enrollment_code: None,
@@ -95,16 +94,31 @@ async fn registered_identity_is_private_restartable_and_bound_to_one_origin() {
     }
 }
 
+fn registered_config() -> (tempfile::TempDir, TargetServe) {
+    let root = tempfile::tempdir().assert_value();
+    let mut options = super::super::tests::loopback_config(root.path().to_owned());
+    options.reverse = Some(config("https://platform.example"));
+    (root, options)
+}
+
 #[tokio::test]
 async fn runner_enforces_its_advertised_transport_limit() {
     use crate::target_client::RunnerAdvertisement;
-    let root = tempfile::tempdir().assert_value();
-    let mut options = super::super::tests::loopback_config(root.path().to_owned());
-    let cfg = config("https://platform.example");
-    let hello = greeting(&cfg).assert_value().into_text().assert_value();
-    let advertised: RunnerAdvertisement = serde_json::from_str(&hello).assert_value();
-    options.reverse = Some(cfg);
+    let (_root, mut options) = registered_config();
+    options.policy = policy(&["--max-concurrent-runs", "4"]);
     let (target, _) = prepare_target(&options, None, None).await.assert_value();
+    let hello = greeting(&target).assert_value().into_text().assert_value();
+    let advertised: RunnerAdvertisement = serde_json::from_str(&hello).assert_value();
+    assert_eq!(advertised.version, 1);
+    assert_eq!(advertised.capabilities.slots, 4);
+    assert_eq!(
+        openengine_cluster_protocol::TargetExecutionCapabilities::try_from(advertised.capabilities)
+            .assert_value(),
+        target
+            .execution_capabilities()
+            .assert_value()
+            .assert_value()
+    );
     let (mut service, mut output) = streams::Streams::new(target, None);
     let overflow = u32::try_from(advertised.transport.max_streams).assert_value() + 1;
     for id in 1..=overflow {
@@ -127,9 +141,7 @@ async fn runner_enforces_its_advertised_transport_limit() {
 
 #[tokio::test]
 async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_origins() {
-    let root = tempfile::tempdir().assert_value();
-    let mut options = super::super::tests::loopback_config(root.path().to_owned());
-    options.reverse = Some(config("https://platform.example"));
+    let (_root, options) = registered_config();
     let (target, _) = prepare_target(&options, None, None).await.assert_value();
     let (mut service, mut output) = streams::Streams::new(target, None);
     let wire = |id: u8, tag: u8, data: &[u8]| {
@@ -226,7 +238,7 @@ async fn registered_contained_writers_can_traverse_workspaces_but_not_runner_cre
     }
 }
 
-fn policy(flags: &[&str]) -> crate::native_v2_cli::RunnerPolicy {
+fn policy(flags: &[&str]) -> crate::native_v2_cli::TargetPolicy {
     use crate::native_v2_cli::{NativeV2CliCommand, parse_native_v2_args};
     let args = [
         "target",
@@ -241,21 +253,33 @@ fn policy(flags: &[&str]) -> crate::native_v2_cli::RunnerPolicy {
     let NativeV2CliCommand::TargetServe(serve) = result else {
         panic!("expected target serve")
     };
-    serve.reverse.assert_value().policy
+    serve.policy
+}
+
+fn hello(policy: &crate::native_v2_cli::TargetPolicy, contained: bool) -> Result<Message, Error> {
+    use crate::native_v2_hosting::{ProductionHostingConfig, ProductionTargetControllerFactory};
+    let factory = ProductionTargetControllerFactory::new(ProductionHostingConfig {
+        memory_storage: Some(Default::default()),
+        ..Default::default()
+    })
+    .registered(contained)
+    .with_target_policy(policy.clone());
+    greeting(&factory.target_authority())
 }
 
 #[test]
 fn registered_policy_can_only_reduce_discovered_features() {
-    let mut cfg = config("https://example.org");
-    cfg.policy = policy(&[
+    let cfg = policy(&[
         "--disable-capability",
         "history,upstream-proxy,checkpoints",
         "--disable-capability",
         "connections,memory,native-login",
     ]);
     for contained in [false, true] {
-        cfg.contained = contained;
-        let hello = greeting(&cfg).assert_value().into_text().assert_value();
+        let hello = hello(&cfg, contained)
+            .assert_value()
+            .into_text()
+            .assert_value();
         let parsed: serde_json::Value = serde_json::from_str(&hello).assert_value();
         assert_eq!(
             parsed["transport"],
@@ -311,6 +335,8 @@ fn registered_policy_rejects_invalid_overrides() {
         ("--label", "empty="),
         ("--label", "secret=two words"),
         ("--gpu-count", "65536"),
+        ("--max-concurrent-runs", "0"),
+        ("--max-concurrent-runs", "32768"),
     ] {
         let args = [
             "target",
@@ -330,10 +356,9 @@ fn registered_policy_rejects_invalid_overrides() {
 
 #[test]
 fn registered_policy_advertises_large_label_sets() {
-    let mut cfg = config("https://example.org");
     let flags: Vec<_> = (0..256).map(|i| format!("--label=key{i}=zone")).collect();
-    cfg.policy = policy(&flags.iter().map(String::as_str).collect::<Vec<_>>());
-    let body = greeting(&cfg).assert_value().into_text().assert_value();
+    let cfg = policy(&flags.iter().map(String::as_str).collect::<Vec<_>>());
+    let body = hello(&cfg, false).assert_value().into_text().assert_value();
     let value = serde_json::from_str::<serde_json::Value>(&body).assert_value();
     let labels = &value["capabilities"]["labels"];
     assert_eq!(labels.as_object().assert_value().len(), 256);
@@ -342,14 +367,13 @@ fn registered_policy_advertises_large_label_sets() {
 
 #[test]
 fn registered_policy_reports_only_declared_resources() {
-    let mut cfg = config("https://example.org");
-    let hello = |cfg: &ReverseTargetConfig| {
-        let body = greeting(cfg).assert_value().into_text().assert_value();
+    let caps = |cfg: &crate::native_v2_cli::TargetPolicy| {
+        let body = hello(cfg, false).assert_value().into_text().assert_value();
         serde_json::from_str::<serde_json::Value>(&body).assert_value()["capabilities"].clone()
     };
-    let original = hello(&cfg);
+    let original = caps(&Default::default());
     assert!(original.get("gpuCount").is_none() && original.get("labels").is_none());
-    cfg.policy = policy(&[
+    let cfg = policy(&[
         "--label",
         "zone=eu-1",
         "--gpu-count",
@@ -357,7 +381,7 @@ fn registered_policy_reports_only_declared_resources() {
         "--label",
         "pool=lab",
     ]);
-    let caps = hello(&cfg);
+    let caps = caps(&cfg);
     assert_eq!(caps["gpuCount"], 2);
     assert_eq!(
         caps["labels"],
@@ -382,7 +406,7 @@ fn registered_policy_reports_only_declared_resources() {
 }
 
 #[test]
-fn registered_workspaces_and_file_capabilities_follow_runner_policy() {
+fn registered_workspaces_and_file_capabilities_follow_target_policy() {
     for (contained, disabled, expected) in [
         (true, "", [false, false, false]),
         (false, "", [true, true, true]),
@@ -396,12 +420,15 @@ fn registered_workspaces_and_file_capabilities_follow_runner_policy() {
             [false, false, false],
         ),
     ] {
-        let mut cfg = config("https://example.org");
-        cfg.contained = contained;
-        if !disabled.is_empty() {
-            cfg.policy = policy(&["--disable-capability", disabled]);
-        }
-        let body = greeting(&cfg).assert_value().into_text().assert_value();
+        let cfg = if disabled.is_empty() {
+            Default::default()
+        } else {
+            policy(&["--disable-capability", disabled])
+        };
+        let body = hello(&cfg, contained)
+            .assert_value()
+            .into_text()
+            .assert_value();
         let doc: serde_json::Value = serde_json::from_str(&body).assert_value();
         for (name, value) in ["runWorkspaces", "fileInputs", "files"]
             .into_iter()
@@ -420,11 +447,11 @@ mod enrollment_tests;
 
 #[test]
 fn oversized_advertisement_is_rejected_before_connecting() {
-    let mut cfg = config("https://example.org");
-    cfg.policy.labels = (0..1024)
+    let mut cfg = crate::native_v2_cli::TargetPolicy::default();
+    cfg.labels = (0..1024)
         .map(|i| (format!("k{i}"), "v".repeat(64)))
         .collect();
     assert!(
-        matches!(greeting(&cfg),Err(Error::Registration(message)) if message.contains("frame size"))
+        matches!(hello(&cfg, false),Err(Error::Registration(message)) if message.contains("frame size"))
     );
 }

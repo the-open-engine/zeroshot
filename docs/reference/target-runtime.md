@@ -65,7 +65,20 @@ as direct targets. The authenticated upstream can read individual run histories.
 data can pass through the service during submission and observation. A credential proxy scopes
 credential delivery to specified destinations. It does not enforce network isolation.
 
-The built-in runner has one execution slot and 32 [transport streams](registered-target-protocol.md#multiplex-byte-streams).
+The built-in runner defaults to one execution slot. To run up to four attempts on this host,
+restart the same registration with its existing storage and add `--max-concurrent-runs 4`.
+The limit applies to every supported workload, including Git repositories and workspaces
+without Git. Each attempt holds a slot from preparation through cleanup. A parked run keeps
+its workspace and reacquires a slot to continue. Retrying the same accepted submission
+returns its receipt even when every slot is occupied.
+
+Size the limit for the host and provider quotas. Each attempt has a separate workspace,
+lease and scoped credentials. Native attempts share the service account's logins, filesystem
+permissions and network access. Use a separate account or machine for mutually untrusted work.
+Direct listeners can opt into the same limit. Omitting the option leaves their previous
+admission behavior unchanged. For Kubernetes set `execution.maxConcurrentRuns` in Helm.
+
+A registered runner has 32 [transport streams](registered-target-protocol.md#multiplex-byte-streams).
 Running an attempt does not hold a stream for its lifetime. If a reply is lost,
 [retry with the same submission key and input](runner-operations.md#lost-replies).
 
@@ -90,7 +103,7 @@ Disabling history hides history queries. Status and live control still require w
 A compatible scheduler can match advertised hardware and operator labels. For example, add
 `--label zone=eu-1 --label pool=lab --gpu-count 2` to the outbound command. Set only the
 number of GPUs available to the workload. A declaration does not provision devices or change
-the single execution slot. Use distinct public keys. The complete advertisement must fit in one 65,541-byte frame. Each key and value can
+the slot count. Use distinct public keys. The complete advertisement must fit in one 65,541-byte frame. Each key and value can
 contain 1–64 ASCII letters, digits, dots, underscores or hyphens. Never include secrets.
 Leave these options unset when connecting to a server that predates resource metadata.
 
@@ -168,11 +181,37 @@ check the original machine and make sure the attempt has stopped and cannot star
 Only then run `zeroshot target queue cancel RUN_ID --confirmed-stopped` to discard the local
 entry. This confirmation sends no stop request and cannot undo work already performed.
 
-The queue stores frozen workload inputs in the local configuration directory. It requires a
-fully resolved submission and refuses remote profile selectors, staged file seeds and forwarded
-credentials. Dispatch replays the same request. The target must resolve any named connection
-requirements. Retries never add credentials from the submitting account's local connection
-store. Hosted targets manage their own queues.
+The queue stores frozen workload inputs, source revision and selected connection names and
+fields in the local configuration directory. Keep secrets out of workload inputs. A queued
+submission must be fully resolved. Remote profile or environment selectors, staged files
+and shell credentials (including `--forward-gh-token`) cannot be queued.
+
+Only use `--direct` with a trusted target on a private network. The CLI can send selected
+credentials to it without a separate prompt. Discovery reports available login lanes and
+connection fields. A compatible target login can satisfy an implicit provider default.
+For each named connection the CLI uses explicitly supplied fields, a complete target
+connection or the submitting account's saved connection. A partial set cannot be combined
+with another source. For example, save the required OpenAI and Anthropic credentials
+with `zeroshot connection set` and omit them from the submitting shell to queue a mixed run.
+
+Dispatch reads only those saved fields from the original store. Rotation takes effect on the
+next attempt. Offline planning uses the registration's last successful inventory. Dispatch
+checks live capabilities before sending. If the selected connection or login disappears,
+restore it and run `zeroshot target queue list` to retry. The CLI never switches a pending
+job to a replacement registration or a different credential source. A lost receipt stays
+unconfirmed until resolved. When a replay identifies a different accepted run, the list
+reports its `acceptedRunId`. Hosted targets manage their own queues.
+
+## Execution discovery
+
+Direct discovery can include `extensions.execution_capabilities` with
+`kind: openengine.execution-capabilities/v1`. It describes the same backend, policy-filtered
+login lanes, connection fields, workload support and per-attempt resources as a
+[registered greeting](registered-target-protocol.md). The optional `slots` field is configured
+capacity. Only admission determines whether a slot is free. Older targets without the extension
+provide no implicit credential inventory. Direct listeners never expose authenticated upstream
+grants. A contained target can offer a configured image login. Kubernetes workers offer neither
+the coordinator's logins nor its named connections.
 
 ## Wire compatibility
 

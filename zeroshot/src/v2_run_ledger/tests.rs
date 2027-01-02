@@ -626,6 +626,39 @@ async fn parallel_completions_receive_one_durable_order() {
 }
 
 #[tokio::test]
+async fn sqlite_counts_physical_attempts_without_reading_history() {
+    let ledger = SqliteRunLedger::open_in_memory().assert_value();
+    let first = create("run-slot", "slot-a", 'a');
+    let id = first.run_id.clone();
+    ledger.create_or_get(first).await.assert_value();
+    ledger
+        .create_or_get(create("run-slot-b", "slot-b", 'b'))
+        .await
+        .assert_value();
+    assert_eq!(ledger.occupied_slots().await.assert_value(), 2);
+    ledger
+        .append(&id, vec![RunEvent::RunStarted])
+        .await
+        .assert_value();
+    ledger.request_force_stop(&id).await.assert_value();
+    assert_eq!(ledger.occupied_slots().await.assert_value(), 2);
+    ledger
+        .append(
+            &id,
+            vec![RunEvent::Terminal {
+                result: TerminalResult::Failed {
+                    reason: openengine_cluster_protocol::EnumLabel::new("force_stopped")
+                        .assert_value(),
+                    context: None,
+                },
+            }],
+        )
+        .await
+        .assert_value();
+    assert_eq!(ledger.occupied_slots().await.assert_value(), 1);
+}
+
+#[tokio::test]
 async fn sqlite_survives_reopen_and_preserves_cursor_tail_and_identity() {
     let path = unique_database_path();
     let request = create("run-sqlite", "submission-sqlite", 'f');

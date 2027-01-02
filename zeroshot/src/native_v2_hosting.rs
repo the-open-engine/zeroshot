@@ -6,6 +6,7 @@
 //! has no retry, credential-store, or Node compatibility path.
 
 mod allocator;
+mod capabilities;
 mod connections;
 mod delivery_validation;
 mod environment;
@@ -93,13 +94,22 @@ pub(crate) fn materialize_contained_provider_access_with_registry(
 pub async fn build_production_target_authority(
     config: ProductionHostingConfig,
 ) -> Result<NativeV2TargetAuthority, ProductionHostingError> {
+    build_target_with_policy(config, Default::default())
+}
+
+pub(crate) fn build_target_with_policy(
+    config: ProductionHostingConfig,
+    policy: crate::native_v2_cli::TargetPolicy,
+) -> Result<NativeV2TargetAuthority, ProductionHostingError> {
     if let Some(catalog) = &config.run_sizes {
         catalog
             .validate()
             .map_err(|_| ProductionHostingError::CapsuleConfiguration)?;
     }
     prepare_storage_root(&config.storage_root)?;
-    Ok(ProductionTargetControllerFactory::new(config).target_authority())
+    Ok(ProductionTargetControllerFactory::new(config)
+        .with_target_policy(policy)
+        .target_authority())
 }
 
 /// Host-owned non-secret capabilities used to compose one installed target.
@@ -218,15 +228,22 @@ impl fmt::Debug for ProductionHostingConfig {
     }
 }
 
+/// Each contained attempt needs a disjoint range of process identities.
+pub(crate) fn supports_contained_capacity(limit: u16) -> bool {
+    limit.checked_sub(1).is_some_and(|last| {
+        HostedProcessPool::hosted_default()
+            .active_run_slot(u32::from(last), crate::native_v2_runner::MAX_PROCESS_SLOTS)
+            .is_ok()
+    })
+}
+
 /// Factory installed behind [`crate::native_v2_target_authority::NativeV2TargetAuthority`].
 #[derive(Clone, Debug)]
 pub struct ProductionTargetControllerFactory {
     config: Arc<ProductionHostingConfig>,
     registered_contained: Option<bool>,
-    runner_policy: crate::native_v2_cli::RunnerPolicy,
+    target_policy: crate::native_v2_cli::TargetPolicy,
     operator_diagnostics: Arc<OperatorDiagnosticStore>,
-    // Keep freezing and confirmed refusal cleanup atomic with respect to same-key retries.
-    workspace_admission: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ProductionTargetControllerFactory {
@@ -238,9 +255,8 @@ impl ProductionTargetControllerFactory {
         Self {
             config: Arc::new(config),
             registered_contained: None,
-            runner_policy: Default::default(),
+            target_policy: Default::default(),
             operator_diagnostics,
-            workspace_admission: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -251,8 +267,8 @@ impl ProductionTargetControllerFactory {
         self
     }
 
-    pub(crate) fn with_runner_policy(mut self, policy: crate::native_v2_cli::RunnerPolicy) -> Self {
-        self.runner_policy = policy;
+    pub(crate) fn with_target_policy(mut self, policy: crate::native_v2_cli::TargetPolicy) -> Self {
+        self.target_policy = policy;
         self
     }
 
@@ -325,6 +341,7 @@ impl ProductionTargetControllerFactory {
         )
         .await
         .map_err(|_| ProductionHostingError::Controller)?
+        .with_target_policy(self.target_policy.clone(), self.registered_contained)
         .with_harness_registry(self.harnesses())
         .with_operator_diagnostics(self.operator_diagnostics.clone())
         .with_hosted_workspace_checkpoint_opt_out(self.supports_workspace_checkpoint_opt_out());
@@ -337,6 +354,15 @@ impl ProductionTargetControllerFactory {
 
 #[async_trait]
 impl TargetControllerFactory for ProductionTargetControllerFactory {
+    fn execution_capabilities(
+        &self,
+    ) -> Result<
+        Option<openengine_cluster_protocol::TargetExecutionCapabilities>,
+        TargetAuthorityError,
+    > {
+        self.capabilities().map(Some)
+    }
+
     fn publication_store(&self) -> Option<crate::native_v2_files::captures::CaptureStore> {
         self.registered_contained
             .map(|_| crate::native_v2_files::captures::CaptureStore::new(&self.config.storage_root))
@@ -357,8 +383,9 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         self.config
             .mcp_resolver
             .as_deref()
+            .filter(|_| !kubernetes_coordinator())
             .filter(|_| {
-                self.runner_policy
+                self.target_policy
                     .offers(crate::native_v2_cli::OptionalCapability::ManagedMcp)
             })
             .map(crate::harnesses::mcp::discovery)
@@ -376,7 +403,9 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_request_ask(&self) -> bool {
-        self.registered_contained.is_none() && self.config.supports_request_ask()
+        !kubernetes_coordinator()
+            && self.supports_workspace_recovery()
+            && self.config.supports_request_ask()
     }
 
     fn supports_request_inbox(&self) -> bool {
@@ -391,7 +420,7 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
 
     fn supports_run_suspension(&self) -> bool {
         !kubernetes_coordinator()
-            && self.registered_contained.is_none()
+            && self.supports_workspace_recovery()
             && (self.config.workspace_storage.is_none() || self.config.suspension.is_some())
     }
 
@@ -422,10 +451,12 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         &self,
         authentication: openengine_cluster_protocol::TargetAuthentication,
     ) -> bool {
-        !matches!(
-            authentication,
-            openengine_cluster_protocol::TargetAuthentication::HostedOauth
-        )
+        self.target_policy
+            .offers(crate::native_v2_cli::OptionalCapability::Connections)
+            && !matches!(
+                authentication,
+                openengine_cluster_protocol::TargetAuthentication::HostedOauth
+            )
     }
 
     async fn resolve_resource(
@@ -436,6 +467,11 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         let key = request.connection.as_ref().ok_or_else(|| {
             TargetAuthorityError::invalid("select a target read connection with --task-connection")
         })?;
+        if !self.target_policy.connection(key.as_str()) {
+            return Err(TargetAuthorityError::invalid(
+                "resource connection is unavailable",
+            ));
+        }
         let values = crate::native_v2_cli::local::connections::read_named(
             &self.config.storage_root.join("resource-connections"),
             key,
@@ -482,15 +518,14 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn supports_workspace_recovery(&self) -> bool {
-        self.registered_contained.is_none()
+        self.registered_contained.is_none() && self.supports_workspace_checkpoints()
     }
 
     fn supports_workspace_checkpoints(&self) -> bool {
-        self.registered_contained.is_none()
-            || (self
-                .runner_policy
-                .offers(crate::native_v2_cli::OptionalCapability::Checkpoints)
-                && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover()
+        self.target_policy
+            .offers(crate::native_v2_cli::OptionalCapability::Checkpoints)
+            && (self.registered_contained.is_none()
+                || crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover()
                     .is_ok())
     }
 
@@ -498,15 +533,18 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
         kubernetes_worker()
             || kubernetes_coordinator()
             || self.registered_contained.is_some()
+            || !self
+                .target_policy
+                .offers(crate::native_v2_cli::OptionalCapability::Checkpoints)
             || (self.config.workspace_checkpoint_opt_out && self.config.workspace_storage.is_some())
     }
 
     fn supports_run_workspaces(&self) -> bool {
         !kubernetes_coordinator()
-            && self.registered_contained.is_none_or(|contained| {
-                crate::native_v2_files::registered::RunnerFiles::new(&self.runner_policy, contained)
-                    .workspaces
-            })
+            && self.registered_contained != Some(true)
+            && self
+                .target_policy
+                .offers(crate::native_v2_cli::OptionalCapability::RunWorkspaces)
     }
 
     fn supports_git_transport(&self) -> bool {
@@ -529,7 +567,7 @@ impl TargetControllerFactory for ProductionTargetControllerFactory {
     }
 
     fn exposes_history(&self) -> bool {
-        self.runner_policy
+        self.target_policy
             .offers(crate::native_v2_cli::OptionalCapability::History)
     }
 
@@ -583,7 +621,7 @@ impl ProductionTargetControllerFactory {
         ),
     ) -> Result<TargetRunReceipt, TargetAuthorityError> {
         if let Some(contained) = self.registered_contained {
-            crate::native_v2_files::registered::RunnerFiles::new(&self.runner_policy, contained)
+            crate::native_v2_files::registered::RunnerFiles::new(&self.target_policy, contained)
                 .validate(&request.0)
                 .map_err(TargetAuthorityError::invalid)?;
             // Registered requests reference named copies, never local CLI private uploads.
@@ -676,6 +714,28 @@ impl ProductionTargetControllerFactory {
         run_id: &RunId,
         submission: &mut RunSubmission,
     ) -> Result<serde_json::Value, TargetAuthorityError> {
+        use crate::native_v2_cli::OptionalCapability as Cap;
+        if self.registered_contained.is_none() {
+            let files = self.target_policy.offers(Cap::Files);
+            if !files
+                && submission
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|workspace| !workspace.seeds.is_empty())
+            {
+                return Err(TargetAuthorityError::invalid(
+                    "target file library disabled",
+                ));
+            }
+            if (!files || !self.target_policy.offers(Cap::FileInputs))
+                && crate::native_v2_files::inputs::has_file_inputs(
+                    &submission.graph.initial_input,
+                    &submission.initial_input,
+                )
+            {
+                return Err(TargetAuthorityError::invalid("target file inputs disabled"));
+            }
+        }
         let original_input = submission.initial_input.clone();
         if let Some(files) = &self.config.workspace_files {
             submission.initial_input = files
@@ -775,9 +835,8 @@ impl ProductionTargetControllerFactory {
         Ok(run_id)
     }
 
-    async fn prepare_registered(
+    fn prepare_target_access(
         &self,
-        controller: &NativeV2PlatformController,
         request: &mut TargetRunRequest,
     ) -> Result<(), TargetAuthorityError> {
         if request.checkout_connection.is_some() && self.registered_contained != Some(false) {
@@ -785,26 +844,14 @@ impl ProductionTargetControllerFactory {
                 "target cannot resolve checkout credentials",
             ));
         }
+        self.target_policy.validate(request)?;
         let Some(contained) = self.registered_contained else {
             return Ok(());
         };
-        if controller
-            .list()
-            .await
-            .map_err(project_platform_error)?
-            .iter()
-            .any(|run| !run.phase.protocol_phase().is_terminal())
-        {
-            return Err(TargetAuthorityError::new(
-                crate::native_v2_target_authority::TargetAuthorityErrorKind::Busy,
-                "target busy",
-            ));
-        }
-        self.runner_policy.validate(request)?;
         if !contained {
             crate::native_v2_local::validate_registered_logins(
                 &request.submission.runtime,
-                &self.runner_policy,
+                &self.target_policy,
             )?;
             if let Some(token) =
                 crate::native_v2_cli::local::connections::registered_github_token(request)
@@ -862,14 +909,6 @@ impl ProductionTargetControllerFactory {
             .map_err(|error| TargetAuthorityError::invalid(error.to_string()))
     }
 
-    async fn lock_workspace_admission(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
-        if self.config.workspace_files.is_some() || self.registered_contained.is_some() {
-            Some(self.workspace_admission.lock().await)
-        } else {
-            None
-        }
-    }
-
     async fn submit_prepared_with_files(
         &self,
         controller: &NativeV2PlatformController,
@@ -888,7 +927,7 @@ impl ProductionTargetControllerFactory {
         let profile_digest = self.authored_digest(&request, profile_digest)?;
         self.prepare_submission_files(&mut request)?;
         let workspace_files = self.config.workspace_files.as_ref();
-        let _workspace_admission = self.lock_workspace_admission().await;
+        let admission = controller.admission_turn().await;
         let original_input =
             self.project_submission_files(&request.run_id, &mut request.submission)?;
         let digest = match &profile_digest {
@@ -896,8 +935,8 @@ impl ProductionTargetControllerFactory {
             None => submission_digest(&request.submission)
                 .map_err(|error| TargetAuthorityError::invalid(error.to_string()))?,
         };
-        if let Some(receipt) = controller
-            .resolve_submission(&request.submission.submission_key, &digest)
+        if let Some(receipt) = admission
+            .resolve(&request.submission.submission_key, &digest)
             .await
             .map_err(project_platform_error)?
         {
@@ -907,7 +946,7 @@ impl ProductionTargetControllerFactory {
             });
         }
         // Resolve a lost acknowledgement before considering the slot or any mutable secrets.
-        self.prepare_registered(controller, &mut request).await?;
+        self.prepare_target_access(&mut request)?;
         let mcp = self.prepare_mcp(&mut request)?;
         let TargetRunRequest {
             upstream_proxy,
@@ -992,11 +1031,11 @@ impl ProductionTargetControllerFactory {
         if requires_activation {
             controller.registered.stage(&run_id, None)?;
         }
-        let receipt = controller
-            .submit_hosted_with_exact_environment(
+        let receipt = admission
+            .submit_hosted(
                 (
                     params,
-                    profile_digest,
+                    digest,
                     crate::native_v2_platform::RunAdmissionOrigin {
                         run_id: public_run_id.unwrap_or_else(|| run_id.clone()),
                         original_input,
@@ -1147,6 +1186,10 @@ pub(crate) fn prepare_contained_resume_runtime(
 pub(crate) fn project_platform_error(error: NativeV2PlatformError) -> TargetAuthorityError {
     let message = error.to_string();
     match error {
+        NativeV2PlatformError::Busy => TargetAuthorityError::new(
+            crate::native_v2_target_authority::TargetAuthorityErrorKind::Busy,
+            message,
+        ),
         NativeV2PlatformError::Admission(_)
         | NativeV2PlatformError::Environment(_)
         | NativeV2PlatformError::SubmissionIdentity

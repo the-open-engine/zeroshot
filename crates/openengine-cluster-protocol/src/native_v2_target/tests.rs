@@ -820,3 +820,78 @@ fn request_marker_is_an_independent_exact_discovery_capability() {
         assert!(serde_json::from_value::<TargetDiscoveryDocument>(value).is_err());
     }
 }
+
+#[test]
+fn execution_capabilities_round_trip_only_public_credential_metadata() {
+    use crate::{ConnectionKey, EnvironmentVariableName, RuntimeLane};
+    use std::collections::BTreeSet;
+
+    let legacy = TargetExecutionCapabilities::default();
+    let lane = RuntimeLane::new("codex", "openai").assert_value();
+    let key = ConnectionKey::new("code").assert_value();
+    let api = EnvironmentVariableName::new("OPENAI_API_KEY").assert_value();
+    let extra = EnvironmentVariableName::new("OPENAI_ORG_ID").assert_value();
+    let fields = BTreeSet::from([api.clone()]);
+    assert!(!legacy.supports_login(&lane));
+    assert!(!legacy.supplies(&key, &fields));
+    let mut caps = TargetExecutionCapabilities {
+        native_login: true,
+        native_providers: vec!["codex/openai".into()],
+        connections: vec!["code".into()],
+        slots: Some(2),
+        ..legacy
+    };
+    assert!(!caps.supplies(&key, &fields));
+    caps.connection_fields
+        .insert("code".into(), vec![api.clone()]);
+    assert!(caps.supports_login(&lane));
+    assert!(caps.supplies(&key, &fields));
+    assert!(!caps.supplies(&key, &BTreeSet::from([api, extra])));
+    let mut document = TargetDiscoveryDocument::direct(TargetAuthentication::None);
+    document.extensions.execution_capabilities = Some(caps.clone());
+    let json = serde_json::to_value(&document).assert_value();
+    let inventory = &json["extensions"]["execution_capabilities"];
+    assert_eq!(inventory["kind"], TARGET_EXECUTION_CAPABILITIES_KIND);
+    assert_eq!(
+        inventory["connectionFields"]["code"],
+        serde_json::json!(["OPENAI_API_KEY"])
+    );
+    let decoded: TargetDiscoveryDocument = serde_json::from_value(json).assert_value();
+    assert_eq!(decoded.extensions.execution_capabilities, Some(caps));
+}
+
+#[test]
+fn execution_capabilities_reject_malformed_inventory_instead_of_downgrading() {
+    use serde_json::json;
+    let legacy = json!({"future": 33});
+    assert!(
+        serde_json::from_value::<TargetDiscoveryExtensions>(legacy)
+            .assert_value()
+            .is_empty()
+    );
+    assert!(
+        serde_json::from_value::<TargetDiscoveryExtensions>(json!({"execution_capabilities":null}))
+            .is_err()
+    );
+    for (name, value) in [
+        ("kind", json!("openengine.execution-capabilities/v99")),
+        ("slots", json!(0)),
+        ("slots", json!(32768)),
+        ("cpu", json!(0)),
+        ("memoryMiB", json!(0)),
+        ("labels", json!({"invalid key":"data"})),
+        ("connections", json!(["a", ""])),
+        ("connectionFields", json!({"missing":["TOKEN"]})),
+        ("nativeProviders", json!(["malformed\nname"])),
+        ("secrets", json!({})),
+    ] {
+        let mut payload =
+            serde_json::to_value(TargetExecutionCapabilities::default()).assert_value();
+        payload[name] = value;
+        let doc = json!({"execution_capabilities":payload});
+        assert!(
+            serde_json::from_value::<TargetDiscoveryExtensions>(doc).is_err(),
+            "{name}"
+        );
+    }
+}

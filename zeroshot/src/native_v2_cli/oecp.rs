@@ -27,7 +27,7 @@ use errors::{protocol as protocol_error, require_named_target, subscription as s
 
 #[path = "oecp/target_connector.rs"]
 mod target_connector;
-pub use target_connector::TargetConnector;
+pub use target_connector::{RecoveryTransition, TargetConnector};
 
 #[path = "oecp/target_client.rs"]
 pub mod target_client;
@@ -273,6 +273,21 @@ where
         self.connector
             .profile_list(require_named_target(target)?, request)
             .await
+    }
+
+    async fn execution_capabilities(
+        &self,
+        target: &str,
+    ) -> Result<Option<crate::native_v2_cli::DirectTarget>, NativeV2CliError> {
+        self.connector.execution_capabilities(target).await
+    }
+
+    fn direct_credentials_for_resume(
+        &self,
+        target: &str,
+        run_id: &openengine_cluster_protocol::RunId,
+    ) -> Result<Option<crate::native_v2_cli::DirectCredentials>, NativeV2CliError> {
+        self.connector.direct_credentials_for_resume(target, run_id)
     }
 
     async fn defers_provider_access(&self, target: &str) -> Result<bool, NativeV2CliError> {

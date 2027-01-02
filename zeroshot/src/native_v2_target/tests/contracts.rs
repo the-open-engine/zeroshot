@@ -683,6 +683,7 @@ fn source_authorization() -> RecoveryConnectionAuthorization {
         .collect();
     let requirements = std::collections::BTreeMap::from([(key, fields)]);
     RecoveryConnectionAuthorization {
+        direct_credentials: None,
         connections: requirements.clone(),
         source_connections: requirements,
     }
@@ -744,6 +745,7 @@ fn recovery_source_metadata_is_atomic_immutable_and_legacy_records_remain_readab
         authorization
     );
     let legacy = RecoveryConnectionAuthorization {
+        direct_credentials: None,
         connections: authorization.connections.clone(),
         source_connections: Default::default(),
     };

@@ -321,12 +321,13 @@ async fn local_review_checks_head_and_tracked_files_without_changing_the_worktre
         .await
         .assert_value();
     let input = super::super::SubmissionInput {
+        direct: None,
         deferred_provider_access: false,
         initial_input: Some(snapshot.initial_input),
         review_source: Some(snapshot.source),
         environment: None,
     };
-    let mut params =
+    let (mut params, _) =
         super::super::prepare_submission_with_environment(&run, profile, |_| None, input)
             .assert_value();
     validate_local(&mut params).await.assert_value();
@@ -588,11 +589,12 @@ async fn local_preparation_refuses_unborn_checkout_and_absent_admitted_source() 
     run.cwd = Some(directory.path().to_owned());
     let mut snapshot = prepared();
     assert!(local_snapshot(&run, &mut snapshot, false).await.is_err());
-    let mut params = super::super::prepare_submission_with_environment(
+    let (mut params, _) = super::super::prepare_submission_with_environment(
         &run,
         profile,
         |_| None,
         super::super::SubmissionInput {
+            direct: None,
             deferred_provider_access: false,
             initial_input: Some(snapshot.initial_input),
             review_source: Some(snapshot.source),
@@ -856,5 +858,25 @@ fn resource_inputs_require_a_supported_field_independently_of_template() {
         },
     ] {
         assert!(validate_input_schema(&input).is_err());
+    }
+}
+
+#[tokio::test]
+async fn direct_task_resolution_does_not_borrow_delivery_credentials() {
+    use crate::native_v2_cli::tests::support::{Call, FakeBackend};
+    let (mut run, profile) = run_and_profile();
+    run.target = Some("direct".into());
+    let shell = |name: &str| (name == "GH_TOKEN").then(|| OsString::from("caller-token"));
+    for forward in [false, true] {
+        run.forward_github_token = forward;
+        let backend = FakeBackend::with_review(prepared());
+        resolve(&run, &profile, &backend, &shell)
+            .await
+            .assert_value();
+        let calls = backend.calls();
+        let Call::ResolveReview { github_token, .. } = &calls[0] else {
+            panic!("expected review lookup")
+        };
+        assert_eq!(github_token.as_deref(), forward.then_some("caller-token"));
     }
 }

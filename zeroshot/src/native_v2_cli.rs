@@ -67,13 +67,13 @@ pub use definition::DefinitionErrors;
 
 #[path = "native_v2_cli/parser.rs"]
 mod parser;
-mod registration;
 mod selected_target;
+mod target_policy;
 pub use selected_target::selected_target;
 #[cfg(unix)]
 #[doc(hidden)]
 pub use crate::native_v2_hosting::remote_proxy::cli::launch as run_registered_cli;
-pub use registration::{OptionalCapability, RunnerPolicy};
+pub use target_policy::{OptionalCapability, TargetPolicy};
 
 pub mod files;
 pub use files::{FileCommand, FileCommandTransfer};
@@ -104,6 +104,7 @@ pub use support::VERSION;
 #[path = "native_v2_cli/update.rs"]
 mod update;
 
+pub use execution::credential_routing::{DirectCredentials, prefers_target_login, target_owns_checkout};
 pub use execution::{
     RunFailure, execute_native_v2_cli, try_execute_native_v2_preflight,
     try_execute_native_v2_static, try_execute_native_v2_static_with_terminal,
@@ -195,6 +196,7 @@ pub struct TargetServe {
     pub storage: PathBuf,
     pub operator_diagnostics_json: bool,
     pub bootstrap_key_file: Option<PathBuf>,
+    pub policy: TargetPolicy,
     pub reverse: Option<ReverseTargetConfig>,
 }
 
@@ -218,7 +220,6 @@ impl fmt::Debug for EnrollmentCode {
 pub struct ReverseTargetConfig {
     pub registration: Option<uuid::Uuid>,
     pub enrollment_code: Option<EnrollmentCode>,
-    pub policy: RunnerPolicy,
     pub origin: String,
     pub enrollment_file: Option<PathBuf>,
     pub contained: bool,
@@ -334,12 +335,21 @@ pub enum RunRuntime {
     Parsed(Box<openengine_cluster_protocol::RunResumeRuntime>),
 }
 
+/// Discovery and registration identity from the same direct target lookup.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DirectTarget {
+    pub registration_id: String,
+    pub capabilities: openengine_cluster_protocol::TargetExecutionCapabilities,
+}
+
 /// CLI-materialized input before a named target resolves its exact source revision.
 ///
 /// This is not a wire value. Named targets convert it to the shared sourceful
 /// [`openengine_cluster_protocol::TargetRunRequest`]; local runs snapshot the current workspace.
 #[derive(Clone, PartialEq)]
 pub struct PreparedRunRequest {
+    /// Direct dispatch reads the selected fields from the submitting user's store at send time.
+    pub direct_credentials: Option<DirectCredentials>,
     pub environment_ref: Option<SavedEnvironment>,
     pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub run_id: RunId,
@@ -874,7 +884,8 @@ impl NativeV2CliError {
     #[must_use]
     pub fn is_run_rejected(&self) -> bool {
         matches!(self, Self::Remote { code, details: Some(details), .. }
-            if code == openengine_cluster_protocol::TARGET_RUN_REJECTED_CODE && details["httpStatus"] == 400)
+            if (code == openengine_cluster_protocol::TARGET_RUN_REJECTED_CODE && details["httpStatus"] == 400)
+                || (code == openengine_cluster_protocol::TARGET_REQUEST_CONFLICT_CODE && details["httpStatus"] == 409))
     }
 
     /// True for explicit run-status absence. A missing HTTP route or a failed
@@ -1070,6 +1081,23 @@ pub trait NativeV2CliBackend: Send + Sync {
         request: RunProfileListRequest,
     ) -> Result<CliProfileListResult, NativeV2CliError> {
         self.profile_list(target, request).await.map(Into::into)
+    }
+
+    /// Only direct submissions use the caller's local store. Hosted resolution stays remote.
+    async fn execution_capabilities(
+        &self,
+        _target: &str,
+    ) -> Result<Option<DirectTarget>, NativeV2CliError> {
+        Ok(None)
+    }
+
+    /// The caller checks the target's claimed recovery requirements before loading this grant.
+    fn direct_credentials_for_resume(
+        &self,
+        _target: &str,
+        _run_id: &RunId,
+    ) -> Result<Option<DirectCredentials>, NativeV2CliError> {
+        Ok(None)
     }
 
     async fn defers_provider_access(&self, _target: &str) -> Result<bool, NativeV2CliError> {
@@ -1455,27 +1483,6 @@ impl RunCommand {
             validate_only: false,
             submission_key: None,
             forward_github_token: false,
-        }
-    }
-}
-
-#[cfg(test)]
-impl PreparedRunRequest {
-    fn fixture(run_id: RunId, intent: TargetRunIntent) -> Self {
-        Self {
-            environment_ref: None,
-            run_id,
-            intent,
-            requests: None,
-            connections: Default::default(),
-            github_token: None,
-            git_credentials: None,
-            cwd: None,
-            worktree: None,
-            source_connection: None,
-            source: None,
-            context_sources: Vec::new(),
-            profile: None,
         }
     }
 }

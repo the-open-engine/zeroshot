@@ -133,6 +133,7 @@ pub(super) struct NamedSourceResolution {
 }
 
 pub(super) struct NamedSourceRequest<'a> {
+    pub(super) store: Option<&'a Path>,
     pub(super) run: &'a RunCommand,
     pub(super) token: Option<&'a str>,
     pub(super) provided: &'a RunConnectionValues,
@@ -158,7 +159,27 @@ where
     let worktree = inspect_worktree(run).await?;
     let (repository, remote, metadata) = selected_repository(&request, &worktree).await?;
     let branch = select_run_branch(run, &worktree)?;
-    let git_credentials = source_credentials(metadata.as_ref(), provided, available)?;
+    let mut git_credentials = source_credentials(metadata.as_ref(), provided, available)?;
+    if git_credentials.is_none()
+        && run.revision.is_none()
+        && let (Some(store), Some(remote)) = (request.store, metadata.as_ref())
+    {
+        git_credentials = super::super::credential_routing::lookup_git(store, remote)?;
+    }
+    let saved_token = if token.is_none()
+        && run.revision.is_none()
+        && run.source_connection.is_none()
+        && let Some(store) = request.store
+        && metadata
+            .as_ref()
+            .is_none_or(|m| m.url.as_str().starts_with("https://github.com/"))
+    {
+        crate::native_v2_cli::local::connections::optional_github_token(store)?
+            .map(super::validate_github_token)
+            .transpose()?
+    } else {
+        None
+    };
     let revision = select_run_revision(
         run,
         RevisionSelection {
@@ -166,7 +187,7 @@ where
             repository: &repository,
             branch: &branch,
             remote: remote.as_deref(),
-            token,
+            token: token.or(saved_token.as_deref()),
             git_credentials: git_credentials.as_ref(),
         },
     )

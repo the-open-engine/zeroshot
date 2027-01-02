@@ -900,6 +900,7 @@ fn named_comment_request(url: &str) -> (RunCommand, PreparedRunRequest) {
         panic!("run command")
     };
     let request = PreparedRunRequest {
+        direct_credentials: None,
         environment_ref: None,
         requests: None,
         context_sources: Vec::new(),
@@ -1113,3 +1114,6 @@ fn branch_tip_lookup_reads_the_shell_token_without_sending_it() {
     );
     assert_eq!(request.github_token, None);
 }
+
+#[path = "direct_tests.rs"]
+mod direct_tests;

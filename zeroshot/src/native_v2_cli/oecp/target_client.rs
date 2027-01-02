@@ -450,7 +450,7 @@ impl<'a, C: TargetConnector> TargetClient<'a, C> {
         };
         // Persist the authorized transition before dispatch. Any missing/invalid reply leaves it
         // available for reconciliation with the next status, including after a client restart.
-        let previous_connections = self
+        let transition = self
             .connector
             .prepare_workspace_recovery_resume(self.target, &params)
             .await?;
@@ -459,7 +459,7 @@ impl<'a, C: TargetConnector> TargetClient<'a, C> {
             .await
             .map_err(protocol_error)?;
         self.connector
-            .workspace_recovery_resumed(self.target, &params, previous_connections)
+            .workspace_recovery_resumed(self.target, &params, transition)
             .await?;
         Ok(result)
     }

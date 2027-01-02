@@ -237,21 +237,52 @@ impl NativeV2PlatformController {
         self.allocator.committed_recovery(id).await.recoverable
     }
 
+    fn prepare_wake_access(
+        &self,
+        admitted: &AdmittedRun,
+        params: &mut RunResumeParams,
+        proxy: bool,
+    ) -> Result<(), Error> {
+        let Some(policy) = &self.target_policy else {
+            return Ok(());
+        };
+        policy.validate_runtime(&admitted.runtime, proxy)?;
+        if !self.native_registration {
+            return Ok(());
+        }
+        crate::native_v2_local::validate_registered_logins(&admitted.runtime, policy)?;
+        if params.connection_resolver.is_some() {
+            return Ok(());
+        }
+        let mut missing = admitted.connection_requirements();
+        missing.retain(|key, _| !params.connections.contains_key(key));
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if missing.keys().any(|key| !policy.connection(key.as_str())) {
+            return Err(Error::invalid("local connection disabled by runner"));
+        }
+        let root = crate::native_v2_cli::default_local_state_root()
+            .map_err(|_| Error::unavailable("runner connections unavailable"))?;
+        params.connections.extend(
+            crate::native_v2_cli::local::connections::read_selected(&root, missing)
+                .map_err(|_| Error::invalid("required runner connection unavailable"))?,
+        );
+        Ok(())
+    }
+
     async fn registered_wake(
         &self,
         (previous, successor): (RunId, RunId),
         mut params: RunResumeParams,
-        (proxy, decisions): (Option<UpstreamProxy>, Vec<RegisteredDecision>),
+        (mut proxy, decisions): (Option<UpstreamProxy>, Vec<RegisteredDecision>),
     ) -> Result<Reply, Error> {
-        if params.from.is_some()
-            || params.runtime.is_some()
-            || params.answer_vector_id.is_some()
-            || params.discard_workspace_changes.unwrap_or_default()
-            || !openengine_cluster_protocol::is_canonical_uuid_v7(&successor)
-            || previous == successor
-        {
+        if invalid_wake(&params, &previous, &successor) {
             return Ok(Reply::Refused);
         }
+        // Replays resolve under the same turn as submissions. A busy wake must leave
+        // the retained workspace, outstanding answers and any sibling proxy untouched.
+        let _turn = self.submission_turn.lock().await;
         let family = self
             .run_lineage(&params.run_id)
             .await
@@ -259,13 +290,16 @@ impl NativeV2PlatformController {
         if family.root() != &params.run_id {
             return Ok(Reply::Refused);
         }
-        if family.current() == &successor && family.parts().iter().rev().nth(1) == Some(&previous) {
+        if family
+            .parts()
+            .windows(2)
+            .any(|pair| pair[0] == previous && pair[1] == successor)
+        {
             return Ok(Reply::Accepted { successor });
         }
         if family.current() != &previous {
             return Ok(Reply::Refused);
         }
-        self.wait_runtime_settled(&previous).await;
         let Some(source) = self.ledger.get(&previous).await.map_err(ledger_error)? else {
             return Ok(Reply::Refused);
         };
@@ -274,6 +308,7 @@ impl NativeV2PlatformController {
         {
             return Ok(Reply::Refused);
         }
+        self.wait_runtime_settled(&previous).await;
         if !self
             .allocator
             .workspace_recovery(&previous)
@@ -286,6 +321,16 @@ impl NativeV2PlatformController {
         if decisions.is_empty() && !has_timer(&source.snapshot) {
             return Ok(Reply::Busy);
         }
+        self.require_unused_run_id(&successor)
+            .await
+            .map_err(project_platform_error)?;
+        match self.require_capacity().await {
+            Err(NativeV2PlatformError::Busy) => return Ok(Reply::Busy),
+            result => result.map_err(project_platform_error)?,
+        }
+        self.prepare_wake_access(&source.admitted, &mut params, proxy.is_some())?;
+        let mcp = remote_proxy::mcp::bind(&successor, &source.admitted.runtime, proxy.as_mut())
+            .map_err(Error::invalid)?;
         params.if_revision = Some(crate::native_v2_observability::lineage::run_position(
             &params.run_id,
             &previous,
@@ -295,7 +340,7 @@ impl NativeV2PlatformController {
         params.part_id = previous;
         params.successor_run_id = successor.clone();
         if let Some(scope) = proxy
-            && let Some(proxy) = remote_proxy::prepare(&successor, scope, None)
+            && let Some(proxy) = remote_proxy::prepare(&successor, scope, mcp)
                 .await
                 .map_err(|_| Error::unavailable("proxy unavailable"))?
         {
@@ -304,7 +349,7 @@ impl NativeV2PlatformController {
                 .map_err(|_| Error::invalid("proxy binding rejected"))?;
         }
         self.registered.stage(&successor, Some(decisions))?;
-        if let Err(error) = self.resume_public(params).await {
+        if let Err(error) = self.resume_in_turn(&params, true).await {
             if self
                 .ledger
                 .get(&successor)
@@ -436,4 +481,13 @@ fn decision_error(error: NativeV2PlatformError) -> Error {
 }
 fn ledger_error(_: RunLedgerError) -> Error {
     Error::unavailable("ledger unavailable")
+}
+
+fn invalid_wake(params: &RunResumeParams, previous: &RunId, successor: &RunId) -> bool {
+    params.from.is_some()
+        || params.runtime.is_some()
+        || params.answer_vector_id.is_some()
+        || params.discard_workspace_changes.unwrap_or_default()
+        || !openengine_cluster_protocol::is_canonical_uuid_v7(successor)
+        || previous == successor
 }
