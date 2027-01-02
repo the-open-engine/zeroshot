@@ -36,8 +36,9 @@ account and no telemetry.
 
 ## How it works
 
-Like CI, except it starts at the issue. Parallel independent reviews and an adversarial test must
-pass before a PR opens, and any rejection or CI failure loops back through repair.
+Like CI, except it starts at the issue and you define the graph. In this example, parallel
+independent reviews and an adversarial test must pass before a PR opens, and any rejection or CI
+failure loops back through repair.
 
 <p align="center">
   <a href="https://zeroshot.sh/engine/?utm_source=github&utm_medium=readme&utm_campaign=zeroshot#one-graph">
@@ -50,7 +51,7 @@ pass before a PR opens, and any rejection or CI failure loops back through repai
   </a>
 </p>
 
-[Graph JSON](docs/assets/example-graph/example-graph.graph.json)
+[Example graph JSON](docs/assets/example-graph/example-graph.graph.json) · [More examples](#full-examples)
 
 ## Benchmarks
 
