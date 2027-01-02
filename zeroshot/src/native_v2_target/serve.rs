@@ -48,6 +48,13 @@ pub async fn serve_direct_target(config: TargetServe) -> Result<(), TargetServeE
             "this binary lacks the Kubernetes backend",
         ));
     }
+    if crate::native_v2_hosting::kubernetes_coordinator()
+        && (crate::native_v2_hosting::kubernetes_worker() || config.bootstrap_key_file.is_some())
+    {
+        return Err(TargetServeError::Registration(
+            "Kubernetes coordinator conflicts with worker mode or a private bootstrap key",
+        ));
+    }
     let shutdown = shutdown_signal()?;
     #[cfg(feature = "kubernetes")]
     if crate::native_v2_hosting::kubernetes_worker() {

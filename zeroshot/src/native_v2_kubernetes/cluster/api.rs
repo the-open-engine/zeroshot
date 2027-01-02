@@ -124,10 +124,16 @@ impl Api {
         if let Some(payload) = body {
             request = request.json(payload);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|_| "Kubernetes API response unavailable")?;
+        if method == Method::POST {
+            request = request.query(&[("timeout", "20s")]);
+        }
+        let response = request.send().await.map_err(|e| {
+            if e.is_connect() || e.is_builder() {
+                ApiFailure::Rejected("Kubernetes API request could not be sent".into())
+            } else {
+                ApiFailure::Unknown("Kubernetes API response unavailable".into())
+            }
+        })?;
         let code = response.status();
         if code == StatusCode::NOT_FOUND && method == Method::GET {
             return Ok(None);

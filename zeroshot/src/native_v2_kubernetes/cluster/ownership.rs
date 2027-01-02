@@ -21,6 +21,8 @@ pub(super) struct Binding {
     token: String,
     digest: String,
     uid: Option<String>,
+    #[serde(default)]
+    pub(super) missing_since_ms: Option<u64>,
     namespace: String,
     // The worker manifest has only a Secret reference. Never store Secret data.
     pub(super) manifest: Option<Value>,
@@ -41,6 +43,7 @@ impl Binding {
             token: uuid::Uuid::now_v7().to_string(),
             digest: format!("{digest:x}"),
             uid: None,
+            missing_since_ms: None,
             namespace: namespace.into(),
             manifest,
             released: false,
@@ -141,7 +144,19 @@ impl Object<'_> {
         let object = self.cluster.api.get(&self.path).await?;
         if let Some(value) = &object {
             self.check(binding, value)?;
-        } else if binding.uid.is_none() {
+        } else if binding.uid.is_none() && !binding.released {
+            // A crash can precede the POST, or its reply can race a late create.
+            // Keep looking past the API request deadline. No worker can write
+            // until we have pinned its UID and persisted the gate release.
+            let now = super::super::now();
+            if let Some(since) = binding.missing_since_ms {
+                if now.saturating_sub(since) >= 120_000 {
+                    return Ok(None);
+                }
+            } else {
+                binding.missing_since_ms = Some(now);
+                self.save(binding)?;
+            }
             return Err(format!(
                 "uncertain Kubernetes create for {}, awaiting ownership evidence",
                 self.path

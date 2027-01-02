@@ -173,6 +173,11 @@ async fn fixture(root: &Path) -> (Api, Arc<Mutex<Kube>>) {
             let mut request = head.split_whitespace();
             let method = request.next().unwrap();
             let path = request.next().unwrap().trim_start_matches('/');
+            let path = if method == "POST" {
+                path.strip_suffix("?timeout=20s").unwrap()
+            } else {
+                path
+            };
             let mut size = 0;
             for line in head.lines() {
                 if let Some(n) = line.to_lowercase().strip_prefix("content-length: ") {
@@ -203,13 +208,18 @@ async fn fixture(root: &Path) -> (Api, Arc<Mutex<Kube>>) {
     (api, state)
 }
 
+async fn test_cluster(root: &Path) -> (Cluster, Arc<Mutex<Kube>>) {
+    let (api, state) = fixture(root).await;
+    let cluster = Cluster::new(root, serde_json::from_value(config()).unwrap(), api)
+        .await
+        .unwrap();
+    (cluster, state)
+}
+
 #[tokio::test]
 async fn resolves_uncertain_launch_once_and_waits_for_proven_termination() {
     let root = tempfile::tempdir().unwrap();
-    let (api, state) = fixture(root.path()).await;
-    let cluster = Cluster::new(root.path(), serde_json::from_value(config()).unwrap(), api)
-        .await
-        .unwrap();
+    let (cluster, state) = test_cluster(root.path()).await;
     state.lock().unwrap().lost_reply = true;
     let worker = cluster.launch(launch()).await.unwrap();
     assert_eq!(worker.ip.as_deref(), Some("10.0.0.1"));
@@ -292,12 +302,55 @@ async fn restarted_cleanup_tracks_late_create_without_retry_or_secret() {
 }
 
 #[tokio::test]
-async fn released_worker_disappearance_does_not_authorize_reuse() {
+async fn refused_connection_releases_an_unsent_reservation() {
     let root = tempfile::tempdir().unwrap();
-    let (api, state) = fixture(root.path()).await;
+    let token = root.path().join("token");
+    std::fs::write(&token, "service-account").unwrap();
+    let bound = tokio::net::TcpSocket::new_v4().unwrap();
+    bound.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let api = Api::fixture(format!("http://{}", bound.local_addr().unwrap()), token);
     let cluster = Cluster::new(root.path(), serde_json::from_value(config()).unwrap(), api)
         .await
         .unwrap();
+    assert!(
+        cluster
+            .launch(launch())
+            .await
+            .unwrap_err()
+            .contains("could not be sent")
+    );
+    assert!(
+        cluster
+            .object(CLAIMS, RUN)
+            .unwrap()
+            .load()
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn never_released_missing_pod_cannot_hold_a_slot_forever() {
+    let root = tempfile::tempdir().unwrap();
+    let (cluster, state) = test_cluster(root.path()).await;
+    state.lock().unwrap().delay_create = true;
+    assert!(cluster.launch(launch()).await.is_err());
+    let pod = cluster.object(PODS, ATTEMPT).unwrap();
+    assert!(cluster.cleanup(ATTEMPT, None).await.is_err());
+    let mut binding = pod.load().unwrap().unwrap();
+    binding.missing_since_ms = Some(binding.missing_since_ms.unwrap() - 120_000);
+    pod.save(&binding).unwrap();
+    assert!(cluster.cleanup(ATTEMPT, None).await.unwrap());
+    assert!(pod.load().unwrap().is_none());
+    assert!(!cluster.discard(RUN).await.unwrap());
+    assert!(cluster.discard(RUN).await.unwrap());
+    assert!(state.lock().unwrap().objects.is_empty());
+}
+
+#[tokio::test]
+async fn released_worker_disappearance_does_not_authorize_reuse() {
+    let root = tempfile::tempdir().unwrap();
+    let (cluster, state) = test_cluster(root.path()).await;
     let worker = cluster.launch(launch()).await.unwrap();
     state
         .lock()
@@ -336,10 +389,7 @@ fn reports_preparation_failures_without_echoing_kubernetes_messages() {
 #[tokio::test]
 async fn mutating_admission_cannot_start_a_sidecar_or_mount_sensitive_data() {
     let root = tempfile::tempdir().unwrap();
-    let (api, state) = fixture(root.path()).await;
-    let cluster = Cluster::new(root.path(), serde_json::from_value(config()).unwrap(), api)
-        .await
-        .unwrap();
+    let (cluster, state) = test_cluster(root.path()).await;
     state.lock().unwrap().mutate = true;
     let mut request = launch();
     request.persistent = false;
