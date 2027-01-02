@@ -96,12 +96,10 @@ test('workers use a dedicated namespace, matching image and separate claims', { 
   assert.equal(worker.instance, 'example');
   assert.equal(worker.maxConcurrentRuns, 1);
   assert.equal(worker.upstreamProxy, false);
-  assert.deepEqual(worker.checkpoints, {
-    enabled: true,
-    size: '20Gi',
-    accessMode: 'ReadWriteOnce',
-    storageClassName: null,
-  });
+  // Helm may omit the null value. Both forms select the cluster default.
+  const { storageClassName = null, ...checkpoints } = worker.checkpoints;
+  assert.equal(storageClassName, null);
+  assert.deepEqual(checkpoints, { enabled: true, size: '20Gi', accessMode: 'ReadWriteOnce' });
   assert.deepEqual(worker.podTemplate.spec.containers[0].resources.requests, {
     cpu: '1',
     memory: '2Gi',
