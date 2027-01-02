@@ -92,7 +92,6 @@ pub(crate) struct Containment {
 pub(crate) struct GitController {
     pub inner: Arc<dyn RunLaunchController>,
     pub port: Arc<dyn GitLaunchPort>,
-    pub attempt: openengine_cluster_protocol::RunId,
     pub admitted: AdmittedRun,
     pub environment: RunEnvironment,
     pub workspace: PathBuf,
@@ -121,7 +120,6 @@ impl GitController {
             self.credentials.as_ref(),
             self.validator.as_ref(),
         );
-        transfer.attempt = Some(&self.attempt);
         if let Some(contained) = &self.containment {
             transfer.repair = Some(&contained.repair);
             transfer.store.checkout = Some((self.workspace.clone(), contained.identity));
@@ -214,7 +212,7 @@ impl RunLaunchController for GitController {
     async fn reconcile(
         &self,
         retained: &[LaunchVisit],
-        cancellation: tokio::sync::watch::Receiver<bool>,
+        context: crate::native_v2_request::launch::Reconciliation,
     ) -> Result<(), LaunchError> {
         if retained.is_empty() {
             return Ok(());
@@ -230,8 +228,7 @@ impl RunLaunchController for GitController {
         if transfers.is_empty() {
             return Ok(());
         }
-        let result =
-            super::reconcile(&transfers, &self.environment, &self.storage, cancellation).await;
+        let result = super::reconcile(&transfers, &self.environment, &self.storage, context).await;
         if let Some(contained) = &self.containment {
             (contained.restore_writer)()?;
         }

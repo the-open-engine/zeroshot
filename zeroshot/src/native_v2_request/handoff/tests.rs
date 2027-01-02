@@ -7,10 +7,11 @@ use crate::native_v2_delivery::{
     DeliveryMode, NativeV2DeliveryConfig, source_target, transport::source_credential,
     validation::TrustedDeliveryValidator,
 };
-use crate::native_v2_request::launch::LaunchVisit;
+use crate::native_v2_request::launch::{LaunchVisit, Reconciliation};
+use crate::v2_run_ledger::{CreateRun, fake::FakeRunLedger};
 use crate::native_v2_supervisor::RunEnvironment;
 use crate::execution::driver::DriverCancellation;
-use openengine_cluster_protocol::{ResolvedSource, RunId};
+use openengine_cluster_protocol::{ResolvedSource, RunId, TokenCount};
 use openengine_cluster_testkit::fixture::write_executable;
 use serde_json::{Value, json};
 use std::fs;
@@ -59,6 +60,26 @@ impl Fixture {
             parent,
             native,
         }
+    }
+
+    async fn scope(&self, cancellation: watch::Receiver<bool>) -> Reconciliation {
+        let scope = Reconciliation {
+            run_id: RunId::new("current-attempt"),
+            ledger: std::sync::Arc::new(FakeRunLedger::new()),
+            cancellation,
+        };
+        scope
+            .ledger
+            .create_or_get(CreateRun {
+                run_id: scope.run_id.clone(),
+                submission_key: openengine_cluster_protocol::IdempotencyKey::new("test").unwrap(),
+                submission_digest: openengine_cluster_protocol::Sha256Digest::new("0".repeat(64))
+                    .unwrap(),
+                admitted: self.parent.clone(),
+            })
+            .await
+            .unwrap();
+        scope
     }
 
     fn visit(&self, key: &str) -> LaunchVisit {
@@ -137,7 +158,7 @@ impl Fixture {
             &transfers,
             &RunEnvironment::without_credentials(),
             &self.repo.root.child("handoffs"),
-            cancel,
+            self.scope(cancel).await,
         )
         .await
     }
@@ -380,6 +401,15 @@ impl crate::native_v2_runner::NodeRunner for RepairAgent {
         }
         let reference = request.invocation.reference;
         let (handle, bridge) = remote_node_handle(reference.clone());
+        use crate::native_v2_contract::TokenUsageDelta;
+        bridge
+            .record_token_usage(Some(TokenUsageDelta {
+                input_tokens: TokenCount::new(7).unwrap(),
+                output_tokens: TokenCount::new(3).unwrap(),
+                cache_creation_input_tokens: None,
+                cache_read_input_tokens: None,
+            }))
+            .await?;
         bridge.finish(Ok(NodeCompletion {
             reference,
             outcome: openengine_cluster_protocol::WorkerOutcome::Verified {
@@ -434,11 +464,12 @@ async fn repair_fixture(touch_unrelated: bool) {
         fs::write(repo.workspace.join(name), "ours\n").unwrap();
     }
     let (_stop, cancel) = watch::channel(false);
+    let scope = fixture.scope(cancel).await;
     let result = reconcile(
         &transfers,
         &RunEnvironment::without_credentials(),
         &repo.root.child("handoffs"),
-        cancel,
+        scope.clone(),
     )
     .await;
     if touch_unrelated {
@@ -448,11 +479,22 @@ async fn repair_fixture(touch_unrelated: bool) {
         assert!(!repo.workspace.join("unrelated").exists());
     } else {
         result.unwrap();
-        fixture.apply(&["a", "b"]).await.unwrap();
+        reconcile(
+            &transfers,
+            &RunEnvironment::without_credentials(),
+            &repo.root.child("handoffs"),
+            scope.clone(),
+        )
+        .await
+        .unwrap();
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(repo.root.read("workspace/README.md"), "merge1\n");
         assert_eq!(repo.root.read("workspace/other"), "merge1\n");
     }
+    let stored = scope.ledger.get(&scope.run_id).await.unwrap().unwrap();
+    let usage = stored.snapshot.token_usage.unwrap();
+    let expected = if touch_unrelated { 3 } else { 6 };
+    assert_eq!(usage.output_tokens, TokenCount::new(expected).unwrap());
 }
 
 #[tokio::test]
@@ -525,8 +567,7 @@ async fn registered_parent_keeps_its_offline_snapshot_and_applies_a_verified_ret
         source: f.parent.source.clone().unwrap(),
         state: Mutex::new(GitLaunchState::default()),
     });
-    let controller = |attempt: &str| GitController {
-        attempt: RunId::new(attempt.to_owned()),
+    let controller = || GitController {
         inner: assignment.clone(),
         port: assignment.clone(),
         validator: None,
@@ -542,12 +583,12 @@ async fn registered_parent_keeps_its_offline_snapshot_and_applies_a_verified_ret
     };
     fs::write(repo.workspace.join("dirty"), "before").unwrap();
     assert!(matches!(
-        controller("parent").sync(&visit).await.unwrap(),
+        controller().sync(&visit).await.unwrap(),
         LaunchReply::Accepted { .. }
     ));
     let snapshot = assignment.state.lock().unwrap().source.clone().unwrap();
     fs::write(repo.workspace.join("dirty"), "later").unwrap();
-    let successor = controller("successor");
+    let successor = controller();
     assert!(matches!(
         successor.sync(&visit).await.unwrap(),
         LaunchReply::Accepted { .. }
@@ -580,14 +621,14 @@ async fn registered_parent_keeps_its_offline_snapshot_and_applies_a_verified_ret
     ));
     let (_stop, cancel) = watch::channel(false);
     successor
-        .reconcile(std::slice::from_ref(&visit), cancel.clone())
+        .reconcile(std::slice::from_ref(&visit), f.scope(cancel.clone()).await)
         .await
         .unwrap();
     assert_eq!(repo.root.read("workspace/result"), "returned");
     assert_eq!(repo.root.read("workspace/dirty"), "later");
     fs::write(repo.workspace.join("result"), "after").unwrap();
-    controller("replay")
-        .reconcile(&[visit], cancel)
+    controller()
+        .reconcile(&[visit], f.scope(cancel).await)
         .await
         .unwrap();
     assert_eq!(repo.root.read("workspace/result"), "after");

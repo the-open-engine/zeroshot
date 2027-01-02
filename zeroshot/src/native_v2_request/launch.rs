@@ -66,6 +66,15 @@ pub trait RegisteredController:
 pub type LaunchFactory =
     std::sync::Arc<dyn Fn(&RunId) -> std::sync::Arc<dyn RegisteredController> + Send + Sync>;
 
+/// Run-scoped capabilities for reconciliation. The supervisor owns the current
+/// execution identity even when a retained visit came from an earlier attempt.
+#[derive(Clone)]
+pub struct Reconciliation {
+    pub(crate) run_id: RunId,
+    pub(crate) ledger: std::sync::Arc<dyn crate::v2_run_ledger::RunLedger>,
+    pub(crate) cancellation: tokio::sync::watch::Receiver<bool>,
+}
+
 #[async_trait]
 pub trait RunLaunchController: Send + Sync {
     /// Optional private transfer channel for a registered parent.
@@ -79,7 +88,7 @@ pub trait RunLaunchController: Send + Sync {
     async fn reconcile(
         &self,
         retained: &[LaunchVisit],
-        _cancellation: tokio::sync::watch::Receiver<bool>,
+        _context: Reconciliation,
     ) -> Result<(), LaunchError> {
         if retained.is_empty() {
             Ok(())

@@ -14,9 +14,8 @@ use crate::native_v2_contract::{
     AdmittedRun, ExecutionId, ExecutionRef, NodeInstanceId, NodeInvocation,
 };
 use crate::native_v2_runner::{
-    AttachReceiveError, DurableNodeEvent, DurableOutput, LiveOutputStream, NodeHandle,
-    NodeRunRequest, NodeRunner, NodeRunnerError, AUXILIARY_EXECUTION_OFFSET, bounded_log_text,
-    current_timestamp,
+    DurableOutput, NodeHandle, record_global_output, NodeRunRequest, NodeRunner, NodeRunnerError,
+    AUXILIARY_EXECUTION_OFFSET, bounded_log_text, current_timestamp,
 };
 use crate::v2_run_ledger::{RunEvent, SafeLogLine, SafeLogStream, MAX_SAFE_LOG_BYTES};
 
@@ -200,7 +199,16 @@ pub(super) async fn run_invocation(
     let output = initial_output(&mut handle).await?;
     let completion = observe(
         &mut handle,
-        bridge(execution.request, role, output),
+        async {
+            record_global_output(
+                execution.request.ledger.as_ref(),
+                &execution.request.run_id,
+                role.name(),
+                output,
+            )
+            .await
+            .map_err(|_| PostmortemError::Storage)
+        },
         &mut cancellation,
     )
     .await?;
@@ -351,50 +359,6 @@ async fn observe(
         return Err(PostmortemError::Cancelled);
     }
     result.map_err(PostmortemError::from)
-}
-
-async fn bridge(
-    request: &PostmortemRequest,
-    role: Role,
-    mut output: DurableOutput,
-) -> Result<(), PostmortemError> {
-    loop {
-        let event = match output.recv().await {
-            Ok(event) => event,
-            Err(AttachReceiveError::Closed) => return Ok(()),
-            Err(AttachReceiveError::Lagged) => return Err(PostmortemError::Storage),
-        };
-        let event = global_event(role, event)?;
-        request
-            .ledger
-            .append(&request.run_id, vec![event])
-            .await
-            .map_err(|_| PostmortemError::Storage)?;
-    }
-}
-
-fn global_event(role: Role, event: DurableNodeEvent) -> Result<RunEvent, PostmortemError> {
-    Ok(match event {
-        DurableNodeEvent::DeliveryState(_) | DurableNodeEvent::DeliveryProgress(_) => {
-            return Err(PostmortemError::Storage);
-        }
-        DurableNodeEvent::TokenUsage(usage) => RunEvent::RunTokenUsageObserved { usage },
-        DurableNodeEvent::Output { output, timestamp } => RunEvent::SafeLog {
-            execution: None,
-            timestamp,
-            stream: match output.stream {
-                LiveOutputStream::Error => SafeLogStream::Error,
-                _ => SafeLogStream::System,
-            },
-            line: SafeLogLine::new(bounded_log_text(
-                format!("[{}] {}", role.name(), output.text),
-                MAX_SAFE_LOG_BYTES,
-            ))
-            .map_err(|_| PostmortemError::Storage)?,
-            // Auxiliary failures do not establish the primary graph's failure context.
-            diagnostic: None,
-        },
-    })
 }
 
 pub(super) async fn log(request: &PostmortemRequest, line: String) -> Result<(), PostmortemError> {

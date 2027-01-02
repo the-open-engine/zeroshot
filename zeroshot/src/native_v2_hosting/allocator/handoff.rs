@@ -149,7 +149,6 @@ impl ProductionCapsuleAllocator {
         let pool = pending.process_pool;
         let workspace = filesystem.workspace.clone();
         Some(Arc::new(GitController {
-            attempt: request.run_id.clone(),
             inner,
             port,
             validator,

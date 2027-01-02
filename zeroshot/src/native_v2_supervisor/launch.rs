@@ -241,7 +241,14 @@ impl NativeV2Supervisor {
         }
         if !returns.is_empty() {
             self.launches()?
-                .reconcile(&returns, self.resolution_stop.subscribe())
+                .reconcile(
+                    &returns,
+                    launch::Reconciliation {
+                        run_id: self.run_id.clone(),
+                        ledger: self.ledger.clone(),
+                        cancellation: self.resolution_stop.subscribe(),
+                    },
+                )
                 .await?;
         }
         Ok(())

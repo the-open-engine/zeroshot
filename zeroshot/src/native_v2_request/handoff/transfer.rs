@@ -26,7 +26,6 @@ pub struct LocalTransfer<'a> {
     pub(super) native: &'a BTreeMap<String, String>,
     pub(super) state: PathBuf,
     pub(super) store: Store<'a>,
-    pub(super) attempt: Option<&'a RunId>,
     pub(super) repair: Option<&'a super::hosted::RepairRunner>,
     pub(super) validator: Option<&'a TrustedDeliveryValidator>,
     token: Option<&'a str>,
@@ -66,7 +65,6 @@ impl<'a> LocalTransfer<'a> {
             native,
             store: Store::new(program, state),
             state: state.to_owned(),
-            attempt: None,
             repair: None,
             validator: None,
             token: None,
@@ -125,15 +123,6 @@ impl<'a> LocalTransfer<'a> {
     pub(super) fn intent(&self) -> Result<Intent, String> {
         read(&self.state.join("publication.json"))?
             .ok_or_else(|| "hand-off publication missing".into())
-    }
-
-    // Use this attempt's live credential transport while the visit retains
-    // the identity of its original owner.
-    pub(super) fn repair_owner(&self) -> Result<RunId, String> {
-        match self.attempt {
-            Some(id) => Ok(id.clone()),
-            None => Ok(self.intent()?.owner),
-        }
     }
 
     fn record(&self, intent: &Intent) -> Result<(), String> {

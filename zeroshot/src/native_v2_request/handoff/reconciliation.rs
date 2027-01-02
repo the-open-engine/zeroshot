@@ -15,7 +15,7 @@ use std::{
     fs,
     path::{Component, Path},
 };
-use tokio::sync::watch;
+use super::super::launch::Reconciliation;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Input {
@@ -99,7 +99,7 @@ pub async fn reconcile(
     transfers: &[LocalTransfer<'_>],
     environment: &RunEnvironment,
     storage: &Path,
-    cancellation: watch::Receiver<bool>,
+    scope: Reconciliation,
 ) -> Result<(), String> {
     let Some(parent) = transfers.first() else {
         return Ok(());
@@ -118,7 +118,7 @@ pub async fn reconcile(
         .iter()
         .map(|(input, _)| input.clone())
         .collect::<Vec<_>>();
-    let cancel = DriverCancellation::new(cancellation);
+    let cancel = DriverCancellation::new(scope.cancellation.clone());
     ensure_active(&cancel)?;
     if let Some(batch) = &journal.pending {
         if batch.inputs != selected {
@@ -147,7 +147,7 @@ pub async fn reconcile(
         store: &store,
         parent,
         environment,
-        owner: parent.repair_owner()?,
+        scope,
         cancellation: cancel.clone(),
     };
     fold(&mut journal, &path, &context).await?;

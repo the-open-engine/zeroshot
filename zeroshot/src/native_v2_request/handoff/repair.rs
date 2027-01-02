@@ -11,16 +11,13 @@ use crate::native_v2_admission::NativeV2Admission;
 use crate::native_v2_contract::{
     AdmittedRun, DeclaredConnections, DeclaredEnvironment, ExecutionId, ExecutionRef,
     NodeInstanceId, NodeInvocation, NodeRuntimeBinding, RunSubmission, SessionScope,
-    TokenUsageDelta,
 };
 use crate::native_v2_local::{build_local_process_candidate, LocalProcessCandidateRequest};
 use crate::native_v2_runner::{
-    DurableNodeEvent, NodeRunRequest, ResolvedEnvironment, AUXILIARY_EXECUTION_OFFSET,
+    record_global_output, NodeRunRequest, ResolvedEnvironment, AUXILIARY_EXECUTION_OFFSET,
 };
 use crate::native_v2_supervisor::RunEnvironment;
-use openengine_cluster_protocol::{
-    GraphNode, GraphSpec, IdempotencyKey, NodeName, RunId, WorkerOutcome,
-};
+use openengine_cluster_protocol::{GraphNode, GraphSpec, IdempotencyKey, NodeName, WorkerOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -37,7 +34,6 @@ pub(super) struct Attempt {
     ours: String,
     theirs: String,
     paths: Vec<String>,
-    usage: Vec<Option<TokenUsageDelta>>,
     resolved: Option<String>,
 }
 
@@ -45,7 +41,7 @@ pub(super) struct Context<'a> {
     pub store: &'a Store<'a>,
     pub parent: &'a LocalTransfer<'a>,
     pub environment: &'a RunEnvironment,
-    pub owner: RunId,
+    pub scope: super::super::launch::Reconciliation,
     pub cancellation: DriverCancellation,
 }
 
@@ -56,7 +52,6 @@ impl Attempt {
             ours: ours.into(),
             theirs: theirs.into(),
             paths,
-            usage: Vec::new(),
             resolved: None,
         }
     }
@@ -189,7 +184,7 @@ impl Attempt {
         let id = AUXILIARY_EXECUTION_OFFSET + 1;
         let invocation = NodeInvocation {
             reference: ExecutionRef {
-                run_id: context.owner.clone(),
+                run_id: context.scope.run_id.clone(),
                 origin_run_id: None,
                 public_run_id: parent.public_run_id.clone(),
                 node: step.name.clone(),
@@ -208,7 +203,7 @@ impl Attempt {
             build_local_process_candidate(LocalProcessCandidateRequest {
                 delivery_receipt: None,
                 admitted: &plan,
-                delivery_run_id: context.owner.clone(),
+                delivery_run_id: context.scope.run_id.clone(),
                 adopt_existing_delivery: false,
                 workspace,
                 local_branch: None,
@@ -234,7 +229,7 @@ impl Attempt {
             ()=cancellation.cancelled()=>return Err("reconciliation cancelled".into()),
             result=runner.start(request)=>result.map_err(error)?,
         };
-        let mut events = handle
+        let events = handle
             .take_initial_output()
             .ok_or("missing reconciliation output")?;
         let deadline = tokio::time::sleep(Duration::from_secs(600));
@@ -250,15 +245,15 @@ impl Attempt {
                 }
             }
         };
-        let drain = async {
-            while let Ok(event) = events.recv().await {
-                if let DurableNodeEvent::TokenUsage(usage) = event {
-                    self.usage.push(usage);
-                }
-            }
-        };
-        let (completion, ()) = tokio::join!(observe, drain);
-        runner.close_run(&context.owner).await;
+        let drain = record_global_output(
+            context.scope.ledger.as_ref(),
+            &context.scope.run_id,
+            "Hand-off reconciliation",
+            events,
+        );
+        let (completion, recorded) = tokio::join!(observe, drain);
+        runner.close_run(&context.scope.run_id).await;
+        recorded.map_err(error)?;
         if stopped
             || !matches!(
                 completion.map_err(error)?.outcome,

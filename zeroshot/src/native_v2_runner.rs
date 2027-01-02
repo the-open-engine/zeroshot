@@ -29,6 +29,8 @@ pub(crate) const MAX_LIVE_OUTPUT_BYTES: usize = 16 * 1024;
 pub(crate) const DURABLE_OUTPUT_CAPACITY: usize = 1024;
 
 pub mod conversations;
+mod global;
+pub(crate) use global::record_global_output;
 mod handle;
 mod output;
 mod remote;

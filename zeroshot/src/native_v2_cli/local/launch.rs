@@ -457,7 +457,7 @@ impl RunLaunchController for LocalController {
     async fn reconcile(
         &self,
         retained: &[LaunchVisit],
-        cancel: tokio::sync::watch::Receiver<bool>,
+        context: crate::native_v2_request::launch::Reconciliation,
     ) -> Result<(), LaunchError> {
         let mut paths = vec![];
         for visit in retained
@@ -492,7 +492,7 @@ impl RunLaunchController for LocalController {
             &transfers,
             &self.authority.environment,
             &storage,
-            cancel,
+            context,
         )
         .await
         .map_err(|_| LaunchError::Reconciliation)

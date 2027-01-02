@@ -257,9 +257,9 @@ impl RunLaunchController for LaunchFiles {
     async fn reconcile(
         &self,
         retained: &[LaunchVisit],
-        cancel: tokio::sync::watch::Receiver<bool>,
+        context: crate::native_v2_request::launch::Reconciliation,
     ) -> Result<(), LaunchError> {
-        self.inner.reconcile(retained, cancel).await
+        self.inner.reconcile(retained, context).await
     }
 }
 

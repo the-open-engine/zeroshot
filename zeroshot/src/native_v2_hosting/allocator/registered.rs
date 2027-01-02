@@ -523,7 +523,6 @@ impl NativeAllocator {
             use crate::native_v2_request::handoff::{hosted::GitController, publishing_node};
             if publishing_node(&request.admitted.graph.root, false).is_some() {
                 inner = Arc::new(GitController {
-                    attempt: request.run_id.clone(),
                     inner,
                     port: self.host.git_port(public).ok_or(Failure::Runtime)?,
                     admitted: request.admitted.clone(),
