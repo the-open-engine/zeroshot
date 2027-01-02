@@ -9,6 +9,10 @@
   "documentation": {
     "bindings": [
       {
+        "source": "zeroshot/src/native_v2_delivery/validation.rs",
+        "document": "docs/guides/forge-delivery.md"
+      },
+      {
         "source": "zeroshot/src/native_v2_target_authority.rs",
         "document": "docs/reference/target-runtime.md"
       },

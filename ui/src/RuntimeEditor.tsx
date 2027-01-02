@@ -212,6 +212,15 @@ export function RuntimeEditor(p: {
       ))}
       <div className="section-rule" />
       <PostmortemControls {...p} agents={agents} harnesses={harnesses} />
+      {(p.document.runtime.globalAgents?.handoffReconciliation ||
+        allNodes(p.document.graph.root).some((node) => node.launch?.workspace?.returnChanges)) && (
+        <PostmortemControls
+          {...p}
+          role="handoffReconciliation"
+          agents={agents}
+          harnesses={harnesses}
+        />
+      )}
     </>
   );
 }

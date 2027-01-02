@@ -7,6 +7,7 @@ pub(super) fn validate_graph_bindings(
 ) -> Result<Vec<ExecutableDeclaration>, NativeV2AdmissionError> {
     let declarations = executable_declarations(&graph.root);
     validate_executable_bindings(&declarations, runtime, context)?;
+    validation::validate_reconciliation(&graph.root, runtime)?;
     validate_network_bindings(graph, runtime)?;
     Ok(declarations)
 }

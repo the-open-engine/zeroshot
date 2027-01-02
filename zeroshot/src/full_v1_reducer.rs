@@ -94,6 +94,8 @@ pub struct ExecutionBoundary {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reduction {
+    /// Successful invocations in the settled, retained execution prefix.
+    pub retained_handoffs: Vec<ExecutionId>,
     pub boundary: Option<ExecutionBoundary>,
     pub decisions: Vec<Decision>,
     pub terminal: Option<TerminalResult>,
@@ -232,6 +234,7 @@ impl<'a> FullV1Reducer<'a> {
         }
         Ok(TracedReduction {
             reduction: Reduction {
+                retained_handoffs: engine.retained_handoffs,
                 boundary: engine.boundary,
                 decisions: engine.decisions,
                 terminal,
@@ -440,6 +443,7 @@ struct VoidCutoff {
 }
 
 struct Engine<'a> {
+    retained_handoffs: Vec<ExecutionId>,
     boundary: Option<ExecutionBoundary>,
     dispatch_remaining: usize,
     frontier_limit: usize,
@@ -515,6 +519,7 @@ impl<'a> Engine<'a> {
             boundary: None,
             dispatch_remaining: 0,
             frontier_limit: 1,
+            retained_handoffs: Vec::new(),
             pending_frontier: BTreeSet::new(),
             logical_visits: input
                 .executions
@@ -612,5 +617,5 @@ mod control;
 mod evaluation;
 mod groups;
 mod values;
-pub(crate) use values::bind_payload;
+pub(crate) use values::{bind_payload, project_payload};
 use values::*;

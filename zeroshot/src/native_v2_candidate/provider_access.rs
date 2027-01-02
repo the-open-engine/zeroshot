@@ -28,6 +28,7 @@ pub(crate) fn materialize_provider_access_with_registry(
     registry: &HarnessRegistry,
 ) -> Result<(), crate::harnesses::HarnessError> {
     runtime.global_agents().postmortem.validate()?;
+    runtime.global_agents().handoff_reconciliation.validate()?;
     let default_lane = runtime.lane();
     for binding in runtime.execution_bindings_mut() {
         materialize_binding(binding, default_lane.clone(), placement, registry)?;

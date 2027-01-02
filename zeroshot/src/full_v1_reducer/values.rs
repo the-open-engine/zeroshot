@@ -199,7 +199,7 @@ pub(super) fn validate_instance_lineage(
     Ok(())
 }
 
-pub(super) fn project_payload(
+pub(crate) fn project_payload(
     schema: &openengine_cluster_protocol::PayloadType,
     value: &Value,
 ) -> Result<Value, ReducerError> {

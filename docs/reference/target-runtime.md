@@ -815,3 +815,17 @@ All runner commands support `--json`. List and show return `enabled`, `targets`
 and `unresolved`. Show filters both lists to one registration UUID. Register
 and rotate return `targetId`, `expiresAt` and the secret `enrollmentCode`.
 Keep that output out of logs.
+
+## Controller-owned child runs
+
+A controller that accepts [Handoff and Trigger](../guides/run-handoffs.md) advertises
+`extensions.run_launches` with kind `openengine.run-launches/v1`. Resolve the complete
+set of eligible profile and environment pairs before accepting the parent. The
+execution host offers a recorded visit. The controller verifies it against the
+current execution, assigns the child ID and stores one receipt per visit. When a
+response is lost, repeat the same visit to retrieve that receipt.
+
+A suspended Handoff reports `reason: "handoff"`, `node`, `createdAt`, `childRunId`
+and optional `handoffChildren`. These refer to public child runs. The controller
+can resume after the first retained child settles. A manual pause takes precedence
+over automatic wake-up.

@@ -1164,6 +1164,7 @@ impl CapsuleAllocator for SingleRunAllocator {
             None => runtime.cleanup,
         };
         Ok(AllocatedCapsule {
+            launch_controller: runtime.launch_controller,
             request_continuation: None,
             file_publisher: runtime.file_publisher,
             node_instance_floor: runtime.node_instance_floor,

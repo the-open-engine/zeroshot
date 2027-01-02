@@ -625,6 +625,20 @@ run_id: #[doc = "Public identity of the run whose force request was recorded."],
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, tag = "reason", rename_all = "snake_case")]
 pub enum RunSuspension {
+    Handoff {
+        node: NodeName,
+        #[serde(rename = "createdAt")]
+        created_at: UnixTimestampMillis,
+        #[serde(rename = "childRunId")]
+        child_run_id: RunId,
+        /// Other active branches at the same durable suspension frontier.
+        #[serde(
+            default,
+            rename = "handoffChildren",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        handoff_children: Vec<RunId>,
+    },
     Inbox {
         node: NodeName,
         #[serde(rename = "createdAt")]
@@ -654,7 +668,8 @@ impl RunSuspension {
     #[must_use]
     pub const fn node(&self) -> &NodeName {
         match self {
-            Self::Command { node, .. }
+            Self::Handoff { node, .. }
+            | Self::Command { node, .. }
             | Self::Wait { node, .. }
             | Self::Request { node, .. }
             | Self::Inbox { node, .. } => node,
@@ -663,7 +678,7 @@ impl RunSuspension {
     #[must_use]
     pub const fn due_at(&self) -> Option<UnixTimestampMillis> {
         match self {
-            Self::Command { .. } | Self::Request { .. } => None,
+            Self::Handoff { .. } | Self::Command { .. } | Self::Request { .. } => None,
             Self::Wait { wait, .. } => Some(wait.due_at),
             Self::Inbox { inbox, .. } => Some(inbox.due_at),
         }
@@ -725,6 +740,10 @@ impl<'de> Deserialize<'de> for RunStatus {
                 request: Option<Box<crate::RunRequest>>,
                 #[serde(default)]
                 inbox: Option<Box<RunInboxWait>>,
+                #[serde(default, rename = "childRunId")]
+                child_run_id: Option<RunId>,
+                #[serde(default, rename = "handoffChildren")]
+                handoff_children: Option<Vec<RunId>>,
                 #[serde(default)]
                 metadata: RunMetadata,
             },
@@ -767,27 +786,46 @@ impl<'de> Deserialize<'de> for RunStatus {
                 wait,
                 request,
                 inbox,
+                child_run_id,
+                handoff_children,
                 metadata,
             } => {
-                let suspension = match (reason, wait, request, inbox) {
-                    (crate::VectorSuspensionReason::Command, None, None, None) => {
+                if handoff_children.is_some() && child_run_id.is_none() {
+                    return Err(serde::de::Error::custom(
+                        "handoffChildren requires a handoff",
+                    ));
+                }
+                let suspension = match (reason, wait, request, inbox, child_run_id) {
+                    (
+                        crate::VectorSuspensionReason::Handoff,
+                        None,
+                        None,
+                        None,
+                        Some(child_run_id),
+                    ) => RunSuspension::Handoff {
+                        node,
+                        created_at,
+                        child_run_id,
+                        handoff_children: handoff_children.unwrap_or_default(),
+                    },
+                    (crate::VectorSuspensionReason::Command, None, None, None, None) => {
                         RunSuspension::Command { node, created_at }
                     }
-                    (crate::VectorSuspensionReason::Wait, Some(wait), None, None) => {
+                    (crate::VectorSuspensionReason::Wait, Some(wait), None, None, None) => {
                         RunSuspension::Wait {
                             node,
                             created_at,
                             wait,
                         }
                     }
-                    (crate::VectorSuspensionReason::Request, None, Some(request), None) => {
+                    (crate::VectorSuspensionReason::Request, None, Some(request), None, None) => {
                         RunSuspension::Request {
                             node,
                             created_at,
                             request,
                         }
                     }
-                    (crate::VectorSuspensionReason::Inbox, None, None, Some(inbox)) => {
+                    (crate::VectorSuspensionReason::Inbox, None, None, Some(inbox), None) => {
                         RunSuspension::Inbox {
                             node,
                             created_at,
@@ -796,7 +834,7 @@ impl<'de> Deserialize<'de> for RunStatus {
                     }
                     _ => {
                         return Err(serde::de::Error::custom(
-                            "suspension reason requires its matching wait, request or inbox member",
+                            "suspension reason requires its matching wait, request, inbox or childRunId member",
                         ));
                     }
                 };

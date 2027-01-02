@@ -275,6 +275,12 @@ async fn start_controller_process(
     let delivery_validator = bootstrap.delivery_validator.clone();
     let git_credentials = bootstrap.git_credentials.clone();
     let native_environment = bootstrap.native_environment.clone();
+    let authority = crate::native_v2_cli::local::LaunchAuthority {
+        environment: bootstrap.environment.clone(),
+        github_token: bootstrap.github_token.clone(),
+        git_credentials: bootstrap.git_credentials.clone(),
+        delivery_validator: bootstrap.delivery_validator.clone(),
+    };
     let memory_storage = bootstrap.memory_storage.clone();
     let controller = Arc::new(
         PortableRunController::start_with_shutdown(
@@ -287,6 +293,12 @@ async fn start_controller_process(
                     Some(preparation),
                 )
                 .await?;
+                let launch_controller = crate::native_v2_cli::local::launch_controller(
+                    admitted,
+                    &workspace,
+                    &storage,
+                    (&native_environment, authority),
+                )?;
                 let file_publisher = local_file_publisher(admitted, &workspace, &storage)?;
                 crate::native_v2_local::build_local_process_candidate(
                     crate::native_v2_local::LocalProcessCandidateRequest {
@@ -308,6 +320,7 @@ async fn start_controller_process(
                 .map(|runner| {
                     let mut runtime = PortableRuntime::new(runner);
                     runtime.file_publisher = Some(file_publisher);
+                    runtime.launch_controller = launch_controller;
                     runtime
                 })
             },
@@ -333,6 +346,10 @@ fn local_file_publisher(
         .workspace
         .as_ref()
         .is_some_and(|workspace| !workspace.is_in_place())
+        || storage
+            .join(crate::native_v2_cli::local::CAPTURE_LAUNCH_OUTPUT)
+            .try_exists()
+            .map_err(|_| LocalCompositionError::Storage)?
     {
         let state = storage
             .parent()

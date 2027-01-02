@@ -37,6 +37,16 @@ pub(super) fn validate_executable_bindings(
     context: super::NativeV2AdmissionContext<'_>,
 ) -> Result<(), NativeV2AdmissionError> {
     if !runtime.workspace_checkpoints
+        && let Some(node) = declarations
+            .iter()
+            .find(|n| n.worker.as_str() == openengine_cluster_protocol::HANDOFF_WORKER_REF)
+    {
+        return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
+            node: node.name.clone(),
+            detail: "handoff requires workspaceCheckpoints: true".to_owned(),
+        });
+    }
+    if !runtime.workspace_checkpoints
         && let Some(enabled) = context.hosted_workspace_checkpoint_opt_out
     {
         if !enabled {
@@ -112,6 +122,37 @@ fn validate_global_agents(runtime: &RuntimePlan) -> Result<(), NativeV2Admission
         if !matches!(bindings.get(node), Some(NodeRuntimeBinding::Agent { .. })) {
             return Err(NativeV2AdmissionError::MissingRuntimeBinding { node: node.clone() });
         }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_reconciliation(
+    root: &GraphNode,
+    runtime: &RuntimePlan,
+) -> Result<(), NativeV2AdmissionError> {
+    let config = &runtime.global_agents().handoff_reconciliation;
+    config
+        .validate()
+        .map_err(|error| NativeV2AdmissionError::InvalidRuntime(error.to_string()))?;
+    if let Some(node) = &config.source_node
+        && !matches!(
+            runtime.nodes().get(node),
+            Some(NodeRuntimeBinding::Agent { .. })
+        )
+    {
+        return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
+            node: node.clone(),
+            detail: "globalAgents.handoffReconciliation.sourceNode requires an agent binding"
+                .into(),
+        });
+    }
+    if let Some(node) = crate::native_v2_request::handoff::publishing_node(root, true)
+        && crate::native_v2_request::handoff::reconciliation_binding(root, runtime).is_none()
+    {
+        return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
+            node: node.clone(),
+            detail: "checkout and return requires a parent agent or globalAgents.handoffReconciliation.runtime".into(),
+        });
     }
     Ok(())
 }

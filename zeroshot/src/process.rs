@@ -119,6 +119,18 @@ fn dispatch(
 }
 
 async fn run_private_controller(arguments: &[std::ffi::OsString]) -> Result<bool, ProcessError> {
+    if let [mode, root, child] = arguments
+        && mode == crate::native_v2_cli::local::LOCAL_COORDINATOR_MODE
+    {
+        guard_controller_process()?;
+        let child = openengine_cluster_protocol::RunId::new(child.to_string_lossy().into_owned());
+        Box::pin(crate::native_v2_cli::local::run_coordinator(
+            root.into(),
+            child,
+        ))
+        .await?;
+        return Ok(true);
+    }
     let Some(bootstrap) = private_controller_bootstrap(arguments)? else {
         return Ok(false);
     };

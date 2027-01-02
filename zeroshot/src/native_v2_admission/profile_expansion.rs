@@ -316,7 +316,9 @@ pub(crate) fn qualified_worker_reference(namespace: &NodeName, reference: &str) 
 fn is_builtin_worker(worker: &WorkerRef) -> bool {
     matches!(
         worker.as_str(),
-        crate::native_v2_wait::WAIT_WORKER_REF
+        openengine_cluster_protocol::HANDOFF_WORKER_REF
+            | openengine_cluster_protocol::TRIGGER_WORKER_REF
+            | crate::native_v2_wait::WAIT_WORKER_REF
             | crate::native_v2_request::inbox::INBOX_WORKER_REF
             | crate::native_v2_request::ASK_WORKER_REF
             | crate::native_v2_issue_delivery::ISSUE_DELIVERY_WORKER_REF

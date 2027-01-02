@@ -152,6 +152,7 @@ impl TargetHttpControlAuthority {
                         &graph.root,
                         zeroshot_engine::native_v2_request::inbox::INBOX_WORKER_REF,
                     ),
+                    run_launches: !crate::native_v2_request::launch::nodes(&graph.root).is_empty(),
                     request_wait: graph_has_worker(
                         &graph.root,
                         zeroshot_engine::native_v2_wait::WAIT_WORKER_REF,

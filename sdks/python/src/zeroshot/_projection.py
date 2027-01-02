@@ -493,12 +493,14 @@ def _nullable_string(value: Mapping[str, object], name: str, kind: str) -> str |
 
 class _SuspensionFields(TypedDict, total=False):
     suspend_requested: bool
-    reason: Literal["command", "wait", "request", "inbox"]
+    reason: Literal["command", "wait", "request", "inbox", "handoff"]
     node: str
     created_at: int
     due_at: int | None
     request: HumanRequest | None
     inbox_wait: JsonValue
+    child_run_id: str | None
+    handoff_children: tuple[str, ...]
 
 
 def _suspension(value: Mapping[str, object], phase: str) -> _SuspensionFields:
@@ -509,9 +511,20 @@ def _suspension(value: Mapping[str, object], phase: str) -> _SuspensionFields:
         return {"suspend_requested": requested}
     wait = value.get("wait")
     reason = cast(
-        Literal["command", "wait", "request", "inbox"],
-        _enum_string(value, "reason", {"command", "wait", "request", "inbox"}, "suspension"),
+        Literal["command", "wait", "request", "inbox", "handoff"],
+        _enum_string(
+            value, "reason", {"command", "wait", "request", "inbox", "handoff"}, "suspension"
+        ),
     )
+    if (reason == "handoff") != ("childRunId" in value):
+        raise ProtocolError("Zeroshot emitted malformed suspension.childRunId")
+    children = value.get("handoffChildren", [])
+    if (
+        (reason != "handoff" and "handoffChildren" in value)
+        or not isinstance(children, list)
+        or any(not isinstance(child, str) or not child for child in children)
+    ):
+        raise ProtocolError("Zeroshot emitted malformed suspension.handoffChildren")
     inbox = value.get("inbox")
     if (reason == "inbox") != (inbox is not None):
         raise ProtocolError("Zeroshot emitted malformed suspension.inbox")
@@ -531,6 +544,8 @@ def _suspension(value: Mapping[str, object], phase: str) -> _SuspensionFields:
         "suspend_requested": requested,
         "reason": reason,
         "inbox_wait": cast(JsonValue, inbox),
+        "child_run_id": _string(value, "childRunId", "suspension") if reason == "handoff" else None,
+        "handoff_children": tuple(children),
         "request": None if request is None else _human_request(request),
         "node": _string(value, "node", "suspension"),
         "created_at": _positive_javascript_safe_integer(value, "createdAt", "suspension"),

@@ -13,7 +13,7 @@ impl LocalCliBackend {
         admit_resume_runtime(&recovery, runtime, &environment, github_token).await
     }
 
-    pub(super) async fn resume_local(
+    pub(in crate::native_v2_cli::local) async fn resume_local(
         &self,
         params: openengine_cluster_protocol::RunResumeParams,
         discard_workspace_changes: bool,
@@ -103,13 +103,12 @@ impl LocalCliBackend {
                     invalid_request("Run state changed; refresh the run and retry the operation")
                 });
             }
-            reject_suspended_selection(
-                &status.status,
-                params.from.as_ref(),
+            let recoverable = can_continue(
+                &status,
+                &params,
                 discard_workspace_changes,
+                self.coordinator,
             )?;
-            let recoverable = status.workspace_recovery.recoverable
-                || file_inputs::request_can_resume(&status.status, params.from.as_ref());
             let rewinding = matches!(
                 status.status,
                 openengine_cluster_protocol::RunStatus::Suspended { .. }
@@ -141,4 +140,101 @@ impl LocalCliBackend {
         // future out of the native CLI's bounded resume stack.
         Box::pin(self.start_local_successor(params, recovery, discard_workspace_changes)).await
     }
+}
+
+fn can_continue(
+    status: &RunStatusResult,
+    params: &openengine_cluster_protocol::RunResumeParams,
+    discard_workspace_changes: bool,
+    coordinator: bool,
+) -> Result<bool, NativeV2CliError> {
+    if !coordinator
+        && params.from.is_none()
+        && matches!(
+            &status.status,
+            openengine_cluster_protocol::RunStatus::Suspended {
+                suspension: openengine_cluster_protocol::RunSuspension::Handoff { .. },
+                ..
+            }
+        )
+    {
+        return Err(invalid_request("this run is waiting for a handoff result"));
+    }
+    let mixed_wait = coordinator
+        && matches!(
+            &status.status,
+            openengine_cluster_protocol::RunStatus::Suspended {
+                suspension: openengine_cluster_protocol::RunSuspension::Wait { .. },
+                ..
+            }
+        );
+    if !mixed_wait {
+        reject_suspended_selection(
+            &status.status,
+            params.from.as_ref(),
+            discard_workspace_changes,
+        )?;
+    }
+    Ok(mixed_wait
+        || status.workspace_recovery.recoverable
+        || file_inputs::request_can_resume(&status.status, params.from.as_ref()))
+}
+
+pub(super) fn reject_suspended_selection(
+    status: &openengine_cluster_protocol::RunStatus,
+    from: Option<&RunResumeFrom>,
+    discard: bool,
+) -> Result<(), NativeV2CliError> {
+    if !matches!(
+        status,
+        openengine_cluster_protocol::RunStatus::Suspended { .. }
+    ) && matches!(
+        from,
+        Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
+    ) {
+        return Err(invalid_request("answer requires a suspended run"));
+    }
+    if let openengine_cluster_protocol::RunStatus::Suspended { suspension, .. } = status {
+        if matches!(
+            from,
+            Some(RunResumeFrom::Restart {} | RunResumeFrom::Checkpoint { .. })
+        ) {
+            return Ok(());
+        }
+        if from.and_then(RunResumeFrom::request_id).is_some() && !discard {
+            return Ok(());
+        }
+        if matches!(
+            suspension,
+            openengine_cluster_protocol::RunSuspension::Request { .. }
+        ) {
+            crate::native_v2_request::resolve(
+                suspension,
+                from,
+                crate::native_v2_runner::current_timestamp(),
+            )
+            .map_err(invalid_request)?;
+            if discard {
+                return Err(invalid_request("answer cannot discard workspace changes"));
+            }
+            return Ok(());
+        }
+        if matches!(
+            from,
+            Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
+        ) {
+            return Err(invalid_request("answer requires a request suspension"));
+        }
+        if from.is_some() || discard {
+            return Err(local_message(
+                "a suspended run continues with plain resume or rewinds with --restart or --from-checkpoint; --discard-workspace-changes needs a rewind",
+            ));
+        }
+        if let Some(due) = suspension.due_at()
+            && crate::native_v2_runner::current_timestamp() < due
+        {
+            return Err(local_message(format!("wait is due at {}", due.get())));
+        }
+    }
+    Ok(())
 }

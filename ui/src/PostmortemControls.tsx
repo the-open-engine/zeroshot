@@ -22,6 +22,7 @@ function selectMode(config: Postmortem, mode: string, agents: string[]) {
 }
 
 export function PostmortemControls(p: {
+  role?: 'postmortem' | 'handoffReconciliation';
   document: Document;
   agents: string[];
   harnesses: readonly HarnessOption[];
@@ -32,16 +33,20 @@ export function PostmortemControls(p: {
   edit: (next: Document, key?: string) => void;
 }) {
   const { runtime } = p.document;
-  const { enabled, sourceNode, runtime: binding } = runtime.globalAgents?.postmortem ?? {};
+  const role = p.role ?? 'postmortem';
+  const repair = role === 'handoffReconciliation';
+  const label = repair ? 'Reconciliation' : 'Postmortem';
+  const keyPath = 'runtime.globalAgents.' + role + '.';
+  const { enabled, sourceNode, runtime: binding } = runtime.globalAgents?.[role] ?? {};
   const mode = enabled === false ? 'off' : binding ? 'explicit' : sourceNode ? 'source' : 'auto';
   function update(change: (config: Postmortem) => void, key: string) {
     const next = clone(p.document);
     const global = (next.runtime.globalAgents ??= {});
-    const config = (global.postmortem ??= {});
+    const config = (global[role] ??= {});
     change(config);
-    if (!Object.keys(config).length) delete global.postmortem;
+    if (!Object.keys(config).length) delete global[role];
     if (!Object.keys(global).length) delete next.runtime.globalAgents;
-    p.edit(next, 'runtime.globalAgents.postmortem.' + key);
+    p.edit(next, keyPath + key);
   }
   function setBinding(key: string, value?: string | RuntimeLane) {
     update((config) => {
@@ -57,17 +62,19 @@ export function PostmortemControls(p: {
     (l) => l.harness === lane.harness && l.provider === lane.provider
   );
   const invalid =
-    p.invalidField === 'runtime.globalAgents.postmortem.runtime.model' &&
-    (!p.validated || binding?.model === p.validated.globalAgents?.postmortem?.runtime?.model);
+    p.invalidField === keyPath + 'runtime.model' &&
+    (!p.validated || binding?.model === p.validated.globalAgents?.[role]?.runtime?.model);
   return (
     <>
       <Field
-        label="Active Memory postmortem"
+        label={repair ? 'Hand-off reconciliation' : 'Active Memory postmortem'}
         hint={
           mode === 'auto'
             ? p.agents.length
               ? 'Uses the first agent worker, or the first agent verifier if there are no agent workers.'
-              : 'Skipped because this graph has no agents.'
+              : repair
+                ? 'Choose an explicit runtime because this graph has no agents.'
+                : 'Skipped because this graph has no agents.'
             : undefined
         }
       >
@@ -80,9 +87,25 @@ export function PostmortemControls(p: {
             From agent
           </option>
           <option value="explicit">Explicit</option>
-          <option value="off">Off</option>
+          {!repair && <option value="off">Off</option>}
         </select>
       </Field>
+      {repair && (
+        <Field
+          label="Conflict instructions"
+          hint="Used only if a clean Git merge fails. Leave empty for the default instructions."
+        >
+          <textarea
+            value={runtime.globalAgents?.[role]?.instructions ?? ''}
+            onChange={(e) =>
+              update((config) => {
+                if (e.target.value) config.instructions = e.target.value;
+                else delete config.instructions;
+              }, 'instructions')
+            }
+          />
+        </Field>
+      )}
       {mode === 'source' && sourceNode && (
         <Field label="Source agent">
           <select
@@ -102,7 +125,7 @@ export function PostmortemControls(p: {
       )}
       {mode === 'explicit' && binding && (
         <>
-          <Field label="Postmortem harness and provider">
+          <Field label={label + ' harness and provider'}>
             <select
               value={binding.lane ? selected : ''}
               onChange={(e) =>
@@ -126,7 +149,7 @@ export function PostmortemControls(p: {
             </select>
           </Field>
           <ModelPicker
-            label="Postmortem model"
+            label={label + ' model'}
             harness={lane.harness}
             provider={lane.provider}
             suggestions={modelGroups(
@@ -139,7 +162,7 @@ export function PostmortemControls(p: {
             invalid={invalid}
             onChange={(value) => setBinding('model', value)}
           />
-          <Field label="Postmortem reasoning">
+          <Field label={label + ' reasoning'}>
             <select
               value={binding.effort ?? ''}
               onChange={(e) => setBinding('effort', e.target.value)}

@@ -329,6 +329,7 @@ fn review_verifier(spec: ReviewVerifierSpec<'_>) -> Result<GraphNode, BuiltinTem
     let mut write_bindings = spec.write_bindings;
     write_bindings.push(diagnostic_write(spec.name, spec.feedback_target)?);
     Ok(GraphNode::Verifier(VerifierNode {
+        launch: None,
         artifacts: Default::default(),
         name: node_name(spec.name)?,
         worker: worker_ref(spec.worker)?,
@@ -487,6 +488,7 @@ fn named_delivery_node(name: &str, mode: DeliveryMode) -> Result<GraphNode, Buil
     let write_bindings = delivery_write_bindings(name, &output)?;
     let signals = delivery_signals(mode)?;
     Ok(GraphNode::Verifier(VerifierNode {
+        launch: None,
         artifacts: Default::default(),
         name: node_name(name)?,
         worker: worker_ref(delivery_worker(mode))?,

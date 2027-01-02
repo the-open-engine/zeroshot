@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { bindingFor, type Document, type GraphNode } from './domain';
+import { LaunchSettings } from './LaunchSettings';
+import { replaceNode, bindingFor, type Document, type GraphNode } from './domain';
 import { McpEditor } from './McpEditor';
 import { withMcp } from './mcp';
 import { Field } from './Field';
@@ -9,11 +10,13 @@ export function WorkerControl({
   document,
   node,
   workers,
+  profileNames,
   onChange,
 }: {
   document: Document;
   node: GraphNode;
   workers: WorkerOption[];
+  profileNames?: readonly string[];
   onChange: (document: Document) => void;
 }) {
   const binding = bindingFor(document.runtime, node.name);
@@ -48,6 +51,13 @@ export function WorkerControl({
           ))}
         </select>
       </Field>
+      {node.launch && (
+        <LaunchSettings
+          node={node}
+          profileNames={profileNames}
+          change={(launch) => onChange(replaceNode(document, node.name, { ...node, launch }))}
+        />
+      )}
       {binding?.kind === 'agent' && (
         <McpEditor
           key={node.name}

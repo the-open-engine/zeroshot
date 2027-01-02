@@ -14,6 +14,17 @@ fn delivery() -> Value {
     delivery_verifier("deliver", DeliveryMode::PullRequest)
 }
 
+fn git_return() -> Value {
+    json!({
+        "kind":"verifier","name":"return_code","worker":openengine_cluster_protocol::HANDOFF_WORKER_REF,
+        "launch":{"profile":"build","environment":"linux",
+            "workspace":{"kind":"parent_checkout","returnChanges":true}},
+        "input":{"kind":"null"},"output":{"kind":"null"},"inputBindings":[],"writeBindings":[],
+        "attempts":1,"signals":{"launch":["succeeded"]},
+        "diagnostic":crate::native_v2_wait::diagnostic_schema().assert_value()
+    })
+}
+
 fn parallel(left: Value, right: Value) -> Value {
     json!({"kind":"par","name":"parallel","state":state(),
         "branches":[left,right],"promotedStatePaths":[],"join":{"kind":"all"}})
@@ -53,6 +64,8 @@ fn request(node: Value) -> RunSubmission {
         .map(|declaration| {
             let binding = if declaration.name == named("deliver") {
                 delivery_binding()
+            } else if declaration.name == named("return_code") {
+                NodeRuntimeBinding::Request {}
             } else {
                 binding("claude-sonnet-5", None)
             };
@@ -60,6 +73,62 @@ fn request(node: Value) -> RunSubmission {
         })
         .collect();
     submission(graph, nodes)
+}
+
+#[tokio::test]
+async fn only_verifiers_can_launch_and_stack_profiles_cannot_suspend_for_children() {
+    for worker in [
+        openengine_cluster_protocol::HANDOFF_WORKER_REF,
+        openengine_cluster_protocol::TRIGGER_WORKER_REF,
+    ] {
+        let mut step = null_step("return_code", worker);
+        step["instructions"] = Value::Null;
+        step["timeoutMs"] = Value::Null;
+        assert_rejected(
+            request(sequence(vec![step, delivery()])),
+            NativeV2AdmissionError::InvalidRuntimeBinding {
+                node: named("return_code"),
+                detail: "run launches require a verifier with the request binding".to_owned(),
+            },
+        )
+        .await;
+    }
+    let profile = request(sequence(vec![git_return(), delivery()]));
+    assert!(matches!(
+        NativeV2Admission.validate_stack_profile(
+            &profile.graph,
+            &profile.runtime,
+            StackDelivery::StackedPullRequests
+        ).await,
+        Err(NativeV2AdmissionError::InvalidRuntimeBinding { node, .. }) if node == named("return_code")
+    ));
+}
+
+#[tokio::test]
+async fn delivery_must_follow_the_outermost_return_boundary() {
+    for node in [
+        sequence(vec![delivery(), git_return()]),
+        parallel(delivery(), git_return()),
+        parallel(sequence(vec![git_return(), delivery()]), succeed("early")),
+        looped(choice(delivery(), Some(git_return()))),
+    ] {
+        assert_rejected(
+            request(node),
+            NativeV2AdmissionError::ConcurrentDelivery {
+                delivery: named("deliver"),
+                writer: named("return_code"),
+            },
+        )
+        .await;
+    }
+    for node in [
+        sequence(vec![git_return(), delivery()]),
+        sequence(vec![parallel(git_return(), writer()), delivery()]),
+        sequence(vec![mapped("each", 2, git_return()), delivery()]),
+        choice(delivery(), Some(git_return())),
+    ] {
+        validate_delivery_concurrency(&graph(vec![node]).root).assert_value();
+    }
 }
 
 async fn assert_rejected(request: RunSubmission, expected: NativeV2AdmissionError) {

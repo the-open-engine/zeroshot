@@ -387,6 +387,7 @@ pub(crate) fn live_hosting_config(root: &TempRoot, lane: LiveLane) -> Production
         )
     };
     ProductionHostingConfig {
+        registered_launches: None,
         mcp_resolver: None,
         subscription_wait: false,
         direct_chatgpt: None,

@@ -432,6 +432,70 @@ impl GitTransport {
         Ok(())
     }
 
+    /// Create, fast-forward or delete exactly one controller-owned visit ref.
+    /// A lost response is settled only by observing the intended postimage.
+    pub(crate) async fn update_visit_ref(
+        &self,
+        branch: &str,
+        change: (Option<&str>, Option<&str>),
+        credential: SourceDeliveryCredential<'_>,
+    ) -> Result<(), SourceDeliveryError> {
+        let (old, new) = change;
+        let Some(revision) = old.or(new) else {
+            return Err(SourceDeliveryError::Rejected);
+        };
+        require_identity(branch, revision)?;
+        if !branch.starts_with("zeroshot/visit-") {
+            return Err(SourceDeliveryError::Rejected);
+        }
+        if let (Some(base), Some(candidate)) = (old, new) {
+            require_identity(branch, candidate)?;
+            self.success(
+                &["merge-base", "--is-ancestor", base, candidate],
+                credential,
+            )
+            .await?;
+        }
+        let observed = self.read_ref(branch, credential).await?;
+        if observed.as_deref() != old {
+            return Err(SourceDeliveryError::identity(format!(
+                "hand-off branch {branch} changed before publication or cleanup; preserved the remote head"
+            )));
+        }
+        if old == new {
+            return Ok(());
+        }
+        let reference = format!("refs/heads/{branch}");
+        let remote = self.remote.to_str().ok_or(SourceDeliveryError::Rejected)?;
+        let result = self
+            .success(
+                &[
+                    "push",
+                    "--porcelain",
+                    "--no-verify",
+                    &format!("--force-with-lease={reference}:{}", old.unwrap_or_default()),
+                    "--",
+                    remote,
+                    &format!("{}:{reference}", new.unwrap_or_default()),
+                ],
+                credential,
+            )
+            .await;
+        if result
+            .as_ref()
+            .is_err_and(SourceDeliveryError::cleanup_unconfirmed)
+        {
+            return result.map(drop);
+        }
+        if self.read_ref(branch, credential).await?.as_deref() == new {
+            return Ok(());
+        }
+        result?;
+        Err(SourceDeliveryError::identity(format!(
+            "hand-off branch {branch} did not retain its expected head"
+        )))
+    }
+
     /// Publishes the captured candidate, then confirms its exact ref through Git. A lost response
     /// is reconciled before any caller can retry the effect or route a repair.
     pub async fn push(

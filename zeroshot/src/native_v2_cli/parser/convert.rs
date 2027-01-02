@@ -624,7 +624,20 @@ impl RunArgs {
             uniform: self.uniform_runtime_config,
             delivery: self.delivery.selection(),
         })?;
+        let mut bind_environment = std::collections::BTreeMap::new();
+        for value in self.bind_environment {
+            let (name, file) = value
+                .split_once('=')
+                .filter(|(_, file)| !file.is_empty())
+                .ok_or_else(|| usage("--bind-environment requires NAME=FILE"))?;
+            let alias = openengine_cluster_protocol::RunProfileName::new(name)
+                .map_err(|error| usage(format!("invalid --bind-environment alias: {error}")))?;
+            if bind_environment.insert(alias, file.into()).is_some() {
+                return Err(usage(format!("duplicate --bind-environment alias {name}")));
+            }
+        }
         Ok(NativeV2CliCommand::Run(Box::new(RunCommand {
+            bind_environment,
             requests: self
                 .requests
                 .map(|_| openengine_cluster_protocol::RunRequests::Invoker),

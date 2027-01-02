@@ -45,6 +45,7 @@ pub(crate) fn validate_review_responses(input: &Value) -> Result<(), String> {
 
 #[derive(Clone)]
 pub struct NativeV2DeliveryAdapter {
+    handoff_return: Option<crate::native_v2_request::handoff::ReturnAuthority>,
     config: Arc<NativeV2DeliveryConfig>,
     authority: Arc<dyn SourceDeliveryAuthority>,
     git: SystemGit,
@@ -57,6 +58,17 @@ pub struct NativeV2DeliveryAdapter {
 }
 
 impl NativeV2DeliveryAdapter {
+    /// Only a controller may supply the private publication grant. Ordinary
+    /// pushes retain their original delivery and no-mutation semantics.
+    #[must_use]
+    pub fn with_handoff_return(
+        mut self,
+        grant: Option<crate::native_v2_request::handoff::ReturnAuthority>,
+    ) -> Self {
+        self.handoff_return = grant;
+        self
+    }
+
     /// Seeds a local successor from the lineage's trusted, durable delivery evidence.
     pub(crate) fn with_recovered_review(self, review: Option<contract::RecoveredReview>) -> Self {
         if let Some(saved) = review {
@@ -91,6 +103,7 @@ impl NativeV2DeliveryAdapter {
             .with_commit_identity(config.commit_identity.clone())
             .with_commit_co_author(config.commit_co_author.clone());
         Self {
+            handoff_return: None,
             config: Arc::new(config),
             authority,
             git,
@@ -740,6 +753,25 @@ impl NativeV2DeliveryAdapter {
         mut preparation: DeliveryPreparation<'_, '_>,
     ) -> Result<SourceReviewReceipt, DeliveryStop> {
         let input = delivery_input(&preparation.invocation.node.input)?;
+        if let Some(grant) = &self.handoff_return {
+            if mode != DeliveryMode::Push {
+                return Err(NodeRunnerError::InvalidRole.into());
+            }
+            ensure_active(preparation.control)?;
+            let review = grant
+                .publish(crate::native_v2_request::handoff::delivery::Push {
+                    config: &self.config,
+                    credentials: preparation.credentials.current(),
+                    validator: self.trusted_delivery_validator.as_ref(),
+                    cancellation: preparation.control.cancellation(),
+                    title: &input.title,
+                    description: &input.description,
+                })
+                .await
+                .map_err(NodeRunnerError::DriverDetail)?;
+            self.record_published(review.clone())?;
+            return Ok(review);
+        }
         let commit_message = self.authority.prepare_commit_message(&input.title);
         self.preflight(&mut preparation, &commit_message).await?;
         let revision = self

@@ -129,19 +129,14 @@ where
     let RunSelection::Inline { graph, runtime } = &run.selection else {
         return Ok(None);
     };
-    let (graph, runtime) = materialize_profile(graph, runtime, run.target.as_deref()).await?;
+    let resolved = materialize_profile(graph, runtime, run.target.as_deref()).await?;
     // New runtime bindings require read-only discovery on named targets.
-    if run.target.is_some() && needs_runtime_discovery(&runtime) {
+    if run.target.is_some() && needs_runtime_discovery(&resolved.runtime) {
         return Ok(None);
     }
     prepare_validated_submission_with_environment(
         run,
-        ResolvedRunProfile {
-            profile_name: None,
-            graph,
-            runtime,
-            remote_selector: None,
-        },
+        resolved,
         environment,
         SubmissionInput::capture(run)?,
     )
@@ -266,6 +261,17 @@ where
         }
     };
     let profile = resolved.remote_selector.take();
+    let mut launches = resolved.launches.take();
+    if let Some(catalog) = &mut launches {
+        for (name, path) in &run.bind_environment {
+            let environment = read_json("child environment", path)?;
+            catalog.environments.insert(name.clone(), environment);
+        }
+    } else if !run.bind_environment.is_empty() {
+        return Err(NativeV2CliError::Usage(
+            "--bind-environment requires a local Handoff or Trigger".into(),
+        ));
+    }
     let intent = prepare_intent(run, resolved, initial_input, input.environment)?;
     if run.target.is_none() {
         crate::native_v2_local::validate_local_environment(intent.environment.as_ref())
@@ -273,6 +279,7 @@ where
     }
     let (connections, github_token) = submission_credentials(run, &intent, &available)?;
     Ok(PreparedRunRequest {
+        launches,
         environment_ref: match &run.environment {
             Some(crate::native_v2_cli::RunEnvironmentInput::Saved(value)) => Some(value.clone()),
             _ => None,
@@ -375,6 +382,9 @@ where
     }
     crate::native_v2_cli::local::native_forge::select_local_source(run, &mut params)?;
     validate_local_only_workspace(run, &params)?;
+    if let Some(catalog) = &mut params.launches {
+        Box::pin(catalog.preflight(&params.intent, run)).await?;
+    }
     resolve_named_source(run, &mut params, &outbound, &available).await?;
     materialize_named_delivery_access(run, &mut params, &outbound)?;
     Ok(params)

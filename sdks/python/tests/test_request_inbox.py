@@ -67,3 +67,34 @@ def test_inbox_suspension_preserves_original_hold_without_a_human_question() -> 
         _suspension({**value, "wait": {"dueAt": 3000}}, "suspended")
     with pytest.raises(ProtocolError):
         _suspension({**value, "reason": "wait"}, "suspended")
+
+
+def test_handoff_suspension() -> None:
+    value = {
+        "node": "delegate",
+        "createdAt": 123,
+        "reason": "handoff",
+        "childRunId": "child",
+        "handoffChildren": ["child", "sibling"],
+    }
+    observed = _suspension(value, "suspended")
+    assert observed["child_run_id"] == "child"
+    assert observed["handoff_children"] == ("child", "sibling")
+    for field in ({"childRunId": None}, {"handoffChildren": [1]}, {"reason": "command"}):
+        with pytest.raises(ProtocolError):
+            _suspension({**value, **field}, "suspended")
+
+
+def test_local_launch_environment_bindings(fake_native: Path) -> None:
+    async def exercise() -> None:
+        async with Client(
+            target=LocalTarget(),
+            runtime=UniformRuntime(harness="codex", provider="openai", model="caller-model"),
+        ) as client:
+            await client.submit("parent", bind_environments=(("linux", Path("linux.json")),))
+
+    asyncio.run(exercise())
+    for call in read_invocations(fake_native):
+        if call["args"][0] == "run":
+            args = call["args"]
+            assert args[args.index("--bind-environment") + 1] == "linux=linux.json"

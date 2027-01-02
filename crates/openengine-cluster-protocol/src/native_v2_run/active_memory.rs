@@ -64,6 +64,8 @@ impl ActiveMemoryConfig {
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct GlobalAgentsConfig {
     pub postmortem: PostmortemConfig,
+    #[serde(skip_serializing_if = "HandoffReconciliationConfig::is_default")]
+    pub handoff_reconciliation: HandoffReconciliationConfig,
 }
 
 impl GlobalAgentsConfig {
@@ -73,11 +75,35 @@ impl GlobalAgentsConfig {
     }
 }
 
+/// Parent-owned conflict repair, independent of Active Memory.
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+#[schemars(transform = global_agent_schema)]
+pub struct HandoffReconciliationConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_node: Option<NodeName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<Box<NodeRuntimeBinding>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<crate::NodeInstructions>,
+}
+
+impl HandoffReconciliationConfig {
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub fn validate(&self) -> Result<(), NativeV2RunValueError> {
+        validate_global_agent(self.runtime.as_deref(), self.source_node.as_ref(), true)
+    }
+}
+
 /// Use an independent agent or inherit from a named node. With neither specified,
 /// select the first agent worker in graph order, then the first agent verifier.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-#[schemars(transform = postmortem_schema)]
+#[schemars(transform = global_agent_schema)]
 pub struct PostmortemConfig {
     pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,30 +128,7 @@ impl Default for PostmortemConfig {
 
 impl PostmortemConfig {
     pub fn validate(&self) -> Result<(), NativeV2RunValueError> {
-        if let Some(binding) = self.runtime.as_deref() {
-            if self.source_node.is_some() {
-                return Err(NativeV2RunValueError(
-                    "postmortem runtime and sourceNode are mutually exclusive",
-                ));
-            }
-            binding.validate_model_limits()?;
-            if !binding.mcp().is_empty() {
-                return Err(NativeV2RunValueError(
-                    "postmortem runtime cannot declare MCP servers",
-                ));
-            }
-            if !matches!(
-                binding,
-                NodeRuntimeBinding::Agent {
-                    session_scope: SessionScope::Execution,
-                    ..
-                }
-            ) {
-                return Err(NativeV2RunValueError(
-                    "postmortem runtime requires an agent with execution session scope",
-                ));
-            }
-        }
+        validate_global_agent(self.runtime.as_deref(), self.source_node.as_ref(), false)?;
         if !(1..=600_000).contains(&self.timeout_ms) {
             return Err(NativeV2RunValueError(
                 "postmortem timeoutMs must be in 1..=600000",
@@ -135,9 +138,48 @@ impl PostmortemConfig {
     }
 }
 
+fn validate_global_agent(
+    binding: Option<&NodeRuntimeBinding>,
+    source_node: Option<&NodeName>,
+    reconciliation: bool,
+) -> Result<(), NativeV2RunValueError> {
+    let Some(binding) = binding else {
+        return Ok(());
+    };
+    if source_node.is_some() {
+        return Err(NativeV2RunValueError(if reconciliation {
+            "handoffReconciliation runtime and sourceNode are mutually exclusive"
+        } else {
+            "postmortem runtime and sourceNode are mutually exclusive"
+        }));
+    }
+    binding.validate_model_limits()?;
+    if !binding.mcp().is_empty() {
+        return Err(NativeV2RunValueError(if reconciliation {
+            "handoffReconciliation runtime cannot declare MCP servers"
+        } else {
+            "postmortem runtime cannot declare MCP servers"
+        }));
+    }
+    if !matches!(
+        binding,
+        NodeRuntimeBinding::Agent {
+            session_scope: SessionScope::Execution,
+            ..
+        }
+    ) {
+        return Err(NativeV2RunValueError(if reconciliation {
+            "handoffReconciliation runtime requires an agent with execution session scope"
+        } else {
+            "postmortem runtime requires an agent with execution session scope"
+        }));
+    }
+    Ok(())
+}
+
 // Reuse the agent wire schema, including future harness options, without
 // advertising other node kinds or persistent sessions to profile authors.
-fn postmortem_schema(schema: &mut schemars::Schema) {
+fn global_agent_schema(schema: &mut schemars::Schema) {
     schema.insert(
         "not".into(),
         serde_json::json!({

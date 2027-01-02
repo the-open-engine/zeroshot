@@ -48,6 +48,12 @@ use crate::native_v2_portable_controller::process::{PortableControllerTransport,
 use crate::v2_run_ledger::sqlite::SqliteRunLedger;
 use crate::v2_run_ledger::RunLedger;
 
+#[path = "local/launch.rs"]
+mod launch;
+pub use launch::LaunchCatalog;
+pub(crate) use launch::{CAPTURE_LAUNCH_OUTPUT, LaunchAuthority, launch_controller};
+pub use launch::{LOCAL_COORDINATOR_MODE, run_coordinator};
+
 #[path = "local/state.rs"]
 mod state;
 use state::*;
@@ -141,6 +147,8 @@ impl Drop for LocalRecoveryClaim {
 
 #[derive(Clone, Debug)]
 pub struct LocalCliBackend {
+    launches: Option<Arc<LaunchCatalog>>,
+    coordinator: bool,
     controller_mode: LocalControllerMode,
     state_root: PathBuf,
     executable: PathBuf,
@@ -156,6 +164,8 @@ pub struct LocalCliBackend {
 impl LocalCliBackend {
     pub fn production() -> Result<Self, NativeV2CliError> {
         let backend = Self {
+            launches: None,
+            coordinator: false,
             controller_mode: LocalControllerMode::Detached,
             state_root: default_local_state_root()?,
             executable: std::env::current_exe().map_err(local_io)?,
@@ -182,6 +192,8 @@ impl LocalCliBackend {
         git_program: PathBuf,
     ) -> Self {
         Self {
+            launches: None,
+            coordinator: false,
             controller_mode: LocalControllerMode::Detached,
             state_root,
             executable,
@@ -299,42 +311,6 @@ impl LocalCliBackend {
             });
         }
         self.paths(run_id)
-    }
-
-    async fn start_controller(
-        &self,
-        request: PreparedRunRequest,
-    ) -> Result<openengine_cluster_protocol::RunId, NativeV2CliError> {
-        NativeV2Admission
-            .validate_intent(&request.intent, DeliveryPolicy::Optional)
-            .await
-            .map_err(NativeV2CliError::InvalidRun)?;
-
-        let workspace_digest = if request.intent.workspace.is_some() {
-            let selected =
-                crate::native_v2_local::selected_local_directory(&request, &self.current_directory);
-            let mut identity = request.intent.clone();
-            identity.profile_name = None;
-            identity.environment_name = None;
-            let bytes = serde_json::to_vec(&("workspace-request/v1", &identity, selected))
-                .map_err(local_error)?;
-            let digest =
-                Sha256Digest::new(format!("{:x}", Sha256::digest(bytes))).map_err(local_error)?;
-            let _lock = self.acquire_submission_lock().await?;
-            if let Some(run_id) = self
-                .existing_local_request(&request.intent.submission_key, &digest, None)
-                .await?
-            {
-                return Ok(run_id);
-            }
-            Some(digest)
-        } else {
-            None
-        };
-        let worktree = request.worktree;
-        let mut prepared = self.prepare_run(request).await?;
-        prepared.request_digest = workspace_digest;
-        self.submit_prepared(prepared, worktree).await
     }
 
     async fn prepare_run(
@@ -494,6 +470,7 @@ impl LocalCliBackend {
         let new_submission = resumed_from.is_none();
         let run_id = prepared.run_id.clone();
         let result = async {
+            self.prepare_launch_storage(&storage, &prepared)?;
             self.write_recovery_document(
                 &prepared.run_id,
                 &LocalRecoveryDocument {

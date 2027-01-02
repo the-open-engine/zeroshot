@@ -111,6 +111,7 @@ fn run_and_profile() -> (RunCommand, super::super::ResolvedRunProfile) {
             profile_name: None,
             graph,
             runtime,
+            launches: None,
             remote_selector: None,
         },
     )

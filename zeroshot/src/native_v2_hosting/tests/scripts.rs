@@ -463,3 +463,100 @@ async fn registered_native_workspace_seeds_and_filepath_inputs_are_available_bef
     files.host.list_members(&access, &seed).assert_value();
     assert!(files.host.list_members(&access, &input).is_err());
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn registered_native_handoff_keeps_workspace_across_restart_and_claims_once() {
+    use crate::native_v2_candidate::test_support::allocation_request;
+    use crate::native_v2_hosting::allocator::NativeAllocator;
+    use crate::native_v2_platform::{RetainedAllocationRequest, RetainedWorkspaceReservation};
+    use crate::native_v2_supervisor::checkpoints::CheckpointRestoreSelection;
+
+    let root = TestDirectory::new("registered-continuation");
+    let config = capsule_config(prepare_storage_root(root.path()).assert_value());
+    let mut request = target_request(script_run("true"));
+    let mut runtime = serde_json::to_value(&request.submission.runtime).assert_value();
+    runtime["nodes"]["work"]["connections"] = json!({});
+    request.submission.runtime = serde_json::from_value(runtime).assert_value();
+    request.submission.runtime.workspace_checkpoints = false;
+    request.submission.environment = Some(
+        serde_json::from_value(json!({"startup": "printf x >> startup-count"})).assert_value(),
+    );
+    let mut admitted = admit(request.submission).await;
+    let source = &request.run_id;
+    let next = RunId::new(uuid::Uuid::now_v7().to_string());
+    let other = RunId::new(uuid::Uuid::now_v7().to_string());
+    let host = capsule_allocator(config.clone()).assert_value();
+    let before = host.run_path(source);
+    let after = host.run_path(&next);
+    let native = NativeAllocator::new(host);
+    let capsule = native
+        .allocate(allocation_request(source, &admitted, None))
+        .await
+        .assert_value();
+    fs::write(before.join("runtime/temporary"), "scratch").assert_value();
+    fs::write(before.join("workspace/keep"), "kept").assert_value();
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Suspended)
+        .await
+        .assert_value();
+    assert!(!before.join("runtime").exists());
+    drop(capsule);
+    drop(native);
+
+    let native = NativeAllocator::new(capsule_allocator(config).assert_value());
+    assert!(native.workspace_recovery(source).await.recoverable);
+    let selection = CheckpointRestoreSelection::Continue;
+    for (run_id, accepted) in [(&next, true), (&other, false)] {
+        let claim = native
+            .reserve_retained_workspace(RetainedWorkspaceReservation {
+                source_run_id: source,
+                run_id,
+                selection: &selection,
+                restore_workspace: false,
+            })
+            .await;
+        assert_eq!(claim.is_ok(), accepted);
+    }
+    assert!(!before.exists());
+    assert_eq!(
+        native.committed_recovery(source).await.successor_run_id,
+        Some(next.clone())
+    );
+    admitted.public_run_id = Some(source.clone());
+    let preparation = allocation_request(&next, &admitted, None).preparation;
+    let capsule = native
+        .allocate_from_retained(RetainedAllocationRequest {
+            run_id: &next,
+            source_run_id: source,
+            admitted: &admitted,
+            preparation,
+            selection,
+            restore_workspace: false,
+            github_token: None,
+            git_credentials: None,
+            commit_identity: None,
+            commit_co_author: None,
+        })
+        .await
+        .assert_value();
+    assert_eq!(
+        fs::read_to_string(after.join("workspace/keep")).assert_value(),
+        "kept"
+    );
+    assert_eq!(
+        fs::read_to_string(after.join("workspace/startup-count")).assert_value(),
+        "x"
+    );
+    assert_eq!(
+        fs::metadata(&after).assert_value().permissions().mode() & 0o777,
+        0o700
+    );
+    capsule
+        .cleanup
+        .destroy_or_confirm_absent(RunRuntimeExit::Completed)
+        .await
+        .assert_value();
+    assert!(!after.exists());
+}

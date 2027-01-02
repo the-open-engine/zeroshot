@@ -486,6 +486,17 @@
               "const": "verifier",
               "type": "string"
             },
+            "launch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunLaunch"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Present only on a controller-owned Handoff or Trigger."
+            },
             "name": {
               "maxLength": 128,
               "minLength": 1,
@@ -1201,6 +1212,91 @@
         }
       ]
     },
+    "LaunchChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "profile": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "LaunchWorkspace": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "fresh",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "parent_checkout",
+              "type": "string"
+            },
+            "returnChanges": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "branch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "repository",
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "repository"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "NodeInstructions": {
       "maxLength": 262144,
       "minLength": 1,
@@ -1504,6 +1600,50 @@
         "restricted"
       ],
       "type": "string"
+    },
+    "RunLaunch": {
+      "additionalProperties": false,
+      "properties": {
+        "artifacts": {
+          "description": "Named final artifacts to bind as filepaths on return.",
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "choices": {
+          "description": "Additional choices. The default pair is always allowed.",
+          "items": {
+            "$ref": "#/$defs/LaunchChoice"
+          },
+          "type": "array"
+        },
+        "environment": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "type": "string"
+        },
+        "profile": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/LaunchWorkspace"
+        }
+      },
+      "required": [
+        "profile",
+        "environment",
+        "workspace"
+      ],
+      "type": "object"
     },
     "SteeringNetwork": {
       "additionalProperties": false,

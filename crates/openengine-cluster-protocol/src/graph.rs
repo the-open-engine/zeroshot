@@ -16,6 +16,8 @@ use crate::{
 };
 
 mod instructions;
+mod launch;
+pub use launch::*;
 
 pub use instructions::{NodeInstructions, NodeInstructionsError, MAX_NODE_INSTRUCTIONS_BYTES};
 pub use crate::graph_profile::{
@@ -307,6 +309,9 @@ pub enum ArtifactPath {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct VerifierNode {
+    /// Present only on a controller-owned Handoff or Trigger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<Box<RunLaunch>>,
     /// Files exposed only by builtin.request.ask@1. Ordinary verifiers cannot publish.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artifacts: BTreeMap<FieldName, ArtifactPath>,

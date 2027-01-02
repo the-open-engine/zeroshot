@@ -5,7 +5,6 @@ use crate::execution::platform::{FileAccess, private_file};
 use std::path::{Path, PathBuf};
 
 use fs2::FileExt;
-#[cfg(test)]
 use openengine_cluster_protocol::RuntimePlan;
 use openengine_cluster_protocol::{
     ConnectionDeleteRequest, ConnectionDeleteResult, ConnectionKey, ConnectionListRequest,
@@ -165,7 +164,6 @@ impl LocalConnectionStore {
         Ok(ConnectionDeleteResult { deleted })
     }
 
-    #[cfg(test)]
     pub(super) fn resolve(
         &self,
         runtime: &RuntimePlan,

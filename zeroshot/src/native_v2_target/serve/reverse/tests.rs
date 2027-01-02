@@ -95,17 +95,26 @@ async fn registered_identity_is_private_restartable_and_bound_to_one_origin() {
     }
 }
 
+async fn registered_streams(
+    mut options: TargetServe,
+    cfg: ReverseTargetConfig,
+) -> (streams::Streams, tokio::sync::mpsc::Receiver<Message>) {
+    options.reverse = Some(cfg);
+    let (target, _) = prepare_target(&options, None, None, None)
+        .await
+        .assert_value();
+    streams::Streams::new(target, None)
+}
+
 #[tokio::test]
 async fn runner_enforces_its_advertised_transport_limit() {
     use crate::target_client::RunnerAdvertisement;
     let root = tempfile::tempdir().assert_value();
-    let mut options = super::super::tests::loopback_config(root.path().to_owned());
+    let options = super::super::tests::loopback_config(root.path().to_owned());
     let cfg = config("https://platform.example");
     let hello = greeting(&cfg).assert_value().into_text().assert_value();
     let advertised: RunnerAdvertisement = serde_json::from_str(&hello).assert_value();
-    options.reverse = Some(cfg);
-    let (target, _) = prepare_target(&options, None, None).await.assert_value();
-    let (mut service, mut output) = streams::Streams::new(target, None);
+    let (mut service, mut output) = registered_streams(options, cfg).await;
     let overflow = u32::try_from(advertised.transport.max_streams).assert_value() + 1;
     for id in 1..=overflow {
         let mut bytes = id.to_be_bytes().to_vec();
@@ -128,10 +137,9 @@ async fn runner_enforces_its_advertised_transport_limit() {
 #[tokio::test]
 async fn registered_stream_dispatches_existing_discovery_and_rejects_non_relay_origins() {
     let root = tempfile::tempdir().assert_value();
-    let mut options = super::super::tests::loopback_config(root.path().to_owned());
-    options.reverse = Some(config("https://platform.example"));
-    let (target, _) = prepare_target(&options, None, None).await.assert_value();
-    let (mut service, mut output) = streams::Streams::new(target, None);
+    let options = super::super::tests::loopback_config(root.path().to_owned());
+    let (mut service, mut output) =
+        registered_streams(options, config("https://platform.example")).await;
     let wire = |id: u8, tag: u8, data: &[u8]| {
         let mut bytes = vec![0, 0, 0, id, tag];
         bytes.extend_from_slice(data);
@@ -215,7 +223,9 @@ async fn registered_contained_writers_can_traverse_workspaces_but_not_runner_cre
     let mut registration = config(&identity.origin);
     registration.contained = true;
     options.reverse = Some(registration);
-    let (_target, _controller) = prepare_target(&options, None, None).await.assert_value();
+    let (_target, _controller) = prepare_target(&options, None, None, None)
+        .await
+        .assert_value();
     let mode = |path: &Path| path.metadata().assert_value().permissions().mode() & 0o777;
     assert_eq!(mode(&credentials), 0o700);
     assert_eq!(mode(&credentials.join("identity.json")), 0o600);

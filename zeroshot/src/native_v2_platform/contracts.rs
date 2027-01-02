@@ -93,6 +93,8 @@ pub trait CapsuleCleanup: Send + Sync {
 }
 
 pub struct AllocatedCapsule {
+    /// Private, allocation-scoped operations used by the supervisor for run invocations.
+    pub launch_controller: Option<Arc<dyn crate::native_v2_request::launch::RunLaunchController>>,
     /// Private acceptance context for the host-restored answer in `vector_seed`.
     pub request_continuation: Option<crate::native_v2_hosting::HostedRequestContinuation>,
     pub file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
@@ -113,6 +115,7 @@ impl AllocatedCapsule {
         cleanup: Arc<dyn CapsuleCleanup>,
     ) -> Self {
         Self {
+            launch_controller: None,
             request_continuation: None,
             runner,
             file_publisher: None,

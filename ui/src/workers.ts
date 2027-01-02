@@ -52,7 +52,7 @@ export function applyWorker(
   let replacement: GraphNode;
   if (option.runtimeKind === 'request') {
     if (node.kind !== 'verifier' || option.node?.kind !== 'verifier')
-      throw new Error('Select a Verifier for a wait node.');
+      throw new Error('Select a Verifier for this worker.');
     replacement = { ...clone(option.node), name, inputBindings: [], writeBindings: [] };
   } else if (option.runtimeKind === 'decision') {
     if (option.node?.kind !== 'verifier')
@@ -91,6 +91,7 @@ export function applyWorker(
       instructions: node.instructions ?? 'Complete your assigned task.',
     };
   }
+  if (option.runtimeKind !== 'request') delete replacement.launch;
   const next = replaceNode(document, name, replacement);
   next.runtime.nodes = { ...next.runtime.nodes, [name]: clone(option.runtimeBinding) };
   return next;

@@ -389,3 +389,10 @@ the [same rules as CLI steering](observe-and-control.md#steer-a-run).
 `await run.vector(steer.id)` reads its full text, and
 `await run.vectors()` includes `steer` and `steer_receipt` entries. Direction is limited to 262,144
 UTF-8 bytes and is stored as given; do not include secrets. Existing SDK error types report refusals.
+
+## Run handoffs
+
+For a local [Handoff or Trigger](run-handoffs.md), pass
+`bind_environments=(("linux", "linux.json"),)` to `RunRequest` or to a string
+submission. On a supported target, use its saved environment names. A suspended
+Handoff exposes `child_run_id` and `handoff_children` on the run observation.

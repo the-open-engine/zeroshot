@@ -185,7 +185,10 @@ impl HarnessRegistry {
         let postmortem = runtime
             .postmortem_runtime()
             .map(|binding| ("globalAgents.postmortem", binding));
-        for (name, binding) in graph.chain(postmortem) {
+        let handoff = runtime
+            .handoff_reconciliation_runtime()
+            .map(|binding| ("globalAgents.handoffReconciliation", binding));
+        for (name, binding) in graph.chain(postmortem).chain(handoff) {
             if !binding.mcp().is_empty() {
                 let lane = runtime
                     .effective_lane(binding)

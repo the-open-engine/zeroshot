@@ -143,3 +143,51 @@ fn only_active_postmortems_add_lanes_and_connections() {
         assert!(runtime.global_agents.postmortem.runtime.is_some());
     }
 }
+
+#[test]
+fn handoff_reconciliation_has_a_separate_isolated_runtime_even_without_memory() {
+    let config = json!({
+        "runtime":{"kind":"agent", "model":"repair","effort":"medium",
+            "lane":{"harness":"claude","provider":"anthropic"},
+            "connections":{"review":["ANTHROPIC_API_KEY"]}},
+        "instructions":"Keep lockfiles consistent."
+    });
+    let schema = schemars::schema_for!(HandoffReconciliationConfig);
+    let validator = jsonschema::validator_for(schema.as_value()).unwrap();
+    assert!(validator.is_valid(&config));
+    let mut runtime: crate::RuntimePlan = serde_json::from_value(json!({
+        "harness":"codex","provider":"openai","nodes":{"wait":{"kind":"request"}},
+        "globalAgents":{"handoffReconciliation":config}
+    }))
+    .unwrap();
+    runtime.active_memory.repository = false;
+    runtime.active_memory.graph = false;
+    let agent = &runtime.global_agents.handoff_reconciliation;
+    assert!(agent.validate().is_ok());
+    assert_eq!(
+        agent.instructions.as_ref().unwrap().as_str(),
+        "Keep lockfiles consistent."
+    );
+    let lanes = runtime.lanes();
+    assert_eq!(lanes.len(), 1);
+    assert_eq!(runtime.connection_requirements().len(), 1);
+    assert_eq!(runtime.execution_bindings_mut().count(), 2);
+    assert_eq!(
+        runtime,
+        serde_json::from_value(serde_json::to_value(&runtime).unwrap()).unwrap()
+    );
+    for rejected in [
+        json!({"runtime":config["runtime"], "sourceNode":"worker"}),
+        json!({"runtime":{"kind":"request"}}),
+        json!({"runtime":{"kind":"agent","model":"repair","sessionScope":"node_instance"}}),
+        json!({"runtime":{"kind":"agent","model":"repair","mcp":{"issues":["read"]}}}),
+    ] {
+        assert!(!validator.is_valid(&rejected));
+        assert!(
+            serde_json::from_value::<HandoffReconciliationConfig>(rejected)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+}

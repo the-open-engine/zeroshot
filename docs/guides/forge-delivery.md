@@ -604,3 +604,12 @@ delivery or comment delivery, and several times in one graph. They do not modify
 satisfy a required-delivery policy. Local and Docker targets retain the records. Other hosts must
 advertise `openengine.issue-delivery/v1` and supply durable lineage storage; unsupported hosts
 refuse before work starts.
+
+## Return changes to a parent run
+
+For [checkout and return](run-handoffs.md), put a single push-only delivery in the
+child profile. The controller verifies the returned commit against the dedicated
+snapshot branch. When a trusted delivery validator is configured, it runs against
+the isolated candidate. A validator that changes the candidate invalidates the
+return. Put the parent’s delivery after the outermost join that receives changes,
+so it covers the integrated result.

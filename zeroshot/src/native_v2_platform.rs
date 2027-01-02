@@ -635,6 +635,7 @@ impl NativeV2PlatformController {
         } = start;
         let run_id = stored.snapshot.run_id.clone();
         let AllocatedCapsule {
+            launch_controller,
             request_continuation,
             file_publisher,
             node_instance_floor,
@@ -682,6 +683,7 @@ impl NativeV2PlatformController {
         let mut runtime = PortableRuntime::with_cleanup(runner, cleanup);
         runtime.checkpoints = checkpoints;
         runtime.file_publisher = file_publisher;
+        runtime.launch_controller = launch_controller;
         // Steering that sees preparation must finish before an engine can publish suspension.
         let _control = self.lock_run_control(&run_id).await;
         // A watcher observing RunStarted can immediately address this engine.

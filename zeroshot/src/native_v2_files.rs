@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 mod disk;
 pub mod inputs;
+pub mod launch;
 mod paths;
 pub mod publication;
 pub(crate) mod registered;

@@ -466,6 +466,7 @@ function WorkerSettings({
           document={doc}
           node={node}
           workers={p.workers}
+          profileNames={p.profileNames}
           onChange={p.edit}
         />
       )}
@@ -627,21 +628,23 @@ function RunSettings({
             )}
           </Field>
         )}
-        <NumberField
-          key={`${node.name}-timeout`}
-          node={node.name}
-          field="timeoutMs"
-          label="Timeout (ms)"
-          value={node.timeoutMs}
-          optional
-          placeholder={node.worker === REQUEST_WORKER ? '7 days (604800000)' : 'No limit'}
-          onChange={(value) => {
-            const next = { ...node };
-            if (value === undefined) delete next.timeoutMs;
-            else next.timeoutMs = value;
-            p.updateNode(next);
-          }}
-        />
+        {!node.launch && (
+          <NumberField
+            key={`${node.name}-timeout`}
+            node={node.name}
+            field="timeoutMs"
+            label="Timeout (ms)"
+            value={node.timeoutMs}
+            optional
+            placeholder={node.worker === REQUEST_WORKER ? '7 days (604800000)' : 'No limit'}
+            onChange={(value) => {
+              const next = { ...node };
+              if (value === undefined) delete next.timeoutMs;
+              else next.timeoutMs = value;
+              p.updateNode(next);
+            }}
+          />
+        )}
       </div>
     </>
   );

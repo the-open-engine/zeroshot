@@ -21,6 +21,7 @@ pub struct PortableRuntime {
     pub checkpoints: Option<Arc<dyn crate::native_v2_supervisor::checkpoints::RunCheckpointStore>>,
     pub execution_seed: Vec<crate::full_v1_reducer::DurableExecution>,
     pub runner: Arc<dyn NodeRunner>,
+    pub launch_controller: Option<Arc<dyn crate::native_v2_request::launch::RunLaunchController>>,
     pub cleanup: Arc<dyn CapsuleCleanup>,
     pub node_instance_floor: u64,
 }
@@ -78,6 +79,7 @@ impl PortableRunEngine {
             .with_request_inbox(request_inbox)
             .with_wall_clock(wait_policy.wall_clock)
             .with_postmortem(postmortem)
+            .with_launch_controller(runtime.launch_controller)
             .with_file_publisher(runtime.file_publisher)
             .with_checkpoints(runtime.checkpoints)
             .with_delivery_policy(delivery_policy)
@@ -286,6 +288,7 @@ impl PortableRuntime {
     pub fn new(runner: Arc<dyn NodeRunner>) -> Self {
         Self {
             runner,
+            launch_controller: None,
             file_publisher: None,
             checkpoints: None,
             execution_seed: Vec::new(),
@@ -299,6 +302,7 @@ impl PortableRuntime {
     pub fn with_cleanup(runner: Arc<dyn NodeRunner>, cleanup: Arc<dyn CapsuleCleanup>) -> Self {
         Self {
             runner,
+            launch_controller: None,
             file_publisher: None,
             cleanup,
             checkpoints: None,

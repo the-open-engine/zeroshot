@@ -13,6 +13,7 @@ Choose a guide to plan work, build a workflow, review changes or operate runs.
 - [Build a review loop](review-loop.md)
 - [Ask a person](ask-a-person.md)
 - [Wait until a time](wait.md)
+- [Handoff and Trigger](run-handoffs.md)
 - [Work with files and folders](file-workflows.md)
 - [Active Memory](active-memory.md)
 

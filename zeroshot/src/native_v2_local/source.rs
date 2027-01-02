@@ -111,7 +111,7 @@ fn remote_url(
         .map_err(|_| LocalCompositionError::RepositoryIdentity)
 }
 
-fn transport_repository(
+pub(crate) fn transport_repository(
     remote: &GitRemoteUrl,
 ) -> Result<SourceRepositoryId, LocalCompositionError> {
     SourceRepositoryId::new(remote.as_str())

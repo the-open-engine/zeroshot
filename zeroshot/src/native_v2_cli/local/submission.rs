@@ -2,6 +2,51 @@
 use super::*;
 
 impl LocalCliBackend {
+    pub(super) async fn start_controller(
+        &self,
+        request: PreparedRunRequest,
+    ) -> Result<openengine_cluster_protocol::RunId, NativeV2CliError> {
+        NativeV2Admission
+            .validate_intent(&request.intent, DeliveryPolicy::Optional)
+            .await
+            .map_err(NativeV2CliError::InvalidRun)?;
+
+        let workspace_digest = if request.intent.workspace.is_some() {
+            let selected =
+                crate::native_v2_local::selected_local_directory(&request, &self.current_directory);
+            let mut identity = request.intent.clone();
+            identity.profile_name = None;
+            identity.environment_name = None;
+            let bytes = if let Some(catalog) = &self.launches {
+                serde_json::to_vec(&(
+                    "workspace-request/v1",
+                    &identity,
+                    selected,
+                    catalog.as_ref(),
+                ))
+            } else {
+                serde_json::to_vec(&("workspace-request/v1", &identity, selected))
+            }
+            .map_err(local_error)?;
+            let digest =
+                Sha256Digest::new(format!("{:x}", Sha256::digest(bytes))).map_err(local_error)?;
+            let _lock = self.acquire_submission_lock().await?;
+            if let Some(run_id) = self
+                .existing_local_request(&request.intent.submission_key, &digest, None)
+                .await?
+            {
+                return Ok(run_id);
+            }
+            Some(digest)
+        } else {
+            None
+        };
+        let worktree = request.worktree;
+        let mut prepared = self.prepare_run(request).await?;
+        prepared.request_digest = workspace_digest;
+        self.submit_prepared(prepared, worktree).await
+    }
+
     pub(super) async fn start_prepared_controller(
         &self,
         prepared: PreparedLocalRun,
@@ -165,12 +210,20 @@ impl LocalCliBackend {
         Ok(())
     }
 
-    async fn submit_prepared_with_inputs(
+    async fn replay_local_request(
         &self,
-        mut prepared: PreparedLocalRun,
+        prepared: &mut PreparedLocalRun,
         worktree: Option<crate::native_v2_cli::LocalWorktreeBase>,
-    ) -> Result<RunId, NativeV2CliError> {
-        let request_digest = local_request_digest(&prepared, worktree)?;
+    ) -> Result<Option<RunId>, NativeV2CliError> {
+        let mut request_digest = local_request_digest(prepared, worktree)?;
+        if let Some(catalog) = &self.launches
+            && prepared.request_digest.is_none()
+        {
+            let bytes =
+                serde_json::to_vec(&(&request_digest, catalog.as_ref())).map_err(local_error)?;
+            request_digest =
+                Sha256Digest::new(format!("{:x}", Sha256::digest(bytes))).map_err(local_error)?;
+        }
         prepared.request_digest = Some(request_digest.clone());
         {
             let _submission_lock = self.acquire_submission_lock().await?;
@@ -186,7 +239,7 @@ impl LocalCliBackend {
                 )
                 .await?
             {
-                return Ok(run_id);
+                return Ok(Some(run_id));
             }
             if worktree.is_none() {
                 let digest = submission_digest(&prepared.submission).map_err(local_error)?;
@@ -198,10 +251,25 @@ impl LocalCliBackend {
                     )
                     .await?
                 {
-                    return Ok(run_id);
+                    return Ok(Some(run_id));
                 }
             }
         }
+        Ok(None)
+    }
+
+    async fn submit_prepared_with_inputs(
+        &self,
+        mut prepared: PreparedLocalRun,
+        worktree: Option<crate::native_v2_cli::LocalWorktreeBase>,
+    ) -> Result<RunId, NativeV2CliError> {
+        if let Some(id) = self.replay_local_request(&mut prepared, worktree).await? {
+            return Ok(id);
+        }
+        let request_digest = prepared
+            .request_digest
+            .clone()
+            .ok_or_else(|| local_message("missing request digest"))?;
         // Forge admission must precede Git's remote-default lookup as well as agent startup.
         // Remote I/O must not hold the shared submission lock.
         crate::native_v2_local::check_forge_access(&prepared, &self.state_root)

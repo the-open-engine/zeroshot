@@ -105,6 +105,7 @@ pub async fn build_production_target_authority(
 /// Host-owned non-secret capabilities used to compose one installed target.
 #[derive(Clone)]
 pub struct ProductionHostingConfig {
+    pub registered_launches: Option<crate::native_v2_request::launch::LaunchFactory>,
     /// Allow in-place waits on verified subscription resets. Disabled for embedded hosts by default.
     pub subscription_wait: bool,
     /// Authenticated store for both managed breakpoint capture and post-restart receipt lookup.
@@ -1266,6 +1267,7 @@ impl Default for ProductionHostingConfig {
             memory_storage: None,
             memory_backend: None,
             operator_diagnostic_output: None,
+            registered_launches: None,
             workspace_storage: None,
             workspace_files: None,
             workspace_checkpoint_opt_out: false,

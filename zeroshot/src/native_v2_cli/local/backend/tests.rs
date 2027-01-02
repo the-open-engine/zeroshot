@@ -61,6 +61,7 @@ fn prepared_request(run_id: RunId) -> PreparedRunRequest {
     }))
     .assert_value();
     PreparedRunRequest {
+        launches: None,
         environment_ref: None,
         requests: None,
         context_sources: Vec::new(),

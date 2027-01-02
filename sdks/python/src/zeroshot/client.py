@@ -102,6 +102,7 @@ class _Submission:
     workspace_seeds: tuple[str, ...]
     copy_workspace: bool
     requests: Literal["invoker"] | None
+    bind_environments: tuple[tuple[str, str | Path], ...]
 
 
 class _SubmitOptions(TypedDict, total=False):
@@ -116,6 +117,7 @@ class _SubmitOptions(TypedDict, total=False):
     branch: str | None
     revision: str | None
     submission_key: str | None
+    bind_environments: tuple[tuple[str, str | Path], ...]
     workspace: bool
     workspace_placement: Literal["in-place", "managed"] | None
     workspace_seeds: tuple[str, ...]
@@ -673,6 +675,7 @@ class Client:
             workspace_seeds=overrides.get("workspace_seeds", ()),
             copy_workspace=overrides.get("copy_workspace", False),
             requests=overrides.get("requests"),
+            bind_environments=overrides.get("bind_environments", ()),
         )
 
     def _submission_arguments(self, submission: _Submission, root: Path) -> list[str]:
@@ -680,6 +683,8 @@ class Client:
         arguments = ["run", "--title", submission.title, "--input", str(input_path)]
         self._append_graph(arguments, submission.graph, root)
         self._append_runtime(arguments, submission.runtime, root)
+        for alias, path in submission.bind_environments:
+            arguments.extend(["--bind-environment", f"{alias}={path}"])
         if submission.requests is not None:
             if submission.requests != "invoker":
                 raise InvalidRequestError("requests must be invoker", code="requests.invalid")
@@ -1455,6 +1460,7 @@ def _exact_submission(request: RunRequest, overrides: _SubmitOptions) -> _Submis
             overrides.get("workspace_seeds"),
             overrides.get("copy_workspace"),
             overrides.get("requests"),
+            overrides.get("bind_environments"),
         )
     ):
         raise TypeError("RunRequest cannot be combined with string-submission overrides")
@@ -1475,6 +1481,7 @@ def _exact_submission(request: RunRequest, overrides: _SubmitOptions) -> _Submis
         workspace_seeds=request.workspace_seeds,
         copy_workspace=request.copy_workspace,
         requests=request.requests,
+        bind_environments=request.bind_environments,
         submission_key=(
             request.submission_key if request.submission_key is not None else _submission_key()
         ),
@@ -1489,7 +1496,5 @@ def _write_json(path: Path, value: JsonValue) -> Path:
 def _ambient_secrets(environment: Mapping[str, str]) -> tuple[str, ...]:
     markers = ("KEY", "TOKEN", "SECRET", "PASSWORD")
     return tuple(
-        value
-        for name, value in environment.items()
-        if any(marker in name.upper() for marker in markers)
+        value for key, value in environment.items() if any(tag in key.upper() for tag in markers)
     )

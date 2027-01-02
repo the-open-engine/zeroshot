@@ -231,6 +231,7 @@ fn agent(
             .collect(),
     )?;
     Ok(GraphNode::Verifier(VerifierNode {
+        launch: None,
         artifacts: Default::default(),
         name: node_name(name)?,
         worker: worker_ref(&format!(

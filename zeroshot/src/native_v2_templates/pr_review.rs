@@ -69,6 +69,7 @@ pub(super) fn bindings(
 
 fn classifier() -> Result<GraphNode, BuiltinTemplateError> {
     Ok(GraphNode::Verifier(VerifierNode {
+        launch: None,
         artifacts: Default::default(),
         name: node_name(CLASSIFIER)?,
         worker: worker_ref("builtin.agent.pr-classifier@1")?,
@@ -113,6 +114,7 @@ fn reproducer() -> Result<GraphNode, BuiltinTemplateError> {
 
 fn checker() -> Result<GraphNode, BuiltinTemplateError> {
     Ok(GraphNode::Verifier(VerifierNode {
+        launch: None,
         artifacts: Default::default(),
         name: node_name(CHECKER)?,
         worker: worker_ref("builtin.agent.pr-code-checker@1")?,

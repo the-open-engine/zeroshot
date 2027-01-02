@@ -115,6 +115,7 @@ pub(super) fn issue_review_graph(
 pub(super) fn comment_node() -> Result<GraphNode, BuiltinTemplateError> {
     let output = static_value(comment_result_schema())?;
     Ok(GraphNode::Verifier(VerifierNode {
+        launch: None,
         artifacts: Default::default(),
         name: node_name(DELIVERY_NODE)?,
         worker: worker_ref(COMMENT_DELIVERY_WORKER_REF)?,

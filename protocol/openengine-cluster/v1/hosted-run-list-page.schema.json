@@ -1175,6 +1175,42 @@
           "oneOf": [
             {
               "properties": {
+                "childRunId": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "handoffChildren": {
+                  "description": "Other active branches at the same durable suspension frontier.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "node": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+                  "type": "string"
+                },
+                "reason": {
+                  "const": "handoff",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason",
+                "node",
+                "createdAt",
+                "childRunId"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "createdAt": {
                   "maximum": 9007199254740991,
                   "minimum": 1,

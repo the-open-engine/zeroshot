@@ -652,7 +652,11 @@ impl NativeV2CliBackend for LocalCliBackend {
         request: PreparedRunRequest,
     ) -> Result<RunSubmitResult, NativeV2CliError> {
         require_local(target)?;
-        let submitted = self.start_controller(request).await?;
+        self.recover_launches()?;
+        let mut backend = self.clone();
+        let mut request = request;
+        backend.launches = request.launches.take().map(Arc::from);
+        let submitted = backend.start_controller(request).await?;
         let lineage = self.lineage(&submitted).await?;
         Ok(RunSubmitResult {
             run_id: lineage.root().clone(),
@@ -671,7 +675,9 @@ impl NativeV2CliBackend for LocalCliBackend {
                 "--limit and --cursor require a hosted target".to_owned(),
             ));
         }
-        self.logical_list().await.map(Into::into)
+        let mut list = self.logical_list().await?;
+        self.append_queued(&mut list.runs).await?;
+        Ok(list.into())
     }
 
     async fn run_status(
@@ -680,6 +686,11 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunStatusParams,
     ) -> Result<CliRunStatusResult, NativeV2CliError> {
         require_local(target)?;
+        if params.part_id.is_none()
+            && let Some(status) = self.queued(&params.run_id).await?
+        {
+            return Ok(status.into());
+        }
         self.logical_status(params).await.map(Into::into)
     }
 
@@ -787,9 +798,16 @@ impl NativeV2CliBackend for LocalCliBackend {
         params: RunForceParams,
     ) -> Result<CliRunForceResult, NativeV2CliError> {
         require_local(target)?;
+        if params.part_id.is_none() && self.queued(&params.run_id).await?.is_some() {
+            self.stop_launches(&params.run_id)?;
+            if let Some(status) = self.queued(&params.run_id).await? {
+                return Ok(physical_force_result(status).into());
+            }
+        }
         let (lineage, part) = self
             .select_part(&params.run_id, params.part_id.as_ref(), true)
             .await?;
+        self.stop_launches(lineage.root())?;
         let result = self
             .force_local(RunForceParams {
                 part_id: Some(part.clone()),
@@ -910,6 +928,16 @@ impl NativeV2CliBackend for LocalCliBackend {
             .await?;
         params.run_id = part;
         let status = self.status_local(params.clone()).await?;
+        if matches!(
+            status.status,
+            openengine_cluster_protocol::RunStatus::Suspended { .. }
+        ) && self.pause_launches(lineage.root())?
+        {
+            return self
+                .project_status(&lineage, status, false)
+                .await
+                .map(Into::into);
+        }
         if !matches!(
             status.status,
             openengine_cluster_protocol::RunStatus::Running { .. }
@@ -934,6 +962,7 @@ impl NativeV2CliBackend for LocalCliBackend {
                 },
             )
             .await?;
+        self.pause_launches(lineage.root())?;
         self.project_control(&lineage, &mut receipt).await?;
         Ok(receipt)
     }
@@ -1251,6 +1280,18 @@ impl NativeV2CliBackend for LocalCliBackend {
         let result = async {
             require_local(target)?;
             let (lineage, part) = self.select_part(&params.run_id, None, true).await?;
+            if params.from.is_none()
+                && let Some(released) = self.release_launches(
+                    lineage.root(),
+                    &part,
+                    &self
+                        .read_recorded_status(RunStatusParams::new(part.clone()))
+                        .await?
+                        .status,
+                )?
+            {
+                return Ok(released);
+            }
             let live = params
                 .from
                 .as_ref()
@@ -1364,64 +1405,8 @@ pub(super) fn invalid_request(message: impl Into<String>) -> NativeV2CliError {
     }
 }
 
-fn reject_suspended_selection(
-    status: &openengine_cluster_protocol::RunStatus,
-    from: Option<&RunResumeFrom>,
-    discard: bool,
-) -> Result<(), NativeV2CliError> {
-    if !matches!(
-        status,
-        openengine_cluster_protocol::RunStatus::Suspended { .. }
-    ) && matches!(
-        from,
-        Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
-    ) {
-        return Err(invalid_request("answer requires a suspended run"));
-    }
-    if let openengine_cluster_protocol::RunStatus::Suspended { suspension, .. } = status {
-        if matches!(
-            from,
-            Some(RunResumeFrom::Restart {} | RunResumeFrom::Checkpoint { .. })
-        ) {
-            return Ok(());
-        }
-        if from.and_then(RunResumeFrom::request_id).is_some() && !discard {
-            return Ok(());
-        }
-        if matches!(
-            suspension,
-            openengine_cluster_protocol::RunSuspension::Request { .. }
-        ) {
-            crate::native_v2_request::resolve(
-                suspension,
-                from,
-                crate::native_v2_runner::current_timestamp(),
-            )
-            .map_err(invalid_request)?;
-            if discard {
-                return Err(invalid_request("answer cannot discard workspace changes"));
-            }
-            return Ok(());
-        }
-        if matches!(
-            from,
-            Some(RunResumeFrom::Answer { .. } | RunResumeFrom::Expiry { .. })
-        ) {
-            return Err(invalid_request("answer requires a request suspension"));
-        }
-        if from.is_some() || discard {
-            return Err(local_message(
-                "a suspended run continues with plain resume or rewinds with --restart or --from-checkpoint; --discard-workspace-changes needs a rewind",
-            ));
-        }
-        if let Some(due) = suspension.due_at()
-            && crate::native_v2_runner::current_timestamp() < due
-        {
-            return Err(local_message(format!("wait is due at {}", due.get())));
-        }
-    }
-    Ok(())
-}
+#[cfg(test)]
+use recovery::reject_suspended_selection;
 
 struct CheckpointDiscardPolicy {
     cutoff: Option<u64>,

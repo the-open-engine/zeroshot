@@ -445,6 +445,7 @@ impl CapsuleAllocator for CandidateAllocator {
         let endpoint = Arc::new(NativeCapsuleNodeEndpoint::new(Arc::new(local)));
         let remote = Arc::new(RemoteCapsuleNodeRunner::new(endpoint));
         Ok(AllocatedCapsule {
+            launch_controller: None,
             request_continuation: None,
             file_publisher: None,
             node_instance_floor: Default::default(),
@@ -721,6 +722,7 @@ async fn submit_through_cli(
             source_forge: None,
 
             environment: None,
+            bind_environment: Default::default(),
             target: Some("candidate-platform".to_owned()),
             title: RunTitle::new("Candidate end to end").assert_value_with("title"),
             selection: crate::native_v2_cli::RunSelection::Inline {

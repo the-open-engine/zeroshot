@@ -291,3 +291,28 @@ test('wait uses the fixed request binding and saves without instructions', () =>
   );
   assert.deepEqual(JSON.parse(JSON.stringify(next)), next);
 });
+
+test('Handoff and Trigger keep separate contracts and drop launch settings on conversion', () => {
+  const doc = document();
+  doc.graph.root.children[0].kind = 'verifier';
+  for (const id of ['handoff', 'trigger']) {
+    const worker = `builtin.run.${id}@1`;
+    const launch = { profile: 'build', environment: 'linux', workspace: { kind: 'fresh' } };
+    const option: WorkerOption = {
+      id,
+      label: id,
+      runtimeKind: 'request',
+      workerRefs: [worker],
+      runtimeBinding: { kind: 'request' },
+      node: { ...deliveryNode, worker, launch },
+    };
+    const options = [agent, option];
+    const next = applyWorker(doc, 'custom_worker', option, options);
+    const selected = findNode(next.graph.root, 'custom_worker')!;
+    assert.equal(workerOption(selected, next.runtime.nodes.custom_worker, options), option);
+    assert.deepEqual(selected.launch, launch);
+    assert.notEqual(selected.launch, launch);
+    const converted = applyWorker(next, 'custom_worker', agent, options);
+    assert.equal(findNode(converted.graph.root, 'custom_worker')?.launch, undefined);
+  }
+});

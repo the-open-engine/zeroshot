@@ -61,7 +61,7 @@ async fn registered_transfer_is_write_only_and_drops_stale_names_without_losing_
     let files = runner_files(&storage).assert_value();
     let mut options = super::super::super::tests::loopback_config(storage.clone());
     options.reverse = Some(config("https://platform.example"));
-    let (target, _) = prepare_target(&options, None, Some(files.clone()))
+    let (target, _) = prepare_target(&options, None, Some(files.clone()), None)
         .await
         .assert_value();
     let (mut service, mut output) = streams::Streams::new(target.clone(), Some(files.clone()));

@@ -223,6 +223,7 @@ pub(crate) fn build_local_owner_native_v2_candidate(
 
 #[derive(Default)]
 pub(crate) struct TrustedDeliveryCapabilities {
+    pub(crate) handoff_return: Option<crate::native_v2_request::handoff::ReturnAuthority>,
     pub(crate) issues: Option<Arc<crate::native_v2_issue_delivery::IssueDriver>>,
     pub(crate) review_binding_recorder: Option<crate::native_v2_delivery::ReviewBindingRecorder>,
     pub(crate) recovered_review: Option<crate::native_v2_delivery::contract::RecoveredReview>,
@@ -301,6 +302,7 @@ fn build_candidate(
     let delivery = delivery.map(|delivery| {
         Arc::new(
             NativeV2DeliveryAdapter::new(delivery.config, delivery.authority)
+                .with_handoff_return(trusted.handoff_return)
                 .with_recovered_review(trusted.recovered_review.filter(|_| placement.is_local()))
                 .with_review_binding_recorder(
                     trusted

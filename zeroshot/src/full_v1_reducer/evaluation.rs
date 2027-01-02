@@ -16,6 +16,7 @@ impl<'history> Engine<'history> {
             ..traversal
         };
         let trace = self.trace_enter(node, traversal)?;
+        let retained = self.retained_handoffs.len();
         let status = match node {
             GraphNode::Step(_) | GraphNode::Verifier(_) => {
                 self.eval_worker_node(node, context, traversal)
@@ -31,6 +32,13 @@ impl<'history> Engine<'history> {
             }
         }?
         .after(traversal.after);
+        // Pending groups have no authoritative selection yet. Never expose
+        // speculative returns to the parent workspace, even from nested joins.
+        if matches!(node, GraphNode::Par(_) | GraphNode::Map(_))
+            && matches!(status, Status::Pending)
+        {
+            self.retained_handoffs.truncate(retained);
+        }
         record_completed(node, context, traversal, &status);
         self.trace_finish(trace, &status, context);
         // Implicit failures have no authored terminal node to expose their enclosing outcome.
@@ -496,6 +504,12 @@ impl<'history> Engine<'history> {
                     })),
                 },
             });
+        }
+        if traversal.mode == EvalMode::Decide
+            && spec.worker.as_str() == openengine_cluster_protocol::HANDOFF_WORKER_REF
+            && matches!(outcome, WorkerOutcome::Verifier { .. })
+        {
+            self.retained_handoffs.push(execution.execution);
         }
         let writes_applied = self.apply_outcome(OutcomeApplication {
             spec: &spec,

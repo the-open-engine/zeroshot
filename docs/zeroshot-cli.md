@@ -2188,6 +2188,9 @@ Options:
 
           Teardown runs at the end of each attempt, before startup services stop, in local runs and on Docker targets; Zeroshot Platform refuses it for now.
 
+      --bind-environment <NAME=FILE>
+          Bind a local child environment to its JSON definition. Repeat for each alias
+
       --no-environment
           Send an empty environment ({}) to bypass the target's configured default
 

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use openengine_cluster_protocol::{GraphNode, GraphSpec, IdempotencyKey, NodeName};
+use crate::native_v2_request::handoff::first_agent;
+use openengine_cluster_protocol::{GraphSpec, IdempotencyKey, NodeName};
 use serde_json::{Value, json};
 
 use super::PostmortemError;
@@ -129,6 +130,7 @@ pub(super) async fn build(main: &AdmittedRun) -> Result<AdmittedRun, PostmortemE
     runtime.global_agents_mut().postmortem.enabled = false;
     runtime.global_agents_mut().postmortem.source_node = None;
     runtime.global_agents_mut().postmortem.runtime = None;
+    runtime.global_agents_mut().handoff_reconciliation = Default::default();
     let mut children = Vec::new();
     for role in Role::ALL {
         let name = NodeName::new(role.name()).map_err(|_| PostmortemError::Preparation)?;
@@ -187,27 +189,6 @@ pub(crate) fn source_node(main: &AdmittedRun) -> Option<&NodeName> {
         .as_ref()
         .or_else(|| first_agent(&main.graph.root, main.runtime.nodes(), false))
         .or_else(|| first_agent(&main.graph.root, main.runtime.nodes(), true))
-}
-
-fn first_agent<'a>(
-    node: &'a GraphNode,
-    bindings: &BTreeMap<NodeName, NodeRuntimeBinding>,
-    verifiers: bool,
-) -> Option<&'a NodeName> {
-    let agent = matches!(
-        bindings.get(node.name()),
-        Some(NodeRuntimeBinding::Agent { .. })
-    );
-    match node {
-        GraphNode::Step(step) if agent && !verifiers => return Some(&step.name),
-        GraphNode::Verifier(verifier) if agent && verifiers && verifier.instructions.is_some() => {
-            return Some(&verifier.name);
-        }
-        _ => {}
-    }
-    openengine_cluster_server::graph_verifier::graph_node_children(node)
-        .into_iter()
-        .find_map(|child| first_agent(child, bindings, verifiers))
 }
 
 pub(super) fn output_type(role: Role) -> Value {

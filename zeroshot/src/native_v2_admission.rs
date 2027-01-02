@@ -256,10 +256,17 @@ impl NativeV2Admission {
         runtime: &RuntimePlan,
         delivery: StackDelivery,
     ) -> Result<(), NativeV2AdmissionError> {
-        if let Some(node) = suspension_node(&graph.root) {
+        if let Some(node) = suspension_node(&graph.root).or_else(|| {
+            crate::native_v2_request::launch::nodes(&graph.root)
+                .into_iter()
+                .find(|node| {
+                    node.worker.as_str() == openengine_cluster_protocol::HANDOFF_WORKER_REF
+                })
+                .map(|node| node.name.clone())
+        }) {
             return Err(NativeV2AdmissionError::InvalidRuntimeBinding {
                 node,
-                detail: "stack profiles cannot contain wait or request nodes".to_owned(),
+                detail: "stack profiles cannot contain waits, requests or handoffs".to_owned(),
             });
         }
         self.validate_profile(graph, runtime, DeliveryPolicy::Required)
@@ -696,7 +703,11 @@ impl GraphBoundWorkerRegistry {
             };
             let role = runtime_role(binding);
             let request = role == RuntimeRole::Request
-                && declaration.worker.as_str() == crate::native_v2_request::ASK_WORKER_REF;
+                && (declaration.worker.as_str() == crate::native_v2_request::ASK_WORKER_REF
+                    || openengine_cluster_protocol::RunRelationship::from_worker(
+                        declaration.worker.as_str(),
+                    )
+                    .is_some());
             if request {
                 request_nodes.insert(
                     declaration.name.clone(),

@@ -430,6 +430,11 @@ impl ProductionCapsuleAllocator {
     ) -> Result<AllocatedCapsule, CapsuleAllocationUnavailable> {
         let delivery::PreparedDelivery { delivery, trusted } =
             self.prepare_delivery(request, &pending, &prepared).await?;
+        let launch_controller = self.handoff_controller(
+            request,
+            &pending,
+            (&prepared.filesystem, trusted.validator.clone()),
+        );
         let comment_delivery = self.candidate_comment_delivery(request, &pending, &prepared)?;
         let PendingCapsule {
             mcp,
@@ -513,6 +518,16 @@ impl ProductionCapsuleAllocator {
             .endpoint
             .set(endpoint)
             .map_err(|_| CapsuleAllocationUnavailable::Runtime)?;
+        let launch_controller = self.with_launch_files(
+            launch_controller,
+            request,
+            workspace::handoff::FileContext {
+                state: state.clone(),
+                active_process_pool,
+                workspace: &paths.workspace,
+                runner: runner.clone(),
+            },
+        );
         let loss = state._loss_sender.subscribe();
         monitor_workspace_identity(
             filesystem.workspace,
@@ -542,6 +557,7 @@ impl ProductionCapsuleAllocator {
             }
         }
         Ok(AllocatedCapsule {
+            launch_controller,
             request_continuation,
             file_publisher: self.config.file_publisher(&paths.workspace),
             node_instance_floor: Default::default(),

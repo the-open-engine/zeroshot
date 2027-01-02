@@ -249,6 +249,7 @@ pub enum LocalWorktreeBase {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunCommand {
+    pub bind_environment: std::collections::BTreeMap<RunProfileName, PathBuf>,
     pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub controller: local::LocalControllerMode,
     pub target: Option<String>,
@@ -335,6 +336,7 @@ pub enum RunRuntime {
 /// [`openengine_cluster_protocol::TargetRunRequest`]; local runs snapshot the current workspace.
 #[derive(Clone, PartialEq)]
 pub struct PreparedRunRequest {
+    pub launches: Option<Box<local::LaunchCatalog>>,
     pub environment_ref: Option<SavedEnvironment>,
     pub requests: Option<openengine_cluster_protocol::RunRequests>,
     pub run_id: RunId,
@@ -1431,6 +1433,7 @@ pub fn merge_resume_requirements(
 impl RunCommand {
     fn fixture(title: RunTitle, selection: RunSelection) -> RunCommand {
         RunCommand {
+            bind_environment: Default::default(),
             requests: None,
             workspace: None,
             controller: Default::default(),
@@ -1458,6 +1461,7 @@ impl RunCommand {
 impl PreparedRunRequest {
     fn fixture(run_id: RunId, intent: TargetRunIntent) -> Self {
         Self {
+            launches: None,
             environment_ref: None,
             run_id,
             intent,

@@ -32,7 +32,9 @@ impl NativeV2Supervisor {
             crate::v2_run_ledger::vector_event(
                 &self.run_id,
                 RunVectorContent::Suspension {
-                    reason: if matches!(suspension, RunSuspension::Inbox { .. }) {
+                    reason: if matches!(suspension, RunSuspension::Handoff { .. }) {
+                        openengine_cluster_protocol::VectorSuspensionReason::Handoff
+                    } else if matches!(suspension, RunSuspension::Inbox { .. }) {
                         openengine_cluster_protocol::VectorSuspensionReason::Inbox
                     } else if matches!(suspension, RunSuspension::Request { .. }) {
                         openengine_cluster_protocol::VectorSuspensionReason::Request

@@ -18,7 +18,13 @@ impl ProductionCapsuleAllocator {
         prepared: &PreparedCapsule,
     ) -> Result<PreparedDelivery, CapsuleAllocationUnavailable> {
         let delivery = self.candidate_delivery(request, pending, prepared)?;
-        let validator = if delivery.is_some() {
+        let validator = if delivery.is_some()
+            || crate::native_v2_request::handoff::publishing_node(
+                &request.admitted.graph.root,
+                true,
+            )
+            .is_some()
+        {
             self.prepare_delivery_validation(request, pending, prepared)
                 .await?
         } else {
@@ -34,6 +40,7 @@ impl ProductionCapsuleAllocator {
                 )?,
                 issues: self.candidate_issue_delivery(request, pending).await?,
                 token: request.github_token.map(Arc::<str>::from),
+                handoff_return: self.handoff_return(request, pending).await?,
                 validator,
                 ..Default::default()
             },

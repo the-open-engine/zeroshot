@@ -437,33 +437,19 @@ async fn wave8_cli_contract_validate_only_preflight_materializes_without_backend
     )
     .assert_value();
     let run = RunCommand {
-        requests: None,
-        workspace: None,
-        controller: Default::default(),
-        cwd: None,
-        worktree: None,
-        source_connection: None,
-        source_forge: None,
-
-        environment: None,
-        target: None,
-        title: RunTitle::new("Validate only").assert_value(),
-        selection: RunSelection::Inline {
-            graph: RunGraph::Template {
-                template: BuiltinGraphTemplate::SingleWorker,
-                delivery: TemplateDelivery::None,
-                ignore_pr_feedback: false,
-            },
-            runtime: RunRuntime::Exact(runtime),
-        },
         input: input.into(),
-        repository: None,
-        branch: None,
-        revision: None,
-        detach: false,
         validate_only: true,
-        submission_key: None,
-        forward_github_token: false,
+        ..RunCommand::fixture(
+            RunTitle::new("Validate only").assert_value(),
+            RunSelection::Inline {
+                graph: RunGraph::Template {
+                    template: BuiltinGraphTemplate::SingleWorker,
+                    delivery: TemplateDelivery::None,
+                    ignore_pr_feedback: false,
+                },
+                runtime: RunRuntime::Exact(runtime),
+            },
+        )
     };
     let mut output = Vec::new();
     assert_eq!(
@@ -755,6 +741,7 @@ fn resolved_profile(profile: GraphProfile) -> ResolvedRunProfile {
         profile_name: None,
         graph,
         runtime,
+        launches: None,
         remote_selector: None,
     }
 }
@@ -900,6 +887,7 @@ fn named_comment_request(url: &str) -> (RunCommand, PreparedRunRequest) {
         panic!("run command")
     };
     let request = PreparedRunRequest {
+        launches: None,
         environment_ref: None,
         requests: None,
         context_sources: Vec::new(),

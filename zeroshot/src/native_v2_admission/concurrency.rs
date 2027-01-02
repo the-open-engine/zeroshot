@@ -7,12 +7,24 @@ use crate::native_v2_delivery::DeliveryMode;
 struct PossibleWriters<'a> {
     writer: Option<&'a NodeName>,
     delivery: Option<&'a NodeName>,
+    git_return: Option<&'a NodeName>,
 }
 
 impl<'a> PossibleWriters<'a> {
     fn append(&mut self, other: Self) {
         self.writer = self.writer.or(other.writer);
         self.delivery = self.delivery.or(other.delivery);
+        self.git_return = self.git_return.or(other.git_return);
+    }
+
+    fn before_return(&self, later: &Self) -> Result<(), NativeV2AdmissionError> {
+        if let Some((delivery, writer)) = self.delivery.zip(later.git_return) {
+            return Err(NativeV2AdmissionError::ConcurrentDelivery {
+                delivery: delivery.clone(),
+                writer: writer.clone(),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -28,7 +40,7 @@ fn possible_writers(node: &GraphNode) -> Result<PossibleWriters<'_>, NativeV2Adm
     match node {
         GraphNode::Step(step) => Ok(PossibleWriters {
             writer: Some(&step.name),
-            delivery: None,
+            ..Default::default()
         }),
         GraphNode::Verifier(verifier)
             if verifier.worker.as_str()
@@ -44,9 +56,22 @@ fn possible_writers(node: &GraphNode) -> Result<PossibleWriters<'_>, NativeV2Adm
             Ok(PossibleWriters {
                 writer: Some(&verifier.name),
                 delivery,
+                git_return: verifier
+                    .launch
+                    .as_ref()
+                    .filter(|launch| launch.workspace.returns_changes())
+                    .map(|_| &verifier.name),
             })
         }
-        GraphNode::Seq(group) => collect_writers(group.children.as_slice().iter(), false),
+        GraphNode::Seq(group) => {
+            let mut previous = PossibleWriters::default();
+            for child in group.children.as_slice() {
+                let next = possible_writers(child)?;
+                previous.before_return(&next)?;
+                previous.append(next);
+            }
+            Ok(previous)
+        }
         GraphNode::Choice(group) => collect_writers(
             group
                 .branches
@@ -56,8 +81,19 @@ fn possible_writers(node: &GraphNode) -> Result<PossibleWriters<'_>, NativeV2Adm
                 .chain(group.otherwise.as_deref()),
             false,
         ),
-        GraphNode::Par(group) => collect_writers(group.branches.as_slice().iter(), true),
-        GraphNode::Loop(group) => possible_writers(&group.body),
+        GraphNode::Par(group) => {
+            let writers = collect_writers(group.branches.as_slice().iter(), true)?;
+            // Even a return earlier in the delivery branch waits until the outer join.
+            writers.before_return(&writers)?;
+            Ok(writers)
+        }
+        GraphNode::Loop(group) => {
+            let writers = possible_writers(&group.body)?;
+            if group.max_iterations.get() > 1 || group.max_iterations_input.is_some() {
+                writers.before_return(&writers)?;
+            }
+            Ok(writers)
+        }
         GraphNode::Map(group) => map_writers(group),
         GraphNode::Profile(profile) => match profile.body.as_deref() {
             Some(body) => possible_writers(body),

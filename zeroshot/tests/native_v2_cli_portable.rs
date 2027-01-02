@@ -11,6 +11,9 @@ mod checkpoint_opt_out_tests;
 mod discard_workspace_tests;
 #[path = "native_v2_cli_portable/inspection.rs"]
 mod inspection;
+#[cfg(unix)]
+#[path = "native_v2_cli_portable/launch_tests.rs"]
+mod launch_tests;
 #[path = "native_v2_cli_portable/postmortem_tests.rs"]
 mod postmortem_tests;
 #[path = "native_v2_cli_portable/startup.rs"]

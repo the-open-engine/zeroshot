@@ -1,5 +1,7 @@
 //! Host-owned requests and private inbox waits.
+pub mod handoff;
 pub mod inbox;
+pub mod launch;
 use openengine_cluster_protocol::{
     ContractValueError, FieldName, PayloadType, RecordField, RequestAnswer, RequestResolution,
     RunId, RunRequest, RunResumeFrom, RunSuspension, UnixTimestampMillis, WorkerErrorCode,
@@ -59,6 +61,13 @@ pub(crate) fn needs_live_file_inputs(
     }
     fn visit(node: &GraphNode, live: bool) -> bool {
         if let GraphNode::Verifier(verifier) = node {
+            if verifier
+                .launch
+                .as_ref()
+                .is_some_and(|launch| !launch.artifacts.is_empty())
+            {
+                return true;
+            }
             return live
                 && verifier.worker.as_str() == ASK_WORKER_REF
                 && has_filepath(&verifier.output);
@@ -385,13 +394,17 @@ pub(crate) fn settle_branch(
     branch: &mut crate::full_v1_reducer::BranchCheckpoint,
     outcome: Option<&WorkerOutcome>,
 ) {
-    if let (
-        Some(RunSuspension::Request { request, .. }),
-        Some(WorkerOutcome::Verifier { output, .. }),
-    ) = (branch.suspension.take(), outcome)
-    {
-        branch.received_files =
-            crate::native_v2_files::inputs::has_file_inputs(&request.output, output);
+    let hold = branch.suspension.take();
+    if let Some(WorkerOutcome::Verifier { output, .. }) = outcome {
+        branch.received_files = match hold {
+            Some(RunSuspension::Request { request, .. }) => {
+                crate::native_v2_files::inputs::has_file_inputs(&request.output, output)
+            }
+            // A return can install private files or change the checkout. Invalidate
+            // the cached workspace even when no field is promoted by the join.
+            Some(RunSuspension::Handoff { .. }) => true,
+            _ => false,
+        };
     }
 }
 

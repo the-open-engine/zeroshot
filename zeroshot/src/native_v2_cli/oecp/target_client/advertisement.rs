@@ -54,6 +54,8 @@ pub struct RunnerCapabilities {
     pub slots: i16,
     pub execution: bool,
     #[serde(default)]
+    pub run_launches: bool,
+    #[serde(default)]
     pub run_workspaces: bool,
     #[serde(default)]
     pub file_inputs: bool,

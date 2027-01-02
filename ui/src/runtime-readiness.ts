@@ -29,6 +29,12 @@ export function missingRuntimeSetting(doc: Document): MissingRuntimeSetting | un
       field: 'runtime.globalAgents.postmortem.runtime.model',
       message: 'Choose a postmortem model.',
     };
+  const repair = doc.runtime.globalAgents?.handoffReconciliation?.runtime;
+  if (!unset && repair && !repair.model)
+    return {
+      field: 'runtime.globalAgents.handoffReconciliation.runtime.model',
+      message: 'Choose a hand-off reconciliation model.',
+    };
   return unset
     ? {
         field: `runtime.nodes.${unset.name}.model`,

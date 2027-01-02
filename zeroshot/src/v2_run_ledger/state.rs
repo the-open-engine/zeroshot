@@ -497,6 +497,9 @@ fn apply_run_started(snapshot: &mut RunSnapshot, sequence: u64) -> Result<(), Ru
             openengine_cluster_protocol::RunSuspension::Request { .. } => {
                 NodeState::SuspendedRequest { at: at.clone() }
             }
+            openengine_cluster_protocol::RunSuspension::Handoff { .. } => {
+                NodeState::SuspendedHandoff { at: at.clone() }
+            }
             openengine_cluster_protocol::RunSuspension::Inbox { .. } => {
                 NodeState::SuspendedInbox { at: at.clone() }
             }
@@ -662,6 +665,11 @@ fn apply_branch_parked(
         return Err(RunLedgerError::InvalidEvent("invalid branch suspension"));
     }
     match (hold, &node.state) {
+        (openengine_cluster_protocol::RunSuspension::Handoff { .. }, NodeState::Active) => {
+            node.state = NodeState::SuspendedHandoff {
+                at: cursor_for(sequence),
+            };
+        }
         (openengine_cluster_protocol::RunSuspension::Inbox { .. }, NodeState::Active) => {
             node.state = NodeState::SuspendedInbox {
                 at: cursor_for(sequence),

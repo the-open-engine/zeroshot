@@ -22,6 +22,7 @@ const PROFILES_FILE: &str = "profiles.json";
 const PROFILES_LOCK_FILE: &str = "profiles.lock";
 
 mod expansion;
+mod launches;
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -79,10 +80,20 @@ impl LocalRunProfileStore {
         expansion::expand_graph(&self.snapshot()?, graph)
     }
 
+    #[cfg(test)]
     pub(super) fn expanded_for_run(
         &self,
         name: Option<&RunProfileName>,
     ) -> Result<Option<RunProfile>, NativeV2CliError> {
+        Ok(self
+            .resolve_for_submission(name)?
+            .map(|(profile, _)| profile))
+    }
+
+    pub(super) fn resolve_for_submission(
+        &self,
+        name: Option<&RunProfileName>,
+    ) -> Result<Option<(RunProfile, super::local::LaunchCatalog)>, NativeV2CliError> {
         let stored = self.snapshot()?;
         let Some(name) = name.or(stored.default.as_ref()) else {
             return Ok(None);
@@ -94,7 +105,8 @@ impl LocalRunProfileStore {
             (profile.graph, profile.runtime) =
                 expansion::expand(&stored, profile.graph, profile.runtime, Some(name))?;
         }
-        Ok(Some(profile))
+        let catalog = launches::collect(&stored, &profile.graph, Some(name))?;
+        Ok(Some((profile, catalog)))
     }
 
     fn snapshot(&self) -> Result<StoredProfiles, NativeV2CliError> {

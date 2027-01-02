@@ -77,6 +77,29 @@ impl TargetEndpoint {
         TargetClient::new(&self.connector, &self.connector.registry.0.name)
     }
 
+    /// Resume only a lease-bound registered handoff. The server checks the
+    /// observed suspension and revision again before creating a successor.
+    pub async fn resume_handoff(
+        &self,
+        request: openengine_cluster_protocol::TargetRunRequest,
+        revision: openengine_cluster_protocol::Cursor,
+    ) -> Result<openengine_cluster_protocol::RunResumeResult, NativeV2CliError> {
+        if !self.reverse || request.github_token_checkout_only {
+            return Err(NativeV2CliError::Target(
+                "handoff continuation requires a registered relay and resumable authority".into(),
+            ));
+        }
+        let mut params = openengine_cluster_protocol::RunResumeParams::new(request.run_id);
+        params.if_revision = Some(revision);
+        params.connections = request.connections;
+        params.connection_resolver = request.connection_resolver;
+        params.github_token = request.github_token;
+        params.git_credentials = request.git_credentials;
+        params.commit_identity = request.commit_identity;
+        params.commit_co_author = request.commit_co_author;
+        self.client().resume_registered(params).await
+    }
+
     /// Read the credential-free admitted definition over a registered connection.
     pub async fn history_definition(
         &self,

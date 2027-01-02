@@ -375,6 +375,7 @@ impl NodeSnapshot {
             NodeState::Completed { outcome, .. } => Some(outcome),
             NodeState::Active
             | NodeState::SuspendedWait { .. }
+            | NodeState::SuspendedHandoff { .. }
             | NodeState::SuspendedInbox { .. }
             | NodeState::SuspendedRequest { .. }
             | NodeState::Voided { .. } => None,
@@ -388,6 +389,9 @@ pub enum NodeState {
     Active,
     /// No process remains; the continuation may settle this wait only once its due time is reached.
     SuspendedWait {
+        at: Cursor,
+    },
+    SuspendedHandoff {
         at: Cursor,
     },
     SuspendedInbox {

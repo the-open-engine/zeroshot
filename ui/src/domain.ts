@@ -22,14 +22,15 @@ export type Binding = {
   mcp?: Record<string, string[] | '*'>;
   [key: string]: any;
 };
-type Postmortem = {
+type GlobalAgent = {
+  instructions?: string;
   enabled?: boolean;
   sourceNode?: string;
   runtime?: Binding;
   timeoutMs?: number;
 };
 export type Runtime = {
-  globalAgents?: { postmortem?: Postmortem };
+  globalAgents?: { postmortem?: GlobalAgent; handoffReconciliation?: GlobalAgent };
   harness: string;
   provider: string;
   size?: string | null;
@@ -201,8 +202,9 @@ export function replaceNode(document: Document, name: string, replacement: Graph
       next.runtime.nodes = { ...next.runtime.nodes, [replacement.name]: next.runtime.nodes[name] };
       delete next.runtime.nodes[name];
     }
-    const postmortem = next.runtime.globalAgents?.postmortem;
-    if (postmortem?.sourceNode === name) postmortem.sourceNode = replacement.name;
+    for (const config of Object.values(next.runtime.globalAgents ?? {})) {
+      if (config?.sourceNode === name) config.sourceNode = replacement.name;
+    }
     rewriteReferences(next.graph, name, replacement.name);
   }
   const names = new Set(
@@ -508,6 +510,27 @@ export function wrapBody(document: Document, parent: string): { document: Docume
   return { document: replaceNode(document, parent, { ...group, body }), name };
 }
 
+function runtimeBindings(runtime: any): [string, any][] {
+  const bindings = Object.entries(runtime.nodes) as [string, any][];
+  const agents = runtime.globalAgents;
+  if (agents != null && (typeof agents !== 'object' || Array.isArray(agents)))
+    throw new Error('Global agent settings must be objects.');
+  for (const name of ['postmortem', 'handoffReconciliation']) {
+    const agent = agents?.[name];
+    if (agent == null) continue;
+    if (typeof agent !== 'object' || Array.isArray(agent))
+      throw new Error('Global agent settings must be objects.');
+    const label = name === 'postmortem' ? 'Postmortem' : 'Reconciliation';
+    if (agent.sourceNode != null && typeof agent.sourceNode !== 'string')
+      throw new Error(`${label} sourceNode must be text.`);
+    const lane = agent.runtime?.lane;
+    if (lane != null && (typeof lane.harness !== 'string' || typeof lane.provider !== 'string'))
+      throw new Error(`${label} harness and provider must be text.`);
+    if (agent.runtime != null) bindings.push([name, agent.runtime]);
+  }
+  return bindings;
+}
+
 function assertRuntime(value: any): void {
   if (
     !value.graph ||
@@ -524,17 +547,7 @@ function assertRuntime(value: any): void {
     if (typeof value.runtime[key] !== 'string') throw new Error(`Runtime ${key} must be text.`);
   if (value.runtime.size != null && typeof value.runtime.size !== 'string')
     throw new Error('Runtime size must be text.');
-  const postmortem = value.runtime.globalAgents?.postmortem;
-  for (const config of [value.runtime.globalAgents, postmortem])
-    if (config != null && (typeof config !== 'object' || Array.isArray(config)))
-      throw new Error('Global agent settings must be objects.');
-  if (postmortem?.sourceNode != null && typeof postmortem.sourceNode !== 'string')
-    throw new Error('Postmortem sourceNode must be text.');
-  const lane = postmortem?.runtime?.lane;
-  if (lane != null && (typeof lane.harness !== 'string' || typeof lane.provider !== 'string'))
-    throw new Error('Postmortem harness and provider must be text.');
-  const bindings = Object.entries(value.runtime.nodes) as [string, any][];
-  if (postmortem?.runtime != null) bindings.push(['postmortem', postmortem.runtime]);
+  const bindings = runtimeBindings(value.runtime);
   for (const [name, binding] of bindings) {
     if (
       !binding ||

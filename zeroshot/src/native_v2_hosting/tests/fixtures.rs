@@ -111,6 +111,7 @@ pub(super) fn hosting_config(storage_root: PathBuf) -> ProductionHostingConfig {
         memory_storage: None,
         memory_backend: None,
         operator_diagnostic_output: None,
+        registered_launches: None,
         workspace_storage: None,
         workspace_checkpoint_opt_out: false,
         delivery_validation: None,

@@ -68,6 +68,20 @@ pub struct HostedWorkspace {
 /// history and final output storage must remain independent of workspace snapshot storage.
 #[async_trait]
 pub trait HostedWorkspaceStorage: Send + Sync {
+    fn git_launch_port(
+        &self,
+        _run: &RunId,
+    ) -> Option<Arc<dyn crate::native_v2_request::handoff::hosted::GitLaunchPort>> {
+        None
+    }
+
+    fn launch_controller(
+        &self,
+        _run: &RunId,
+    ) -> Option<Arc<dyn crate::native_v2_request::launch::RunLaunchController>> {
+        None
+    }
+
     /// Enable only after authenticated routing, matching, fencing and continuation are available.
     fn supports_request_inbox(&self) -> bool {
         false

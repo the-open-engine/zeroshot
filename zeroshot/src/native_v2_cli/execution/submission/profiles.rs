@@ -17,6 +17,8 @@ pub(super) use retry::ProfileRetry;
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct ResolvedRunProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) launches: Option<Box<crate::native_v2_cli::local::LaunchCatalog>>,
     pub(super) profile_name: Option<openengine_cluster_protocol::RunLaunchName>,
     pub(super) graph: GraphSpec,
     pub(super) runtime: RuntimePlan,
@@ -37,14 +39,7 @@ where
 {
     match &run.selection {
         RunSelection::Inline { graph, runtime } => {
-            let (graph, runtime) =
-                materialize_profile(graph, runtime, run.target.as_deref()).await?;
-            Ok(ResolvedRunProfile {
-                profile_name: None,
-                graph,
-                runtime,
-                remote_selector: None,
-            })
+            materialize_profile(graph, runtime, run.target.as_deref()).await
         }
         RunSelection::Profile(reference) => {
             resolve_stored_profile(run.target.as_deref(), reference.as_ref(), backend).await
@@ -73,10 +68,13 @@ async fn resolve_stored_profile_with_store<B: NativeV2CliBackend>(
     let lookup = StoredProfileLookup { target, backend };
     if reference
         .is_none_or(|reference| matches!(reference.qualifier, None | Some(ProfileQualifier::Local)))
-        && let Some(profile) = local.expanded_for_run(reference.map(|reference| &reference.name))?
+        && let Some((profile, launches)) =
+            local.resolve_for_submission(reference.map(|reference| &reference.name))?
     {
         require_supported_placement(target, &profile.graph)?;
-        return Ok(from_profile(profile, None));
+        let mut resolved = from_profile(profile, None);
+        resolved.launches = launches.into_option();
+        return Ok(resolved);
     }
     for scope in profile_scopes(reference, target, backend).await? {
         if let Some(profile) = lookup.find(scope, reference).await? {
@@ -198,6 +196,7 @@ fn from_profile(
     remote_selector: Option<RunProfileSelector>,
 ) -> ResolvedRunProfile {
     ResolvedRunProfile {
+        launches: None,
         profile_name: Some(
             openengine_cluster_protocol::RunLaunchName::new(profile.name.as_str())
                 .expect("validated profile names fit launch names"),
@@ -212,14 +211,24 @@ pub(in crate::native_v2_cli::execution) async fn materialize_profile(
     selection: &RunGraph,
     runtime_source: &RunRuntime,
     target: Option<&str>,
-) -> Result<(GraphSpec, RuntimePlan), NativeV2CliError> {
-    let (mut graph, mut runtime) = load_profile(selection, runtime_source)?;
+) -> Result<ResolvedRunProfile, NativeV2CliError> {
+    let (graph, runtime) = load_profile(selection, runtime_source)?;
     require_supported_placement(target, &graph)?;
-    if LocalRunProfileStore::has_imports(&graph) {
-        (graph, runtime) = LocalRunProfileStore::production()?.expand(graph, runtime, None)?;
-    }
+    let (graph, runtime, launches) = if LocalRunProfileStore::has_imports(&graph)
+        || (target.is_none() && !crate::native_v2_request::launch::nodes(&graph.root).is_empty())
+    {
+        LocalRunProfileStore::production()?.resolve_inline(graph, runtime)?
+    } else {
+        (graph, runtime, Default::default())
+    };
     validate_profile(&graph, &runtime).await?;
-    Ok((graph, runtime))
+    Ok(ResolvedRunProfile {
+        launches: launches.into_option(),
+        profile_name: None,
+        graph,
+        runtime,
+        remote_selector: None,
+    })
 }
 
 pub(in crate::native_v2_cli::execution) fn load_profile(

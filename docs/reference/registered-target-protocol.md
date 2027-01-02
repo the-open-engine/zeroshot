@@ -161,3 +161,16 @@ Reconnect with the stored token, send a fresh greeting and start with an empty s
 table. The stock runner doubles retry delays from 1 to 30 seconds and resets on
 connection. A stream close or socket loss never means stop. Recover uncertain starts
 by [run ID and submission key](runner-operations.md#lost-replies).
+
+## Child runs
+
+The optional `runLaunches` capability signals support for controller-managed run
+invocations. A runner must also meet the workspace, history, checkpoint and file
+requirements of its assignment. A fresh child requires `runWorkspaces`. A runner
+without that capability still accepts supported Git-backed work.
+
+A [Handoff](../guides/run-handoffs.md) parent retains its workspace on the original
+registration when suspended. Its execution slot is reusable. The controller
+resumes the current wait using the observed revision and fresh authorization.
+The runner keeps its registration credential in the serving process. Workers only
+receive their own declared inputs and credentials.

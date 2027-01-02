@@ -386,6 +386,8 @@ async fn harness_with_options(
                     crate::native_v2_request::ASK_WORKER_REF
                         | crate::native_v2_wait::WAIT_WORKER_REF
                         | crate::native_v2_request::inbox::INBOX_WORKER_REF
+                        | openengine_cluster_protocol::HANDOFF_WORKER_REF
+                        | openengine_cluster_protocol::TRIGGER_WORKER_REF
                 )
             }) {
                 return (name, json!({"kind":"request"}));
@@ -479,6 +481,8 @@ async fn harness_with_options(
     }
 }
 
+#[path = "tests/launch.rs"]
+mod launch;
 #[path = "tests/support_graph.rs"]
 mod support_graph;
 use support_graph::*;

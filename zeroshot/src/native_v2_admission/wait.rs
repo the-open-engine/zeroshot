@@ -3,6 +3,14 @@ use super::{NativeV2AdmissionError, validation::ExecutableDeclaration};
 use crate::native_v2_wait;
 
 pub(super) fn validate_timeouts(node: &GraphNode) -> Result<(), NativeV2AdmissionError> {
+    if let GraphNode::Verifier(v) = node {
+        crate::native_v2_request::launch::validate_declaration(v).map_err(|detail| {
+            NativeV2AdmissionError::InvalidRuntimeBinding {
+                node: v.name.clone(),
+                detail,
+            }
+        })?;
+    }
     if let GraphNode::Verifier(inbox) = node
         && inbox.worker.as_str() == crate::native_v2_request::inbox::INBOX_WORKER_REF
         && !inbox.artifacts.is_empty()
@@ -39,6 +47,18 @@ pub(super) fn validate_binding(
     node: &ExecutableDeclaration,
     binding: &NodeRuntimeBinding,
 ) -> Result<(), NativeV2AdmissionError> {
+    if openengine_cluster_protocol::RunRelationship::from_worker(node.worker.as_str()).is_some() {
+        return if node.contract.verifier.is_some()
+            && matches!(binding, NodeRuntimeBinding::Request {})
+        {
+            Ok(())
+        } else {
+            Err(NativeV2AdmissionError::InvalidRuntimeBinding {
+                node: node.name.clone(),
+                detail: "run launches require a verifier with the request binding".to_owned(),
+            })
+        };
+    }
     let wait = node.worker.as_str() == native_v2_wait::WAIT_WORKER_REF;
     let ask = node.worker.as_str() == crate::native_v2_request::ASK_WORKER_REF;
     let inbox = node.worker.as_str() == crate::native_v2_request::inbox::INBOX_WORKER_REF;

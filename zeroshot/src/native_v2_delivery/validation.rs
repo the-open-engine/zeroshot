@@ -135,6 +135,13 @@ impl TrustedDeliveryValidator {
         self
     }
 
+    pub(crate) fn for_candidate(&self, workspace: &Path) -> io::Result<Self> {
+        let mut validator = Self::new(self.path.clone(), workspace)?;
+        validator.resource = self.resource.clone();
+        validator.active = self.active.clone();
+        Ok(validator)
+    }
+
     pub(crate) fn workspace(&self) -> &Path {
         &self.workspace
     }

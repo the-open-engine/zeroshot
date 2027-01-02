@@ -450,7 +450,10 @@ impl Engine<'_> {
             .filter(|index| !selected(*index))
             .chain(winners.into_iter().flatten().map(|(index, _)| *index));
         let mut results = Vec::with_capacity(branches.len());
+        // Replay still follows winner history, but workspace effects follow authored order.
+        let mut returns = BTreeMap::new();
         for index in order {
+            let before = self.retained_handoffs.len();
             let mut local = context.clone();
             local.local_writes.clear();
             let retained = selected(index);
@@ -487,8 +490,13 @@ impl Engine<'_> {
             if !retained && winners.is_some() {
                 drop(self.take_trace_since(checkpoint));
             }
+            if self.retained_handoffs.len() > before {
+                returns.insert(index, self.retained_handoffs.split_off(before));
+            }
             results.push((index, (status, local)));
         }
+        self.retained_handoffs
+            .extend(returns.into_values().flatten());
         results.sort_by_key(|(index, _)| *index);
         Ok(results.into_iter().map(|(_, result)| result).collect())
     }

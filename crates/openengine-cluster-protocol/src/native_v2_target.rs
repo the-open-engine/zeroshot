@@ -843,6 +843,12 @@ pub struct TargetLogSelectionDiscovery {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "snake_case")]
 pub struct TargetDiscoveryExtensions {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_run_launches"
+    )]
+    pub run_launches: Option<TargetRunLaunchesDiscovery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_selection: Option<TargetLogSelectionDiscovery>,
     #[serde(
@@ -1002,7 +1008,8 @@ impl TargetDiscoveryExtensions {
     }
 
     const fn controller_extensions_empty(&self) -> bool {
-        self.request_inbox.is_none()
+        self.run_launches.is_none()
+            && self.request_inbox.is_none()
             && self.run_suspension.is_none()
             && self.steering.is_none()
             && self.hosted_run_controls.is_none()
@@ -1039,6 +1046,23 @@ impl TargetDiscoveryExtensions {
             && self.postmortem_runtime.is_none()
             && self.decision_models.is_none()
     }
+}
+
+pub const RUN_LAUNCHES_KIND: &str = "openengine.run-launches/v1";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetRunLaunchesDiscovery {
+    pub kind: String,
+}
+
+fn deserialize_run_launches<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<TargetRunLaunchesDiscovery>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<TargetRunLaunchesDiscovery>(value)
+        .ok()
+        .filter(|v| v.kind == RUN_LAUNCHES_KIND))
 }
 
 impl TargetDiscoveryDocument {

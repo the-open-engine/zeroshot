@@ -106,6 +106,7 @@ struct RequestCapabilities<'a> {
     resource_resolution: bool,
     issue_references: bool,
     request_ask: bool,
+    run_launches: bool,
     request_wait: bool,
     request_inbox: bool,
 }
@@ -614,6 +615,10 @@ impl TargetHttpControlAuthority {
                         &request.submission.graph.root,
                         zeroshot_engine::native_v2_request::inbox::INBOX_WORKER_REF,
                     ),
+                run_launches: !crate::native_v2_request::launch::nodes(
+                    &request.submission.graph.root,
+                )
+                .is_empty(),
                 request_wait: graph_has_worker(
                     &request.submission.graph.root,
                     zeroshot_engine::native_v2_wait::WAIT_WORKER_REF,
@@ -765,6 +770,11 @@ fn require_request_capabilities(
             "target does not advertise openengine.run-workspaces/v1",
         ));
     }
+    if capabilities.run_launches && !controller.run_launches {
+        return Err(authority_error(
+            "target does not advertise controller-owned run launches",
+        ));
+    }
     if capabilities.request_inbox && !controller.request_inbox {
         return Err(authority_error(
             "target does not advertise openengine.request-inbox/v1",
@@ -853,6 +863,7 @@ fn require_profile_capabilities(
         )
     }) && !controller.request_wait
         && !controller.request_ask
+        && !controller.run_launches
     {
         return Err(authority_error(
             "target does not advertise openengine.request-wait/v1",

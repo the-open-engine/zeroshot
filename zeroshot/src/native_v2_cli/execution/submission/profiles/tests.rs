@@ -117,7 +117,7 @@ async fn management_contract_selects_and_materializes_profiles() {
     let materialized = materialize_profile(&selection, &runtime_source, None)
         .await
         .assert_value();
-    assert_eq!(materialized, (graph, runtime));
+    assert_eq!((materialized.graph, materialized.runtime), (graph, runtime));
 
     let unsupported = graph_fixture("worker", json!({"kind":"null"}));
     std::fs::write(&graph_path, serde_json::to_vec(&unsupported).assert_value()).assert_value();
@@ -134,26 +134,13 @@ async fn management_contract_selects_and_materializes_profiles() {
 async fn wave6_cli_contract_remote_profile_resolution_preserves_selector_and_payload() {
     let backend = FakeBackend::default();
     let run = RunCommand {
-        requests: None,
-        workspace: None,
-        controller: Default::default(),
-        cwd: None,
-        worktree: None,
-        source_connection: None,
-        source_forge: None,
-
-        environment: None,
         target: Some("prod".to_owned()),
-        title: RunTitle::new("Use a stored profile").assert_value(),
         input: "unused.json".into(),
-        selection: RunSelection::Profile(Some(reference("beta", Some(ProfileQualifier::Org)))),
-        repository: None,
-        branch: None,
-        revision: None,
         detach: true,
-        validate_only: false,
-        submission_key: None,
-        forward_github_token: false,
+        ..RunCommand::fixture(
+            RunTitle::new("Use a stored profile").assert_value(),
+            RunSelection::Profile(Some(reference("beta", Some(ProfileQualifier::Org)))),
+        )
     };
 
     let resolved = resolve_run_profile(&run, &backend).await.assert_value();

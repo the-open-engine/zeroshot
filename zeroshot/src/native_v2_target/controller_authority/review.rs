@@ -74,6 +74,7 @@ impl TargetHttpControlAuthority {
                     runtime: Some(resolution.runtime),
                     task_resolution: true,
                     request_ask: false,
+                    run_launches: false,
                     request_wait: false,
                     request_inbox: false,
                     ..Default::default()

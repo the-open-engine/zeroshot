@@ -45,7 +45,13 @@ impl NativeV2Supervisor {
             .branches
             .values()
             .filter_map(|branch| branch.suspension.as_ref())
-            .min_by_key(|hold| (hold.due_at().is_none(), hold.due_at()))
+            .min_by_key(|hold| {
+                (
+                    hold.due_at().is_none(),
+                    hold.due_at(),
+                    !matches!(hold, RunSuspension::Handoff { .. }),
+                )
+            })
         else {
             return Ok(None);
         };
@@ -151,6 +157,8 @@ impl NativeV2Supervisor {
                 crate::native_v2_request::ASK_WORKER_REF
                     | crate::native_v2_wait::WAIT_WORKER_REF
                     | crate::native_v2_request::inbox::INBOX_WORKER_REF
+                    | openengine_cluster_protocol::HANDOFF_WORKER_REF
+                    | openengine_cluster_protocol::TRIGGER_WORKER_REF
             ) {
                 workers.push(dispatch);
                 continue;
@@ -161,7 +169,11 @@ impl NativeV2Supervisor {
             {
                 return Ok(true);
             }
-            if dispatch.worker.as_str() == crate::native_v2_request::ASK_WORKER_REF {
+            if openengine_cluster_protocol::RunRelationship::from_worker(dispatch.worker.as_str())
+                .is_some()
+            {
+                self.execute_launch(program, &dispatch, boundary).await?;
+            } else if dispatch.worker.as_str() == crate::native_v2_request::ASK_WORKER_REF {
                 let artifacts = paths
                     .remove(&dispatch.reference.execution)
                     .unwrap_or_default();
@@ -290,6 +302,7 @@ impl<'a> ParkedBranches<'a> {
     ) -> Result<Self, NativeV2SupervisorError> {
         let mut timer = None;
         let mut request = None;
+        let mut handoff = None;
         let mut keep_in_place = false;
         let mut sleep = Duration::from_secs(60);
         for (id, branch) in &snapshot.branches {
@@ -337,13 +350,17 @@ impl<'a> ParkedBranches<'a> {
                         sleep = sleep.min(remaining);
                     }
                 }
+                RunSuspension::Handoff { .. } => {
+                    handoff.get_or_insert(hold);
+                    sleep = sleep.min(Duration::from_secs(1));
+                }
                 RunSuspension::Command { .. } => return Err(NativeV2SupervisorError::InvalidState),
             }
         }
         Ok(Self {
             timer,
-            request,
-            keep_in_place,
+            request: handoff.or(request),
+            keep_in_place: keep_in_place && handoff.is_none(),
             sleep,
         })
     }

@@ -176,14 +176,38 @@ pub(super) fn workers() -> Result<Vec<Value>, ApiError> {
             json!(inbox::output_schema().map_err(internal)?),
             json!(inbox::signal_labels().map_err(internal)?),
         ),
+        (
+            "handoff",
+            "Handoff",
+            "handoff",
+            openengine_cluster_protocol::HANDOFF_WORKER_REF,
+            Ok(openengine_cluster_protocol::PayloadType::Null),
+            json!({"kind":"null"}),
+            json!({"launch":["succeeded"]}),
+        ),
+        (
+            "trigger",
+            "Trigger",
+            "trigger",
+            openengine_cluster_protocol::TRIGGER_WORKER_REF,
+            Ok(openengine_cluster_protocol::PayloadType::Null),
+            json!({"kind":"record","fields":{"runId":{"required":true,"type":{"kind":"string"}}}}),
+            json!({"launch":["accepted"]}),
+        ),
     ] {
+        let mut node = json!({
+            "kind":"verifier", "name":name, "worker":worker,
+            "input":input.map_err(internal)?, "output":output, "signals":signals,
+            "diagnostic":wait::diagnostic_schema().map_err(internal)?,
+            "inputBindings":[],"writeBindings":[],"attempts":1
+        });
+        if openengine_cluster_protocol::RunRelationship::from_worker(worker).is_some() {
+            node["launch"] =
+                json!({"profile":"child","environment":"default","workspace":{"kind":"fresh"}});
+        }
         result.push(json!({
             "id":id, "label":label, "runtimeKind":"request",
-            "workerRefs":[worker],"runtimeBinding":{"kind":"request"},
-            "node":{"kind":"verifier", "name":name, "worker":worker,
-                "input":input.map_err(internal)?, "output":output, "signals":signals,
-                "diagnostic":wait::diagnostic_schema().map_err(internal)?,
-                "inputBindings":[],"writeBindings":[],"attempts":1}
+            "workerRefs":[worker],"runtimeBinding":{"kind":"request"}, "node":node
         }));
     }
     result.push(decision_worker()?);

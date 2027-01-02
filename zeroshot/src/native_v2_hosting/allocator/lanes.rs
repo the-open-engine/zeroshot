@@ -65,23 +65,30 @@ impl ProductionCapsuleAllocator {
         filesystem: &CapsuleFilesystem,
         process_pool: HostedProcessPool,
     ) -> Result<Vec<NativeV2HarnessConfig>, CapsuleAllocationUnavailable> {
+        Self::contained_lanes(&self.config, admitted, filesystem, process_pool)
+    }
+
+    pub(super) fn contained_lanes(
+        config: &crate::native_v2_hosting::ProductionHostingConfig,
+        admitted: &AdmittedRun,
+        filesystem: &CapsuleFilesystem,
+        process_pool: HostedProcessPool,
+    ) -> Result<Vec<NativeV2HarnessConfig>, CapsuleAllocationUnavailable> {
         let run_root = filesystem
             .workspace
             .parent()
             .ok_or(CapsuleAllocationUnavailable::Runtime)?;
-        let search_path = environment::search_path(run_root, &self.config.executable_search_path);
+        let search_path = environment::search_path(run_root, &config.executable_search_path);
         let shared = workspace_environment(admitted, run_root);
-        let registry = self.config.harnesses();
+        let registry = config.harnesses();
         admitted
             .runtime
             .lanes()
             .into_iter()
             .map(|lane| {
-                let launch = crate::harnesses::adapters::core::contained_launch(
-                    &self.config,
-                    lane.harness_name(),
-                )
-                .ok_or(CapsuleAllocationUnavailable::Runtime)?;
+                let launch =
+                    crate::harnesses::adapters::core::contained_launch(config, lane.harness_name())
+                        .ok_or(CapsuleAllocationUnavailable::Runtime)?;
                 let mut base_environment = launch.environment;
                 base_environment.extend(shared.clone());
                 registry
@@ -95,7 +102,7 @@ impl ProductionCapsuleAllocator {
                         base_environment,
                         host: HarnessHost::Contained {
                             process_pool,
-                            chatgpt: self.config.direct_chatgpt.clone(),
+                            chatgpt: config.direct_chatgpt.clone(),
                         },
                     })
                     .map_err(|_| CapsuleAllocationUnavailable::Runtime)

@@ -313,6 +313,8 @@ impl NativeV2TargetServer {
         let binding = ConnectionBinding::new(
             Arc::new(TargetOecpBackend {
                 controller,
+                registered_handoffs: matches!(self.access, TargetServerAccess::Registered(_))
+                    && self.workspace_checkpoints(),
                 private_tasks: self.access.private_tasks(),
                 workspace_recovery: self.workspace_recovery(),
                 workspace_checkpoints: self.workspace_checkpoints(),
@@ -595,6 +597,12 @@ impl NativeV2TargetServer {
             .with_issue_references()
             .with_steering();
         if matches!(self.access, TargetServerAccess::Registered(_)) {
+            if self.workspace_checkpoints() {
+                document.extensions.run_launches =
+                    Some(openengine_cluster_protocol::TargetRunLaunchesDiscovery {
+                        kind: openengine_cluster_protocol::RUN_LAUNCHES_KIND.to_owned(),
+                    });
+            }
             document.extensions.deferred_provider_access = Some(
                 openengine_cluster_protocol::TargetDeferredProviderAccessDiscovery {
                     kind: openengine_cluster_protocol::DEFERRED_PROVIDER_ACCESS_KIND.to_owned(),
@@ -769,6 +777,7 @@ enum BearerPurpose {
 struct TargetOecpBackend {
     controller: Arc<NativeV2PlatformController>,
     private_tasks: bool,
+    registered_handoffs: bool,
     workspace_recovery: bool,
     workspace_checkpoints: bool,
     script_bindings: bool,
@@ -1043,6 +1052,29 @@ impl ClusterBackend for TargetOecpBackend {
         context: &ConnectionContext,
         mut params: RunResumeParams,
     ) -> Result<RunResumeResult, BackendError> {
+        if self.registered_handoffs
+            && params.from.is_none()
+            && params.runtime.is_none()
+            && params.discard_workspace_changes.is_none()
+            && params.if_revision.is_some()
+        {
+            let current = ClusterBackend::run_status(
+                self.controller.as_ref(),
+                context,
+                RunStatusParams::new(params.run_id.clone()),
+            )
+            .await?;
+            if matches!(
+                current.status,
+                openengine_cluster_protocol::RunStatus::Suspended {
+                    suspension: openengine_cluster_protocol::RunSuspension::Handoff { .. },
+                    ..
+                }
+            ) && Some(current.at_cursor) == params.if_revision
+            {
+                return ClusterBackend::run_resume(self.controller.as_ref(), context, params).await;
+            }
+        }
         if !self.workspace_recovery {
             return Err(workspace_recovery_unavailable());
         }

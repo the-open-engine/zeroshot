@@ -2,6 +2,8 @@
 
 use super::*;
 
+#[path = "handoff.rs"]
+pub(super) mod handoff;
 #[path = "registered.rs"]
 mod registered;
 pub(in crate::native_v2_hosting) use registered::NativeAllocator;
@@ -423,7 +425,7 @@ impl ProductionCapsuleState {
         Ok(owned)
     }
 
-    fn materialize_inputs(
+    pub(super) fn materialize_inputs(
         &self,
         files: &crate::native_v2_files::WorkspaceFiles,
         restart: bool,

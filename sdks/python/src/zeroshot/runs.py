@@ -16,6 +16,7 @@ class RunRequest:
     """Inputs for one custom Zeroshot graph run.
 
     Args:
+        bind_environments: Local pairs of launch aliases and environment definition file paths.
         requests: Set to "invoker" to route questions exclusively to the authenticated calling
             run on a supporting hosted target. None preserves ordinary routing.
         title: Human-readable persisted run title.
@@ -60,6 +61,7 @@ class RunRequest:
     workspace_seeds: tuple[str, ...] = ()
     copy_workspace: bool = False
     requests: Literal["invoker"] | None = None
+    bind_environments: tuple[tuple[str, str | Path], ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -189,12 +191,14 @@ class _RunObservation:
     graph_result: RunResult | None = None
     controller: ControllerObservation | None = None
     suspend_requested: bool = False
-    reason: Literal["command", "wait", "request", "inbox"] | None = None
+    reason: Literal["command", "wait", "request", "inbox", "handoff"] | None = None
     node: str | None = None
     created_at: int | None = None
     due_at: int | None = None
     request: HumanRequest | None = None
     inbox_wait: JsonValue = None
+    child_run_id: str | None = None
+    handoff_children: tuple[str, ...] = ()
     workspace: JsonValue = None
     delivery_status: DeliveryStatus | None = None
 
@@ -221,6 +225,8 @@ class RunStatus(_RunObservation):
         created_at: Suspension time in Unix epoch milliseconds.
         due_at: Earliest continuation time for a suspended wait, in epoch milliseconds.
         request: Human request contract when suspended for a request.
+        child_run_id: Public ID of the handoff child.
+        handoff_children: Other pending handoff children.
         inbox_wait: Original occurrence, optional child filter, warm cutoff and inbox deadline.
         steers: Human and peer messages with recorded receiving executions.
         omitted_steers: Older directions omitted by the bounded status listing.
@@ -258,6 +264,8 @@ class RunSummary(_RunObservation):
         created_at: Suspension time in Unix epoch milliseconds.
         due_at: Earliest continuation time for a suspended wait, in epoch milliseconds.
         request: Human request contract when suspended for a request.
+        child_run_id: Public ID of the handoff child.
+        handoff_children: Other pending handoff children.
         inbox_wait: Original occurrence, optional child filter, warm cutoff and inbox deadline.
         workspace: Native workspace selection, or None in repository mode.
     """

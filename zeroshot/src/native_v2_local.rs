@@ -38,6 +38,7 @@ mod forge;
 mod registered;
 pub(crate) use registered::{registered_providers, validate_registered_logins};
 mod source;
+pub(crate) use source::transport_repository;
 pub(crate) use forge::{check_forge_access, check_restored_forge_access};
 use source::resolved_git_source;
 pub(crate) use source::validate_remote_base_branch;
@@ -173,6 +174,11 @@ pub(crate) async fn validate_clean_checkout(
     git_program: &Path,
 ) -> Result<(), LocalCompositionError> {
     if crate::native_v2_admission::delivery_capabilities(&prepared.submission.graph.root).is_empty()
+        && crate::native_v2_request::handoff::publishing_node(
+            &prepared.submission.graph.root,
+            false,
+        )
+        .is_none()
     {
         return Ok(());
     }
@@ -267,7 +273,10 @@ pub(crate) fn prepare_local_source(
     git_program: &Path,
 ) -> Result<(PathBuf, Option<ResolvedSource>), LocalCompositionError> {
     let selected = selected_local_directory(request, invoking_directory);
-    if request.intent.workspace.is_some() {
+    let publishes =
+        crate::native_v2_request::handoff::publishing_node(&request.intent.graph.root, false)
+            .is_some();
+    if request.intent.workspace.is_some() && !publishes {
         let workspace =
             std::fs::canonicalize(&selected).map_err(|_| LocalCompositionError::Workspace)?;
         if !workspace.is_dir() {
@@ -276,8 +285,9 @@ pub(crate) fn prepare_local_source(
         return Ok((workspace, None));
     }
     let workspace = resolve_workspace(&selected, git_program)?;
-    let required =
-        !crate::native_v2_admission::delivery_capabilities(&request.intent.graph.root).is_empty();
+    let required = publishes
+        || !crate::native_v2_admission::delivery_capabilities(&request.intent.graph.root)
+            .is_empty();
     let source = match &request.source {
         Some(source) => Some(source.resolved.clone()),
         None if required => Some(resolved_git_source(
@@ -656,6 +666,11 @@ fn build_local_candidate_config(
                     native_environment,
                 )?,
                 review_binding_recorder,
+                handoff_return: crate::native_v2_request::handoff::ReturnAuthority::load(
+                    storage, admitted,
+                )
+                .map_err(LocalCompositionError::CheckoutInspection)?
+                .map(|authority| authority.local(native_environment)),
                 recovered_review,
                 token: github_token.map(Arc::<str>::from),
                 token_file: github_token_file,

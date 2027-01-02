@@ -158,20 +158,37 @@ impl RuntimePlan {
             .filter(|_| config.enabled && self.active_memory.enabled())
     }
 
+    /// Explicit conflict repair is prepared even when Active Memory is disabled.
+    #[must_use]
+    pub fn handoff_reconciliation_runtime(&self) -> Option<&NodeRuntimeBinding> {
+        self.global_agents.handoff_reconciliation.runtime.as_deref()
+    }
+
     /// Bindings requiring provider, lane and connection preparation for this run.
     pub fn execution_bindings(&self) -> impl Iterator<Item = &NodeRuntimeBinding> {
-        self.nodes.values().chain(self.postmortem_runtime())
+        self.nodes
+            .values()
+            .chain(self.postmortem_runtime())
+            .chain(self.handoff_reconciliation_runtime())
     }
 
     pub fn execution_bindings_mut(&mut self) -> impl Iterator<Item = &mut NodeRuntimeBinding> {
         let enabled = self.postmortem_runtime().is_some();
-        self.nodes.values_mut().chain(
-            self.global_agents
-                .postmortem
-                .runtime
-                .as_deref_mut()
-                .filter(move |_| enabled),
-        )
+        self.nodes
+            .values_mut()
+            .chain(
+                self.global_agents
+                    .postmortem
+                    .runtime
+                    .as_deref_mut()
+                    .filter(move |_| enabled),
+            )
+            .chain(
+                self.global_agents
+                    .handoff_reconciliation
+                    .runtime
+                    .as_deref_mut(),
+            )
     }
 
     /// Distinct effective lanes of the agent bindings, ordered by opaque harness/provider names.

@@ -949,6 +949,10 @@ struct RunArgs {
     #[arg(long, value_name = "FILE", conflicts_with = "no_environment")]
     environment: Option<PathBuf>,
 
+    /// Bind a local child environment to its JSON definition. Repeat for each alias.
+    #[arg(long, value_name = "NAME=FILE", conflicts_with = "target")]
+    bind_environment: Vec<String>,
+
     /// Send an empty environment ({}) to bypass the target's configured default.
     #[arg(long, conflicts_with = "environment")]
     no_environment: bool,

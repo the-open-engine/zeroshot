@@ -116,6 +116,7 @@ impl NativeV2Supervisor {
 
     pub(super) async fn cancel_voids(
         &self,
+        program: &RunProgram,
         voids: Vec<(ExecutionId, ExecutionVoidReason)>,
         active: &mut ActiveDispatches,
     ) -> Result<(), NativeV2SupervisorError> {
@@ -133,6 +134,8 @@ impl NativeV2Supervisor {
                     &self.run_id,
                     vec![RunEvent::ExecutionVoided { reference, reason }],
                 )
+                .await?;
+            self.abandon_handoff(program, &snapshot.executions[&id])
                 .await?;
         }
         // Retire parked waits before cancellation cleanup can block. A receipt can

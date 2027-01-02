@@ -164,6 +164,19 @@ servers are available. Existing selections stay visible and editable when a serv
 disappears. Choosing a subset requires at least one tool before saving. The native setup service
 returns per-node `mcpRequirements` separately from environment requirements when present.
 
+## Handoff and Trigger
+
+Both workers use the request binding on a verifier. The inspector stores the saved profile,
+environment, additional allowed pairs, workspace and requested return artifacts in
+`node.launch`. Changing worker replaces its contract. Switching away from a launch clears
+that declaration. The runtime dialog edits the parent’s Hand-off reconciliation settings
+separately from postmortem settings.
+
+A sleeping Handoff reports the first child in `childRunId` and siblings in
+`handoffChildren`. The history view shows the waiting node and these public IDs.
+Only the controller can submit a child or wake the parent. See the
+[handoff guide](../docs/guides/run-handoffs.md) for the graph and result contracts.
+
 ## File capabilities
 
 The host maps environment `seeds` into `submission.workspace.seeds` at launch. Embedded hosts

@@ -44,6 +44,14 @@ export const nodeIcons: Record<string, typeof Bot> = {
 
 export function nodePresentation(document: Document, node: GraphNode, workers: WorkerOption[]) {
   const binding = bindingFor(document.runtime, node.name);
+  if (node.launch && binding?.kind === 'request') {
+    return {
+      Icon: Workflow,
+      label: activityLabel(node.kind, binding.kind, node.worker),
+      delivery: false,
+      detail: [node.launch.profile, node.launch.environment].filter(Boolean).join(' · '),
+    };
+  }
   const worker = workerOption(node, binding, workers);
   const delivery =
     executable(node) && (isDeliveryKind(worker?.runtimeKind) || isDeliveryKind(binding?.kind));
@@ -89,6 +97,8 @@ function activityDetail(binding: Binding | undefined): string | undefined {
 }
 
 export function activityLabel(nodeKind: string, bindingKind?: string, worker?: string): string {
+  if (worker === 'builtin.run.handoff@1') return 'Handoff';
+  if (worker === 'builtin.run.trigger@1') return 'Trigger';
   if (bindingKind === 'script') return 'Script';
   if (bindingKind === 'request')
     return worker === REQUEST_WORKER

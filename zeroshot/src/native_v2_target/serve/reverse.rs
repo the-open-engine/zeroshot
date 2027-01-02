@@ -29,6 +29,9 @@ use crate::native_v2_target_authority::{NativeV2TargetAuthority, OperatorDiagnos
 use super::{TargetServeError, normalize_origin, prepare_target};
 use super::super::{contract::validate_bearer_token, oecp::upgrade};
 
+#[path = "reverse/launch.rs"]
+mod launch;
+
 #[path = "reverse/streams.rs"]
 mod streams;
 
@@ -252,7 +255,13 @@ pub(super) async fn serve(
     scoped.storage = identity.storage(&config.storage)?;
     let capabilities = RunnerFiles::new(&reverse.policy, reverse.contained);
     let files = restore_runner_files(&scoped.storage, reverse)?;
-    let (target, _controller) = prepare_target(&scoped, output, files.clone()).await?;
+    let (target, _controller) = prepare_target(
+        &scoped,
+        output,
+        files.clone(),
+        Some(launch::factory(client.clone(), &identity)),
+    )
+    .await?;
     let staging = files.filter(|_| capabilities.inputs);
     // Persist the marker before accepting work. Losing a previously active ledger must
     // never turn a retry into a second execution under the same runner credential.
@@ -402,6 +411,9 @@ fn greeting(config: &ReverseTargetConfig) -> Result<Message, Error> {
         upstream_proxy: policy.offers(Cap::UpstreamProxy),
         enforced_egress: false,
         managed_mcp: policy.offers(Cap::ManagedMcp),
+        run_launches: policy.offers(Cap::History)
+            && policy.offers(Cap::Checkpoints)
+            && crate::native_v2_supervisor::checkpoints::restic::ResticProgram::discover().is_ok(),
         run_workspaces: files.workspaces,
         file_inputs: files.inputs,
         files: files.library,

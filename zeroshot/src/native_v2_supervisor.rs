@@ -51,6 +51,7 @@ pub(crate) mod publication_test_store;
 #[path = "native_v2_checkpoints.rs"]
 pub mod checkpoints;
 mod inbox;
+mod launch;
 mod publication;
 
 pub(crate) fn pending_file_publication(
@@ -157,6 +158,8 @@ pub struct RuntimeCleanupUnavailable;
 
 #[derive(Debug, Error)]
 pub enum NativeV2SupervisorError {
+    #[error(transparent)]
+    Launch(#[from] crate::native_v2_request::launch::LaunchError),
     #[error("file publication is unavailable on this host")]
     FilePublicationUnavailable,
     #[error("file publication failed: {0}")]
@@ -196,6 +199,7 @@ pub struct NativeV2Supervisor {
     delivery_policy: DeliveryPolicy,
     live_output: Option<Arc<dyn LiveOutputRegistrar>>,
     runtime_cleanup: Option<Arc<dyn RunRuntimeCleanup>>,
+    launch_controller: Option<Arc<dyn crate::native_v2_request::launch::RunLaunchController>>,
     file_publisher: Option<Arc<dyn crate::native_v2_files::publication::RunFilePublisher>>,
     checkpoints: Option<Arc<dyn checkpoints::RunCheckpointStore>>,
     postmortem: Option<Arc<dyn crate::active_memory::postmortem::RunPostmortem>>,
@@ -235,6 +239,7 @@ impl NativeV2Supervisor {
             delivery_policy: DeliveryPolicy::Optional,
             live_output: None,
             runtime_cleanup: None,
+            launch_controller: None,
             file_publisher: None,
             checkpoints: None,
             postmortem: None,
@@ -268,6 +273,15 @@ impl NativeV2Supervisor {
     #[must_use]
     pub fn with_live_output(mut self, registrar: Arc<dyn LiveOutputRegistrar>) -> Self {
         self.live_output = Some(registrar);
+        self
+    }
+
+    #[must_use]
+    pub fn with_launch_controller(
+        mut self,
+        controller: Option<Arc<dyn crate::native_v2_request::launch::RunLaunchController>>,
+    ) -> Self {
+        self.launch_controller = controller;
         self
     }
 
@@ -584,8 +598,17 @@ impl NativeV2Supervisor {
         let reduction = reduce(&program.admitted, snapshot)?;
         let voids = void_decisions(&reduction.decisions);
         if !voids.is_empty() {
-            self.cancel_voids(voids, active).await?;
+            self.cancel_voids(program, voids, active).await?;
             return Ok(None);
+        }
+        if reduction.terminal.is_none() && self.sync_handoffs(program, snapshot).await? {
+            return Ok(None);
+        }
+        if active.is_quiescent(snapshot)
+            && !matches!(reduction.terminal, Some(TerminalResult::Failed { .. }))
+        {
+            self.reconcile_returns(program, snapshot, &reduction.retained_handoffs)
+                .await?;
         }
         if let Some(terminal) = reduction.terminal {
             if !active.is_quiescent(snapshot) {

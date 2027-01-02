@@ -56,12 +56,7 @@ pub(super) fn status_from_snapshot(
                 .map(|primary| primary.result.clone()),
         }),
         RunPhase::Suspended => Ok(RunStatus::Suspended {
-            suspension: public_suspension(
-                snapshot
-                    .suspension
-                    .as_ref()
-                    .ok_or(NativeV2ObservationError::InvalidState)?,
-            ),
+            suspension: suspended_frontier(snapshot)?,
             metadata: run_metadata(snapshot),
         }),
         RunPhase::Finished => Ok(RunStatus::Finished {
@@ -75,6 +70,36 @@ pub(super) fn status_from_snapshot(
 }
 
 /// Ordinary run observation never grants request-read authority.
+fn suspended_frontier(
+    snapshot: &RunSnapshot,
+) -> Result<openengine_cluster_protocol::RunSuspension, NativeV2ObservationError> {
+    use openengine_cluster_protocol::RunSuspension;
+    let mut hold = public_suspension(
+        snapshot
+            .suspension
+            .as_ref()
+            .ok_or(NativeV2ObservationError::InvalidState)?,
+    );
+    if let RunSuspension::Handoff {
+        child_run_id,
+        handoff_children,
+        ..
+    } = &mut hold
+    {
+        *handoff_children = snapshot
+            .branches
+            .values()
+            .filter_map(|b| match b.suspension.as_ref()? {
+                RunSuspension::Handoff {
+                    child_run_id: id, ..
+                } if id != child_run_id => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+    }
+    Ok(hold)
+}
+
 pub(crate) fn public_suspension(
     suspension: &openengine_cluster_protocol::RunSuspension,
 ) -> openengine_cluster_protocol::RunSuspension {
