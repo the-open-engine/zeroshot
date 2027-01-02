@@ -1557,6 +1557,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#let-a-job-use-the-platform-cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let a job use the Platform CLI
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#other-deployments" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3320,6 +3331,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#let-a-job-use-the-platform-cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let a job use the Platform CLI
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#other-deployments" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3407,6 +3429,18 @@ credentials out so Platform can select the runner's login.</p>
 </code></pre></div>
 <p>While the agent works, <code>zeroshot runner list</code> shows one slot in use. Look for
 <code>succeeded</code> in the final <code>terminalResult</code>. Inspect the run with <code>zeroshot logs RUN_ID --target platform</code>.</p>
+<h2 id="let-a-job-use-the-platform-cli">Let a job use the Platform CLI<a class="headerlink" href="#let-a-job-use-the-platform-cli" title="Permanent link">&para;</a></h2>
+<p>For a trusted runner, enable <strong>Allow authenticated Platform CLI on runners</strong>
+on the saved environment. The equivalent JSON is <code>"targetPool":{"platformCli":true}</code>.
+If the environment already has pool settings, add <code>platformCli</code> to that object.
+The default is off. Enable it only if you trust all current and future runners
+in that pool to exercise the job’s permissions.</p>
+<p>Use <code>zeroshot list --target platform</code> in a job with read access. The launcher
+uses the job’s identity and a temporary configuration. Your personal target
+login stays separate. Disabling the upstream proxy removes support for this
+login. On Kubernetes, set <code>runner.upstreamProxy</code> to <code>true</code> to provide the relay.
+Each worker uses its own login. The coordinator keeps the registration
+credential.</p>
 <h2 id="other-deployments">Other deployments<a class="headerlink" href="#other-deployments" title="Permanent link">&para;</a></h2>
 <p>For <a href="https://github.com/the-open-engine/zeroshot/blob/main/docker/zeroshot-target/README.md#connect-an-outbound-runner">Docker</a>
 or <a href="https://github.com/the-open-engine/zeroshot/blob/main/charts/zeroshot-target/README.md#outbound-runner">Helm</a>,
@@ -3434,7 +3468,7 @@ at a time. Group machines in a <a href="../../reference/environments/#runner-pri
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-31">31 December 2026</time>
+    Last updated <time datetime="2027-01-02">2 January 2027</time>
   </span>
 
     

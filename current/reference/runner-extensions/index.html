@@ -2537,6 +2537,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#publication-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Publication reads
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#registered-workflow-control" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Registered workflow control
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3430,6 +3452,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#publication-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Publication reads
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#registered-workflow-control" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Registered workflow control
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3565,7 +3609,8 @@ without Git. Two independent capabilities determine which files a submission can
 </tr>
 </tbody>
 </table>
-<p>Only <code>fileInputs</code> opens the transfer route. Inside a normal reverse stream accept
+<p>Both <code>fileInputs</code> and <code>answerFiles</code> can open the restricted staging route.
+The latter permits file answers even on runners without initial file support. Inside a normal reverse stream accept
 <code>POST /native-v2/files</code> with the <a href="../target-files/#transport-and-host-contract">file tree framing and limits</a>.
 Permit only <code>replace</code> and <code>remove</code> in org scope under
 <code>.zeroshot-staging/{runId}/{index}/{basename}</code>. Require a canonical UUIDv7, a
@@ -3655,6 +3700,53 @@ unredacted provider output.</p>
 <code>run_not_found</code> for an unknown run, 400 <code>invalid_cursor</code> for malformed or future
 positions, 409 <code>history_gap</code> for missing events and 503 <code>history_unavailable</code> when
 the store cannot be read.</p>
+<h2 id="publication-reads">Publication reads<a class="headerlink" href="#publication-reads" title="Permanent link">&para;</a></h2>
+<p>Expose <code>POST /native-v2/registered-publications/v1</code> only on authenticated reverse
+streams. Use <code>PublicationRead</code> for the JSON request. The key pairs a physical
+producer with the exact question ID or a null request for the final output.
+The response body is private binary data.</p>
+<ul>
+<li><code>manifest</code> returns UTF-8 JSON for the immutable <code>PublicationManifest</code>. Each
+  field names a portable basename and the full ordered native tree index.</li>
+<li><code>read</code> selects a field, byte offset and a length up to 1 MiB in the captured
+  tree. Offsets include framing. Return exactly the requested bytes.</li>
+<li><code>imported</code> confirms a completed platform import using the SHA-256 of the
+  serialized manifest. Delete only the matching private staging bytes. Retain
+  the receipt for idempotent replay.</li>
+</ul>
+<p>Record a complete capture before exposing the corresponding question or success.
+In runner mode keep it readable independently of workspace and checkpoint cleanup.
+Never expose the worker filesystem, arbitrary library names or local disk paths.</p>
+<h2 id="registered-workflow-control">Registered workflow control<a class="headerlink" href="#registered-workflow-control" title="Permanent link">&para;</a></h2>
+<p>An authenticated reverse target advertises <code>extensions.registeredWorkflows</code>
+version 1 through discovery. The v1 WebSocket greeting stays compatible with
+existing gateways. Each connection supplies a new offer. The booleans
+<code>requestAsk</code>, <code>requestInbox</code>, <code>wait</code>, <code>answerFiles</code> and <code>platformCli</code> identify
+supported services. An optional <code>artifactStorage</code> value selects <code>runner</code> or
+<code>platform</code>. Authenticated CLI access also requires upstream proxy support and
+the environment owner's permission.</p>
+<p>Use <code>POST /native-v2/registered-recovery/v1</code> on the authenticated reverse stream.
+Use the public root for <code>runId</code> and the physical attempt for <code>part</code>. Keep every
+occurrence ID and the contiguous applied sequence across restarts.</p>
+<ol>
+<li>Use <code>activate</code> once the gateway owns the current attempt. Repeating it is safe.
+   Poll <code>workflow</code> for the physical cursor, full set of holds, Inbox frontier and
+   applied sequence. For a pending entry send <code>stamp</code> with its occurrence and the
+   gateway's durable millisecond timestamp. Retry with that same stamp.</li>
+<li>Send ordered <code>decide</code> batches to a running attempt. Each accepted effect and
+   its sequence belong in the same ledger append. Retry from the first
+   unacknowledged entry. Preserve original answer attribution and timestamps.</li>
+<li>Report <code>parked</code> only after the final snapshot is durable and the worker has
+   surrendered its slot. A disconnected transport alone cannot prove this.</li>
+<li>Restore with <code>wake</code>, naming the previous attempt, a fixed successor, the
+   exact saved cursor, new credentials and outstanding decisions. Keep the
+   graph stopped until the gateway has verified the successor and calls
+   <code>activate</code>. An unknown reply requires inspection before retrying. Return
+   <code>workspaceGone</code> if the retained state was discarded.</li>
+</ol>
+<p>The runner chooses how long to retain a workspace. A retained artifact can
+outlive the attempt that published it. Carry its original producer identity
+forward when a parallel branch resumes.</p>
 
 
 
@@ -3675,7 +3767,7 @@ the store cannot be read.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    Last updated <time datetime="2026-12-31">31 December 2026</time>
+    Last updated <time datetime="2027-01-02">2 January 2027</time>
   </span>
 
     

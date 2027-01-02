@@ -2222,6 +2222,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#publish-artifacts-on-a-registered-runner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Publish artifacts on a registered runner
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#select-a-saved-environment" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3603,6 +3614,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#publish-artifacts-on-a-registered-runner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Publish artifacts on a registered runner
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#select-a-saved-environment" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3984,6 +4006,37 @@ can ask it to consume those files. Keep secrets out of the library. A selection 
 named tree or member, never a host file path. The org prefix <code>.zeroshot-staging/</code> is reserved
 for temporary transfers. Reconnection clears abandoned copies while preserving accepted
 pins. The reverse connection cannot list, download or administer the operator’s library.</p>
+<h3 id="publish-artifacts-on-a-registered-runner">Publish artifacts on a registered runner<a class="headerlink" href="#publish-artifacts-on-a-registered-runner" title="Permanent link">&para;</a></h3>
+<p>The operator chooses one destination for the runner with
+<code>ZEROSHOT_RUNNER_ARTIFACT_STORAGE</code> or the Helm value <code>runner.artifactStorage</code>.
+This covers explicit final outputs and request attachments, including directories.
+Publication works independently of initial file inputs and library access.</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Where files remain</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>runner</code> (default)</td>
+<td>In persistent storage for this registration. Downloads require a live connection with the original credentials.</td>
+</tr>
+<tr>
+<td><code>platform</code></td>
+<td>On the upstream service after it verifies and accepts the complete capture.</td>
+</tr>
+<tr>
+<td><code>disabled</code></td>
+<td>The runner advertises no support for publication.</td>
+</tr>
+</tbody>
+</table>
+<p>On Kubernetes the coordinator keeps each capture before releasing its worker.
+Budget space for active transfers and retained files on the persistent volume.
+Changing the destination leaves existing receipts in place. Download runner-held
+files you need before rotating credentials or removing the registration.</p>
 <h3 id="select-a-saved-environment">Select a saved environment<a class="headerlink" href="#select-a-saved-environment" title="Permanent link">&para;</a></h3>
 <p>On a target that advertises saved environments, add
 <code>--target platform --environment-ref org:0192af4c-7b8c-744f-92d3-21cfaa1bc671</code>
